@@ -54,6 +54,13 @@ strict = [
     ("default disable iff (x); c: cover property (@(posedge clk) x);", "default disable iff"),
     ("logic q = 1'bx; always_ff @(posedge clk) q <= x;" + prop, "X/Z"),
     ("logic q = 1; always_ff @(posedge clk) q <= x;" + prop, "one-bit"),
+    # A third item precedes the module. The outer g is 0 and the local g becomes 1.
+    ("logic g; always_ff @(posedge clk) g <= 1'b1;\n"
+     "p: assert property (@(posedge clk) pk::g == g);", "top module",
+     "package pk; logic g = 1'b0; endpackage\n"),
+    ("logic g; always_ff @(posedge clk) g <= 1'b1;\n"
+     "p: assert property (@(posedge clk) $unit::g == g);", "top module",
+     "logic g = 1'b0;\n"),
 ]
 # Unsupported inputs. Each one stays here until a later phase accepts it on purpose.
 unsupported = [
@@ -104,8 +111,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for depth, dest in [("1", base/"new"), ("-1", base/"new"), ("257", base/"new"), ("4", base/"0")]:
         if subprocess.run([exe, "m", depth, source, dest], capture_output=True, timeout=5).returncode != 2:
             raise RuntimeError((depth, dest))
-    for i, (body, reason) in enumerate(strict + [(body, "") for body in unsupported]):
-        source.write_text("module m(input logic clk,x,y);\n"+body+"\nendmodule\n")
+    for i, (body, reason, *pre) in enumerate(strict + [(body, "") for body in unsupported]):
+        source.write_text("".join(pre)+"module m(input logic clk,x,y);\n"+body+"\nendmodule\n")
         target = base / ("strict" + str(i))
         p = subprocess.run([exe, "m", "4", source, target], capture_output=True, text=True, timeout=10)
         if p.returncode != 2 or target.exists() or reason not in p.stderr:

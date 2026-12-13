@@ -49,16 +49,6 @@ string ident(std::string_view s) {
             "expected a simple identifier");
     return string(s);
 }
-string nameOf(const Expression &e) {
-    auto n = e.as_if<NamedValueExpression>();
-    require(n != nullptr, "expected a scalar signal");
-    return ident(n->symbol.name);
-}
-void clockOf(const TimingControl &tc) {
-    auto c = tc.as_if<SignalEventControl>();
-    require(c && !c->iffCondition && c->edge == EdgeKind::PosEdge && nameOf(c->expr) == "clk",
-            "only @(posedge clk) is supported");
-}
 const Expression &atom(const AssertionExpr &a) {
     // isNullExpr only says that the expression is constant false, which eval() handles.
     auto simple = a.as_if<SimpleAssertionExpr>();
@@ -77,12 +67,27 @@ struct Goal {
 
 struct Model {
     z3::context ctx;
+    const Scope *top = nullptr;
     std::set<string> inputs, states, labels;
     std::map<string, const Expression *> initial;
     std::vector<const Statement *> blocks;
     std::vector<Goal> goals;
     std::map<string, const Statement *> driver;
 
+    // Signals are keyed by name, which is unique only among the top body's own members:
+    // pk::g or $unit::g may share a name with a local signal.
+    string nameOf(const Expression &e) const {
+        auto n = e.as_if<NamedValueExpression>();
+        require(n != nullptr, "expected a scalar signal");
+        require(n->symbol.getParentScope() == top,
+                "only signals declared in the top module: " + string(n->symbol.name));
+        return ident(n->symbol.name);
+    }
+    void clockOf(const TimingControl &tc) const {
+        auto c = tc.as_if<SignalEventControl>();
+        require(c && !c->iffCondition && c->edge == EdgeKind::PosEdge && nameOf(c->expr) == "clk",
+                "only @(posedge clk) is supported");
+    }
     z3::expr value(const string &name, int t) {
         require(t >= 0 && name != "clk" && (inputs.contains(name) || states.contains(name)),
                 "unknown signal or clock used as data: " + name);
@@ -205,6 +210,7 @@ struct Model {
         return z3::implies(eval(*p.lhs, t - (p.delayed ? 1 : 0)), rhs);
     }
     void read(const InstanceBodySymbol &body) {
+        top = &body;
         // slang records this declaration in the compilation, not as a member of the body.
         require(body.getCompilation().getDefaultDisable(body) == nullptr,
                 "default disable iff is not supported");
