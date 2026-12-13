@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Exercise the actual AST -> Z3 executable, including unsupported inputs."""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+exe = Path(sys.argv[1]).resolve()
+block = """logic q;
+  always_ff @(posedge clk) begin
+    q <= 1'b0;
+    if (x) q <= 1'b1;
+  end
+"""
+prop = "p: assert property (@(posedge clk) x |=> q);"
+bad = "p: assert property (@(posedge clk) x |=> !q);"
+stop = """logic first = 1'b1;
+  always_ff @(posedge clk) first <= 1'b0;
+  a: assume property (@(posedge clk) first);
+  p: assert property (@(posedge clk) !first);"""
+cases = [
+    (block + prop, 0, "BOUNDED_SAFE"),
+    (block + bad, 1, "FAILED"),
+    (block + prop + " c: cover property (@(posedge clk) x);", 0, "BOUNDED_SAFE"),
+    ("c: cover property (@(posedge clk) x);", 0, "COVERED"),
+    ("c: cover property (@(posedge clk) x && !x);", 4, "INCONCLUSIVE"),
+    (stop, 2, "INCONSISTENT"),
+    (block, 2, None),
+    (block.replace("1'b0", "1'bx") + prop, 2, None),
+    (block.replace("posedge clk", "negedge clk") + prop, 2, None),
+    (block.replace("posedge clk", "posedge y") + prop, 2, None),
+    (block.replace("q <=", "q =") + prop, 2, None),
+    (block + prop[3:], 2, None),
+    ("logic [1:0] wide; p: assert property (@(posedge clk) wide == 2'd0);", 2, None),
+    ("logic q; always_latch if (x) q <= y;" + prop, 2, None),
+    ("p: assert property (@(posedge clk) $past(x));", 2, None),
+    ("logic q; always @(posedge clk) q <= y; always @(posedge clk) q <= x;" + prop, 2, None),
+    ("p: assert property (@(posedge clk) !x |-> x);", 1, "FAILED"),
+    ("p: assert property (@(posedge clk) x == x) $display(\"action\");", 2, None),
+    ("a: assume property (@(posedge clk) x);", 2, None),
+]
+with tempfile.TemporaryDirectory() as tmp:
+    base = Path(tmp)
+    source = base / "input.sv"
+    for i, (body, wanted, status) in enumerate(cases):
+        source.write_text("module m(input logic clk,x,y);\n"+body+"\nendmodule\n")
+        target = base / str(i)
+        p = subprocess.run([exe, "m", "4", source, target], capture_output=True, text=True, timeout=10)
+        if p.returncode != wanted:
+            raise RuntimeError((i, body, p.returncode, p.stderr))
+        if status is None:
+            if (target/"report.json").exists():
+                raise RuntimeError("produced a result for rejected input")
+            continue
+        r = json.loads((target/"report.json").read_text())
+        if r["status"] != status:
+            raise RuntimeError((i, r))
+        if body == stop and (r["first_illegal"] != 1 or r["properties"][0]["sample"] != 0):
+            raise RuntimeError("lost early counterexample")
+        if body == block + bad and r["properties"][0]["sample"] != 1:
+            raise RuntimeError("wrong next-cycle sample")
+    for depth, dest in [("1", base/"new"), ("-1", base/"new"), ("257", base/"new"), ("4", base/"0")]:
+        if subprocess.run([exe, "m", depth, source, dest], capture_output=True, timeout=5).returncode != 2:
+            raise RuntimeError((depth, dest))
+print(len(cases)+4, "native checks passed")
