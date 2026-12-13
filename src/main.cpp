@@ -60,9 +60,9 @@ void clockOf(const TimingControl &tc) {
             "only @(posedge clk) is supported");
 }
 const Expression &atom(const AssertionExpr &a) {
+    // isNullExpr only says that the expression is constant false, which eval() handles.
     auto simple = a.as_if<SimpleAssertionExpr>();
-    require(simple && !simple->repetition && !simple->isNullExpr,
-            "unsupported property expression");
+    require(simple && !simple->repetition, "unsupported property expression");
     return simple->expr;
 }
 struct Goal {

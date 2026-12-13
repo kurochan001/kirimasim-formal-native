@@ -22,8 +22,6 @@ count = int(sys.argv[2]) if len(sys.argv) > 2 else 300
 seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 rng = random.Random(seed)
 INPUTS = ["x", "y"]
-# Rejected for now: slang marks a constant-false property expression and the reader refuses it.
-KNOWN_REJECTION = "invalid or unsupported: unsupported property expression"
 
 
 def gen_expr(sigs, depth, past=False):
@@ -233,7 +231,7 @@ def replay(states, init, blocks, goals, label, sample, trace):
     check(value == (goal[1] == "cover"), "trace does not show the goal")
 
 
-compared = rejected = witnesses = 0
+compared = witnesses = 0
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
     for n in range(count):
@@ -245,10 +243,7 @@ with tempfile.TemporaryDirectory() as tmp:
         p = subprocess.run([exe, "m", str(depth), base / "case.sv", target],
                            capture_output=True, text=True, timeout=30)
         try:
-            if p.returncode == 2 and not target.exists():
-                check(p.stderr.strip() == KNOWN_REJECTION, "unexpected rejection: " + p.stderr)
-                rejected += 1
-                continue
+            check(p.returncode != 2 or target.exists(), "rejected: " + p.stderr)
             status, code, stop, props = reference(states, init, blocks, goals, depth)
             check(p.returncode == code, "exit %d, expected %d" % (p.returncode, code))
             r = json.loads((target / "report.json").read_text())
@@ -267,5 +262,4 @@ with tempfile.TemporaryDirectory() as tmp:
         except RuntimeError as ex:
             print("case %d of seed %d at depth %d: %s\n%s" % (n, seed, depth, ex, sv), file=sys.stderr)
             raise
-print("%d random designs compared, %d traces replayed, %d rejected (seed %d)"
-      % (compared, witnesses, rejected, seed))
+print("%d random designs compared, %d traces replayed (seed %d)" % (compared, witnesses, seed))

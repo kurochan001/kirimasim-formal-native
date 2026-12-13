@@ -40,6 +40,13 @@ cases = [
     ("p: assert property (@(posedge clk) x == x) $display(\"action\");", 2, None),
     ("a: assume property (@(posedge clk) x);", 2, None),
 ]
+# Constant-false expressions are ordinary inputs: slang only marks them.
+constant = [
+    ("p: assert property (@(posedge clk) 1'b0);", 1, "FAILED"),
+    ("c: cover property (@(posedge clk) 1'b0 && x);", 4, "INCONCLUSIVE"),
+    ("a: assume property (@(posedge clk) 1'b0); c: cover property (@(posedge clk) x);", 2, "INCONSISTENT"),
+    ("p: assert property (@(posedge clk) 1'b0 |-> x);", 0, "BOUNDED_SAFE"),
+]
 # Inputs that must stop before the output directory is created, with the expected reason.
 strict = [
     ("logic q; always_ff @(posedge clk) q <= x\n" + prop, "expected ';'"),
@@ -51,7 +58,7 @@ strict = [
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
     source = base / "input.sv"
-    for i, (body, wanted, status) in enumerate(cases):
+    for i, (body, wanted, status) in enumerate(cases + constant):
         source.write_text("module m(input logic clk,x,y);\n"+body+"\nendmodule\n")
         target = base / str(i)
         p = subprocess.run([exe, "m", "4", source, target], capture_output=True, text=True, timeout=10)
@@ -81,3 +88,4 @@ with tempfile.TemporaryDirectory() as tmp:
             raise RuntimeError("missing final reason line: " + p.stderr)
 print(len(cases)+4, "native checks passed")
 print(len(strict), "fail-closed checks passed")
+print(len(constant), "constant-false checks passed")
