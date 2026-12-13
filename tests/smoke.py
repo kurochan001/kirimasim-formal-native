@@ -55,6 +55,32 @@ strict = [
     ("logic q = 1'bx; always_ff @(posedge clk) q <= x;" + prop, "X/Z"),
     ("logic q = 1; always_ff @(posedge clk) q <= x;" + prop, "one-bit"),
 ]
+# Unsupported inputs. Each one stays here until a later phase accepts it on purpose.
+unsupported = [
+    block + "p: assert property (@(posedge clk) disable iff (y) x |=> q);",
+    block + "p: assert property (@(posedge clk) x ##1 q);",
+    block + "property pp; @(posedge clk) x |=> q; endproperty p: assert property (pp);",
+    block + "a: assume property (@(posedge clk) x |=> x);" + prop,
+    block + "c: cover property (@(posedge clk) x |-> q);",
+    block + "p: assert property (@(posedge clk) x |=> q) else $error(\"bad\");",
+    block + "default clocking cb @(posedge clk); endclocking p: assert property (x |=> q);",
+    block + "p: assert property (@(posedge clk) $past(x) |=> q);",
+    block + "initial q = 1'b0;" + prop,
+    block + ";" + prop,
+    "logic q; wire w; assign w = x; always_ff @(posedge clk) q <= w;" + prop,
+    "localparam logic P = 1'b1; logic q; always_ff @(posedge clk) q <= P;" + prop,
+    "logic q; always_ff @(posedge clk) q <= x ? 1'b1 : 1'b0;" + prop,
+    "logic q; always_ff @(posedge clk) q <= x ~^ y;" + prop,
+    "logic q; always_ff @(posedge clk) q <= (x -> y);" + prop,
+    "logic q; always_ff @(posedge clk) q <= (x === y);" + prop,
+    "logic q; always_ff @(posedge clk) q <= 1;" + prop,
+    "logic q; always_ff @(posedge clk) case (x) 1'b1: q <= 1'b1; default: q <= 1'b0; endcase" + prop,
+    "logic q; always_ff @(posedge clk) begin ; q <= x; end" + prop,
+    "logic q; always_ff @(posedge clk) begin q <= x; a1: assert (q || !q); end" + prop,
+    "logic q; always_ff @(posedge clk) begin logic q; q <= x; end" + prop,
+    "logic q = '1; always_ff @(posedge clk) q <= x;" + prop,
+    "logic q; always_ff @(posedge clk) q <= zz;" + prop,
+]
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
     source = base / "input.sv"
@@ -78,7 +104,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for depth, dest in [("1", base/"new"), ("-1", base/"new"), ("257", base/"new"), ("4", base/"0")]:
         if subprocess.run([exe, "m", depth, source, dest], capture_output=True, timeout=5).returncode != 2:
             raise RuntimeError((depth, dest))
-    for i, (body, reason) in enumerate(strict):
+    for i, (body, reason) in enumerate(strict + [(body, "") for body in unsupported]):
         source.write_text("module m(input logic clk,x,y);\n"+body+"\nendmodule\n")
         target = base / ("strict" + str(i))
         p = subprocess.run([exe, "m", "4", source, target], capture_output=True, text=True, timeout=10)
@@ -89,3 +115,4 @@ with tempfile.TemporaryDirectory() as tmp:
 print(len(cases)+4, "native checks passed")
 print(len(strict), "fail-closed checks passed")
 print(len(constant), "constant-false checks passed")
+print(len(unsupported), "unsupported-input checks passed")
