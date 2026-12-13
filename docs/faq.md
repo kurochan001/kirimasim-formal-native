@@ -1,0 +1,163 @@
+# FAQ on formal verification
+
+[日本語](faq.ja.md) · [README](../README.md) · [Introduction to formal verification](getting-started.md) · [Glossary](glossary.md)
+
+[Your first check](#your-first-check) · [Choosing the depth](#choosing-the-depth) · [Reading the verdicts](#reading-the-verdicts) · [Assumptions and the initial state](#assumptions-and-the-initial-state) · [Problems when running](#problems-when-running)
+
+## Your first check
+
+### Q1. I am used to simulation. Where should I start?
+
+First draw a short waveform and pick one thing that would be a problem if it happened between two of its samples. For example, the register changes its value although the enable is 0. Forbid that behavior, and also look for an example in which the enable is 0.
+
+~~~systemverilog
+ap_hold: assert property (@(posedge clk) !en |=> q == $past(q));
+cp_idle: cover property (@(posedge clk) !en);
+~~~
+
+Put these two lines in a module that has `clk`, `en` and `q`, like [toggle.sv](../examples/toggle.sv). You do not need a testbench to generate input sequences. When a counterexample is found, reproduce its inputs and initial state in simulation; then you can also compare it with your existing waveforms and expected values.
+
+### Q2. If the check passes, can I skip simulation?
+
+A success guarantees nothing about specifications you forgot to write as `assert`s, inputs excluded by assumptions, or behavior beyond the given depth. For example, if you only check holding, a faulty implementation that always holds its value also passes. Add a check for flipping too, and check long scenarios and four-valued behavior in simulation.
+
+### Q3. When do I use `|->` and when `|=>`?
+
+With a simple antecedent, use `|->` to compare at the same rising edge, and `|=>` to check the result of a register update at the next rising edge. `en |-> q` means "if `en` is 1 now, `q` is already 1 now". `en |=> q` means "if `en` is 1 now, the next `q` is 1". The flip check compares with the value before the update, so it is written `en |=> q != $past(q)`. The timing relations are shown in the [diagram in the glossary](glossary.md#properties-and-time).
+
+## Choosing the depth
+
+### Q4. What `DEPTH` should I start with?
+
+Take the first sample at which the condition can hold, and add the delay until the result becomes visible. Samples are numbered from 0, so the minimum depth needed is that number plus 1. For example, if the first request is at sample 1 and the response at sample 2, you need a depth of at least 3. This is only the lower bound for seeing that behavior.
+
+### Q5. Can a check fail just because it is one sample longer?
+
+Yes. The example below assumes `en=0` only at the start. The circuit wrongly writes 1 where it should flip. After building, you can run it in Bash from the root of the repository. For the standalone build, change the start of `exe` to `build-standalone`.
+
+~~~bash
+exe=build/kirimasim-formal-native
+work=$(mktemp -d)
+cat > "$work/late.sv" <<'SV'
+module late(input logic clk, en);
+  logic first = 1'b1;
+  logic q;
+  always_ff @(posedge clk) begin
+    first <= 1'b0;
+    if (en) q <= 1'b1;
+  end
+  a_idle: assume property (@(posedge clk) first |-> !en);
+  ap_flip: assert property (@(posedge clk) en |=> q != $past(q));
+  cp_high: cover property (@(posedge clk) q && en);
+endmodule
+SV
+
+for depth in 2 3; do
+  rc=0
+  "$exe" late "$depth" "$work/late.sv" "$work/d$depth" || rc=$?
+  printf 'depth=%s exit=%s\n' "$depth" "$rc"
+  python3 -m json.tool "$work/d$depth/report.json"
+done
+~~~
+
+| Depth | Samples observed | `cp_high` | `ap_flip` | Overall |
+|---:|---|---|---|---|
+| 2 | 0, 1 | Reached at 1 | `BOUNDED_SAFE` | `BOUNDED_SAFE` (0) |
+| 3 | 0, 1, 2 | Reached at 1 | `FAILED` at 2 | `FAILED` (1) |
+
+At sample 0, `first=1`, so `en=0`. If the initial `q` is 1, it holds its value, and sample 1 can have `q=1` and `en=1`. The cover is reached there. That `q=1` remains instead of flipping only becomes clear at sample 2. **There is a gap between the sample at which the antecedent can be covered and the sample at which the check of the consequent can finish.**
+
+## Reading the verdicts
+
+### Q6. What should I check for each exit code?
+
+| Exit code | Overall verdict or situation | What to check first |
+|---:|---|---|
+| 0 | `BOUNDED_SAFE` / `COVERED` | Check that `properties` contains every check you intended, and that the depth is enough. |
+| 1 | `FAILED` | Read the `id`, `sample` and `trace` of the entry concerned. |
+| 2 | `INCONSISTENT` | Check `first_illegal` and `assumptions`. |
+| 2 | Invalid input, unsupported, no targets | Read the reason after `invalid or unsupported:` on standard error. No report is written for this run. |
+| 3 | Execution error | Read the reason after `error:` on standard error, and check the parent of the output directory and the write permissions. |
+| 4 | `INCONCLUSIVE` | Look for individual `NOT_REACHED` and `INCONCLUSIVE` entries, and tell covers that were not reached apart from checks that were cut short. |
+
+### Q7. If the result is `FAILED`, can I conclude that the RTL has a bug?
+
+A counterexample is a concrete example that satisfies the assumptions in the model and breaks the rule you wrote. Checking the following in order helps isolate the cause.
+
+1. Does the specification allow the initial state in `trace[0]`? Is the required reset actually applied?
+2. Does the input sequence follow the contract of the external interface?
+3. Check the consequent in the row of `sample` and, for a next-cycle implication, the antecedent in the row before it. Is the timing of the check right?
+4. Work out the next value by hand from the specification. If it differs from the actual value, examine the conditional branches and the priority of the assignments in the RTL concerned.
+
+Each `trace` is an example found separately for its own goal. Do not join the `trace`s of different goals into one continuous waveform.
+
+### Q8. Why is the exit code 4 when every `assert` is `BOUNDED_SAFE`?
+
+In this checker, every `cover` you write is required. For example, if you assume that `en` is always 0, the cover `q && en` cannot be reached. In the [experiment in the introduction](getting-started.md), the individual cover is `NOT_REACHED` and the overall result is `INCONCLUSIVE`.
+
+### Q9. If the result is `NOT_REACHED`, can I exclude the point as unreachable (UNR)?
+
+This result alone cannot decide a coverage exclusion. `NOT_REACHED` shows only that no witness was found within the given range and under the assumptions. First split the goal into partial conditions and cover each of them, then check that no assumption blocks the behavior and that you allowed enough samples. Claiming unreachability with no time limit needs separate evidence.
+
+## Assumptions and the initial state
+
+### Q10. Why is `q=1` from the start when I gave no initial value?
+
+The current version treats `logic` as two-valued too, and allows both 0 and 1 for an uninitialized register. The `X` of four-valued simulation never appears in the output. Explicit X/Z literals are also out of scope. If you fix an initial value, check that the design guarantees that value.
+
+### Q11. How do I require a synchronous reset only the first time?
+
+`assume property (@(posedge clk) rst);` alone requires a reset at every sample. For an active-high synchronous reset, you can use a flag that marks the first sample, as in Q5.
+
+~~~systemverilog
+module reset_demo(input logic clk, rst);
+  logic first = 1'b1;
+  logic q;
+  always_ff @(posedge clk) begin
+    first <= 1'b0;
+    if (rst) q <= 1'b0;
+    else     q <= !q;
+  end
+  a_start: assume property (@(posedge clk) first |-> rst);
+  ap_reset: assert property (@(posedge clk) rst |=> !q);
+  cp_run: cover property (@(posedge clk) !rst);
+endmodule
+~~~
+
+`a_start` requires `rst=1` at sample 0. The updated `q=0` is observed at sample 1. After that, both releasing the reset and resetting again are allowed. `cp_run` checks whether there is an example in which the reset is released. It does not guarantee that the reset is released on every path.
+
+### Q12. Why is a `FAILED` result still there when the verdict is `INCONSISTENT`?
+
+Assumptions are checked sample by sample. For example, if Q11 assumed that `first` itself is always true, the assumption could be satisfied at sample 0, but `first=0` at sample 1, and the legal paths run out. `first_illegal` is 1.
+
+Even then, a counterexample found up to sample 0 stays in the individual results. For the overall verdict, `INCONSISTENT` takes precedence. A concrete example is `stop` in [tests/smoke.py](../tests/smoke.py). The order of the questions asked at each sample is shown in the [diagram in the README](../README.md#how-it-works).
+
+### Q13. Where should I look when the assumptions are too strong?
+
+Limit input constraints to those that the external specification can justify. In particular, check that you have not already fixed with `assume` an output value that you want to check. Next, put `cover`s on the antecedent of each `assert` and on important behavior such as reset release or back-to-back requests. If one is not reached, remove the assumptions one at a time to find which one blocks the behavior. The current version does not detect vacuous success exhaustively and automatically.
+
+## Problems when running
+
+### Q14. No `report.json` is created. Where do I look?
+
+First check the exit code and standard error. Common causes are the following.
+
+| Example message | What to check |
+|---|---|
+| `output directory already exists` | Use a new output directory name for each run. An existing report is from a previous run. |
+| `depth must be 2..256 samples` | The depth is an integer from 2 to 256. |
+| `expected exactly one matching top` | Check that the file has one top, and that the argument matches the module name. |
+| `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
+| `only @(posedge clk) is supported` | Check the clock name, the edge and the event condition. |
+| `only $past(x) in a next-cycle consequent` | Use `$past(q)` in the consequent of a next-cycle implication. |
+| `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
+| `default disable iff is not supported` | The current version does not handle `disable iff`. Removing the declaration changes the meaning of the check. If you rewrite the disable condition into the antecedent, check that the result means the same as the original. |
+| `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
+
+### Q15. SystemVerilog that other tools accept is rejected. Why?
+
+The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit operations, hierarchy, asynchronous reset, `disable iff` and the like are not supported. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+
+### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
+
+It helps when there are not enough samples for the cover to come true. If an assumption forbids the behavior, a greater depth still cannot reach it. If the solver is undecided, make the circuit or the goal smaller to narrow down the conditions that reproduce it. The Z3 limit is **3 seconds per query**. The process makes several queries, so the whole run can take longer than 3 seconds.

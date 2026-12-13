@@ -1,6 +1,6 @@
 # フォーマル検証でよくある質問（FAQ）
 
-[README](../README.ja.md) · [フォーマル検証入門](getting-started.ja.md) · [用語集](glossary.ja.md)
+[English](faq.md) · [README](../README.ja.md) · [フォーマル検証入門](getting-started.ja.md) · [用語集](glossary.ja.md)
 
 [最初の検査](#最初の検査) · [深さの決め方](#深さの決め方) · [判定の読み方](#判定の読み方) · [仮定と初期状態](#仮定と初期状態) · [実行時のトラブル](#実行時のトラブル)
 

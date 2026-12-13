@@ -1,14 +1,16 @@
-# kirimasim-formal-native 開発引き継ぎ
+# kirimasim-formal-native development handoff
 
-2026年12月13日。実装の基準は `f65afec`、共通仕様は [0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) です。
+[日本語](HANDOFF.ja.md) · [README](README.md) · [Development plan](docs/development-plan.md)
 
-**現在地**　単一クロック・1ビット制御回路の有界モデル検査（BMC）が動きます。kirimasim と同じ C++ 版 slang で設計を展開し、Z3 に独立した検査式を渡します。次の P2 では、まず幅2のカウンターを使ってビットベクターの演算と反例の読み戻しを実装する案です。
+2026-12-13. The implementation baseline is `f65afec`, and the shared specification is [0.2 (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md).
 
-**次の作業**　[開発計画](docs/development-plan.ja.md) の順に進めます。P1.1（入力検査の穴ふさぎ）は [PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1) で終わりました。次は P1.2（CI とビルドの検査）、P1.3（時間予算と未達理由の報告）、P4a（1 ビット範囲の帰納的検査）で、後ろの 2 つは kirimasim-unr の要求 N1 と N2 に当たります。多ビット化（P2）の節目と合格条件は計画の第 4 節にまとめ直しました。下の「P2 の推奨順序と合格条件」はその元になった案です。根拠は [2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md) にあります。
+**Current state.** Bounded model checking (BMC) of single-clock, one-bit control circuits works. The design is elaborated with the same C++ slang as kirimasim, and independently built check formulas are passed to Z3. For the next stage, P2, the proposal is to start with a width-2 counter and implement bit-vector arithmetic and reading counterexamples back.
 
-## 変更前に再現すること
+**Next work.** Follow the order of the [development plan](docs/development-plan.md). P1.1 (closing gaps in input checking) was finished in [PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1). Next come P1.2 (CI and build checks), P1.3 (reporting time budgets and why goals were not reached) and P4a (induction within the one-bit scope); the last two answer kirimasim-unr requests N1 and N2. The milestones and acceptance criteria for multi-bit support (P2) have been rewritten in section 4 of the plan. "Recommended order and acceptance criteria for P2" below is the draft they came from. The reasons are in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md).
 
-[README](README.ja.md) の既存ビルド利用手順を確認します。Linux での確認構成は C++23、GCC 14.2、CMake 3.31、Ninja、Python 3.12、slang `1340a98f`、Z3 5.3.3 です。`KBUILD` に kirimasim のビルドディレクトリ、`Z3_ROOT` に C++ ヘッダーとライブラリのあるディレクトリを設定し、ここから実行します。
+## What to reproduce before a change
+
+Check the steps in the [README](README.md) for reusing an existing build. The configuration confirmed on Linux is C++23, GCC 14.2, CMake 3.31, Ninja, Python 3.12, slang `1340a98f` and Z3 5.3.3. Set `KBUILD` to the kirimasim build directory and `Z3_ROOT` to the directory that holds the C++ headers and library, then run the following from the repository root.
 
 ```bash
 set -eu
@@ -21,27 +23,27 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest は2つです。`native-smoke` は当初の23項目に、止めるべき入力7項目、定数で偽の式4項目、未対応の入力23項目を加えた57項目を確認します。`native-random-diff` は乱数で作った300設計の判定と反例を、仕様から書いた全列挙と比べます。例題は `BOUNDED_SAFE`、`cp_high` は初期状態が任意なので時点0で到達できます。依存の取得元や ABI を変更するときは別のビルドディレクトリを使います。macOS（arm64、Apple clang 21）でも、slang を固定コミットから取得し Z3 に wheel を使う `build-macos` 構成で、ビルド、CTest、共通テストの42実行を確認済みです。手順は README にあり、共通テストでは `NATIVE` にこの実行ファイルを指定します。独立構成は CMake の設定まで確認済みで、Z3 を含む全依存の再ビルドは未確認です。
+There are two CTest tests. `native-smoke` checks 57 items: the original 23, plus 7 inputs that must stop, 4 constantly false expressions and 23 unsupported inputs. `native-random-diff` compares the verdicts and counterexamples of 300 random designs with an exhaustive enumeration written from the specification. The example gives `BOUNDED_SAFE`, and `cp_high` can be reached at sample 0 because the initial state is free. Use a separate build directory when you change where the dependencies come from or the ABI. On macOS (arm64, Apple clang 21), the build, CTest and the 42 runs of the shared tests have also been confirmed with the `build-macos` configuration, which fetches slang at its pinned commit and takes Z3 from the wheel. The steps are in the README; for the shared tests, set `NATIVE` to this executable. The standalone configuration has been confirmed up to the CMake configure step; a rebuild of all dependencies, Z3 included, has not been confirmed.
 
-## 実装の読み順
+## Reading order of the implementation
 
-[メインの実装](src/main.cpp) は以下の順で追えます。依存とビルド条件は [CMakeLists.txt](CMakeLists.txt)、反例と拒否条件の実例は [tests/smoke.py](tests/smoke.py) にあります。処理の流れと関数の対応は [README の図](README.ja.md#仕組み)にあります。
+The [main implementation](src/main.cpp) can be followed in the order below. The dependencies and build conditions are in [CMakeLists.txt](CMakeLists.txt), and examples of counterexamples and rejection conditions are in [tests/smoke.py](tests/smoke.py). The [diagram in the README](README.md#how-it-works) shows the processing flow and the functions behind each step.
 
-| 入口 | 守るべき性質 |
+| Entry point | What must hold |
 |---|---|
-| `main` → `Model::read` | slang で単一トップを確定し、型・クロック・駆動元・検査対象を検査します。未対応の仮定やプロパティを黙って落とさないようにします。信号はトップ本体の宣言だけを名前で引きます。 |
-| `value`、`eval` | 現在は信号名と時点ごとに Z3 の Bool を生成します。未初期化状態は自由です。X/Z リテラルは拒否します。 |
-| `lower`、`transition` | 右辺は全て更新前の値です。ガード付き代入を記述順に合成し、代入されない状態を保持します。複数プロセスからの駆動は拒否します。 |
-| `property`、`holds` | 同周期と次周期の含意を区別します。`$past(x)` は次周期含意の後件だけで許可し、時点0の過去を作りません。 |
-| `run`、`trace` | 仮定の充足性を時点ごとに調べ、各目標を個別に問い合わせます。早い反例は後続の経路消失でも保持します。 |
+| `main` → `Model::read` | Settles a single top with slang and checks types, clocks, drivers and check targets. An unsupported assumption or property is never dropped silently. Signals are looked up by name only among the declarations in the top's own body. |
+| `value`, `eval` | For now, creates a Z3 Bool for each signal name and sample. An uninitialized state is free. X/Z literals are rejected. |
+| `lower`, `transition` | Every right-hand side reads the value before the update. Guarded assignments are combined in source order, and a state that is not assigned keeps its value. Drivers from more than one process are rejected. |
+| `property`, `holds` | Same-cycle and next-cycle implication are kept apart. `$past(x)` is allowed only in the consequent of a next-cycle implication, and no past is created for sample 0. |
+| `run`, `trace` | Checks at each sample that the assumptions can be satisfied, and queries each goal on its own. An early counterexample is kept even when the legal paths end later. |
 
-検査の深さは2〜256サンプルです。`report.json` の `schema` は `kirimasim-formal/1`、`backend` は `native` です。`sample` は0始まり、`trace` はその時点までの入力と状態を含みます。未達の cover は個別に `NOT_REACHED` とし、全体は未決着にします。終了値の対応表は README にあります。
+The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-formal/1` and `backend` is `native`. `sample` counts from 0, and `trace` holds the inputs and states up to that sample. Each cover that is not reached is marked `NOT_REACHED`, and the overall result is undecided. The table of exit codes is in the README.
 
-## P2 の推奨順序と合格条件
+## Recommended order and acceptance criteria for P2
 
-1. **型と出力形式を先に決める。** 幅、符号、宣言の左右の添字を持ち、slang の暗黙変換を保持します。Bool と幅1の BitVec の境界を明示します。多ビットの JSON 表現は共通テスト担当と決め、既存スカラーの0と1を引き続き読めることを確認します。
-2. **最小の算術試験を通す。** 幅2の加算器で全16入力対と桁あふれを検査します。同期カウンターではリセット、保持、3から0への折返し、誤実装での最初の違反位置を独立の期待値と照合します。比較、符号拡張、固定部分選択を順に追加します。
-3. **FIFO 制御に広げる。** 段数1と3で占有数、空・満杯、同時要求、再リセットを検査します。非ゼロ下限と昇順の選択、部分書込みの優先順位は個別に試験します。データ配列と非有界証明は後続です。
-4. **回帰を確認する。** 既存23項目を保持し、[共通テスト](https://github.com/kurochan001/kirimasim-formal-tests) で既存42実行の判断が変わらないことを確認します。試験を追加したときは既存分と追加分を分けて報告します。
+1. **Settle the types and the output format first.** A type carries the width, the signedness and the left and right indices of its declaration, and slang's implicit conversions are kept. Make the boundary between Bool and a width-1 BitVec explicit. Agree on the JSON form of multi-bit values with the owners of the shared tests, and confirm that the existing scalar 0 and 1 can still be read.
+2. **Pass the smallest arithmetic tests.** With a width-2 adder, check all 16 input pairs and the overflow. With a synchronous counter, compare reset, hold, the wrap from 3 to 0 and the first violation in a faulty implementation with independent expectations. Then add comparison, sign extension and fixed part-selects, in that order.
+3. **Extend to FIFO control.** With FIFOs of 1 and 3 entries, check the occupancy count, empty and full, simultaneous requests and a second reset. Test selects with a nonzero lower bound or an ascending range, and the priority of partial writes, separately. Data arrays and unbounded proofs come later.
+4. **Check for regressions.** Keep the existing 23 items, and confirm with the [shared tests](https://github.com/kurochan001/kirimasim-formal-tests) that the verdicts of the existing 42 runs do not change. When tests are added, report the existing ones and the added ones separately.
 
-移植元と変換の誤りを共有しないよう、他方式の判定結果だけで期待値を決めず、仕様、独立列挙、kirimasim の再生で照合します。上流や他リポジトリのソース、非公開の回帰データはこの実装に取り込みません。
+So that this implementation does not inherit errors from its port source or from the translation, do not set expectations from another checker's verdicts alone; check them against the specification, an independent enumeration and replay in kirimasim. Do not bring upstream or other repositories' sources, or private regression data, into this implementation.

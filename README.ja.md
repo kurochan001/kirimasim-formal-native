@@ -31,7 +31,7 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 | P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | 未着手。実装の分割（M0）は並行して始められる |
 | P3〜P7 | 配列・リセット・SVA、k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | 未着手 |
 
-段階ごとの作業と完了条件は[開発計画](docs/development-plan.ja.md)に、その根拠は[2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md)にあります。次の作業の手順は[開発引き継ぎ](HANDOFF.md)にあります。
+段階ごとの作業と完了条件は[開発計画](docs/development-plan.ja.md)に、その根拠は[2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md)にあります。次の作業の手順は[開発引き継ぎ](HANDOFF.ja.md)にあります。
 
 ## 仕組み
 
@@ -111,6 +111,8 @@ cat out-toggle/report.json
 
 ## 資料
 
+このリポジトリの資料は、すべて英語版と日本語版があります。共通仕様は日本語だけです。
+
 | 読む資料 | 内容 |
 | --- | --- |
 | [フォーマル検証入門](docs/getting-started.ja.md) | 1ビットの回路で、反転するはずの出力が変わらない反例を読み解く。ビルド前でも表を追って学べる |
@@ -118,7 +120,7 @@ cat out-toggle/report.json
 | [よくある質問（FAQ）](docs/faq.ja.md) | 検査の深さの決め方、カバーが未達のときの切り分け、終了値とエラーへの対処 |
 | [開発計画](docs/development-plan.ja.md) | 今後の段階、完了条件、先に決めること |
 | [レビューの記録（2026年12月13日）](docs/notes/review-2026-12-13.ja.md) | 確認した環境、見つけた問題、まだ確認していないこと |
-| [開発引き継ぎ](HANDOFF.md) | Claude Code の開始点、次の作業、変更前に再現する手順、実装の読み順 |
+| [開発引き継ぎ](HANDOFF.ja.md) | Claude Code の開始点、次の作業、変更前に再現する手順、実装の読み順 |
 | [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | 2つの検証器に共通の入力と結果の契約、終了値、段階別の開発順序 |
 | [メインの実装](src/main.cpp) | slang の AST の読み取り、遷移と検査条件の構成、Z3 での判定、report.json の出力 |
 | [スモークテスト](tests/smoke.py) | 判定結果、反例の時点、止めるべき入力と未対応の入力の実例 |

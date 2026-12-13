@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="500" viewBox="0 0 960 500">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">Reading samples and time (depth 5)</title>
+  <desc id="desc">Waveforms of clk, the input en and the register q for depth 5. Samples are the rising edges of clk, 0 to 4, and values are observed just before each edge. From sample 0, en is 1, 0, 1, 0, 1 and q is 0, 1, 1, 0, 0. q is updated by &lt;= at the edge, and the result is observed at the next sample. (1) For en |=&gt;, if en is 1 at sample 0, the consequent is checked at sample 1, and $past(q) is q at sample 0. (2) For |-&gt;, the antecedent and the consequent are checked at the same sample (sample 2 in the example). (3) A |=&gt; that starts at sample 4 is not checked, because sample 5 is out of range.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="498" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">Reading samples and time (depth 5)</text>
+  <text x="32" y="74" class="note">Values are observed just before the rising edge. A value updated with &lt;= is observed at the next sample.</text>
+  <path d="M200 112 V104 H760 V112" class="thin"/>
+  <text x="480.0" y="98" class="small middle">depth 5: samples 0–4</text>
+  <text x="200" y="132" class="small middle">sample 0</text>
+  <path d="M200 140 V334" class="grid"/>
+  <text x="340" y="132" class="small middle">sample 1</text>
+  <path d="M340 140 V334" class="grid"/>
+  <text x="480" y="132" class="small middle">sample 2</text>
+  <path d="M480 140 V334" class="grid"/>
+  <text x="620" y="132" class="small middle">sample 3</text>
+  <path d="M620 140 V334" class="grid"/>
+  <text x="760" y="132" class="small middle">sample 4</text>
+  <path d="M760 140 V334" class="grid"/>
+  <text x="900" y="132" class="small middle muted">sample 5</text>
+  <path d="M900 140 V334" class="grid"/>
+  <text x="900" y="150" class="small middle muted">out of range</text>
+  <rect x="462" y="198" width="36" height="126" rx="8" class="band"/>
+  <text x="110" y="180.0" class="step end mono">clk</text>
+  <text x="110" y="240.0" class="step end mono">en</text>
+  <text x="110" y="300.0" class="step end mono">q</text>
+  <path d="M130 190 H200 V160 H270 V190 H340 V160 H410 V190 H480 V160 H550 V190 H620 V160 H690 V190 H760 V160 H830 V190 H900" class="wave"/>
+  <path d="M900 190 V160 H930" class="wave-muted"/>
+  <path d="M130 220 H270 V250 H410 V220 H550 V250 H690 V220 H830" class="wave"/>
+  <path d="M830 220 H930" class="wave-muted"/>
+  <path d="M130 310 H210 V280 H350 V280 H490 V310 H630 V310 H770" class="wave"/>
+  <path d="M770 310 V280 H930" class="wave-muted"/>
+  <circle cx="200" cy="220" r="4.5" fill="#2f5f99"/>
+  <text x="191" y="212" class="small end">1</text>
+  <circle cx="340" cy="250" r="4.5" fill="#2f5f99"/>
+  <text x="331" y="242" class="small end">0</text>
+  <circle cx="480" cy="220" r="4.5" fill="#2f5f99"/>
+  <text x="471" y="212" class="small end">1</text>
+  <circle cx="620" cy="250" r="4.5" fill="#2f5f99"/>
+  <text x="611" y="242" class="small end">0</text>
+  <circle cx="760" cy="220" r="4.5" fill="#2f5f99"/>
+  <text x="751" y="212" class="small end">1</text>
+  <circle cx="200" cy="310" r="4.5" fill="#2f5f99"/>
+  <text x="191" y="302" class="small end">0</text>
+  <circle cx="340" cy="280" r="4.5" fill="#2f5f99"/>
+  <text x="331" y="272" class="small end">1</text>
+  <circle cx="480" cy="280" r="4.5" fill="#2f5f99"/>
+  <text x="471" y="272" class="small end">1</text>
+  <circle cx="620" cy="310" r="4.5" fill="#2f5f99"/>
+  <text x="611" y="302" class="small end">0</text>
+  <circle cx="760" cy="310" r="4.5" fill="#2f5f99"/>
+  <text x="751" y="302" class="small end">0</text>
+  <text x="483" y="332" class="small">↑ updated by &lt;=</text>
+  <path d="M200 350 V358 H340 V350" class="thin"/>
+  <circle cx="270.0" cy="358" r="10" class="badge"/>
+  <text x="270.0" y="362.5" class="num">1</text>
+  <path d="M334 286 C 290 336, 250 336, 206 306" class="arrow"/>
+  <text x="270.0" y="342" class="code middle">$past(q)</text>
+  <circle cx="480" cy="358" r="10" class="badge"/>
+  <text x="480" y="362.5" class="num">2</text>
+  <path d="M760 350 V358 H900 V350" class="thin planned"/>
+  <circle cx="830.0" cy="358" r="10" class="badge"/>
+  <text x="830.0" y="362.5" class="num">3</text>
+  <circle cx="44" cy="397" r="10" class="badge"/>
+  <text x="44" y="401.5" class="num">1</text>
+  <text x="64" y="402" class="detail">en |=&gt; …: if en = 1 at sample 0, the consequent is checked at sample 1. $past(q) is q at sample 0 (arrow)</text>
+  <circle cx="44" cy="427" r="10" class="badge"/>
+  <text x="44" y="431.5" class="num">2</text>
+  <text x="64" y="432" class="detail">en |-&gt; …: the antecedent and the consequent are checked at the same sample (sample 2 here)</text>
+  <circle cx="44" cy="457" r="10" class="badge"/>
+  <text x="44" y="461.5" class="num">3</text>
+  <text x="64" y="462" class="detail">A |=&gt; that starts at sample 4 is not checked: sample 5 is out of range. A depth one larger checks it</text>
+</svg>

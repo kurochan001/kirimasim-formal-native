@@ -1,6 +1,6 @@
 # フォーマル検証入門 〜 1ビットの反例を読む
 
-[README](../README.ja.md) · [用語集](glossary.ja.md) · [よくある質問](faq.ja.md)
+[English](getting-started.md) · [README](../README.ja.md) · [用語集](glossary.ja.md) · [よくある質問](faq.ja.md)
 
 **`en` が 1 だったら、次のクロックで見る `q` は必ず反転しているでしょうか。**
 

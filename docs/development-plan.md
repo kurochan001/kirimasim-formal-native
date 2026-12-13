@@ -1,0 +1,256 @@
+# kirimasim-formal-native development plan
+
+[日本語](development-plan.ja.md) · 2026-12-13 · Baseline `09844f7` · Based on [shared specification 0.2 (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/bd45d8b208ee0324d142b922406e3f6812475fd2/docs/spec.ja.md) · [Review record](notes/review-2026-12-13.md) · [Handoff](../HANDOFF.md)
+
+**The plan in brief**
+
+- The role of the native checker is to be an independent checker that shares neither SystemVerilog elaboration nor a solver with the fork (kirimasim-formal). It does not chase the fork in number of features.
+- Four pieces of work come before multi-bit support (P2): closing gaps in input checking (P1.1), CI (P1.2), reporting time budgets and the reasons a goal is not reached (P1.3), and induction within the one-bit scope (P4a). The last two are features that kirimasim-unr needs in its stages U1c and U2b.
+- When the supported scope widens, the means of checking widen first. The random differential test against an exhaustive enumeration written from the specification grows at the same pace as the supported scope.
+- The order of constructs from P2 on is a current proposal. It will be reordered after looking at the unsupported cases that kirimasim-unr records with example L1.
+
+Stage names follow P1–P7 of the shared specification. P1.1–P1.3 and P4a are small stages added by this plan.
+
+## 1. Role and principles
+
+The two checkers are built from separate parts, as follows.
+
+| | Fork (kirimasim-formal) | Native checker (this repository) |
+|---|---|---|
+| Reading SV | svlang (Rust) | slang (C++, the same pinned version as kirimasim) |
+| Solver | CaDiCaL | Z3 |
+| Features | Inherits the features of upstream InFormal: induction, IC3, certificate output | Bounded model checking of one-bit synchronous circuits |
+| Use in the series | Gives results first. Produces witnesses and candidate proofs | Confirms results with a separate elaboration and a separate solver. As it uses the same slang as kirimasim itself, it is also a candidate place to handle coverage points (N3) |
+
+kirimasim-unr accepts a proof of unreachability only after it has passed "a check that shares no SV elaboration with the side that found the proof" (route B of [specification PR-01 (Japanese)](https://github.com/kurochan001/kirimasim-unr/blob/cbea0f2d25407cc8cf2fdb8106e1b9bda2075a3e/docs/spec.ja.md#6-到達不能の証明とレビュー)). The native checker is responsible for that check. The following principles come from this.
+
+1. **Stop unsupported input before solving.** A wrong verdict on accepted input is the most serious defect this checker can have. A change that widens the supported scope comes with rejection tests for the adjacent unsupported constructs.
+2. **Never derive expectations from the implementation.** Check against the specification, an independent exhaustive enumeration and replay in kirimasim. Expectations are not set to match the fork's results.
+3. **Widen the means of checking before the scope.** A change that accepts a new construct goes in only after the generator and the exhaustive enumeration of the random differential test can handle the same construct.
+4. **Answer requests from other repositories by ID.** kirimasim-unr's N1–N3 are assigned to stages, and their completion is reported in that repository's documents.
+5. **Do not take in source from upstream or other repositories.** Dependencies are pinned, and changes of version are kept apart from changes of function.
+
+## 2. Current state
+
+These are the results of building and checking `09844f7`. The detailed figures are in the [review record](notes/review-2026-12-13.md).
+
+- Bounded model checking of single-clock, one-bit synchronous circuits works. The existing 23 items, the native checker's 21 runs in the shared tests and the examples in the documents all reproduced.
+- On 9,821 random designs, the verdicts, the first violating samples, `first_illegal` and the counterexamples matched the exhaustive enumeration.
+- Outside the supported scope there were two wrong acceptances: files with syntax errors or a missing `` `include `` were checked, and `default disable iff` was ignored. [PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1) fixed both.
+- This repository's tests alone missed 3 of the 4 faults injected into the checker. PR #1 added the random differential test, and all 4 are now detected.
+- There is no CI, version output, time budget option, multi-bit support, combinational logic, hierarchy or unbounded checking.
+
+## 3. Overall order
+
+| Order | Stage | Contents | Requests answered | Start condition |
+|---:|---|---|---|---|
+| 1 | P1.1 | Closing gaps in input checking, random differential test | Review R1–R6 | Done (PR #1) |
+| 2 | P1.2 | CI, build checks, version output, registration in the series | Review R7, R8, R11–R13 | P1.1 |
+| 3 | P1.3 | Reporting time budgets, reasons a goal is not reached, signal table | kirimasim-unr N1 | Agreement on shared specification 0.3 (D2) |
+| 4 | P4a | Induction within the one-bit scope | kirimasim-unr N2 | P1.3, approval of inputs and outputs (D3) |
+| 5 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | Shared specification P2 | M0 any time after P1.1. M1 onward after D4 |
+| 6 | P3 | Arrays, reset, SVA, counterexample replay | Shared specification P3 | P2 |
+| 7 | P4 | k-induction and auxiliary invariants | Shared specification P4 | P4a, P2 |
+| 8 | P5 | IC3/PDR, introducing unbounded verdicts | Shared specification P5 | P4 |
+| 9 | P6 | Performance, portability, resource limits, distribution audit | Shared specification P6 | Any time. Completed after P5 |
+| 10 | P7 | Comparison with external tools | Shared specification P7 | P3 |
+| Any time | N3 | Studying where to turn coverage points into reachability goals | kirimasim-unr N3 | Proposal for kirimasim P12 M1 |
+
+```text
+P1.1 ─┬─► P1.2 ──► P1.3 (N1) ──► P4a (N2) ─┐
+      └─► P2 M0 ──► P2 M1–M7 ──────────────┴─► P4 ──► P5
+                        └─► P3 ──► P7
+
+kirimasim-unr uses P1.3 in U1c and P4a in U2b.
+```
+
+P1.3 and P4a follow the progress of kirimasim-unr. M0 of P2 (splitting the implementation) does not change behavior, so it can start in parallel.
+
+## 4. Work and completion criteria by stage
+
+### P1.1 Closing gaps in input checking
+
+Finished on 2026-12-13 with PR #1.
+
+- [x] Stop on parse and preprocessor errors, and print slang's diagnostics to standard error (R1, R5)
+- [x] Reject `default disable iff` (R2)
+- [x] Check declaration initializers while reading, and create no output directory on rejection (R3)
+- [x] Accept property expressions that are constant false (R4)
+- [x] Add the random differential test `native-random-diff` to CTest (R6)
+- [x] Turn the 23 inputs confirmed to be rejected into tests
+
+The completion criteria are that the existing 23 items and the added items pass, and that the `report.json` of the native checker's 21 runs in the shared tests is byte-for-byte the same as before the change. Both `-O0` and Release were checked.
+
+After PR #1, a bug was found that read a package or `$unit` variable as the top signal of the same name. `pk::g == g` wrongly gave `BOUNDED_SAFE`. Signals are now accepted only from declarations in the body of the top module, and 2 rejection tests were added.
+
+### P1.2 CI, build checks, version output
+
+- [ ] In GitHub Actions, build the standalone configuration on Linux (slang through FetchContent, Z3 from the wheel) and run CTest. Cache the slang build.
+- [ ] Enable `-Wall -Wextra`, and treat warnings as errors in CI. There are currently 2 warnings.
+- [ ] Run the same tests in a job built with AddressSanitizer and UndefinedBehaviorSanitizer.
+- [ ] On the `KIRIMASIM_BUILD` route, read the build type from kirimasim's `CMakeCache.txt`, and stop at configure time if it does not match (R11).
+- [ ] Print the versions of the checker, slang and Z3 with `--version`. `--help` and a run without arguments print the usage, without `invalid or unsupported:` (R8).
+- [ ] Add the configuration used this time (GCC 13.3, CMake 3.28.3, slang from source, Z3 from the wheel) to the tested environments in the README. Describe the handling of `unique if` and `priority if` in the supported scope (R13).
+- [ ] Propose registration in kirima-meta's `manifest.toml` (R12). Registering the three repositories (the fork, the native checker, the shared tests) together is the natural choice.
+- [ ] Write the steps for updating `versions.json` of the shared tests in the handoff.
+
+The completion criteria are that CI runs on pushes to main and on PRs, and that a failing change is caught before it is merged. The CI run time is recorded with and without the cache. For reference, a full Release build on a 2-core machine took about five and a half minutes.
+
+### P1.3 Time budgets, reasons a goal is not reached, signal table (N1)
+
+To record budget exhaustion in example L1, kirimasim-unr needs a way to set the budget and to tell apart the reasons a goal is not reached. The same request has gone to the fork (F1, F2). The two CLIs are to share argument and field names, so shared specification 0.3 comes first.
+
+- [ ] Take a per-query budget and a total budget as arguments. The four positional arguments stay unchanged. The proposed names are `--query-timeout-ms` and `--total-timeout-s`.
+- [ ] Write to `report.json` the budgets given, the number of samples for which each property was fully checked, and the reason for `INCONCLUSIVE` (undecided solver result, total budget exhausted, legal paths ended).
+- [ ] Write a signal table to `report.json`: the name, kind (input or state) and width of each signal. kirimasim-unr currently writes the list of inputs by hand in its plan's `formal.inputs`. With a signal table, that list can be checked.
+- [ ] Write the versions of the checker, slang and Z3 to `report.json`.
+- [ ] Test that a total budget of 0 always gives `INCONCLUSIVE` with budget exhaustion as the reason. Z3 does not time out on one-bit circuits, so this is how the undecided path is exercised.
+
+Only fields are added; the meaning of existing fields does not change. The completion criteria are that existing users (the shared tests, kirimasim-unr U0–U1b) pass without changes, that the budget and reason tests pass, and that the completion of N1 is reported in kirimasim-unr's development priorities.
+
+### P4a Induction within the one-bit scope (N2)
+
+This brings part of P4 of the shared specification forward. kirimasim-unr's U2a asks "what is the smallest change that adds induction to the native checker?". Here is the current draft answer.
+
+Let `s` be the state, `i` the inputs, `I` the initial condition, `A` the assumptions, `T` the transition, `G` the goal and `P` the candidate invariant. The checks are the same three as in kirimasim-unr's specification.
+
+| Check | Formula searched for a counterexample | What it uses from the current implementation |
+|---|---|---|
+| Initial states included | `I(s) ∧ ¬P(s)` | The initial-value constraints of sample 0 |
+| Closure under the transition | `P(s) ∧ A(s,i) ∧ T(s,i,s') ∧ ¬P(s')` | An unrolling of two samples without the initial-value constraints |
+| Disjoint from the goal | `P(s) ∧ A(s,i) ∧ G(s,i)` | One sample without the initial-value constraints |
+
+The current implementation builds the per-sample signals, the transition and the checked conditions in separate functions. Adding an unrolling without the initial-value constraints is enough to build the three formulas. For an `assert` with next-cycle implication, it is enough to check that a single transition from any state satisfying `P` does not violate it; no history state is needed.
+
+- [ ] The first version uses the negation of the goal as `P` directly. No additional input format is needed. For `cp_11` of example L0, the three checks pass with `P = !(hi && lo)`. `cp_10` stops at the closure check.
+- [ ] The second version takes auxiliary invariants that people write with RTL signal names, in a form that can be passed without editing the DUT's files. A `P` that refers to inputs is rejected.
+- [ ] A counterexample to the closure check may start from an unreachable state. Do not report it as a violation; output the pair of states as is.
+- [ ] Keep the results apart from the bounded check's `report.json`, and write the result of each of the three checks, the `P` and assumptions used, and any undecided solver results. The verdict name `PROVEN` is not used. Whether to accept a result is up to kirimasim-unr.
+- [ ] Extend the random differential test. Compute the reachable set by exhaustive enumeration until it is closed, and confirm that no goal for which the checker reports all three checks passing is in the reachable set, and that the truth values of the three formulas match the enumeration.
+
+The completion criteria are that the two L0 points give the results above; that examples whose invariant does not contain the initial states, is not closed, or overlaps the goal each stop at the right check; and that the random differential test finds no disagreement.
+
+### P2 Multi-bit values, combinational logic, constants, partial updates, hierarchical labels
+
+The milestones follow the recommended order of the [handoff](../HANDOFF.md), with the constructs that the target circuits actually use (section 6) added. The order from M2 on is a current proposal.
+
+| Milestone | Contents | Acceptance criteria |
+|---|---|---|
+| M0 | Split the implementation into reading, intermediate representation, translation to Z3, search and reporting. Behavior does not change | All existing tests and the random differential test pass, and the `report.json` of the native checker's 21 runs in the shared tests is unchanged |
+| M1 | Types with width, signedness and declared range. The boundary between Bool and width 1. The representation of multi-bit values in `trace` | Existing `trace` values of 0 and 1 can still be read. Width-2 values round-trip. The format is settled with the shared tests side (D4) |
+| M2 | Addition and subtraction, comparison, equality, bitwise operators, reduction, concatenation, replication, fixed selects, the ternary operator, unsized literals, casts | All 16 input pairs and the overflow of a width-2 adder. Reset, hold and wrap-around of a synchronous counter. Sign extension and implicit width conversion checked against exhaustive enumeration |
+| M3 | Combinational logic: `assign`, `wire` with an initializer, `always_comb`, `always @*` | Combinational loops are rejected. Results do not depend on evaluation order. A circuit that processes register outputs with `assign` matches exhaustive enumeration |
+| M4 | Constants and structure: `parameter`, `localparam`, `$clog2`, `enum`, `case`. `assert` with an action block such as `else $error(...)` | `guarded_unit` and `command_unit` of example L1 are accepted with their default parameters |
+| M5 | Partial updates: assignment to bits and ranges, vectors whose bits are driven from different processes | Nonzero lower bounds and ascending ranges, priority of overlapping writes, rejection of multiple drivers of the same bit |
+| M6 | FIFO control: occupancy, empty and full with 1 and 3 entries | Simultaneous requests and re-reset checked with both checkers (completion criterion of shared specification P2) |
+| M7 | Hierarchical labels: elaboration of submodules, `generate`, parameter overrides | Two instances with the same label are not confused. Property IDs carry the hierarchical name |
+
+In M0 the intermediate representation becomes a typed transition system (states, inputs, initial values, next states, assumptions, checked targets, reachability goals). Expressions carry width and signedness. In this form the contents can be written out as text and inspected, and mapping them to formats such as Btor2 in P5 and P7 needs no rebuild.
+
+The proposed `trace` representation for M1 keeps width 1 as the numbers 0 and 1, as now, and writes width 2 and above as binary strings, most significant bit first. A JSON number wider than 53 bits may be read as a different value depending on the reader. A binary string shows the width and the bit order directly.
+
+Combinational logic (M3) is in neither the handoff's P2 nor the shared specification's P2. It is added here because every target circuit not yet supported uses `assign`.
+
+### P3 Arrays, reset, SVA, counterexample replay
+
+- Arrays (memories): updates when the write address is a variable, out-of-range indices.
+- Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
+- SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
+- Immediate `assert`, `assume` and `cover` inside clocked `always` blocks. All the check code for the FIFO and the reset in the teaching material takes this form (D5).
+- Counterexample replay: build a kirimasim testbench and a VCD from `trace`. A VCD can be opened in Surfer and with kirimasim-regress's `view`.
+
+The completion criteria are those of P3 in the shared specification: compare the bounded part of the 38 exercises of the teaching material with both checkers, and match waveforms in replays that include arbitrary initial values.
+
+### P4 k-induction and auxiliary invariants
+
+Extend the one step of P4a to k steps, and report the base case and the inductive step separately. Add the constraint that all states on a path are distinct. A counterexample found only in the inductive step is not classified as a violation. The completion criteria are those of P4 in the shared specification.
+
+### P5 IC3/PDR and unbounded verdicts
+
+Find invariants automatically. The method is chosen at the start of P5 by evaluating the candidates on the cases gathered up to P4. There are three candidates.
+
+| Candidate | Advantages | Needs checking |
+|---|---|---|
+| Implement our own PDR on top of Z3 | No new dependencies. Invariants found can be written with RTL signal names | The amount of implementation and testing |
+| Pass the transition system to Z3's fixed-point engine (Spacer) | Small implementation | How far Z3 5.3.3 handles bit-vector transition systems has not been checked |
+| Write the intermediate representation as Btor2 and pass it to an external engine | Results can be compared using the same external engine as the fork | The external engine's license and version. Using the same engine as the fork lowers independence |
+
+Whatever the method, the invariants found go through the three checks of P4a. Introducing the verdict name `PROVEN` follows the conditions of the shared specification and is not decided by this repository alone.
+
+### P6 Performance, portability, resource limits, distribution audit
+
+- Measure performance first. Choose benchmark circuits that vary in size and depth, and record time and memory. The current reference figure is 0.08 seconds for the toggle example at depth 256 (Release, a 2-core machine, a single measurement).
+- Unroll only the logic relevant to each goal. Currently all goals share one solver.
+- Building and testing on macOS. The configuration on arm64 with slang from source and Z3 from the wheel was checked on 2026-12-13: build, CTest and the native checker's runs of the shared tests. Continuous checking in CI, and checking the standalone configuration that builds Z3 from source, remain.
+- Memory limits, and what is output when the run is stopped from outside.
+- License notices for the dependencies included in distributions (slang, fmt, Boost.Regex, toml++, Z3).
+
+### P7 Comparison with external tools
+
+Compare under the same assumptions and observation points, reduce disagreements to minimal examples and add them to the shared tests. The completion criteria are those of P7 in the shared specification.
+
+### N3 Where to turn coverage points into reachability goals
+
+kirimasim-unr's U3 turns code coverage points into reachability goals. The conversion needs semantic analysis of SV, and this repository, which uses the same pinned slang as kirimasim, is a candidate. Once the proposal for kirimasim's P12 M1 is out, check whether the names of the points and the way they are counted can be obtained from the same AST, and write a proposal. The implementation is decided after that.
+
+## 5. Rules across stages
+
+- **Changes that widen acceptance.** They come with acceptance tests, rejection tests for adjacent unsupported constructs, extensions of the generator and the exhaustive enumeration of the random differential test, and proposed additions to the shared tests.
+- **Regression checks.** Report existing and added items separately. If the native checker's `report.json` in the shared tests changes, explain why from the specification.
+- **Fault injection.** After adding a test, inject one fault into the checker and confirm that the test fails.
+- **Form of a rejection.** A rejection keeps three rules: exit code 2, a reason on the last line of standard error that starts with `invalid or unsupported:`, and no output directory created.
+- **Documents.** When the supported scope changes, fix the scope section of the README, the glossary and the relevant parts of the FAQ in the same change.
+
+## 6. Constructs the target circuits use
+
+Checked by reading the RTL of the shared tests, the kirimasim-unr examples and the teaching material. The teaching material is [lsi-verification-handbook](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e/examples) `7293e38`. ✓ marks a circuit that uses at least one construct of that row.
+
+| Construct | irq, buffer1 (shared tests) | fsm (L0) | guarded_unit, command_unit (L1) | sync_fifo and its check code | reset_x_unit and its check code | Stage |
+|---|:-:|:-:|:-:|:-:|:-:|---|
+| One-bit synchronous circuits, concurrent properties | ✓ | ✓ | | | | Supported |
+| Multi-bit signals, addition and subtraction, comparison | | | ✓ | ✓ | ✓ | P2 M1, M2 |
+| Concatenation, replication, ternary operator, casts | | | ✓ | ✓ | ✓ | P2 M2 |
+| `assign`, `wire` with an initializer | | | ✓ | ✓ | ✓ | P2 M3 |
+| `always @*` with blocking assignments, `for` | | | | ✓ | ✓ | P2 M3, P3 |
+| `parameter`, `localparam`, `$clog2` | | | ✓ | ✓ | ✓ | P2 M4 |
+| `case`, `enum` | | | ✓ | ✓ | ✓ | P2 M4 |
+| Assignments and initial values with unsized literals (`<= 0`, `= 0`) | | | ✓ | ✓ | | P2 M2 |
+| Assignment to bits and ranges, driving different bits from different processes | | | | | ✓ | P2 M5 |
+| Submodules, `generate` | | | | ✓ | ✓ | P2 M7 |
+| Arrays (memories) | | | | ✓ | | P3 |
+| Immediate `assert`, `assume` and `cover` inside `always` | | | | ✓ | ✓ | P3 (D5) |
+| Four-state expressions such as `=== 1'bx` | | | | ✓ | | P3 (D6) |
+
+Asynchronous reset and `disable iff` are not used by the circuits in the table. The two L1 circuits have no check code; kirimasim-unr plans to add named `cover property` statements.
+
+## 7. Decisions to make first
+
+| ID | Decision | Recommendation | When to decide |
+|---|---|---|---|
+| D1 | Whether to merge PR #1, and whether to include accepting constant-false expressions | Merge all of it. To hold back only the acceptance, reverting that commit is enough | Decided by the merge |
+| D2 | Names of the budget arguments and the report fields | Use the same names as the fork's F1 and F2, and write them into shared specification 0.3 | Before P1.3 |
+| D3 | Inputs and outputs of the induction check: the result file and status names, how auxiliary invariants are passed | Results in a file separate from the bounded check. The first version uses only the negation of the goal | Before P4a, together with kirimasim-unr's U2a |
+| D4 | Representation of multi-bit values in `trace` | Width 1 as a number, width 2 and above as a binary string. The signal table declares the width | Before P2 M1, with the shared tests side |
+| D5 | Whether the native checker reads the immediate-assertion style of the teaching material, or a version rewritten as concurrent properties goes into the shared tests | Put the rewritten version in the shared tests. The constructs the native checker reads are widened in P3 | Before P3 |
+| D6 | Handling of `===` and X literals in the two-valued model | Keep rejecting them. Accept them only in branches that constant evaluation removes | Before P3 |
+| D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
+| D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
+
+## 8. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Both checkers misread the specification in the same way | Derive expectations from exhaustive enumeration and replay. Do not take agreement between results as evidence of correctness |
+| Some declarations do not appear as members in the slang AST (the cause of R2) | When the slang version changes, review the list of constructs that create no members, and add them to the rejection tests |
+| Differences between the two-valued model and four-state simulation | Witnesses that depend on state without an initial value are handled as kirimasim-unr's specification says. Four-state expressions: D6 |
+| Splitting the implementation (P2 M0) changes one-bit behavior | The random differential test, and comparison of the shared tests' `report.json` |
+| Z3 is pinned at 5.3.3 | Keep the run-time check. Keep version upgrades apart from changes of function, and run all tests |
+| Tests fall behind the pace at which supported constructs are added | Principle 3: widen the generator and the exhaustive enumeration first |
+
+## 9. Outside this plan
+
+The plan leaves out a desktop GUI, a Tcl shell, applications such as connectivity checking and equivalence checking, liveness checking, multiple clocks and four-state X-propagation analysis. These are features the fork has that an independent checker does not need. A stage is added if one becomes necessary.
+
+## 10. Updating the plan
+
+When a stage ends, write the results against its completion criteria and the version into this file, and update the current state in the [handoff](../HANDOFF.md). When the order changes, record the reason and the date. When the shared specification or kirimasim-unr's requests change, start by updating the table in section 3.

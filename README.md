@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-[Development status](#development-status) · [How it works](#how-it-works) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification (Japanese)](docs/getting-started.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md) · [Development plan (Japanese)](docs/development-plan.ja.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+[Development status](#development-status) · [How it works](#how-it-works) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification](docs/getting-started.md) · [Glossary](docs/glossary.md) · [FAQ](docs/faq.md) · [Development plan](docs/development-plan.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 
 [![Shared specification: 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 [![P1.1: done](https://img.shields.io/badge/P1.1-done-40556B)](#development-status)
@@ -15,7 +15,7 @@ kirimasim-formal-native is an independently implemented checker that examines sy
 
 It shares neither its SV translation nor its solver with [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal), the fork of InFormal. [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) checks the results of both checkers with the same inputs and independent expectations. [kirimasim simulator](https://github.com/kurochan001/kirimasim) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 
-If formal verification is new to you, start with the [introduction to formal verification (Japanese)](docs/getting-started.ja.md). It uses a one-bit circuit to read a counterexample in which an output that should toggle stays the same, and its tables can be followed before anything is built. The [glossary (Japanese)](docs/glossary.ja.md) explains SVA symbols, BMC, Z3's answers and the fields of `report.json`. The [FAQ (Japanese)](docs/faq.ja.md) covers choosing a depth, narrowing down a cover that was not reached, and handling exit codes and errors.
+If formal verification is new to you, start with the [introduction to formal verification](docs/getting-started.md). It uses a one-bit circuit to read a counterexample in which an output that should toggle stays the same, and its tables can be followed before anything is built. The [glossary](docs/glossary.md) explains SVA symbols, BMC, Z3's answers and the fields of `report.json`. The [FAQ](docs/faq.md) covers choosing a depth, narrowing down a cover that was not reached, and handling exit codes and errors.
 
 ## Development status
 
@@ -31,7 +31,7 @@ This is an initial implementation for validation. Bounded checking of single-clo
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | Not started. Splitting the implementation (M0) can start in parallel |
 | P3–P7 | Arrays, reset and SVA; k-induction; IC3/PDR; performance and distribution; comparison with external tools | Not started |
 
-The work and completion criteria of each stage are in the [development plan (Japanese)](docs/development-plan.ja.md), and the reasons behind them in the [review record of 2026-12-13 (Japanese)](docs/notes/review-2026-12-13.ja.md). The steps for the next work are in the [development handoff (Japanese)](HANDOFF.md).
+The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
 
 ## How it works
 
@@ -111,15 +111,15 @@ The arguments are the top name, the number of samples (2–256), a self-containe
 
 ## Documents
 
-The guides, the plan, the review record, the handoff and the shared specification are in Japanese.
+Every document of this repository is in English and Japanese. The shared specification is in Japanese.
 
 | Document | Contents |
 | --- | --- |
-| [Introduction to formal verification](docs/getting-started.ja.md) | Reading a counterexample on a one-bit circuit whose output should toggle but does not. The tables can be followed before building |
-| [Glossary](docs/glossary.ja.md) | SVA symbols, BMC, Z3's answers, the fields of `report.json` |
-| [FAQ](docs/faq.ja.md) | Choosing the depth, narrowing down a cover that was not reached, exit codes and errors |
-| [Development plan](docs/development-plan.ja.md) | The coming stages, their completion criteria, decisions to make first |
-| [Review record, 2026-12-13](docs/notes/review-2026-12-13.ja.md) | The environments checked, the problems found, what is not confirmed yet |
+| [Introduction to formal verification](docs/getting-started.md) | Reading a counterexample on a one-bit circuit whose output should toggle but does not. The tables can be followed before building |
+| [Glossary](docs/glossary.md) | SVA symbols, BMC, Z3's answers, the fields of `report.json` |
+| [FAQ](docs/faq.md) | Choosing the depth, narrowing down a cover that was not reached, exit codes and errors |
+| [Development plan](docs/development-plan.md) | The coming stages, their completion criteria, decisions to make first |
+| [Review record, 2026-12-13](docs/notes/review-2026-12-13.md) | The environments checked, the problems found, what is not confirmed yet |
 | [Development handoff](HANDOFF.md) | Starting point for Claude Code, the next work, what to reproduce before a change, the reading order of the implementation |
 | [Shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | The input and result contract common to both checkers, exit codes, the development order by stage |
 | [Main implementation](src/main.cpp) | Reading the slang AST, building transitions and checked conditions, deciding them with Z3, writing report.json |

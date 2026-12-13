@@ -1,0 +1,92 @@
+# Glossary of formal verification
+
+[日本語](glossary.ja.md) · [README](../README.md) · [Introduction to formal verification](getting-started.md) · [FAQ](faq.md)
+
+[Circuits and the search space](#circuits-and-the-search-space) · [Properties and time](#properties-and-time) · [Checker and solver](#checker-and-solver) · [Report fields](#report-fields) · [Verdict names](#verdict-names)
+
+The explanations follow the [toggle example](../examples/toggle.sv), with `en` as an input and `q` as a register. The symbols are described only within the single-clock, one-bit scope that the current native checker handles.
+
+## Circuits and the search space
+
+| Term | Meaning and example |
+|---|---|
+| Formal verification | A method that represents the circuit and its specification mathematically and checks whether the specification holds. Which initial values and inputs are allowed also affects the result. |
+| DUT (Design Under Test) | The circuit being verified. In the example it is the `toggle` module. |
+| RTL (Register Transfer Level) | A description of how registers update with the clock, and of the logic that determines their values. |
+| State and initial state | A state is the set of values the circuit holds. The state at the first observation point is called the initial state. The example has two initial states, `q=0` and `q=1`. |
+| Transition | The relation by which the current state and the inputs determine the next state. With `en=1`, `q=0` moves to `q=1`, and `q=1` moves to `q=0`. |
+| Two-valued model | Each signal is treated as 0 or 1. An uninitialized `q` may start as either. After that its values follow the transition. |
+| Legal path | A sequence of inputs and states that satisfies the initial conditions, the transition and every assumption up to that sample. Paths that violate an `assert` are also searched. |
+| Reachability | The question of whether a state that satisfies some condition can be reached from an initial state. Claiming that it is unreachable needs evidence that it cannot be reached, including beyond the length examined. |
+| BMC (Bounded Model Checking) | A method that unrolls the circuit in time up to a given length and searches for counterexamples and witnesses. The native checker uses it. |
+| Unbounded proof | Shows that a property holds with no upper limit on time. Outside the current version. |
+| Safety and liveness | "A forbidden state never occurs" is an example of safety; "every request is eventually answered" is an example of liveness. An unbounded "eventually" cannot be confirmed by observing a finite length alone. |
+
+## Properties and time
+
+| Term or symbol | How to read and use it |
+|---|---|
+| SVA (SystemVerilog Assertions) | The SystemVerilog mechanism for describing properties of a circuit and conditions to check. This tool uses named concurrent properties placed directly in the module. |
+| Property and label | A rule or condition you want to check, and the name that identifies it. In the example, `ap_flip` is the label of the rule for flipping. |
+| `assert property` (assertion) | A rule that must hold. The checker searches the legal paths for an example that breaks it. |
+| `assume property` (assumption) | A restriction on the paths searched. For example, assuming `!en` allows only `en=0` at every sample. |
+| `cover property` (cover) | A goal that asks whether something can happen. For `q && en`, the checker looks for one sample in which both are 1. |
+| Sample and depth | A sample is an observation point at `@(posedge clk)`. The depth is the number of samples: at depth 5 they are numbered 0 to 4, and there are 4 pairs of adjacent observation points. |
+| NBA (Nonblocking Assignment) | An assignment such as `q <= !q;`. The right-hand side reads the value before the update, and the result can be observed at the next sample. |
+| Implication | A rule of the form "if A holds, require B". A is the antecedent and B the consequent. |
+| `A \|-> B` (same-cycle implication) | If A is true, checks B at the same sample. Can be used in `assert` and `assume`. |
+| `A \|=> B` (next-cycle implication) | If A is true, checks B at the next sample. In the current version it can be used in `assert`. |
+| `$past(q)` | The `q` of the previous sample. In the current version it can be used only in the consequent of a next-cycle implication. |
+| Vacuous success | The rule is satisfied without the consequent ever being checked, because the antecedent never holds. Check for it by writing a `cover` of the antecedent. |
+| Overconstraint | Excluding, through assumptions, behavior that should be allowed. It can happen even when legal paths remain. |
+
+The waveform below shows how samples, `|->`, `|=>` and `$past` relate. The values are the same as in the table of section 1 of the [introduction to formal verification](getting-started.md).
+
+![A waveform of depth 5. Samples 0 to 4 are rising edges of clk; en is 1, 0, 1, 0, 1 and q is 0, 1, 1, 0, 0. An update of q is observed at the next sample. For an antecedent at sample 0, |=> checks the consequent at sample 1, and $past(q) refers to q at sample 0. |-> checks within the same sample. A |=> that starts at sample 4 is out of range and is not checked.](diagrams/samples-and-time.svg)
+
+## Checker and solver
+
+**Whether `sat` is good news depends on what was asked.**
+
+| What the checker asks Z3 | `sat` (some example satisfies the conditions) | `unsat` (no example satisfies the conditions) |
+|---|---|---|
+| Can the assumptions be kept up to this sample? | The check can continue | The legal paths run out at this sample |
+| Can this `assert` be broken? | There is a counterexample | No violation of this rule at this sample |
+| Can this `cover` be satisfied? | There is a witness | It cannot be reached at this sample |
+
+`unknown` means that Z3 could not reach a conclusion for that query. It cannot be treated as `unsat`.
+
+| Term | Role in this tool |
+|---|---|
+| slang and AST (Abstract Syntax Tree) | slang reads SystemVerilog and resolves the types of signals and what names refer to. The checker builds the state transitions and the checked conditions from this tree. |
+| SAT (Boolean Satisfiability) | The problem of whether some assignment of values makes a logical formula true. For example, no input makes `en && !en` true. |
+| SMT (Satisfiability Modulo Theories) | A framework that can also build the rules of integers, bit vectors and the like into logical formulas. |
+| Z3 | An SMT solver. The native checker creates a Boolean for each signal at each sample, and asks whether the conditions placed on them can all hold at once. |
+| Model | In the context of solvers, a concrete assignment of values that satisfies the given conditions. When there are several, the output is one of them. |
+
+For more detail, see [Basic Commands in the Z3 Guide](https://microsoft.github.io/z3guide/docs/logic/basiccommands/) and [section 5.4 of Programming Z3](https://theory.stanford.edu/~nikolaj/programmingz3.html).
+
+## Report fields
+
+| Key in `report.json` | Meaning |
+|---|---|
+| `schema`, `backend` | The result format and the checking engine. Here they are `kirimasim-formal/1` and `native`. |
+| `top`, `depth` | The top module name and the given number of samples. `depth` is the given value even when the check stops partway. |
+| `assumptions` | The labels of the `assume`s that were applied. |
+| `properties` | The individual results of the `assert`s and `cover`s. `id` is the label, `kind` the kind, and `status` the verdict of that entry. |
+| `sample`, `trace` | The sample at which a counterexample (CEX) or a witness was found, and the sequence of inputs and states up to it. `trace[0]` is the first observation point; the clock itself is not included. |
+| `first_illegal` | The number of the first sample at which no legal path remains. It appears when the overall result is `INCONSISTENT`. |
+| Top-level `status` | The verdict of the whole check. It can differ from the individual `status` values. |
+
+## Verdict names
+
+| Verdict | Where it appears | Meaning |
+|---|---|---|
+| `BOUNDED_SAFE` | Individual `assert`, overall | No counterexample within the given range. As the overall verdict, it also means that there are `assert`s and every cover was reached. |
+| `COVERED` | Individual `cover`, overall | A witness was found. As the overall verdict, it means the goals are covers only and every one was reached. |
+| `FAILED` | Individual `assert`, overall | A counterexample was found. |
+| `NOT_REACHED` | Individual `cover` | The whole given range was examined and no witness was found. |
+| `INCONCLUSIVE` | Individual, overall | The verdict is undecided. For the overall verdict, a required cover that was not reached is also a reason. |
+| `INCONSISTENT` | Overall | By some sample, the initial conditions, the transition and the assumptions could no longer be satisfied together. |
+
+For what to check next, see [Reading the verdicts in the FAQ](faq.md#reading-the-verdicts).
