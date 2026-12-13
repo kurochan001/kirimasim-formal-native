@@ -60,4 +60,6 @@ if(BUILD_TESTING)
   find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
   add_test(NAME native-smoke COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.py"
     $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-random-diff COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_diff.py"
+    $<TARGET_FILE:kirimasim-formal-native> 300 1)
 endif()

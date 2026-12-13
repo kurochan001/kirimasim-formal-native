@@ -150,6 +150,8 @@ endmodule
 | `no assertions or cover goals` | `assume` だけでは検査できません。名前付きの `assert` か `cover` が必要です。 |
 | `only @(posedge clk) is supported` | クロック名、エッジ、イベント条件を確認します。 |
 | `only $past(x) in a next-cycle consequent` | `$past(q)` は次周期含意の後件で使います。 |
+| `slang rejected source` | 直前に表示される slang の診断で、ファイル名、行、列を確認します。構文エラーと、見つからない `` `include `` もここで止まります。 |
+| `default disable iff is not supported` | 現行版は `disable iff` を扱いません。宣言を外すと検査の意味が変わります。無効化の条件を前件に書き直す場合は、元と同じ意味になるかを確認します。 |
 | `Z3 5.3.3 required` | 実行時に使われる Z3 のバージョンを確認します。 |
 
 ### Q15. 他のツールで通る SystemVerilog が拒否されます。なぜですか？
