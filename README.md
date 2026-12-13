@@ -1,0 +1,140 @@
+# kirimasim-formal-native
+
+[日本語](README.ja.md)
+
+[Development status](#development-status) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification (Japanese)](docs/getting-started.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md) · [Development plan (Japanese)](docs/development-plan.ja.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+
+[![Shared specification: 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+[![P1.1: done](https://img.shields.io/badge/P1.1-done-40556B)](#development-status)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](#building)
+[![Linux](https://img.shields.io/badge/OS-Linux-FCC624?logo=linux&logoColor=black)](#building)
+[![macOS](https://img.shields.io/badge/OS-macOS-000000?logo=apple&logoColor=white)](#macos)
+[![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+
+kirimasim-formal-native is an independently implemented checker that examines synchronous SystemVerilog circuits by bounded model checking (BMC). It elaborates the design with the same pinned slang as kirimasim, builds the transition and the checked conditions of each sample from the fully typed AST, and decides them in order with Z3. When an assert can be violated or a cover reached within the given depth, it writes the sequence of input and register values as a counterexample.
+
+It shares neither its SV translation nor its solver with [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal), the fork of InFormal. [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) checks the results of both checkers with the same inputs and independent expectations. [kirimasim simulator](https://github.com/kurochan001/kirimasim) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+
+If formal verification is new to you, start with the [introduction to formal verification (Japanese)](docs/getting-started.ja.md). It uses a one-bit circuit to read a counterexample in which an output that should toggle stays the same, and its tables can be followed before anything is built. The [glossary (Japanese)](docs/glossary.ja.md) explains SVA symbols, BMC, Z3's answers and the fields of `report.json`. The [FAQ (Japanese)](docs/faq.ja.md) covers choosing a depth, narrowing down a cover that was not reached, and handling exit codes and errors.
+
+## Development status
+
+This is an initial implementation for validation. Bounded checking of single-clock, one-bit control circuits works. P1 of shared specification 0.2 and P1.1, which closed gaps in input checking, are done; next is P1.2, which sets up CI and build checks. On 2026-12-13 the build, CTest and the 42 runs of the shared tests were also confirmed on macOS (arm64).
+
+| Stage | Scope | Status |
+| --- | --- | --- |
+| P1 | One-bit BMC, two designs, integration with the shared regression runner | Done. The 42 runs, 26 witnesses and 6 replay pairs of the shared tests match the expectations |
+| P1.1 | Closing gaps in input checking, random differential testing | Done ([PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)) |
+| P1.2 | CI, build checks, version output, registration in the series | Next |
+| P1.3 | Reporting time budgets, reasons for unreached targets and a signal table (kirimasim-unr request N1) | Not started. Argument and field names are settled first in shared specification 0.3 |
+| P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | Not started |
+| P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | Not started. Splitting the implementation (M0) can start in parallel |
+| P3–P7 | Arrays, reset and SVA; k-induction; IC3/PDR; performance and distribution; comparison with external tools | Not started |
+
+The work and completion criteria of each stage are in the [development plan (Japanese)](docs/development-plan.ja.md), and the reasons behind them in the [review record of 2026-12-13 (Japanese)](docs/notes/review-2026-12-13.ja.md). The steps for the next work are in the [development handoff (Japanese)](HANDOFF.md).
+
+## Building
+
+You need Linux or macOS, CMake 3.28 or later, a C++23 compiler, Ninja, Python 3.10 or later and Git. Tested with GCC 14.2, CMake 3.31.10 and Python 3.12 on Linux, and with Apple clang 21, CMake 4.4.4 and Python 3.14 on macOS (arm64). Choose one of the routes below.
+
+### Reusing an existing kirimasim build
+
+This is the route that was checked locally. Replace KBUILD with a pinned kirimasim build directory generated with the configuration below. Here Z3 comes from the C++ headers and shared library in the wheel.
+
+```bash
+export KBUILD="$(cd ../kirimasim/build && pwd)"
+python3 -m venv .venv
+.venv/bin/python -m pip install z3-solver==5.3.3.0
+export Z3_ROOT="$(.venv/bin/python -c 'import pathlib,z3; print(pathlib.Path(z3.__file__).parent)')"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DKIRIMASIM_BUILD="$KBUILD" -DZ3_ROOT="$Z3_ROOT"
+cmake --build build --target kirimasim-formal-native -j2
+ctest --test-dir build --output-on-failure
+```
+
+Use kirimasim [2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea). The route assumes a single-configuration Ninja build on Linux, static slang, threads enabled, SLANG_USE_MIMALLOC=OFF and the same C++ ABI. kirimasim may also be built with KIRIMASIM_WITH_Z3=OFF and KIRIMASIM_WITH_DPI=OFF.
+
+### Standalone build
+
+This configuration fetches the sources at pinned commits. The first run needs network access and a long build. Z3_USE_LIB_GMP=OFF is set. Keep its build directory separate from the one that reuses an existing build.
+
+```bash
+cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-standalone --target kirimasim-formal-native -j2
+ctest --test-dir build-standalone --output-on-failure
+```
+
+### macOS
+
+This route was checked on macOS 27.2 (arm64). As in the standalone build, slang is fetched at its pinned commit; Z3 comes from the C++ headers and shared library in the wheel. The executable finds libz3 in .venv through its rpath, so it no longer starts once .venv is moved or deleted.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install z3-solver==5.3.3.0
+export Z3_ROOT="$(.venv/bin/python -c 'import pathlib,z3; print(pathlib.Path(z3.__file__).parent)')"
+cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DZ3_ROOT="$Z3_ROOT"
+cmake --build build-macos --target kirimasim-formal-native -j"$(sysctl -n hw.ncpu)"
+ctest --test-dir build-macos --output-on-failure
+```
+
+## Running
+
+```bash
+build/kirimasim-formal-native toggle 5 examples/toggle.sv out-toggle
+cat out-toggle/report.json
+```
+
+The arguments are the top name, the number of samples (2–256), a self-contained SV file and a new output directory. If you built with the macOS route, read `build/` as `build-macos/`. An existing output directory is never overwritten. The result format is kirimasim-formal/1. In the example the initial values are free, and samples 0 to 4 are observed.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every target is BOUNDED_SAFE or COVERED. The verdict holds within the given depth |
+| 1 | FAILED. The inputs and registers of the counterexample are saved in trace |
+| 2 | INCONSISTENT, invalid input, outside the supported scope, or no targets. Input errors create neither a report nor the output directory |
+| 3 | Execution error |
+| 4 | INCONCLUSIVE, for example a cover not reached within the bound or an undecided solver result |
+
+## Scope
+
+- One top, ANSI ports, posedge clk as the timing control, and one-bit inputs and registers as data. logic is explored as two-valued. An uninitialized state may start as 0 or 1. Declaration initializers with one-bit constants are supported.
+- always_ff and always, if/else, sequential blocks and nonblocking assignments. Within one process the last enabled assignment wins, and right-hand sides read the state before the update. Multiple drivers are rejected.
+- Named concurrent assert, assume and cover. Same-cycle implication can be used in assert and assume, and next-cycle implication in assert. $past(x) is limited to the consequent of a next-cycle implication. Covers use simple expressions.
+- Assumptions are checked first at each sample. If the legal paths end partway, first_illegal and any counterexample found before it are kept. A next-cycle implication that only starts at the last sample is unfinished; check it with a greater depth.
+- Hierarchy, references to package or $unit signals, arrays, multi-bit operations, explicit X/Z, asynchronous reset, multiple clocks, disable iff (including default disable iff), continuous assignments, general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
+- Each Z3 query is limited to 3 seconds; the caller manages the budget of the whole process. Inputs must be trusted local files.
+
+## Documents
+
+The guides, the plan, the review record, the handoff and the shared specification are in Japanese.
+
+| Document | Contents |
+| --- | --- |
+| [Introduction to formal verification](docs/getting-started.ja.md) | Reading a counterexample on a one-bit circuit whose output should toggle but does not. The tables can be followed before building |
+| [Glossary](docs/glossary.ja.md) | SVA symbols, BMC, Z3's answers, the fields of `report.json` |
+| [FAQ](docs/faq.ja.md) | Choosing the depth, narrowing down a cover that was not reached, exit codes and errors |
+| [Development plan](docs/development-plan.ja.md) | The coming stages, their completion criteria, decisions to make first |
+| [Review record, 2026-12-13](docs/notes/review-2026-12-13.ja.md) | The environments checked, the problems found, what is not confirmed yet |
+| [Development handoff](HANDOFF.md) | Starting point for Claude Code, the next work, what to reproduce before a change, the reading order of the implementation |
+| [Shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | The input and result contract common to both checkers, exit codes, the development order by stage |
+| [Main implementation](src/main.cpp) | Reading the slang AST, building transitions and checked conditions, deciding them with Z3, writing report.json |
+| [Smoke test](tests/smoke.py) | Examples of verdicts, counterexample samples, inputs that must stop and unsupported inputs |
+| [Random differential test](tests/random_diff.py) | Compares the verdicts and counterexamples of random designs with an exhaustive enumeration written from the specification |
+| [Example](examples/toggle.sv) | The toggle circuit used in [Running](#running), with two asserts and one cover |
+
+## The kirimasim series
+
+This repository is developed as part of the kirimasim series. The checkers are not managed by kirima-meta.
+
+| Repository | Relation to this checker |
+| --- | --- |
+| [kirimasim](https://github.com/kurochan001/kirimasim) | The SystemVerilog simulator. It uses the same pinned slang, and an existing kirimasim build can supply slang. Counterexamples can be replayed in kirimasim's four-state simulation |
+| [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | A fork of InFormal. Its added CLI runs bounded checks with the same arguments and result format, and writes counterexamples as VCD |
+| [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | The shared specification and tests for the two checkers. It gives both checkers the same inputs and compares the results with independent expectations |
+| [kirimasim-unr](https://github.com/kurochan001/kirimasim-unr) | A tool that sorts the coverage points a simulation missed. It uses this checker to search for witnesses in U1, and compares it with kirimasim-formal in U1b. P1.3 and P4a answer its requests N1 and N2 |
+| [slang](https://github.com/kurochan001/slang) | The kurochan001 fork of slang. Designs are parsed at the pinned commit `1340a98f` |
+
+## License
+
+New code is licensed under the Apache License 2.0 with LLVM Exceptions (`Apache-2.0 WITH LLVM-exception`), the same license as kirimasim. See the [full license text](LICENSE).
+
+The dependencies are referenced at slang [1340a98f, MIT](https://github.com/kurochan001/slang/blob/1340a98f4ff8bf99fbde96724772d7c2caace103/LICENSE) and Z3 [430d19e6, MIT](https://github.com/Z3Prover/z3/blob/430d19e697e2ec9bad79ff210d41b4a7a5fcfa3e/LICENSE.txt). No third-party binaries are included. Before redistributing, check the transitive dependencies included in the build and their notice requirements.
