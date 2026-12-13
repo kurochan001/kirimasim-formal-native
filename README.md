@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-[Development status](#development-status) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification (Japanese)](docs/getting-started.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md) · [Development plan (Japanese)](docs/development-plan.ja.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+[Development status](#development-status) · [How it works](#how-it-works) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification (Japanese)](docs/getting-started.ja.md) · [Glossary (Japanese)](docs/glossary.ja.md) · [FAQ (Japanese)](docs/faq.ja.md) · [Development plan (Japanese)](docs/development-plan.ja.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 
 [![Shared specification: 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 [![P1.1: done](https://img.shields.io/badge/P1.1-done-40556B)](#development-status)
@@ -32,6 +32,12 @@ This is an initial implementation for validation. Bounded checking of single-clo
 | P3–P7 | Arrays, reset and SVA; k-induction; IC3/PDR; performance and distribution; comparison with external tools | Not started |
 
 The work and completion criteria of each stage are in the [development plan (Japanese)](docs/development-plan.ja.md), and the reasons behind them in the [review record of 2026-12-13 (Japanese)](docs/notes/review-2026-12-13.ja.md). The steps for the next work are in the [development handoff (Japanese)](HANDOFF.md).
+
+## How it works
+
+The checker reads the SV file with slang, checks the supported scope, and then asks Z3 sample by sample. Input outside the scope stops with exit code 2 before the output directory is created. Within the scope, it first checks that a path satisfying the assumptions remains, then searches each goal for a violation or a hit.
+
+![The six steps of a check. A stop while checking the arguments, reading with slang or checking the supported scope gives exit code 2 with neither a report nor an output directory. After the output directory is created, samples 0 to DEPTH − 1 are checked in turn: add the transition and the assumptions, ask Z3 whether a legal path remains (if not, INCONSISTENT), then ask each goal for an assert violation or a cover hit. Finally report.json is written and the exit code is 0, 1 or 4.](docs/diagrams/how-it-works.svg)
 
 ## Building
 
@@ -124,6 +130,8 @@ The guides, the plan, the review record, the handoff and the shared specificatio
 ## The kirimasim series
 
 This repository is developed as part of the kirimasim series. The checkers are not managed by kirima-meta.
+
+![kirimasim-formal-tests runs both checkers on the same design and depth, compares the results with independent expectations, and on request replays counterexamples in kirimasim. kirimasim-unr plans to ask both checkers for witnesses in U1. kirimasim-formal uses svlang and CaDiCaL; this repository uses slang and Z3. slang is the kurochan001 fork pinned at 1340a98f, the same version kirimasim uses.](docs/diagrams/related-repositories.svg)
 
 | Repository | Relation to this checker |
 | --- | --- |

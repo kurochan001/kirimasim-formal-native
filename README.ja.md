@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-[開発の状況](#開発の状況) · [ビルド](#ビルド) · [実行方法](#実行方法) · [対応範囲](#対応範囲) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [フォーマル検証入門](docs/getting-started.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md) · [開発計画](docs/development-plan.ja.md) · [共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+[開発の状況](#開発の状況) · [仕組み](#仕組み) · [ビルド](#ビルド) · [実行方法](#実行方法) · [対応範囲](#対応範囲) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [フォーマル検証入門](docs/getting-started.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md) · [開発計画](docs/development-plan.ja.md) · [共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 
 [![共通仕様は 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 [![P1.1 は完了](https://img.shields.io/badge/P1.1-done-40556B)](#開発の状況)
@@ -32,6 +32,12 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 | P3〜P7 | 配列・リセット・SVA、k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | 未着手 |
 
 段階ごとの作業と完了条件は[開発計画](docs/development-plan.ja.md)に、その根拠は[2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md)にあります。次の作業の手順は[開発引き継ぎ](HANDOFF.md)にあります。
+
+## 仕組み
+
+検査器は、SV ファイルを slang で読み、対応範囲を調べてから、時点ごとに Z3 へ問い合わせます。対応範囲の外の入力は、出力先を作る前に終了値 2 で止めます。対応範囲の中では、仮定を満たす経路が残るかを先に確かめ、続けて目標ごとに違反または到達を探します。
+
+![検査の 6 つの手順。引数、slang による読み込み、対応範囲の検査のどこかで止まると終了値 2 で、レポートも出力先も作らない。出力先を作った後、時点 0 から DEPTH − 1 まで、遷移と仮定を加えて合法な経路が残るかを Z3 に問い、残らなければ INCONSISTENT。残れば目標ごとに assert の違反と cover の到達を問う。最後に report.json を書き、終了値は 0、1、4 のいずれか。](docs/diagrams/how-it-works.ja.svg)
 
 ## ビルド
 
@@ -122,6 +128,8 @@ cat out-toggle/report.json
 ## kirimasim シリーズ
 
 このリポジトリは kirimasim シリーズの一つとして開発しています。検証器は kirima-meta の管理対象ではありません。
+
+![kirimasim-formal-tests は 2 つの検証器を同じ設計と深さで実行して独立の期待値と照合し、指定すれば反例を kirimasim で再生する。kirimasim-unr は U1 で 2 つの検証器に到達例を探させる予定。kirimasim-formal は svlang と CaDiCaL、このリポジトリは slang と Z3 を使う。slang は kurochan001 のフォークの固定版 1340a98f で、kirimasim も同じ版を使う。](docs/diagrams/related-repositories.ja.svg)
 
 | リポジトリ | この検証器との関係 |
 | --- | --- |

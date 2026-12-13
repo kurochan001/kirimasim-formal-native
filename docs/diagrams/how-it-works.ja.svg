@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="825" viewBox="0 0 960 825">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">kirimasim-formal-native が設計を検査する流れ</title>
+  <desc id="desc">検査は 6 つの手順で進む。1 で引数を、2 で slang による構文解析と展開を、3 で対応範囲を確かめる。どこかで止まると終了値 2 で、理由を標準エラーに表示し、レポートも出力先も作らない。4 で出力先を作り、既にあれば終了値 2。5 では時点 0 から DEPTH − 1 まで順に、遷移と仮定を加え、合法な経路が残るかを Z3 に問う。残らなければ INCONSISTENT（終了値 2）で、first_illegal にその時点を書き、それまでの反例は残す。残れば目標ごとに、assert なら違反、cover なら到達を問い、見つかった目標はsample と trace を記録して以後は問わない。6 で report.json を書き、終了値は BOUNDED_SAFE と COVERED が 0、FAILED が 1、INCONCLUSIVE が 4。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="823" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">検査の流れ</text>
+  <text x="32" y="74" class="note">未対応の入力は、出力先を作る前に止めます。右端の名前は src/main.cpp の関数です。</text>
+  <rect x="32" y="96" width="520" height="62" rx="10" class="box"/>
+  <text x="48" y="122" class="step">1. 引数を確かめる</text>
+  <text x="538" y="122" class="code end">main</text>
+  <text x="48" y="144" class="detail">トップ名、深さ 2〜256、入力ファイル、まだない出力先</text>
+  <rect x="32" y="174" width="520" height="62" rx="10" class="box"/>
+  <text x="48" y="200" class="step">2. slang で読む</text>
+  <text x="538" y="200" class="code end">main</text>
+  <text x="48" y="222" class="detail">構文解析と展開。誤りは slang の診断を表示する</text>
+  <rect x="32" y="252" width="520" height="80" rx="10" class="box"/>
+  <text x="48" y="278" class="step">3. 対応範囲を調べる</text>
+  <text x="538" y="278" class="code end">Model::read</text>
+  <text x="48" y="300" class="detail">トップ 1 個、1 ビットの信号、posedge clk、駆動元、</text>
+  <text x="48" y="318" class="detail">ラベル付きのプロパティ。遷移と条件を一度組み立てる</text>
+  <rect x="32" y="348" width="520" height="42" rx="10" class="box"/>
+  <text x="48" y="374" class="step">4. 出力先を作る</text>
+  <text x="538" y="374" class="code end">main</text>
+  <path d="M292.0 158 V172" class="arrow"/>
+  <path d="M292.0 236 V250" class="arrow"/>
+  <path d="M292.0 332 V346" class="arrow"/>
+  <rect x="648" y="96" width="280" height="294" rx="10" class="stop"/>
+  <text x="664" y="200" class="step">終了値 2</text>
+  <text x="664" y="226" class="detail">理由を標準エラーに表示する</text>
+  <text x="664" y="246" class="detail">レポートも出力先も作らない</text>
+  <path d="M552 127.0 H646" class="arrow"/>
+  <text x="600.0" y="120.0" class="small middle">不正</text>
+  <path d="M552 205.0 H646" class="arrow"/>
+  <text x="600.0" y="198.0" class="small middle">エラー</text>
+  <path d="M552 282 H646" class="arrow"/>
+  <text x="600.0" y="275" class="small middle">未対応</text>
+  <path d="M552 369.0 H646" class="arrow"/>
+  <text x="600.0" y="362.0" class="small middle">既にある</text>
+  <path d="M292.0 390 V410" class="arrow"/>
+  <rect x="32" y="412" width="520" height="264" rx="12" class="loop"/>
+  <text x="48" y="440" class="step">5. 時点 t = 0, 1, …, DEPTH − 1 を順に調べる</text>
+  <text x="538" y="440" class="code end">run</text>
+  <rect x="66" y="458" width="470" height="40" rx="8" class="box"/>
+  <text x="80" y="483" class="detail">遷移（t = 0 は初期値）と、時点 t の仮定を加える</text>
+  <rect x="66" y="538" width="470" height="40" rx="8" class="box"/>
+  <text x="80" y="563" class="detail">合法な経路が残るかを Z3 に問う</text>
+  <rect x="66" y="618" width="470" height="40" rx="8" class="box"/>
+  <text x="80" y="643" class="detail">目標ごとに問う：assert は違反、cover は到達</text>
+  <path d="M301.0 498 V536" class="arrow"/>
+  <path d="M301.0 578 V616" class="arrow"/>
+  <text x="311.0" y="602" class="small">はい</text>
+  <path d="M66 638 H48 V478 H64" class="arrow"/>
+  <path d="M536 558 H646" class="arrow"/>
+  <text x="608.0" y="551" class="small middle">いいえ</text>
+  <rect x="648" y="526" width="280" height="64" rx="10" class="stop"/>
+  <text x="664" y="548" class="step">INCONSISTENT（終了値 2）</text>
+  <text x="664" y="568" class="small">first_illegal = t</text>
+  <text x="664" y="585" class="small">それまでの反例は残す</text>
+  <path d="M536 638 H646" class="arrow"/>
+  <text x="608.0" y="631" class="small middle">見つかった</text>
+  <rect x="648" y="606" width="280" height="64" rx="10" class="result"/>
+  <text x="664" y="628" class="step">目標が見つかった</text>
+  <text x="664" y="648" class="small">sample と trace を記録し、</text>
+  <text x="664" y="665" class="small">以後はその目標を問わない</text>
+  <path d="M292.0 676 V700" class="arrow"/>
+  <rect x="32" y="702" width="520" height="42" rx="10" class="box"/>
+  <text x="48" y="728" class="step">6. report.json を書いて終える</text>
+  <text x="538" y="728" class="code end">run</text>
+  <path d="M552 723 H646" class="arrow"/>
+  <rect x="648" y="694" width="280" height="107" rx="10" class="result"/>
+  <text x="664" y="718" class="step">全体の判定と終了値</text>
+  <text x="664" y="742" class="small">0：BOUNDED_SAFE、COVERED</text>
+  <text x="664" y="761" class="small">1：FAILED</text>
+  <text x="664" y="780" class="small">4：INCONCLUSIVE（未達、未決着）</text>
+</svg>

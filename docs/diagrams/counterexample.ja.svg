@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="900" height="400" viewBox="0 0 900 400">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">壊した toggle の反例（ap_flip、sample = 1）</title>
+  <desc id="desc">q &lt;= 1'b1 に壊した toggle で、ap_flip の反例を波形にした図。trace[0] がサンプル 0、trace[1] がサンプル 1。① サンプル 0 では en = 1、q = 1 なので、次のサンプルで q は反転して 0 になるはず。原因はこの立ち上がりでの更新にある。② サンプル 1 でも q は 1 のままで、q != $past(q) が偽になり、ここで違反を報告する（sample = 1）。サンプル 1 の en は 0 でも 1 でも同じ違反になる。破線は期待した q。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="898" height="398" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">壊した toggle の反例（ap_flip、sample = 1）</text>
+  <text x="32" y="74" class="note">trace[0] がサンプル 0、trace[1] がサンプル 1 です。破線は期待した q です。サンプル 1 の en は違反に関係しません。</text>
+  <text x="280" y="112" class="small middle">サンプル 0</text>
+  <text x="280" y="130" class="code middle">trace[0]</text>
+  <path d="M280 138 V304" class="grid"/>
+  <text x="560" y="112" class="small middle">サンプル 1</text>
+  <text x="560" y="130" class="code middle">trace[1]</text>
+  <path d="M560 138 V304" class="grid"/>
+  <text x="120" y="170.0" class="step end mono">clk</text>
+  <text x="120" y="230.0" class="step end mono">en</text>
+  <text x="120" y="290.0" class="step end mono">q</text>
+  <path d="M150 180 H280 V150 H420 V180 H560 V150 H700 V180 H840" class="wave"/>
+  <path d="M150 210 H420 V240 H620" class="wave"/>
+  <path d="M620 240 H840" class="wave-muted"/>
+  <path d="M150 270 H620" class="wave"/>
+  <path d="M620 270 H840" class="wave-muted"/>
+  <path d="M290 270 V300 H620" class="expect"/>
+  <text x="630" y="304" class="small">期待は 0</text>
+  <circle cx="280" cy="210" r="4.5" fill="#2f5f99"/>
+  <text x="271" y="202" class="small end">1</text>
+  <circle cx="560" cy="240" r="4.5" fill="#2f5f99"/>
+  <text x="551" y="232" class="small end">0</text>
+  <circle cx="280" cy="270" r="4.5" fill="#2f5f99"/>
+  <text x="271" y="262" class="small end">1</text>
+  <circle cx="560" cy="270" r="4.5" fill="#2f5f99"/>
+  <text x="551" y="262" class="small end">1</text>
+  <circle cx="280" cy="322" r="10" class="badge"/>
+  <text x="280" y="326.5" class="num">1</text>
+  <circle cx="560" cy="322" r="10" class="badge"/>
+  <text x="560" y="326.5" class="num">2</text>
+  <circle cx="44" cy="347" r="10" class="badge"/>
+  <text x="44" y="351.5" class="num">1</text>
+  <text x="64" y="352" class="detail">サンプル 0：en = 1、q = 1。次のサンプルで q は 0 になるはず。原因はこの立ち上がりの更新です</text>
+  <circle cx="44" cy="375" r="10" class="badge"/>
+  <text x="44" y="379.5" class="num">2</text>
+  <text x="64" y="380" class="detail">サンプル 1：q は 1 のまま。q != $past(q) が偽になり、ここで違反を報告します（sample = 1）</text>
+</svg>

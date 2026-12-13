@@ -25,7 +25,7 @@ CTest は2つです。`native-smoke` は当初の23項目に、止めるべき�
 
 ## 実装の読み順
 
-[メインの実装](src/main.cpp) は以下の順で追えます。依存とビルド条件は [CMakeLists.txt](CMakeLists.txt)、反例と拒否条件の実例は [tests/smoke.py](tests/smoke.py) にあります。
+[メインの実装](src/main.cpp) は以下の順で追えます。依存とビルド条件は [CMakeLists.txt](CMakeLists.txt)、反例と拒否条件の実例は [tests/smoke.py](tests/smoke.py) にあります。処理の流れと関数の対応は [README の図](README.ja.md#仕組み)にあります。
 
 | 入口 | 守るべき性質 |
 |---|---|
