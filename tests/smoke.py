@@ -40,6 +40,14 @@ cases = [
     ("p: assert property (@(posedge clk) x == x) $display(\"action\");", 2, None),
     ("a: assume property (@(posedge clk) x);", 2, None),
 ]
+# Inputs that must stop before the output directory is created, with the expected reason.
+strict = [
+    ("logic q; always_ff @(posedge clk) q <= x\n" + prop, "expected ';'"),
+    ('`include "missing.svh"\n' + block + prop, "missing.svh"),
+    ("default disable iff (x); c: cover property (@(posedge clk) x);", "default disable iff"),
+    ("logic q = 1'bx; always_ff @(posedge clk) q <= x;" + prop, "X/Z"),
+    ("logic q = 1; always_ff @(posedge clk) q <= x;" + prop, "one-bit"),
+]
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
     source = base / "input.sv"
@@ -63,4 +71,13 @@ with tempfile.TemporaryDirectory() as tmp:
     for depth, dest in [("1", base/"new"), ("-1", base/"new"), ("257", base/"new"), ("4", base/"0")]:
         if subprocess.run([exe, "m", depth, source, dest], capture_output=True, timeout=5).returncode != 2:
             raise RuntimeError((depth, dest))
+    for i, (body, reason) in enumerate(strict):
+        source.write_text("module m(input logic clk,x,y);\n"+body+"\nendmodule\n")
+        target = base / ("strict" + str(i))
+        p = subprocess.run([exe, "m", "4", source, target], capture_output=True, text=True, timeout=10)
+        if p.returncode != 2 or target.exists() or reason not in p.stderr:
+            raise RuntimeError((i, body, p.returncode, p.stderr))
+        if not p.stderr.strip().splitlines()[-1].startswith("invalid or unsupported: "):
+            raise RuntimeError("missing final reason line: " + p.stderr)
 print(len(cases)+4, "native checks passed")
+print(len(strict), "fail-closed checks passed")

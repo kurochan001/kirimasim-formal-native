@@ -2,6 +2,8 @@
 // Scalar, single-clock BMC. All unsupported AST shapes must stop before solving.
 #include <slang/ast/Compilation.h>
 #include <slang/ast/types/Type.h>
+#include <slang/diagnostics/DiagnosticEngine.h>
+#include <slang/diagnostics/TextDiagnosticClient.h>
 #include <slang/ast/expressions/AssertionExpr.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/CallExpression.h>
@@ -23,6 +25,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -202,6 +205,9 @@ struct Model {
         return z3::implies(eval(*p.lhs, t - (p.delayed ? 1 : 0)), rhs);
     }
     void read(const InstanceBodySymbol &body) {
+        // slang records this declaration in the compilation, not as a member of the body.
+        require(body.getCompilation().getDefaultDisable(body) == nullptr,
+                "default disable iff is not supported");
         for (auto &s : body.members()) {
             if (auto p = s.as_if<PortSymbol>()) {
                 require(p->isAnsiPort && !p->hasInitializer() && p->internalSymbol &&
@@ -231,6 +237,7 @@ struct Model {
                         init = &c->operand();
                     require(init->as_if<IntegerLiteral>() != nullptr,
                             "literal initializer required");
+                    eval(*init, 0); // Reject X/Z and wide literals before any output exists.
                     initial.emplace(n, init);
                 }
                 continue;
@@ -375,8 +382,15 @@ int main(int argc, char **argv) {
         Compilation design;
         design.addSyntaxTree(*tree);
         auto &root = design.getRoot();
-        (void)design.getAllDiagnostics();
-        require(!design.hasIssuedErrors() && !design.hasFatalErrors(), "slang rejected source");
+        // hasIssuedErrors() counts semantic errors only. Parse and preprocessor errors, such as
+        // a missing include file, are found by issuing every diagnostic.
+        slang::DiagnosticEngine engine(*design.getSourceManager());
+        auto text = std::make_shared<slang::TextDiagnosticClient>();
+        engine.addClient(text);
+        engine.issue(design.getAllDiagnostics());
+        if (engine.getNumErrors() > 0) std::cerr << text->getString();
+        require(engine.getNumErrors() == 0 && !design.hasIssuedErrors() && !design.hasFatalErrors(),
+                "slang rejected source");
         require(root.topInstances.size() == 1 && root.topInstances.front()->name == top,
                 "expected exactly one matching top");
         Model model;
