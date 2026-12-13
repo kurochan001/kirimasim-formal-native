@@ -1,0 +1,136 @@
+# kirimasim-formal-native
+
+[開発の状況](#開発の状況) · [ビルド](#ビルド) · [実行方法](#実行方法) · [対応範囲](#対応範囲) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [フォーマル検証入門](docs/getting-started.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md) · [開発計画](docs/development-plan.ja.md) · [共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+
+[![共通仕様は 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+[![P1.1 は完了](https://img.shields.io/badge/P1.1-done-40556B)](#開発の状況)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](#ビルド)
+[![Linux](https://img.shields.io/badge/OS-Linux-FCC624?logo=linux&logoColor=black)](#ビルド)
+[![macOS](https://img.shields.io/badge/OS-macOS-000000?logo=apple&logoColor=white)](#macos)
+[![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+
+kirimasim-formal-native は、SystemVerilog の同期回路を有界モデル検査（BMC）で調べる、独自実装の検証器です。kirimasim と同じ固定版の slang で設計を展開し、型が確定した AST から各サンプルの遷移と検査条件を作って、Z3 で順に判定します。指定した深さまでに assert の違反や cover の到達があれば、入力とレジスタの値の列を反例として出力します。
+
+InFormal のフォークである [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) とは、SV の変換とソルバーを分けています。2つの検証器の結果は、[kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) が同じ入力と独立の期待値で検査します。[シミュレータ本体の kirimasim](https://github.com/kurochan001/kirimasim) · [共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+
+フォーマル検証にまだ詳しくない人は、[フォーマル検証入門](docs/getting-started.ja.md)から読んでください。1ビットの回路を使って、反転するはずの出力が変わらない反例を読み解きます。ビルド前でも表を追って学べます。SVA の記号、BMC、Z3 の応答、`report.json` の項目は[用語集](docs/glossary.ja.md)で調べられます。検査の深さの決め方、カバーが未達のときの切り分け、終了値とエラーへの対処は[よくある質問（FAQ）](docs/faq.ja.md)にあります。
+
+## 開発の状況
+
+検証用の初期実装です。単一クロック・1ビットの制御回路の有界検査が動きます。共通仕様 0.2 の P1 と、入力検査の穴をふさぐ P1.1 を終え、次は CI とビルドの検査を整える P1.2 です。2026年12月13日には macOS（arm64）でも、ビルド、CTest、共通テストの42実行を確認しました。
+
+| 段階 | 内容 | 状態 |
+| --- | --- | --- |
+| P1 | 1ビットの BMC、2つの設計、共通の回帰ランナーとの結合 | 完了。共通テストの42実行、26証拠、6組の再生が期待に一致 |
+| P1.1 | 入力検査の穴ふさぎ、乱択差分試験 | 完了（[PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)） |
+| P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | 次に着手 |
+| P1.3 | 時間予算、未達の理由、信号表の報告（kirimasim-unr の要求 N1） | 未着手。先に共通仕様 0.3 で引数と欄の名前を決める |
+| P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | 未着手 |
+| P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | 未着手。実装の分割（M0）は並行して始められる |
+| P3〜P7 | 配列・リセット・SVA、k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | 未着手 |
+
+段階ごとの作業と完了条件は[開発計画](docs/development-plan.ja.md)に、その根拠は[2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md)にあります。次の作業の手順は[開発引き継ぎ](HANDOFF.md)にあります。
+
+## ビルド
+
+Linux または macOS で、CMake 3.28 以上、C++23 対応コンパイラー、Ninja、Python 3.10 以上、Git を使います。検証した環境は Linux の GCC 14.2、CMake 3.31.10、Python 3.12 と、macOS（arm64）の Apple clang 21、CMake 4.4.4、Python 3.14 です。下記の方法を一つ選んでください。
+
+### 既存の kirimasim のビルドを使用
+
+手元で検証した経路です。kirimasim の KBUILD は、下記の構成で生成した固定版のビルドディレクトリに置き換えてください。Z3 はここでは wheel の C++ ヘッダーと共有ライブラリを使用します。
+
+```bash
+export KBUILD="$(cd ../kirimasim/build && pwd)"
+python3 -m venv .venv
+.venv/bin/python -m pip install z3-solver==5.3.3.0
+export Z3_ROOT="$(.venv/bin/python -c 'import pathlib,z3; print(pathlib.Path(z3.__file__).parent)')"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DKIRIMASIM_BUILD="$KBUILD" -DZ3_ROOT="$Z3_ROOT"
+cmake --build build --target kirimasim-formal-native -j2
+ctest --test-dir build --output-on-failure
+```
+
+利用する kirimasim は [2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea) です。Linux の単一構成 Ninja、静的 slang、スレッド有効、SLANG_USE_MIMALLOC=OFF、同一の C++ ABI が前提です。kirimasim 側は KIRIMASIM_WITH_Z3=OFF、KIRIMASIM_WITH_DPI=OFF でも動作します。
+
+### 独立ビルド
+
+次の設定ではソースを固定コミットから取得します。初回はネットワークと長いビルド時間が必要です。Z3_USE_LIB_GMP=OFF を指定します。既存のビルドを流用する手順とディレクトリを分けます。
+
+```bash
+cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-standalone --target kirimasim-formal-native -j2
+ctest --test-dir build-standalone --output-on-failure
+```
+
+### macOS
+
+macOS 27.2（arm64）で確認した経路です。slang は独立ビルドと同じく固定コミットから取得し、Z3 は wheel の C++ ヘッダーと共有ライブラリを使います。実行ファイルは .venv 内の libz3 を rpath で参照するので、.venv を移動または削除すると起動できません。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install z3-solver==5.3.3.0
+export Z3_ROOT="$(.venv/bin/python -c 'import pathlib,z3; print(pathlib.Path(z3.__file__).parent)')"
+cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DZ3_ROOT="$Z3_ROOT"
+cmake --build build-macos --target kirimasim-formal-native -j"$(sysctl -n hw.ncpu)"
+ctest --test-dir build-macos --output-on-failure
+```
+
+## 実行方法
+
+```bash
+build/kirimasim-formal-native toggle 5 examples/toggle.sv out-toggle
+cat out-toggle/report.json
+```
+
+引数は順にトップ名、サンプル数（2〜256）、自己完結した SV ファイル、新規出力先です。macOS の手順でビルドした場合は `build/` を `build-macos/` に読み替えます。出力先の上書きは拒否します。結果形式は kirimasim-formal/1 です。上の例では初期値は自由で、時点0から4まで観測します。
+
+| 終了値 | 意味 |
+| --- | --- |
+| 0 | 全対象が BOUNDED_SAFE または COVERED。指定深さ内での判定です |
+| 1 | FAILED。反例の入力とレジスタを trace に保存します |
+| 2 | INCONSISTENT、入力不正、対応範囲外、対象0件。入力エラーではレポートも出力先も作成しません |
+| 3 | 実行エラー |
+| 4 | INCONCLUSIVE。範囲内の未到達、ソルバーの未決着など |
+
+## 対応範囲
+
+- トップは1個、ANSI ポート、タイミング制御は posedge clk、データは1ビットの入力とレジスタです。logic も2値として探索します。未初期化の状態は0と1の両方を許可します。1ビット定数による宣言初期値に対応します。
+- always_ff と always、if/else、順次ブロック、ノンブロッキング代入を扱います。同一プロセス内の競合は最後の有効な代入を優先し、右辺は更新前の状態を参照します。複数ドライバーは拒否します。
+- 名前付きの並行 assert、assume、cover を扱います。同じ時点の含意を assert と assume に、次周期含意を assert に使えます。$past(x) は次周期含意の後件に限定します。カバーは単純な式を使います。
+- 各時点で仮定を先に確認します。経路が途中で消失した場合は first_illegal と、それより前に見つかった反例を保持します。最後の時点で始まった未完了の次周期含意は次の深さで検査してください。
+- 階層、パッケージや $unit の信号の参照、配列、多ビット演算、明示 X/Z、非同期リセット、複数クロック、disable iff（default disable iff を含む）、連続代入、一般の SVA、非有界証明は初期版の対象外です。重要な入力の組合せは明示的な cover で検査します。空虚性全般の自動検査は未実装です。
+- Z3 の1問あたりの制限は3秒です。プロセス全体の予算は呼び出し側で管理します。入力は信頼できるローカルファイルに限ります。
+
+## 資料
+
+| 読む資料 | 内容 |
+| --- | --- |
+| [フォーマル検証入門](docs/getting-started.ja.md) | 1ビットの回路で、反転するはずの出力が変わらない反例を読み解く。ビルド前でも表を追って学べる |
+| [用語集](docs/glossary.ja.md) | SVA の記号、BMC、Z3 の応答、`report.json` の項目 |
+| [よくある質問（FAQ）](docs/faq.ja.md) | 検査の深さの決め方、カバーが未達のときの切り分け、終了値とエラーへの対処 |
+| [開発計画](docs/development-plan.ja.md) | 今後の段階、完了条件、先に決めること |
+| [レビューの記録（2026年12月13日）](docs/notes/review-2026-12-13.ja.md) | 確認した環境、見つけた問題、まだ確認していないこと |
+| [開発引き継ぎ](HANDOFF.md) | Claude Code の開始点、次の作業、変更前に再現する手順、実装の読み順 |
+| [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | 2つの検証器に共通の入力と結果の契約、終了値、段階別の開発順序 |
+| [メインの実装](src/main.cpp) | slang の AST の読み取り、遷移と検査条件の構成、Z3 での判定、report.json の出力 |
+| [スモークテスト](tests/smoke.py) | 判定結果、反例の時点、止めるべき入力と未対応の入力の実例 |
+| [乱択差分試験](tests/random_diff.py) | 乱数で作った設計の判定と反例を、仕様から書いた全列挙と比べる |
+| [例題](examples/toggle.sv) | 実行方法で使うトグル回路と、assert 2件、cover 1件 |
+
+## kirimasim シリーズ
+
+このリポジトリは kirimasim シリーズの一つとして開発しています。検証器は kirima-meta の管理対象ではありません。
+
+| リポジトリ | この検証器との関係 |
+| --- | --- |
+| [kirimasim](https://github.com/kurochan001/kirimasim) | SystemVerilog シミュレータ本体です。同じ固定版の slang を使い、既存のビルドから slang を流用できます。反例は kirimasim の 4 値のシミュレーションで再生できます |
+| [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | InFormal のフォークです。追加の CLI が同じ引数と結果形式で有界検査を実行し、反例を VCD で出力します |
+| [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | 2つの検証器に共通の仕様と試験です。同じ入力を両方に与え、独立の期待値と照合します |
+| [kirimasim-unr](https://github.com/kurochan001/kirimasim-unr) | 未達のカバレッジ点を分類するツールです。U1 で到達例の探索に使い、U1b で kirimasim-formal と比較します。P1.3 と P4a はその要求 N1、N2 に応えます |
+| [slang](https://github.com/kurochan001/slang) | kurochan001 の slang のフォークです。固定コミット `1340a98f` で設計を解析します |
+
+## ライセンス
+
+新規コードのライセンスは Apache License 2.0 with LLVM Exceptions（`Apache-2.0 WITH LLVM-exception`）です。kirimasim と同じライセンスです。[ライセンス全文](LICENSE)
+
+依存は slang [1340a98f・MIT](https://github.com/kurochan001/slang/blob/1340a98f4ff8bf99fbde96724772d7c2caace103/LICENSE)、Z3 [430d19e6・MIT](https://github.com/Z3Prover/z3/blob/430d19e697e2ec9bad79ff210d41b4a7a5fcfa3e/LICENSE.txt) を基準にします。第三者の実行物は同梱していません。再配布前にビルドに含める推移的依存と表示条件を確認してください。

@@ -8,7 +8,7 @@
 
 ## 変更前に再現すること
 
-[README](README.md) の既存ビルド利用手順を確認します。Linux での確認構成は C++23、GCC 14.2、CMake 3.31、Ninja、Python 3.12、slang `1340a98f`、Z3 5.3.3 です。`KBUILD` に kirimasim のビルドディレクトリ、`Z3_ROOT` に C++ ヘッダーとライブラリのあるディレクトリを設定し、ここから実行します。
+[README](README.ja.md) の既存ビルド利用手順を確認します。Linux での確認構成は C++23、GCC 14.2、CMake 3.31、Ninja、Python 3.12、slang `1340a98f`、Z3 5.3.3 です。`KBUILD` に kirimasim のビルドディレクトリ、`Z3_ROOT` に C++ ヘッダーとライブラリのあるディレクトリを設定し、ここから実行します。
 
 ```bash
 set -eu
@@ -21,7 +21,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest は2つです。`native-smoke` は当初の23項目に、止めるべき入力7項目、定数で偽の式4項目、未対応の入力23項目を加えた57項目を確認します。`native-random-diff` は乱数で作った300設計の判定と反例を、仕様から書いた全列挙と比べます。例題は `BOUNDED_SAFE`、`cp_high` は初期状態が任意なので時点0で到達できます。依存の取得元や ABI を変更するときは別のビルドディレクトリを使います。独立構成は CMake の設定まで確認済みです。独立構成での全依存の再ビルドと macOS は未確認です。
+CTest は2つです。`native-smoke` は当初の23項目に、止めるべき入力7項目、定数で偽の式4項目、未対応の入力23項目を加えた57項目を確認します。`native-random-diff` は乱数で作った300設計の判定と反例を、仕様から書いた全列挙と比べます。例題は `BOUNDED_SAFE`、`cp_high` は初期状態が任意なので時点0で到達できます。依存の取得元や ABI を変更するときは別のビルドディレクトリを使います。macOS（arm64、Apple clang 21）でも、slang を固定コミットから取得し Z3 に wheel を使う `build-macos` 構成で、ビルド、CTest、共通テストの42実行を確認済みです。手順は README にあり、共通テストでは `NATIVE` にこの実行ファイルを指定します。独立構成は CMake の設定まで確認済みで、Z3 を含む全依存の再ビルドは未確認です。
 
 ## 実装の読み順
 

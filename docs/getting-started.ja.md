@@ -1,6 +1,6 @@
 # フォーマル検証入門 〜 1ビットの反例を読む
 
-[README](../README.md) · [用語集](glossary.ja.md) · [よくある質問](faq.ja.md)
+[README](../README.ja.md) · [用語集](glossary.ja.md) · [よくある質問](faq.ja.md)
 
 **`en` が 1 だったら、次のクロックで見る `q` は必ず反転しているでしょうか。**
 
@@ -56,7 +56,7 @@ cp_high: cover property (@(posedge clk) q && en);
 
 ## 3. 元の回路を検査する
 
-[ビルド手順](../README.md#ビルド)を済ませ、リポジトリ直下の同じ Bash で上から順に実行してください。独立ビルドの場合は、最初の行の `build` を `build-standalone` に変えます。作業用の親ディレクトリだけを作り、各出力先は検査器に作らせます。
+[ビルド手順](../README.ja.md#ビルド)を済ませ、リポジトリ直下の同じ Bash で上から順に実行してください。独立ビルドの場合は、最初の行の `build` を `build-standalone` に変えます。作業用の親ディレクトリだけを作り、各出力先は検査器に作らせます。
 
 ~~~bash
 exe=build/kirimasim-formal-native
