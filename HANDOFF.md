@@ -8,6 +8,8 @@
 
 **Next work.** Follow the order of the [development plan](docs/development-plan.md). P1.1 (closing gaps in input checking) was finished in [PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1). Next come P1.2 (CI and build checks), P1.3 (reporting time budgets and why goals were not reached) and P4a (induction within the one-bit scope); the last two answer kirimasim-unr requests N1 and N2. The milestones and acceptance criteria for multi-bit support (P2) have been rewritten in section 4 of the plan. "Recommended order and acceptance criteria for P2" below is the draft they came from. The reasons are in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md).
 
+**Handoff of 2026-12-14.** A review of the whole series left work for this repository in the [note of 2026-12-14](docs/notes/claude-code-handoff-2026-12-14.md): keeping the order of the plan while multi-bit support is prepared, and reading the proposal of shared specification 0.3. Commits carry the trailer `Assisted-by: <tool>:<model>` and no `Co-Authored-By`; the maintainer decided this on the same day for every repository of the series.
+
 ## What to reproduce before a change
 
 Check the steps in the [README](README.md) for reusing an existing build. The configuration confirmed on Linux is C++23, GCC 14.2, CMake 3.31, Ninja, Python 3.12, slang `1340a98f` and Z3 5.3.3. Set `KBUILD` to the kirimasim build directory and `Z3_ROOT` to the directory that holds the C++ headers and library, then run the following from the repository root.
