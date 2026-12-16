@@ -55,8 +55,8 @@ struct Reader {
     std::set<string> labels;
     std::map<string, const Statement *> driver;
 
-    ExprId add(Expr expr) {
-        model.expressions.push_back(std::move(expr));
+    template <typename T> ExprId add(BitType type, T value) {
+        model.expressions.emplace_back(type, std::move(value));
         return model.expressions.size() - 1;
     }
 
@@ -81,20 +81,20 @@ struct Reader {
         if (auto n = e.as_if<IntegerLiteral>()) {
             auto v = n->getValue();
             require(!v.hasUnknown() && v.getBitWidth() == 1, "X/Z or non-scalar literal");
-            return add({type, v.as<unsigned>().value() == 1});
+            return add(type, v.as<unsigned>().value() == 1);
         }
         if (e.as_if<NamedValueExpression>()) {
             auto name = nameOf(e);
             require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
                     "unknown signal or clock used as data: " + name);
-            return add({type, name});
+            return add(type, name);
         }
         if (auto c = e.as_if<ConversionExpression>())
-            return add({type, Unary{Unary::Convert, expression(c->operand(), past)}});
+            return add(type, Unary{Unary::Convert, expression(c->operand(), past)});
         if (auto u = e.as_if<UnaryExpression>()) {
             require(u->op == UnaryOperator::LogicalNot || u->op == UnaryOperator::BitwiseNot,
                     "unsupported unary operation");
-            return add({type, Unary{Unary::Not, expression(u->operand(), past)}});
+            return add(type, Unary{Unary::Not, expression(u->operand(), past)});
         }
         if (auto b = e.as_if<BinaryExpression>()) {
             auto left = expression(b->left(), past);
@@ -102,15 +102,15 @@ struct Reader {
             switch (b->op) {
                 case BinaryOperator::LogicalAnd:
                 case BinaryOperator::BinaryAnd:
-                    return add({type, Binary{Binary::And, left, right}});
+                    return add(type, Binary{Binary::And, left, right});
                 case BinaryOperator::LogicalOr:
                 case BinaryOperator::BinaryOr:
-                    return add({type, Binary{Binary::Or, left, right}});
+                    return add(type, Binary{Binary::Or, left, right});
                 case BinaryOperator::Equality:
-                    return add({type, Binary{Binary::Equal, left, right}});
+                    return add(type, Binary{Binary::Equal, left, right});
                 case BinaryOperator::Inequality:
                 case BinaryOperator::BinaryXor:
-                    return add({type, Binary{Binary::NotEqual, left, right}});
+                    return add(type, Binary{Binary::NotEqual, left, right});
                 default:
                     break;
             }
@@ -119,7 +119,7 @@ struct Reader {
             require(past && call->isSystemCall() && call->getSubroutineName() == "$past" &&
                         call->arguments().size() == 1,
                     "only $past(x) in a next-cycle consequent");
-            return add({type, Unary{Unary::Past, expression(*call->arguments()[0])}});
+            return add(type, Unary{Unary::Past, expression(*call->arguments()[0])});
         }
         throw std::invalid_argument("unsupported RTL expression");
     }
@@ -136,11 +136,10 @@ struct Reader {
             require(branch->conditions.size() == 1 && !branch->conditions[0].pattern,
                     "unsupported conditional");
             auto cond = expression(*branch->conditions[0].expr);
-            lower(branch->ifTrue, process, add({{1, false}, Binary{Binary::And, guard, cond}}));
+            lower(branch->ifTrue, process, add({1, false}, Binary{Binary::And, guard, cond}));
             if (branch->ifFalse) {
-                auto neg = add({{1, false}, Unary{Unary::Not, cond}});
-                lower(*branch->ifFalse, process,
-                      add({{1, false}, Binary{Binary::And, guard, neg}}));
+                auto neg = add({1, false}, Unary{Unary::Not, cond});
+                lower(*branch->ifFalse, process, add({1, false}, Binary{Binary::And, guard, neg}));
             }
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             auto a = st->expr.as_if<AssignmentExpression>();
@@ -251,7 +250,7 @@ struct Reader {
         }
 
         // Resolve every expression after collecting declarations, even on unreachable paths.
-        auto enabled = add({{1, false}, true});
+        auto enabled = add({1, false}, true);
         for (auto block : blocks)
             lower(*block, block, enabled);
         require(driver.size() == model.states.size(), "undriven state");
