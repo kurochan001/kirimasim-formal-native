@@ -4,7 +4,7 @@
 
 2026年12月17日。共通仕様は [0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) です。
 
-**現在地**　P1.2 のビルド検査と CLI、P2 M0 の実装分割を手元で検証しました。対象は引き続き単一クロック・1ビットの BMC です。分割前の `ccab7a2` と共通テスト `43058a8` の有界検査317件を比較し、全件で `report.json` がバイト単位で一致しました。
+**現在地**　P1.2 のビルド検査と CLI、P2 M0 の実装分割を手元で検証しました。単一クロック・1ビットの BMC に加えて帰納的検査をオプションで試せます。分割前の `ccab7a2` と共通テスト `43058a8` の有界検査317件を比較し、全件で `report.json` がバイト単位で一致しました。
 
 **次の作業**　[CI](.github/workflows/native.yml) の Linux 2 構成を PR と main で確かめ、キャッシュの有無と所要時間を記録します。[開発計画](docs/development-plan.ja.md) の P1.3 はオプションで実装しました。[共通仕様 0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) は時間予算 0 を終了値 2 で拒否します。この案に合わせて0を拒否し、実際に時間切れになる検査で未決着を試験します。多ビットの値の表現は D4 と一致します。
 
@@ -49,6 +49,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 | [Model](src/model.hpp) | 幅と符号を持つ式、初期値、順序付きの条件付き代入、仮定と目標を保持します。slang と Z3 への参照を持ちません。 |
 | [Encoder](src/encoding.cpp) | 代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。`$past` は次周期含意の後件だけです。 |
 | [search](src/search.cpp) | 各時点で仮定を先に調べ、目標ごとに最初の証拠を保存します。後で経路が消えても保存済みの証拠は有効です。 |
+| [induct](src/induction.cpp) | 候補は状態だけを参照します。3つの式を別々に解き、初期値は包含の検査だけに課します。 |
 | [report](src/report.cpp) | 個別判定と全体判定を集計し、JSON と終了値を返します。 |
 
 検査の深さは2〜256サンプルです。`report.json` の `schema` は `kirimasim-formal/1`、`backend` は `native` です。`sample` は0始まり、`trace` はその時点までの入力と状態を含みます。未達の cover は個別に `NOT_REACHED` とし、全体は未決着にします。終了値の対応表は README にあります。

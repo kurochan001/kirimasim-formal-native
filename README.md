@@ -27,7 +27,7 @@ The checker supports single-clock, one-bit circuits under shared specification 0
 | P1.1 | Closing gaps in input checking, random differential testing | Done ([PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)) |
 | P1.2 | CI, build checks, version output, registration in the series | Local checks passed. GitHub Actions runs and series registration are pending |
 | P1.3 | Time budgets, reasons and signal types (kirimasim-unr N1) | Opt-in implementation of the shared 0.3 proposal. Existing calls retain 0.2 output |
-| P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | Not started |
+| P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0 complete. Multi-bit inputs are still rejected |
 | P3–P7 | Arrays, reset and SVA; k-induction; IC3/PDR; performance and distribution; comparison with external tools | Not started |
 
@@ -130,6 +130,27 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
 - `budget` gives effective limits (`null` for unlimited), `versions` gives the checker and dependency versions, and `signals` lists the kind, width, signedness and indices of each input and state except the clock.
 - `properties[].checked_samples` counts the completed prefix. Sample zero counts for next-cycle implications even though no obligation can end there. A witness gives `sample + 1`.
 - `reason` is `witness`, `bound_exhausted`, `query_timeout`, `total_timeout`, `unknown` or `inconsistent`. A goal query that times out leaves other goals eligible for checking. If a path query is undecided or the total budget expires, `stop_reason` records why the search stopped. Earlier witnesses remain valid.
+
+### One-bit induction (experimental)
+
+Use `--induct LABEL TOP SOURCE.sv NEW_DIR` to target one assertion violation or cover hit. Omit the depth. This example checks `ap_flip` over a transition from an arbitrary state.
+
+```bash
+build/kirimasim-formal-native --induct ap_flip --invariant "1'b1" toggle examples/toggle.sv out-flip
+cat out-flip/induction.json
+```
+
+For a same-sample property over state only, the default candidate `P` negates the goal. Supply `--invariant EXPR` for input-dependent properties or next-cycle implications. Use register names, `1'b0`, `1'b1`, parentheses and `! ~ == != & ^ | && ||` with SystemVerilog precedence. Inputs, clocks, history and unknown values are excluded.
+
+`induction.json` (`kirimasim-formal/induction/1`) records the predicate, target, assumption labels, budgets, signals, versions and three independent results.
+
+| Check | Condition for `SAT` |
+| --- | --- |
+| `initiation` | An initial state violates `P` before applying assumptions |
+| `closure` | A transition from any state satisfying `P` under the current assumptions leads outside `P` |
+| `exclusion` | A state satisfying `P` admits the goal under the assumptions. Next-cycle implications use one transition and assumptions at both samples |
+
+Three `UNSAT` results give `ALL_UNSAT` (exit 0). Any `SAT` gives `CANDIDATE_REJECTED` (1). Remaining cases give `INCONCLUSIVE` (4). An undecided check includes a reason. The `frames` of a `SAT` check can start in an unreachable state. Check assumption consistency separately. This mode does not write `report.json`.
 
 ## Scope
 

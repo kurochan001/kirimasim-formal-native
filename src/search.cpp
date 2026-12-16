@@ -18,8 +18,7 @@ Result search(const Model &model, int depth, const Budget &budget) {
             break;
         }
         if (t) encoder.transition(solver, t - 1);
-        for (const auto &p : model.properties)
-            if (p.kind == Property::Assume) solver.add(encoder.holds(p, t));
+        encoder.assume(solver, t);
 
         // Earlier witnesses remain valid if no legal path reaches this sample.
         auto paths = queries.check();
@@ -39,9 +38,9 @@ Result search(const Model &model, int depth, const Budget &budget) {
                 finding.checkedSamples = 1; // No obligation can finish at sample zero.
                 continue;
             }
-            auto term = encoder.holds(p, t);
+            auto term = encoder.goal(p, t);
             solver.push();
-            solver.add(p.kind == Property::Assert ? !term : term);
+            solver.add(term);
             auto answer = queries.check();
             if (answer && *answer == z3::sat) finding.trace = encoder.trace(solver.get_model(), t);
             solver.pop();

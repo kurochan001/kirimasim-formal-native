@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-#include "model.hpp"
+#include "induction.hpp"
 #include "versions.hpp"
 #include <fstream>
 #include <iostream>
@@ -21,6 +21,15 @@ void writeTrace(std::ostream &out, const Trace &trace) {
         out << '}';
     }
     out << ']';
+}
+
+void writeAssumptions(std::ostream &out, const Model &model) {
+    bool first = true;
+    for (const auto &p : model.properties)
+        if (p.kind == Property::Assume) {
+            out << (first ? "" : ",") << '"' << p.id << '"';
+            first = false;
+        }
 }
 
 void writeDetails(std::ostream &out, const Model &model, const Budget &budget) {
@@ -66,14 +75,9 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     out.open(dir / "report.json");
     out << "{\"schema\":\"kirimasim-formal/1\",\"backend\":\"native\",\"top\":\"" << model.top
         << "\",\"depth\":" << depth << ",\"assumptions\":[";
-    bool first = true;
-    for (const auto &p : model.properties)
-        if (p.kind == Property::Assume) {
-            out << (first ? "" : ",") << '"' << p.id << '"';
-            first = false;
-        }
+    writeAssumptions(out, model);
     out << "],\"properties\":[";
-    first = true;
+    bool first = true;
     for (std::size_t i = 0; i < model.properties.size(); ++i) {
         const auto &p = model.properties[i];
         if (p.kind == Property::Assume) continue;
@@ -117,5 +121,45 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     out.close();
     std::cout << status << '\n';
     return inconsistent ? 2 : failed ? 1 : undecided ? 4 : 0;
+}
+
+int reportInduction(const Model &model, const Candidate &candidate, const Induction &result,
+                    const Budget &budget, const std::filesystem::path &dir) {
+    std::ofstream out;
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out.open(dir / "induction.json");
+    out << R"({"schema":"kirimasim-formal/induction/1","backend":"native","top":")" << model.top
+        << R"(","target":{"id":")" << candidate.target.id << R"(","kind":")"
+        << (candidate.target.kind == Property::Assert ? "assert" : "cover") << R"("},"invariant":")"
+        << candidate.expression << R"(","assumptions":[)";
+    writeAssumptions(out, model);
+    out << R"(],"checks":{)";
+    bool sat = false, pending = false;
+    auto write = [&](std::string_view name, const Obligation &check) {
+        out << '"' << name << R"(":{"status":")";
+        if (check.stop) {
+            pending = true;
+            out << R"(INCONCLUSIVE","reason":")" << nameOf(*check.stop) << '"';
+        } else if (!check.frames.empty()) {
+            sat = true;
+            out << R"(SAT","frames":)";
+            writeTrace(out, check.frames);
+        } else {
+            out << "UNSAT\"";
+        }
+        out << '}';
+    };
+    write("initiation", result.initiation);
+    out << ',';
+    write("closure", result.closure);
+    out << ',';
+    write("exclusion", result.exclusion);
+    auto status = sat ? "CANDIDATE_REJECTED" : pending ? "INCONCLUSIVE" : "ALL_UNSAT";
+    out << R"(},"status":")" << status << '"';
+    writeDetails(out, model, budget);
+    out << "}\n";
+    out.close();
+    std::cout << status << '\n';
+    return sat ? 1 : pending ? 4 : 0;
 }
 } // namespace native

@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#include "induction.hpp"
+#include "encoding.hpp"
+#include "queries.hpp"
+#include <algorithm>
+#include <stdexcept>
+
+namespace native {
+namespace {
+constexpr BitType bit{1, false};
+
+// A separate Boolean grammar keeps candidate text out of the design and preprocessor.
+// Precedence follows SystemVerilog for this one-bit subset.
+struct Operator {
+    std::string_view token;
+    int precedence;
+    Binary::Op op;
+};
+constexpr Operator operators[] = {
+    {"||", 1, Binary::Or},       {"&&", 2, Binary::And}, {"|", 3, Binary::Or},
+    {"^", 4, Binary::NotEqual},  {"&", 5, Binary::And},  {"==", 6, Binary::Equal},
+    {"!=", 6, Binary::NotEqual},
+};
+
+class Predicate {
+    Model &model;
+    std::string_view rest;
+    unsigned nodes = 0;
+
+    void skip() { rest.remove_prefix(std::min(rest.size(), rest.find_first_not_of(" \t\r\n"))); }
+
+    bool take(std::string_view token) {
+        skip();
+        if (!rest.starts_with(token)) return false;
+        rest.remove_prefix(token.size());
+        return true;
+    }
+
+    ExprId atom() {
+        if (++nodes > 256) throw std::invalid_argument("invariant too complex");
+        if (take("(")) {
+            auto id = expression(1);
+            if (!take(")")) throw std::invalid_argument("missing ')' in invariant");
+            return id;
+        }
+        if (take("!") || take("~")) return model.add(bit, Unary{Unary::Not, atom()});
+        if (take("1'b1")) return model.add(bit, true);
+        if (take("1'b0")) return model.add(bit, false);
+        auto n = rest.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+        std::string name(rest.substr(0, n));
+        if (!model.states.contains(name))
+            throw std::invalid_argument("invariant requires a state signal: " + name);
+        rest.remove_prefix(name.size());
+        return model.add(bit, name);
+    }
+
+    ExprId expression(int minimum) {
+        auto left = atom();
+        while (true) {
+            skip();
+            if (rest.starts_with("^~"))
+                throw std::invalid_argument("unsupported invariant operator");
+            auto op =
+                std::ranges::find_if(operators, [&](auto &o) { return rest.starts_with(o.token); });
+            if (op == std::end(operators) || op->precedence < minimum) return left;
+            rest.remove_prefix(op->token.size());
+            auto right = expression(op->precedence + 1);
+            left = model.add(bit, Binary{op->op, left, right});
+        }
+    }
+
+  public:
+    Predicate(Model &model, std::string_view text) : model(model), rest(text) {}
+    ExprId parse() {
+        auto id = expression(1);
+        skip();
+        if (!rest.empty()) throw std::invalid_argument("unexpected text in invariant");
+        return id;
+    }
+};
+
+// Also validate the inferred predicate. Only emit known tokens and validated identifiers.
+std::string render(const Model &model, ExprId id) {
+    const auto &expr = model.expressions.at(id);
+    if (auto v = std::get_if<bool>(&expr.value)) return *v ? "1'b1" : "1'b0";
+    if (auto signal = std::get_if<std::string>(&expr.value)) {
+        if (!model.states.contains(*signal))
+            throw std::invalid_argument(
+                "input in inferred predicate, supply a state-only --invariant");
+        return *signal;
+    }
+    if (auto u = std::get_if<Unary>(&expr.value)) {
+        if (u->op == Unary::Past) throw std::invalid_argument("history in invariant");
+        auto operand = render(model, u->operand);
+        if (u->op == Unary::Not) operand.insert(0, "!");
+        return operand;
+    }
+    const auto &b = std::get<Binary>(expr.value);
+    const char *op = b.op == Binary::And     ? " && "
+                     : b.op == Binary::Or    ? " || "
+                     : b.op == Binary::Equal ? " == "
+                                             : " != ";
+    auto text = render(model, b.left);
+    text.insert(0, "(");
+    return text + op + render(model, b.right) + ")";
+}
+} // namespace
+
+Candidate candidate(Model &model, std::string_view label,
+                    const std::optional<std::string> &invariant) {
+    auto target = std::ranges::find(model.properties, label, &Property::id);
+    if (target == model.properties.end() || target->kind == Property::Assume)
+        throw std::invalid_argument("expected an assert or cover label");
+    for (const auto &e : model.expressions)
+        if (e.type.width != 1) throw std::invalid_argument("induction requires scalar expressions");
+    ExprId id;
+    if (invariant) {
+        id = Predicate(model, *invariant).parse();
+    } else {
+        if (target->delayed)
+            throw std::invalid_argument("next-cycle assertion requires --invariant");
+        id = target->rhs;
+        if (target->lhs) {
+            auto neg = model.add(bit, Unary{Unary::Not, *target->lhs});
+            id = model.add(bit, Binary{Binary::Or, neg, id});
+        }
+        if (target->kind == Property::Cover) id = model.add(bit, Unary{Unary::Not, id});
+    }
+    return {*target, id, render(model, id)};
+}
+
+Induction induct(const Model &model, const Candidate &candidate, const Budget &budget) {
+    z3::context ctx;
+    Encoder encoder(model, ctx);
+    auto predicate = encoder.eval(candidate.predicate, 0);
+    auto check = [&](int end, auto constrain) {
+        Obligation result;
+        Queries queries(ctx, budget);
+        constrain(queries.solver);
+        auto answer = queries.check();
+        if (!answer)
+            result.stop = answer.error();
+        else if (*answer == z3::sat)
+            result.frames = encoder.trace(queries.solver.get_model(), end);
+        return result;
+    };
+
+    Induction result;
+    result.initiation = check(0, [&](auto &solver) {
+        encoder.initialize(solver);
+        solver.add(!predicate);
+    });
+    result.closure = check(1, [&](auto &solver) {
+        solver.add(predicate);
+        encoder.assume(solver, 0);
+        encoder.transition(solver, 0);
+        solver.add(!encoder.eval(candidate.predicate, 1));
+    });
+    const int end = candidate.target.delayed ? 1 : 0;
+    result.exclusion = check(end, [&](auto &solver) {
+        solver.add(predicate);
+        encoder.assume(solver, 0);
+        if (end) {
+            encoder.transition(solver, 0);
+            encoder.assume(solver, 1);
+        }
+        solver.add(encoder.goal(candidate.target, end));
+    });
+    return result;
+}
+} // namespace native

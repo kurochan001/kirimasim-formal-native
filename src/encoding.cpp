@@ -63,6 +63,16 @@ z3::expr Encoder::holds(const Property &p, int t) const {
     return z3::implies(eval(*p.lhs, t - (p.delayed ? 1 : 0)), rhs);
 }
 
+void Encoder::assume(z3::solver &solver, int t) const {
+    for (const auto &p : model.properties)
+        if (p.kind == Property::Assume) solver.add(holds(p, t));
+}
+
+z3::expr Encoder::goal(const Property &p, int t) const {
+    auto term = holds(p, t);
+    return p.kind == Property::Assert ? !term : term;
+}
+
 Trace Encoder::trace(const z3::model &solution, int end) const {
     Trace frames;
     for (int t = 0; t <= end; ++t) {

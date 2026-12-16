@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-#include "model.hpp"
+#include "induction.hpp"
 #include "versions.hpp"
 #include <charconv>
 #include <iostream>
@@ -9,8 +9,11 @@
 namespace {
 constexpr std::string_view usage =
     "usage: kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR [options]\n"
+    "       kirimasim-formal-native --induct LABEL TOP SOURCE.sv NEW_DIR [options]\n"
     "       kirimasim-formal-native --help | --version\n"
     "DEPTH is 2..256 samples. NEW_DIR must not exist.\n"
+    "  --induct LABEL        Check a candidate for one assert or cover in induction.json\n"
+    "  --invariant EXPR      State predicate for --induct (default: negate the goal)\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
     "  --query-timeout-ms N  Limit each solver query (default 3000 ms)\n"
     "  --total-timeout-s N   Limit elapsed search time from startup (default unlimited)\n"
@@ -25,7 +28,11 @@ unsigned positive(std::string_view key, std::string_view text) {
     return static_cast<unsigned>(n);
 }
 
-std::vector<std::string> parse(int argc, char **argv, native::Options &options) {
+struct Command : native::Options {
+    std::optional<std::string> target, invariant;
+};
+
+std::vector<std::string> parse(int argc, char **argv, Command &options) {
     std::vector<std::string> args;
     bool positional = false, querySet = false, detailsSet = false;
     for (int i = 1; i < argc; ++i) {
@@ -45,15 +52,23 @@ std::vector<std::string> parse(int argc, char **argv, native::Options &options) 
         }
         auto split = arg.find('=');
         auto key = arg.substr(0, split);
-        if (key != "--query-timeout-ms" && key != "--total-timeout-s")
+        if (key != "--query-timeout-ms" && key != "--total-timeout-s" && key != "--induct" &&
+            key != "--invariant")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
             (key == "--total-timeout-s" && options.budget.totalSeconds))
             throw std::invalid_argument("repeated option: " + std::string(key));
         if (split == arg.npos && ++i == argc)
             throw std::invalid_argument("missing value for " + std::string(key));
-        auto n =
-            positive(key, split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1));
+        auto value = split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1);
+        if (key == "--induct" || key == "--invariant") {
+            auto &dest = key == "--induct" ? options.target : options.invariant;
+            if (dest || value.empty())
+                throw std::invalid_argument("invalid or repeated " + std::string(key));
+            dest = value;
+            continue;
+        }
+        auto n = positive(key, value);
         if (key == "--query-timeout-ms") {
             options.budget.queryMs = n;
             querySet = true;
@@ -61,7 +76,11 @@ std::vector<std::string> parse(int argc, char **argv, native::Options &options) 
             options.budget.totalSeconds = n;
         }
     }
-    if (args.size() != 4)
+    if (options.target && args.size() != 3)
+        throw std::invalid_argument("expected --induct LABEL TOP SOURCE.sv NEW_DIR (see --help)");
+    if (!options.target && options.invariant)
+        throw std::invalid_argument("--invariant requires --induct");
+    if (!options.target && args.size() != 4)
         throw std::invalid_argument("expected TOP DEPTH SOURCE.sv NEW_DIR (see --help)");
     return args;
 }
@@ -69,7 +88,7 @@ std::vector<std::string> parse(int argc, char **argv, native::Options &options) 
 
 int main(int argc, char **argv) {
     try {
-        native::Options options;
+        Command options;
         if (argc == 1) {
             std::cerr << usage;
             return 2;
@@ -86,12 +105,20 @@ int main(int argc, char **argv) {
             return 0;
         }
         auto args = parse(argc, argv, options);
+        if (!versions.supported()) throw std::invalid_argument("Z3 5.3.3 required");
+        if (options.target) {
+            auto model = native::readDesign(args[0], args[1]);
+            auto predicate = native::candidate(model, *options.target, options.invariant);
+            if (!std::filesystem::create_directory(args[2]))
+                throw std::invalid_argument("output directory already exists");
+            auto result = native::induct(model, predicate, options.budget);
+            return native::reportInduction(model, predicate, result, options.budget, args[2]);
+        }
         const auto &raw = args[1];
         int depth = 0;
         auto [end, err] = std::from_chars(raw.data(), raw.data() + raw.size(), depth);
         if (err != std::errc{} || end != raw.data() + raw.size() || depth < 2 || depth > 256)
             throw std::invalid_argument("depth must be 2..256 samples");
-        if (!versions.supported()) throw std::invalid_argument("Z3 5.3.3 required");
         auto model = native::readDesign(args[0], args[2]);
         if (!std::filesystem::create_directory(args[3]))
             throw std::invalid_argument("output directory already exists");

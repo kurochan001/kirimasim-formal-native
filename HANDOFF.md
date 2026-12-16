@@ -4,7 +4,7 @@
 
 2026-12-17. The shared specification is [0.2 (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md).
 
-**Current state.** The P1.2 build checks and CLI and the P2 M0 implementation split passed local tests. The scope remains single-clock, one-bit BMC. All 317 bounded runs from shared tests `43058a8` produced byte-identical `report.json` files compared with the pre-split checker at `ccab7a2`.
+**Current state.** The P1.2 build checks and CLI and the P2 M0 implementation split passed local tests. One-bit induction is available alongside single-clock BMC. All 317 bounded runs from shared tests `43058a8` produced byte-identical `report.json` files compared with the pre-split checker at `ccab7a2`.
 
 **Next work.** Verify both Linux [CI jobs](.github/workflows/native.yml) on PRs and main. Record timings with and without the cache. P1.3 of the [plan](docs/development-plan.md) is opt-in. The [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) rejects a zero budget with exit code 2. The CLI follows that proposal. The timeout tests use a real solver deadline. The multi-bit value format agrees with D4.
 
@@ -49,6 +49,7 @@ By default the script runs eight suites in a temporary directory. Use `--depths 
 | [Model](src/model.hpp) | Own expressions with width and signedness, initial values, ordered guarded assignments, assumptions and targets, independently of slang and Z3. |
 | [Encoder](src/encoding.cpp) | Right-hand sides read the old frame. The last enabled assignment wins. Only next-cycle consequents may use `$past`. |
 | [search](src/search.cpp) | Check assumptions first at each sample. Retain the first witness for each goal even if paths end later. |
+| [induct](src/induction.cpp) | Candidates refer only to state. Check three formulas independently and apply initial values only to initiation. |
 | [report](src/report.cpp) | Compute individual and overall verdicts, write JSON and return the exit code. |
 
 The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-formal/1` and `backend` is `native`. `sample` counts from 0, and `trace` holds the inputs and states up to that sample. Each cover that is not reached is marked `NOT_REACHED`, and the overall result is undecided. The table of exit codes is in the README.

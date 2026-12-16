@@ -17,10 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-exe = Path(sys.argv[1]).resolve()
-count = int(sys.argv[2]) if len(sys.argv) > 2 else 300
-seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-rng = random.Random(seed)
+rng = random.Random()
 INPUTS = ["x", "y"]
 
 
@@ -231,35 +228,40 @@ def replay(states, init, blocks, goals, label, sample, trace):
     check(value == (goal[1] == "cover"), "trace does not show the goal")
 
 
-compared = witnesses = 0
-with tempfile.TemporaryDirectory() as tmp:
-    base = Path(tmp)
-    for n in range(count):
-        states, init, blocks, goals = make_case()
-        depth = rng.randint(2, 6)
-        sv = source(states, init, blocks, goals)
-        (base / "case.sv").write_text(sv)
-        target = base / str(n)
-        p = subprocess.run([exe, "m", str(depth), base / "case.sv", target],
-                           capture_output=True, text=True, timeout=30)
-        try:
-            check(p.returncode != 2 or target.exists(), "rejected: " + p.stderr)
-            status, code, stop, props = reference(states, init, blocks, goals, depth)
-            check(p.returncode == code, "exit %d, expected %d" % (p.returncode, code))
-            r = json.loads((target / "report.json").read_text())
-            check((r["status"], r.get("first_illegal", -1)) == (status, stop), "verdict or dead end")
-            check(sorted(r["assumptions"]) == sorted(g[0] for g in goals if g[1] == "assume"),
-                  "assumption inventory")
-            got = {q["id"]: q for q in r["properties"]}
-            check(sorted(got) == sorted(props), "property inventory")
-            for label, (state, sample) in props.items():
-                check((got[label]["status"], got[label].get("sample")) == (state, sample),
-                      "unexpected result for " + label)
-                if sample is not None:
-                    replay(states, init, blocks, goals, label, sample, got[label]["trace"])
-                    witnesses += 1
-            compared += 1
-        except RuntimeError as ex:
-            print("case %d of seed %d at depth %d: %s\n%s" % (n, seed, depth, ex, sv), file=sys.stderr)
-            raise
-print("%d random designs compared, %d traces replayed (seed %d)" % (compared, witnesses, seed))
+if __name__ == "__main__":
+    exe = Path(sys.argv[1]).resolve()
+    count = int(sys.argv[2]) if len(sys.argv) > 2 else 300
+    seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    rng.seed(seed)
+    compared = witnesses = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        for n in range(count):
+            states, init, blocks, goals = make_case()
+            depth = rng.randint(2, 6)
+            sv = source(states, init, blocks, goals)
+            (base / "case.sv").write_text(sv)
+            target = base / str(n)
+            p = subprocess.run([exe, "m", str(depth), base / "case.sv", target],
+                               capture_output=True, text=True, timeout=30)
+            try:
+                check(p.returncode != 2 or target.exists(), "rejected: " + p.stderr)
+                status, code, stop, props = reference(states, init, blocks, goals, depth)
+                check(p.returncode == code, "exit %d, expected %d" % (p.returncode, code))
+                r = json.loads((target / "report.json").read_text())
+                check((r["status"], r.get("first_illegal", -1)) == (status, stop), "verdict or dead end")
+                check(sorted(r["assumptions"]) == sorted(g[0] for g in goals if g[1] == "assume"),
+                      "assumption inventory")
+                got = {q["id"]: q for q in r["properties"]}
+                check(sorted(got) == sorted(props), "property inventory")
+                for label, (state, sample) in props.items():
+                    check((got[label]["status"], got[label].get("sample")) == (state, sample),
+                          "unexpected result for " + label)
+                    if sample is not None:
+                        replay(states, init, blocks, goals, label, sample, got[label]["trace"])
+                        witnesses += 1
+                compared += 1
+            except RuntimeError as ex:
+                print("case %d of seed %d at depth %d: %s\n%s" % (n, seed, depth, ex, sv), file=sys.stderr)
+                raise
+    print("%d random designs compared, %d traces replayed (seed %d)" % (compared, witnesses, seed))

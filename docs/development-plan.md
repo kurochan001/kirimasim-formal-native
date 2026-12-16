@@ -109,7 +109,7 @@ On 2026-12-17 we implemented the [shared 0.3 proposal](https://github.com/kuroch
 
 ### P4a Induction within the one-bit scope (N2)
 
-This brings part of P4 of the shared specification forward. kirimasim-unr's U2a asks "what is the smallest change that adds induction to the native checker?". Here is the current draft answer.
+**Experimental implementation, 2026-12-17.** See the [CLI](../README.md#one-bit-induction-experimental) and [implementation](../src/induction.cpp). L0 gives all UNSAT for `cp_11` and only closure SAT (01 → 10) for `cp_10`. [Random testing](../tests/random_induction.py) matched enumeration on 1,000 cases (seed 1), replayed 1,696 SAT results and caught a mutation replacing the successor with the current state in closure. Proposed shared fixtures include both L0 goals and a delayed implication whose successor violates an assumption. D3 awaits agreement with the consumer.
 
 Let `s` be the state, `i` the inputs, `I` the initial condition, `A` the assumptions, `T` the transition, `G` the goal and `P` the candidate invariant. The checks are the same three as in kirimasim-unr's specification.
 
@@ -121,11 +121,11 @@ Let `s` be the state, `i` the inputs, `I` the initial condition, `A` the assumpt
 
 The current implementation builds the per-sample signals, the transition and the checked conditions in separate functions. Adding an unrolling without the initial-value constraints is enough to build the three formulas. For an `assert` with next-cycle implication, it is enough to check that a single transition from any state satisfying `P` does not violate it; no history state is needed.
 
-- [ ] The first version uses the negation of the goal as `P` directly. No additional input format is needed. For `cp_11` of example L0, the three checks pass with `P = !(hi && lo)`. `cp_10` stops at the closure check.
-- [ ] The second version takes auxiliary invariants that people write with RTL signal names, in a form that can be passed without editing the DUT's files. A `P` that refers to inputs is rejected.
-- [ ] A counterexample to the closure check may start from an unreachable state. Do not report it as a violation; output the pair of states as is.
-- [ ] Keep the results apart from the bounded check's `report.json`, and write the result of each of the three checks, the `P` and assumptions used, and any undecided solver results. The verdict name `PROVEN` is not used. Whether to accept a result is up to kirimasim-unr.
-- [ ] Extend the random differential test. Compute the reachable set by exhaustive enumeration until it is closed, and confirm that no goal for which the checker reports all three checks passing is in the reachable set, and that the truth values of the three formulas match the enumeration.
+- [x] The first version uses the negation of the goal as `P` directly. No additional input format is needed. For `cp_11` of example L0, the three checks pass with `P = !(hi && lo)`. `cp_10` stops at the closure check.
+- [x] The second version takes auxiliary invariants that people write with RTL signal names, in a form that can be passed without editing the DUT's files. A `P` that refers to inputs is rejected.
+- [x] A counterexample to the closure check may start from an unreachable state. Do not report it as a violation; output the pair of states as is.
+- [x] Keep the results apart from the bounded check's `report.json`, and write the result of each of the three checks, the `P` and assumptions used, and any undecided solver results. The verdict name `PROVEN` is not used. Whether to accept a result is up to kirimasim-unr.
+- [x] Extend the random differential test. Compute the reachable set by exhaustive enumeration until it is closed, and confirm that no goal for which the checker reports all three checks passing is in the reachable set, and that the truth values of the three formulas match the enumeration.
 
 The completion criteria are that the two L0 points give the results above; that examples whose invariant does not contain the initial states, is not closed, or overlaps the goal each stop at the right check; and that the random differential test finds no disagreement.
 

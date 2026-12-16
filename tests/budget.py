@@ -115,4 +115,16 @@ check(r["stop_reason"] == "total_timeout" and findings(r) == {
     "hard": ("INCONCLUSIVE", "total_timeout", 0),
     "ok": ("INCONCLUSIVE", "total_timeout", 0),
 }, r)
+with tempfile.TemporaryDirectory() as work:
+    sv, out = Path(work) / "hard.sv", Path(work) / "out"
+    sv.write_text(hard)
+    p = subprocess.run([exe, "--induct", "hard", "--invariant", "1'b1", "m", sv, out,
+                        "--query-timeout-ms=100"], text=True, capture_output=True, timeout=15)
+    check(p.returncode == 4, p)
+    r = json.loads((out / "induction.json").read_text())
+    check(r["status"] == "INCONCLUSIVE" and r["checks"] == {
+        "initiation": {"status": "UNSAT"},
+        "closure": {"status": "UNSAT"},
+        "exclusion": {"status": "INCONCLUSIVE", "reason": "query_timeout"},
+    }, r)
 print("budget validation, signal types, reasons, early witnesses and both deadlines passed")

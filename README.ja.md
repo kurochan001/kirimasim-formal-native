@@ -27,7 +27,7 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 | P1.1 | 入力検査の穴ふさぎ、乱択差分試験 | 完了（[PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)） |
 | P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | 手元で検査済み。GitHub Actions の実行とシリーズへの登録は未確認 |
 | P1.3 | 時間予算、未達の理由、信号表（kirimasim-unr N1） | 共通仕様 0.3 案をオプションで試せます。従来の呼び出しは 0.2 の出力を維持 |
-| P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | 未着手 |
+| P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | `--induct` で候補と3項目の結果を `induction.json` に出力。連携形式は試験中 |
 | P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | M0（実装分割）完了。多ビットの受理は M1 以降 |
 | P3〜P7 | 配列・リセット・SVA、k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | 未着手 |
 
@@ -130,6 +130,27 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
 - `budget` に指定値または既定値（制限なしは `null`）、`versions` に検査器と依存の版、`signals` にクロック以外の各入力・状態の種別、幅、符号、添字を記録します。
 - `properties[].checked_samples` は先頭から検査済みのサンプル数です。時点0で完了できない次周期含意も、時点0を観測した時点で1と数えます。証拠があれば `sample + 1` です。
 - `reason` は `witness`（証拠あり）、`bound_exhausted`（指定深さを完了）、`query_timeout`（1問の上限）、`total_timeout`（全体の上限）、`unknown`（その他の未決着）、`inconsistent`（合法な経路が消失）のいずれかです。1問が未決着でも他の目標を調べます。経路の検査や全体の予算で探索が止まると `stop_reason` も記録します。取得済みの証拠は保持します。
+
+### 1ビットの帰納的検査（試験機能）
+
+`--induct LABEL TOP SOURCE.sv NEW_DIR` で、一つの assert の違反または cover の到達を目標にします。深さの指定は不要です。次の例では、任意の状態から 1 回遷移したときの `ap_flip` を調べます。
+
+```bash
+build/kirimasim-formal-native --induct ap_flip --invariant "1'b1" toggle examples/toggle.sv out-flip
+cat out-flip/induction.json
+```
+
+状態だけを使う同周期の性質では、既定の候補 `P` は目標の否定です。入力を参照する性質や次周期含意には `--invariant EXPR` で候補を指定します。式にはレジスタ名、`1'b0`、`1'b1`、括弧、`! ~ == != & ^ | && ||` が使えます。優先順位は SystemVerilog と同じです。入力、クロック、履歴、未知値は使えません。
+
+`induction.json`（`kirimasim-formal/induction/1`）には候補、目標、仮定のラベル、時間予算、信号表、版、次の3項目の結果を記録します。
+
+| 検査 | `SAT` になる条件 |
+| --- | --- |
+| `initiation` | 仮定を加える前の初期状態で `P` が偽になる |
+| `closure` | `P` を満たす任意の状態から、現在の仮定に従う 1 遷移で `P` が偽になる |
+| `exclusion` | `P` を満たす状態で仮定のもとで目標が成立する。次周期含意では両時点に仮定を課す |
+
+3項目すべてが `UNSAT` なら `ALL_UNSAT`（終了値0）、一つでも `SAT` なら `CANDIDATE_REJECTED`（1）、残りは `INCONCLUSIVE`（4）です。未決着の項目には理由を付けます。`SAT` の `frames` は初期状態から到達できない場合もあります。仮定の整合性は別途確認してください。通常の `report.json` は出力しません。
 
 ## 対応範囲
 

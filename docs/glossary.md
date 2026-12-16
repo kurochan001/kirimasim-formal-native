@@ -19,6 +19,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | Legal path | A sequence of inputs and states that satisfies the initial conditions, the transition and every assumption up to that sample. Paths that violate an `assert` are also searched. |
 | Reachability | The question of whether a state that satisfies some condition can be reached from an initial state. Claiming that it is unreachable needs evidence that it cannot be reached, including beyond the length examined. |
 | BMC (Bounded Model Checking) | A method that unrolls the circuit in time up to a given length and searches for counterexamples and witnesses. The native checker uses it. |
+| Inductive invariant | A state predicate that includes all initial states and is preserved by every transition under the assumptions. `--induct` also checks for overlap with the goal. |
 | Unbounded proof | Shows that a property holds with no upper limit on time. Outside the current version. |
 | Safety and liveness | "A forbidden state never occurs" is an example of safety; "every request is eventually answered" is an example of liveness. An unbounded "eventually" cannot be confirmed by observing a finite length alone. |
 

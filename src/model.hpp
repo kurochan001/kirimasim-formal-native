@@ -54,6 +54,11 @@ struct Model {
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<Property> properties;
+
+    template <typename T> ExprId add(BitType type, T value) {
+        expressions.emplace_back(type, std::move(value));
+        return expressions.size() - 1;
+    }
 };
 
 using Frame = std::vector<std::pair<std::string, bool>>;
