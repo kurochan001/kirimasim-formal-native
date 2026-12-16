@@ -9,7 +9,7 @@ SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix", "vect
 
 
 def check_suite(run, options, root, suite):
-    plan = run.matrix(suite)
+    plan = run.matrix(suite, options.depths)
     if not plan:
         raise RuntimeError(f"empty {suite} suite")
     # Only compute oracle verdicts for designs the checker is expected to accept.
@@ -43,6 +43,7 @@ def main():
     parser.add_argument("shared", type=Path, help="trusted kirimasim-formal-tests checkout")
     parser.add_argument("--out", type=Path, help="keep reports in a new directory")
     parser.add_argument("--suite", choices=SUITES, action="append")
+    parser.add_argument("--depths", help="override suite depths with N or FIRST..LAST (2..256)")
     parser.add_argument("--accept-vector", action="append", default=[], metavar="TOP",
                         help="require BMC for this multi-bit top, keeping the other rejection tests")
     parser.add_argument("--sim", type=Path, help="also replay assertion failures with kirimasim")
@@ -52,6 +53,11 @@ def main():
     sys.path.insert(0, str(options.shared.resolve()))
     import run
 
+    if options.depths is not None:
+        try:
+            options.depths = run.depth_range(options.depths)
+        except argparse.ArgumentTypeError as exc:
+            parser.error(str(exc))
     suites = options.suite or SUITES
     if len(suites) != len(set(suites)):
         parser.error("each suite can be selected only once")

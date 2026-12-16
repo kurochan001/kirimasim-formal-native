@@ -6,7 +6,7 @@
 
 **Current state.** The P1.2 build checks and CLI and the P2 M0 implementation split passed local tests. The scope remains single-clock, one-bit BMC. All 317 bounded runs from shared tests `43058a8` produced byte-identical `report.json` files compared with the pre-split checker at `ccab7a2`.
 
-**Next work.** Verify both Linux [CI jobs](.github/workflows/native.yml) on PRs and main. Record timings with and without the cache. Follow P1.3, P4a and then P2 M1 onward in the [plan](docs/development-plan.md). The [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) rejects a zero budget with exit code 2. The P1.3 test proposal expects budget exhaustion, so resolve this before implementation. The multi-bit value format agrees with D4.
+**Next work.** Verify both Linux [CI jobs](.github/workflows/native.yml) on PRs and main. Record timings with and without the cache. P1.3 of the [plan](docs/development-plan.md) is opt-in. The [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) rejects a zero budget with exit code 2. The CLI follows that proposal. The timeout tests use a real solver deadline. The multi-bit value format agrees with D4.
 
 **Handoff of 2026-12-14.** A review of the whole series left work for this repository in the [note of 2026-12-14](docs/notes/claude-code-handoff-2026-12-14.md): keeping the order of the plan while multi-bit support is prepared, and reading the proposal of shared specification 0.3. Commits carry the trailer `Assisted-by: <tool>:<model>` and no `Co-Authored-By`; the maintainer decided this on the same day for every repository of the series.
 
@@ -25,11 +25,11 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest runs four local tests. `native-smoke` covers 57 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
+CTest runs five local tests. `native-smoke` covers 57 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
 
 ## Using the shared tests
 
-Set `KF_SHARED_TESTS` as described in the [README](README.md#run-the-shared-tests-with-the-native-checker-alone) to enable `native-shared` as the fifth CTest. Use [tests/shared.py](tests/shared.py) for individual suites. The example saves results in a new directory.
+Set `KF_SHARED_TESTS` as described in the [README](README.md#run-the-shared-tests-with-the-native-checker-alone) to enable `native-shared` as the sixth CTest. Use [tests/shared.py](tests/shared.py) for individual suites. The example saves results in a new directory.
 
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)
@@ -37,7 +37,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
   --suite extended --suite prefix --out "$tmp/results"
 ```
 
-By default the script runs eight suites in a temporary directory. Pass the kirimasim executable with `--sim` for mutant and control replay. During multi-bit development, `--suite vectors --accept-vector add2` requires bounded results and witnesses for the adder while keeping rejection tests for the other vector designs. This command is expected to fail on the current scalar checker.
+By default the script runs eight suites in a temporary directory. Use `--depths 2..256` for every supported depth. Pass the kirimasim executable with `--sim` for mutant and control replay. During multi-bit development, `--suite vectors --accept-vector add2` requires bounded results and witnesses for the adder while keeping rejection tests for the other vector designs. This command is expected to fail on the current scalar checker.
 
 **Updating pins.** The shared `versions.json` records the initial validation. When updating it, set `kirimasim-formal-native` to the full merged commit SHA and check slang and Z3 against `--version`. Run `./check.sh --all` in the shared repository with the pinned executables and a fresh output directory. Record the comparison while preserving the baseline. To update the reference models used here, test the new checkout locally and then update the workflow `ref` and the README link.
 

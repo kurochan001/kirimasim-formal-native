@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
+#include "budget.hpp"
 #include <cstddef>
 #include <filesystem>
 #include <map>
@@ -57,15 +58,20 @@ struct Model {
 
 using Frame = std::vector<std::pair<std::string, bool>>;
 using Trace = std::vector<Frame>;
+struct Finding {
+    Trace trace;
+    int checkedSamples = 0;
+    std::optional<Stop> stop;
+};
 struct Result {
     int firstIllegal = -1;
-    bool pending = false;
-    // One slot per property. An empty trace means no witness was found.
-    std::vector<Trace> witnesses;
+    std::optional<Stop> pathStop;
+    std::vector<Finding> findings;
 };
 
 Model readDesign(const std::string &top, const std::string &source);
-Result search(const Model &model, int depth);
-int report(const Model &model, int depth, const Result &result, const std::filesystem::path &dir);
+Result search(const Model &model, int depth, const Budget &budget);
+int report(const Model &model, int depth, const Result &result, const Options &options,
+           const std::filesystem::path &dir);
 
 } // namespace native

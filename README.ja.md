@@ -26,7 +26,7 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 | P1 | 1ビットの BMC、2つの設計、共通の回帰ランナーとの結合 | 完了。共通テストの42実行、26証拠、6組の再生が期待に一致 |
 | P1.1 | 入力検査の穴ふさぎ、乱択差分試験 | 完了（[PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)） |
 | P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | 手元で検査済み。GitHub Actions の実行とシリーズへの登録は未確認 |
-| P1.3 | 時間予算、未達の理由、信号表の報告（kirimasim-unr の要求 N1） | 未着手。先に共通仕様 0.3 で引数と欄の名前を決める |
+| P1.3 | 時間予算、未達の理由、信号表（kirimasim-unr N1） | 共通仕様 0.3 案をオプションで試せます。従来の呼び出しは 0.2 の出力を維持 |
 | P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | 未着手 |
 | P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | M0（実装分割）完了。多ビットの受理は M1 以降 |
 | P3〜P7 | 配列・リセット・SVA、k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | 未着手 |
@@ -95,7 +95,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` は1ビットの有界検査317件と多ビットの拒否100件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、ビルド設定の4試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
+`native-shared` は1ビットの有界検査317件と多ビットの拒否100件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、ビルド設定の5試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
 
 ## 実行方法
 
@@ -116,6 +116,21 @@ cat out-toggle/report.json
 | 3 | 実行エラー |
 | 4 | INCONCLUSIVE。範囲内の未到達、ソルバーの未決着など |
 
+### 時間予算と検査の内訳
+
+従来の4引数だけの呼び出しでは出力を維持します。`--details` か時間予算の指定があると、[共通仕様 0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md)に沿った詳細を同じ `report.json` に追加します。
+
+```bash
+build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
+  --query-timeout-ms 500 --total-timeout-s 10
+```
+
+- `--query-timeout-ms` は1問の上限（既定3000ミリ秒）、`--total-timeout-s` は起動からの上限（既定なし）です。どちらも 1〜2147483647 の整数を1回ずつ指定できます。0、負数、範囲外、重複は出力先を作らず終了値2で拒否します。
+- 全体の残り時間が短ければ、各問に渡す時間を縮めます。入力解析の時間も含みます。解析自体や結果の書き出しを強制終了する仕組みはありません。プロセスの上限は呼び出し側で管理してください。
+- `budget` に指定値または既定値（制限なしは `null`）、`versions` に検査器と依存の版、`signals` にクロック以外の各入力・状態の種別、幅、符号、添字を記録します。
+- `properties[].checked_samples` は先頭から検査済みのサンプル数です。時点0で完了できない次周期含意も、時点0を観測した時点で1と数えます。証拠があれば `sample + 1` です。
+- `reason` は `witness`（証拠あり）、`bound_exhausted`（指定深さを完了）、`query_timeout`（1問の上限）、`total_timeout`（全体の上限）、`unknown`（その他の未決着）、`inconsistent`（合法な経路が消失）のいずれかです。1問が未決着でも他の目標を調べます。経路の検査や全体の予算で探索が止まると `stop_reason` も記録します。取得済みの証拠は保持します。
+
 ## 対応範囲
 
 - トップは1個、ANSI ポート、タイミング制御は posedge clk、データは1ビットの入力とレジスタです。logic も2値として探索します。未初期化の状態は0と1の両方を許可します。1ビット定数による宣言初期値に対応します。
@@ -123,7 +138,7 @@ cat out-toggle/report.json
 - 名前付きの並行 assert、assume、cover を扱います。同じ時点の含意を assert と assume に、次周期含意を assert に使えます。$past(x) は次周期含意の後件に限定します。カバーは単純な式を使います。
 - 各時点で仮定を先に確認します。経路が途中で消失した場合は first_illegal と、それより前に見つかった反例を保持します。最後の時点で始まった未完了の次周期含意は次の深さで検査してください。
 - 階層、パッケージや $unit の信号の参照、配列、多ビット演算、明示 X/Z、非同期リセット、複数クロック、disable iff（default disable iff を含む）、連続代入、一般の SVA、非有界証明は初期版の対象外です。重要な入力の組合せは明示的な cover で検査します。空虚性全般の自動検査は未実装です。
-- Z3 の1問あたりの制限は3秒です。プロセス全体の予算は呼び出し側で管理します。入力は信頼できるローカルファイルに限ります。
+- Z3 の1問あたりの既定の制限は3秒です。入力は信頼できるローカルファイルに限ります。
 
 ## 資料
 

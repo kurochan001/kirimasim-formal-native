@@ -160,4 +160,4 @@ The current native checker handles the constructs listed in the [supported scope
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
-It helps when there are not enough samples for the cover to come true. If an assumption forbids the behavior, a greater depth still cannot reach it. If the solver is undecided, make the circuit or the goal smaller to narrow down the conditions that reproduce it. The Z3 limit is **3 seconds per query**. The process makes several queries, so the whole run can take longer than 3 seconds.
+It helps when there are not enough samples for the cover to come true. If an assumption forbids the behavior, a greater depth still cannot reach it. If the solver is undecided, make the circuit or the goal smaller to narrow down the conditions that reproduce it. The default Z3 limit is **3 seconds per query**. [Set a time budget](../README.md#time-limits-and-detailed-results) to change it. The process makes several queries, so the whole run can take longer than 3 seconds.

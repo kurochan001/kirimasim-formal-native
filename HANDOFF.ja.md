@@ -6,7 +6,7 @@
 
 **現在地**　P1.2 のビルド検査と CLI、P2 M0 の実装分割を手元で検証しました。対象は引き続き単一クロック・1ビットの BMC です。分割前の `ccab7a2` と共通テスト `43058a8` の有界検査317件を比較し、全件で `report.json` がバイト単位で一致しました。
 
-**次の作業**　[CI](.github/workflows/native.yml) の Linux 2 構成を PR と main で確かめ、キャッシュの有無と所要時間を記録します。続いて [開発計画](docs/development-plan.ja.md) の P1.3、P4a、P2 M1 以降に進みます。[共通仕様 0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) は時間予算 0 を終了値 2 で拒否します。P1.3 の試験案では予算切れを期待しているため、実装前に扱いを決めます。多ビットの値の表現は D4 と一致します。
+**次の作業**　[CI](.github/workflows/native.yml) の Linux 2 構成を PR と main で確かめ、キャッシュの有無と所要時間を記録します。[開発計画](docs/development-plan.ja.md) の P1.3 はオプションで実装しました。[共通仕様 0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) は時間予算 0 を終了値 2 で拒否します。この案に合わせて0を拒否し、実際に時間切れになる検査で未決着を試験します。多ビットの値の表現は D4 と一致します。
 
 **2026年12月14日のハンドオフ**　シリーズ全体の調査からこのリポジトリに残った作業を、[2026年12月14日のノート](docs/notes/claude-code-handoff-2026-12-14.ja.md)にまとめました。多ビット対応の準備の間も計画の順序を保つことと、共通仕様 0.3 の提案を読むことです。コミットの trailer は `Assisted-by: <ツール>:<モデル>` で、`Co-Authored-By` は付けません。同じ日に保守者が、シリーズのすべてのリポジトリでそろえると決めました。
 
@@ -25,11 +25,11 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-通常の CTest は4本です。`native-smoke` は57項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
+通常の CTest は5本です。`native-smoke` は57項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
 
 ## 共通テストの使い方
 
-[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、5本目の `native-shared` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
+[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、6本目の `native-shared` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
 
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)
@@ -37,7 +37,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
   --suite extended --suite prefix --out "$tmp/results"
 ```
 
-省略時は8試験群を一時ディレクトリで実行します。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。多ビット対応を始めたら、例えば `--suite vectors --accept-vector add2` で加算器だけに有界判定と証拠を要求できます。現在はこの指定で失敗するのが期待どおりです。指定のない多ビット回路は引き続き拒否を検査します。
+省略時は8試験群を一時ディレクトリで実行します。`--depths 2..256` で全深さを選べます。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。多ビット対応を始めたら、例えば `--suite vectors --accept-vector add2` で加算器だけに有界判定と証拠を要求できます。現在はこの指定で失敗するのが期待どおりです。指定のない多ビット回路は引き続き拒否を検査します。
 
 **版の更新**　共通テスト側の `versions.json` は初期検証の記録です。更新する場合はこの検査器のマージ後の完全な SHA を `kirimasim-formal-native` に設定し、slang と Z3 の版を `--version` と照合します。固定した実行ファイルで共通テストの `./check.sh --all` を新しい出力先に実行し、初期結果を残したまま比較結果を記録します。逆にこのリポジトリが使う共通テストの版は、手元で検証してからワークフローの `ref` と README のリンクを更新します。
 

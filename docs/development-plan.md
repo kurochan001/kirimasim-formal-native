@@ -99,15 +99,13 @@ On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64
 
 ### P1.3 Time budgets, reasons a goal is not reached, signal table (N1)
 
-To record budget exhaustion in example L1, kirimasim-unr needs a way to set the budget and to tell apart the reasons a goal is not reached. The same request has gone to the fork (F1, F2). The two CLIs are to share argument and field names, so shared specification 0.3 comes first.
+On 2026-12-17 we implemented the [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) as an option. kirimasim-unr `56fec6f` rejects additional fields on individual properties. The original four arguments retain the existing output. Either a time limit or `--details` enables the new fields. The shared specification is still under discussion.
 
-- [ ] Take a per-query budget and a total budget as arguments. The four positional arguments stay unchanged. The proposed names are `--query-timeout-ms` and `--total-timeout-s`.
-- [ ] Write to `report.json` the budgets given, the number of samples for which each property was fully checked, and the reason for `INCONCLUSIVE` (undecided solver result, total budget exhausted, legal paths ended).
-- [ ] Write a signal table to `report.json`: the name, kind (input or state) and width of each signal. kirimasim-unr currently writes the list of inputs by hand in its plan's `formal.inputs`. With a signal table, that list can be checked.
-- [ ] Write the versions of the checker, slang and Z3 to `report.json`.
-- [ ] Test that a total budget of 0 always gives `INCONCLUSIVE` with budget exhaustion as the reason. Z3 does not time out on one-bit circuits, so this is how the undecided path is exercised.
-
-Only fields are added; the meaning of existing fields does not change. The completion criteria are that existing users (the shared tests, kirimasim-unr U0–U1b) pass without changes, that the budget and reason tests pass, and that the completion of N1 is reported in kirimasim-unr's development priorities.
+- [x] Accept positive integers for `--query-timeout-ms` and `--total-timeout-s`. Reject zero with exit code 2 as proposed. Never pass a zero timeout to Z3, where it means unlimited.
+- [x] Report the checked prefix, witnesses, completion reasons, effective limits, signal metadata and tool versions.
+- [x] Use an unsatisfiable pigeonhole formula in [budget tests](../tests/budget.py) to exercise per-query and total deadlines and preserve earlier witnesses.
+- [x] Confirm identical output on 317 legacy runs. The kirimasim-unr L0 example replayed `state_10` and left `state_11` unreached at depth 3.
+- [ ] Agree on the field names and activation with consumers and verify N1 integration.
 
 ### P4a Induction within the one-bit scope (N2)
 

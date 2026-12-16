@@ -86,6 +86,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native> 300 1)
   add_test(NAME native-cli COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py"
     $<TARGET_FILE:kirimasim-formal-native> "${PROJECT_VERSION}" "${SLANG_REV}")
+  add_test(NAME native-budget COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/budget.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-build-config COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_config.py"
     "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_GENERATOR}")
   set(KF_SHARED_TESTS "" CACHE PATH "Optional checkout of kirimasim-formal-tests")

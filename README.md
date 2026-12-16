@@ -26,7 +26,7 @@ The checker supports single-clock, one-bit circuits under shared specification 0
 | P1 | One-bit BMC, two designs, integration with the shared regression runner | Done. The 42 runs, 26 witnesses and 6 replay pairs of the shared tests match the expectations |
 | P1.1 | Closing gaps in input checking, random differential testing | Done ([PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)) |
 | P1.2 | CI, build checks, version output, registration in the series | Local checks passed. GitHub Actions runs and series registration are pending |
-| P1.3 | Reporting time budgets, reasons for unreached targets and a signal table (kirimasim-unr request N1) | Not started. Argument and field names are settled first in shared specification 0.3 |
+| P1.3 | Time budgets, reasons and signal types (kirimasim-unr N1) | Opt-in implementation of the shared 0.3 proposal. Existing calls retain 0.2 output |
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | Not started |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0 complete. Multi-bit inputs are still rejected |
 | P3–P7 | Arrays, reset and SVA; k-induction; IC3/PDR; performance and distribution; comparison with external tools | Not started |
@@ -95,7 +95,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs and 100 multi-bit rejections. A fresh build without `KF_SHARED_TESTS` runs four local tests covering smoke cases, differential testing, CLI behavior and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs and 100 multi-bit rejections. A fresh build without `KF_SHARED_TESTS` runs five local tests covering smoke cases, differential testing, CLI behavior, budgets and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 ## Running
 
@@ -116,6 +116,21 @@ The arguments are the top name, the number of samples (2–256), a self-containe
 | 3 | Execution error |
 | 4 | INCONCLUSIVE, for example a cover not reached within the bound or an undecided solver result |
 
+### Time limits and detailed results
+
+The four positional arguments preserve the original output. Use `--details` or either time limit to add fields to `report.json` following the [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md).
+
+```bash
+build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
+  --query-timeout-ms 500 --total-timeout-s 10
+```
+
+- `--query-timeout-ms` limits one query (default 3000 milliseconds). `--total-timeout-s` limits elapsed time from startup (default unlimited). Supply each at most once as an integer from 1 to 2147483647. Invalid or repeated limits return 2 before creating output.
+- Each query is capped by the remaining total time, including the time spent parsing. Parsing and output are not forcibly interrupted. Use an outer process timeout for a hard wall-clock limit.
+- `budget` gives effective limits (`null` for unlimited), `versions` gives the checker and dependency versions, and `signals` lists the kind, width, signedness and indices of each input and state except the clock.
+- `properties[].checked_samples` counts the completed prefix. Sample zero counts for next-cycle implications even though no obligation can end there. A witness gives `sample + 1`.
+- `reason` is `witness`, `bound_exhausted`, `query_timeout`, `total_timeout`, `unknown` or `inconsistent`. A goal query that times out leaves other goals eligible for checking. If a path query is undecided or the total budget expires, `stop_reason` records why the search stopped. Earlier witnesses remain valid.
+
 ## Scope
 
 - One top, ANSI ports, posedge clk as the timing control, and one-bit inputs and registers as data. logic is explored as two-valued. An uninitialized state may start as 0 or 1. Declaration initializers with one-bit constants are supported.
@@ -123,7 +138,7 @@ The arguments are the top name, the number of samples (2–256), a self-containe
 - Named concurrent assert, assume and cover. Same-cycle implication can be used in assert and assume, and next-cycle implication in assert. $past(x) is limited to the consequent of a next-cycle implication. Covers use simple expressions.
 - Assumptions are checked first at each sample. If the legal paths end partway, first_illegal and any counterexample found before it are kept. A next-cycle implication that only starts at the last sample is unfinished; check it with a greater depth.
 - Hierarchy, references to package or $unit signals, arrays, multi-bit operations, explicit X/Z, asynchronous reset, multiple clocks, disable iff (including default disable iff), continuous assignments, general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
-- Each Z3 query is limited to 3 seconds; the caller manages the budget of the whole process. Inputs must be trusted local files.
+- The default Z3 time limit is 3 seconds per query. Inputs must be trusted local files.
 
 ## Documents
 
