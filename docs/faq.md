@@ -165,3 +165,7 @@ It helps when there are not enough samples for the cover to come true. If an ass
 ### Q17. Does `CANDIDATE_REJECTED` from `--induct` mean the design has a bug?
 
 The candidate failed one of three checks. For example, the `frames` for `closure` may start in an unreachable state. Use bounded search to look for a counterexample from an initial state. Even with `ALL_UNSAT`, use bounded checking and covers to detect vacuity, such as assumptions that exclude every input.
+
+### Q18. How should I drive a combinational signal?
+
+Use `assign` or a `wire` initializer for a single expression. In `always_comb` use blocking assignments and define each output on every path. For example, `always_comb begin y = a; if (sel) y = b; end` defines `y` even when `sel` is zero. A read before the first assignment to a signal written by that same block is rejected.

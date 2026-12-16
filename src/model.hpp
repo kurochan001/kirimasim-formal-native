@@ -82,6 +82,9 @@ struct Model {
     std::map<std::string, BitType> inputs, states;
     std::vector<Expr> expressions;
     std::map<std::string, ExprId> initial;
+    // Derived signals have no free initial value and never appear in state traces.
+    std::map<std::string, ExprId> definitions;
+    void checkDependencies() const;
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<Property> properties;

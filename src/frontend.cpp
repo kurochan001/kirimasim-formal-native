@@ -4,6 +4,7 @@
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
 #include <slang/ast/types/Type.h>
+#include <slang/ast/types/NetType.h>
 #include <slang/diagnostics/DiagnosticEngine.h>
 #include <slang/diagnostics/TextDiagnosticClient.h>
 #include <slang/ast/expressions/AssertionExpr.h>
@@ -19,6 +20,7 @@
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
@@ -73,6 +75,7 @@ struct Reader {
     Model model;
     const Scope *top = nullptr;
     std::set<string> labels;
+    std::map<string, std::optional<ExprId>> locals;
     std::map<string, std::vector<const Statement *>> driver;
 
     // Signals are keyed by name, which is unique only among the top body's own members:
@@ -225,6 +228,10 @@ struct Reader {
                 return literal(type, p->getValue().integer());
             require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
                     "unknown signal or clock used as data: " + name);
+            if (auto local = locals.find(name); local != locals.end()) {
+                require(local->second.has_value(), "read before blocking assignment: " + name);
+                return *local->second;
+            }
             return model.add(type, name);
         }
         if (auto c = e.as_if<ConversionExpression>()) {
@@ -274,6 +281,82 @@ struct Reader {
         throw std::invalid_argument("unsupported RTL expression");
     }
 
+    void define(const string &name, ExprId value) {
+        require(model.states.contains(name) && !model.initial.contains(name),
+                "expected an uninitialized combinational destination: " + name);
+        require(model.states.at(name).width == model.expressions.at(value).type.width,
+                "combinational assignment width mismatch");
+        require(model.definitions.emplace(name, value).second,
+                "multiple combinational drivers for " + name);
+    }
+
+    void continuous(const ContinuousAssignSymbol &symbol) {
+        auto a = symbol.getAssignment().as_if<AssignmentExpression>();
+        require(a && !symbol.getDelay() && !a->timingControl && !a->isCompound() &&
+                    !a->isNonBlocking() && !symbol.getDriveStrength().first &&
+                    !symbol.getDriveStrength().second,
+                "expected a continuous assignment without delay or strength");
+        define(nameOf(a->left()), expression(a->right()));
+    }
+
+    // Pass one records every output of a block. In pass two, reads of those outputs
+    // must see a preceding blocking assignment on every path to the read.
+    void combinational(const Statement &s, bool collect) {
+        if (auto block = s.as_if<BlockStatement>()) {
+            require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
+            combinational(block->body, collect);
+        } else if (auto list = s.as_if<StatementList>()) {
+            for (auto child : list->list)
+                combinational(*child, collect);
+        } else if (auto branch = s.as_if<ConditionalStatement>()) {
+            require(branch->conditions.size() == 1 && !branch->conditions[0].pattern,
+                    "unsupported conditional");
+            if (collect) {
+                combinational(branch->ifTrue, true);
+                if (branch->ifFalse) combinational(*branch->ifFalse, true);
+                return;
+            }
+            auto cond = expression(*branch->conditions[0].expr);
+            auto before = locals;
+            combinational(branch->ifTrue, false);
+            auto yes = std::exchange(locals, std::move(before));
+            if (branch->ifFalse) combinational(*branch->ifFalse, false);
+            for (auto &[name, no] : locals) {
+                auto other = yes.at(name);
+                if (!no || !other)
+                    no.reset();
+                else if (*no != *other)
+                    no = model.add(model.states.at(name), Mux{cond, *other, *no});
+            }
+        } else if (auto st = s.as_if<ExpressionStatement>()) {
+            auto a = st->expr.as_if<AssignmentExpression>();
+            require(a && !a->isNonBlocking() && !a->timingControl && !a->isCompound(),
+                    "expected a blocking assignment without delay");
+            auto name = nameOf(a->left());
+            require(model.states.contains(name), "invalid combinational assignment target");
+            if (collect) {
+                locals.try_emplace(name);
+                return;
+            }
+            auto rhs = expression(a->right());
+            auto type = model.states.at(name);
+            require(type.width == model.expressions.at(rhs).type.width,
+                    "blocking assignment width mismatch");
+            locals.at(name) = model.add(type, Unary{Unary::Convert, rhs});
+        } else
+            throw std::invalid_argument("unsupported combinational statement");
+    }
+
+    void lowerCombinational(const Statement &block) {
+        combinational(block, true);
+        combinational(block, false);
+        for (const auto &[name, value] : locals) {
+            require(value.has_value(), "incomplete combinational assignment to " + name);
+            define(name, *value);
+        }
+        locals.clear();
+    }
+
     // Every RHS sees the pre-edge frame. Later NBAs override only under their guard.
     void lower(const Statement &s, const Statement *process, ExprId guard) {
         if (auto block = s.as_if<BlockStatement>()) {
@@ -298,7 +381,8 @@ struct Reader {
                     "expected nonblocking assignment without delay");
             auto dest = slice(a->left());
             auto key = nameOf(dest.base);
-            require(model.states.contains(key), "assignment to non-state signal");
+            require(model.states.contains(key) && !model.definitions.contains(key),
+                    "assignment to non-state signal");
             auto &drivers = driver.at(key);
             for (unsigned i = dest.offset; i < dest.offset + dest.width; ++i) {
                 auto &owner = drivers.at(i);
@@ -353,7 +437,9 @@ struct Reader {
     void read(const InstanceBodySymbol &body) {
         top = &body;
         std::set<string> inputs;
-        std::vector<const Statement *> blocks;
+        std::vector<const Statement *> blocks, comb;
+        std::vector<const ContinuousAssignSymbol *> assigns;
+        std::map<string, const Expression *> nets;
         std::vector<const BlockStatement *> properties;
         // slang records this declaration in the compilation, not as a member of the body.
         require(body.getCompilation().getDefaultDisable(body) == nullptr,
@@ -390,8 +476,17 @@ struct Reader {
                         model.inputs.emplace(n, type);
                     continue;
                 }
-                require(s.kind == SymbolKind::Variable, "only registers are supported");
+                // Classify derived values after collecting all drivers, independent of
+                // the declaration order of nets, assignments and clocked processes.
                 model.states.emplace(n, type);
+                if (auto net = s.as_if<NetSymbol>()) {
+                    require(net->netType.netKind == NetType::Wire && !net->getDelay() &&
+                                !net->isImplicit && !net->getDriveStrength().first &&
+                                !net->getDriveStrength().second,
+                            "expected a simple wire: " + n);
+                    nets.emplace(n, net->getInitializer());
+                    continue;
+                }
                 driver[n].resize(type.width);
                 if (auto init = v.getInitializer()) {
                     auto raw = init;
@@ -404,10 +499,21 @@ struct Reader {
                 }
                 continue;
             }
+            if (auto a = s.as_if<ContinuousAssignSymbol>()) {
+                assigns.push_back(a);
+                continue;
+            }
             auto p = s.as_if<ProceduralBlockSymbol>();
             require(p, "unsupported module member: " + string(s.name));
             auto &b = p->getBody();
-            if (auto st = b.as_if<TimedStatement>()) {
+            if (p->procedureKind == ProceduralBlockKind::AlwaysComb) {
+                comb.push_back(&b);
+            } else if (auto st = b.as_if<TimedStatement>()) {
+                if (p->procedureKind == ProceduralBlockKind::Always &&
+                    st->timing.kind == TimingControlKind::ImplicitEvent) {
+                    comb.push_back(&st->stmt);
+                    continue;
+                }
                 require(p->procedureKind == ProceduralBlockKind::AlwaysFF ||
                             p->procedureKind == ProceduralBlockKind::Always,
                         "expected always_ff or always");
@@ -421,6 +527,18 @@ struct Reader {
         }
 
         // Resolve every expression after collecting declarations, even on unreachable paths.
+        for (auto &[name, init] : nets)
+            if (init) define(name, expression(*init));
+        for (auto symbol : assigns)
+            continuous(*symbol);
+        for (auto block : comb)
+            lowerCombinational(*block);
+        for (auto &[name, init] : nets)
+            require(model.definitions.contains(name), "undriven wire: " + name);
+        for (auto &[name, id] : model.definitions)
+            driver.erase(name);
+        model.checkDependencies();
+
         auto enabled = model.add({1, false}, true);
         for (auto block : blocks)
             lower(*block, block, enabled);
@@ -433,6 +551,8 @@ struct Reader {
             if (model.properties.back().kind != Property::Assume) target = true;
         }
         require(target, "no assertions or cover goals");
+        for (auto &[name, id] : model.definitions)
+            model.states.erase(name);
     }
 };
 } // namespace

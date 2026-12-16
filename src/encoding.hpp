@@ -2,6 +2,8 @@
 #pragma once
 
 #include "model.hpp"
+#include <array>
+#include <unordered_map>
 #include <z3++.h>
 
 namespace native {
@@ -9,7 +11,13 @@ class Encoder {
     const Model &model;
     z3::context &ctx;
 
+    struct Cache {
+        int sample = -1;
+        std::unordered_map<ExprId, z3::expr> terms;
+    };
+    mutable std::array<Cache, 2> cache;
     z3::expr value(const std::string &name, int t) const;
+    z3::expr encode(ExprId id, int t) const;
 
   public:
     Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}

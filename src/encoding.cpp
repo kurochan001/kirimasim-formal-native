@@ -74,11 +74,30 @@ z3::expr Encoder::value(const std::string &name, int t) const {
 }
 
 z3::expr Encoder::eval(ExprId id, int t) const {
+    if (model.definitions.empty()) return encode(id, t);
+    if (t < 0) throw std::logic_error("expression before sample zero");
+    // A shared expression graph can have exponentially many paths. Keep the
+    // current and preceding sample so $past also shares computed terms.
+    auto &frame = cache[t % 2];
+    if (frame.sample != t) {
+        frame.terms.clear();
+        frame.sample = t;
+    }
+    if (auto it = frame.terms.find(id); it != frame.terms.end()) return it->second;
+    auto result = encode(id, t);
+    frame.terms.emplace(id, result);
+    return result;
+}
+
+z3::expr Encoder::encode(ExprId id, int t) const {
     const auto &expr = model.expressions.at(id);
     if (auto v = std::get_if<bool>(&expr.value)) return ctx.bool_val(*v);
     if (auto n = std::get_if<Literal>(&expr.value))
         return ctx.bv_val(n->decimal.c_str(), expr.type.width);
-    if (auto name = std::get_if<std::string>(&expr.value)) return value(*name, t);
+    if (auto name = std::get_if<std::string>(&expr.value)) {
+        auto wire = model.definitions.find(*name);
+        return wire == model.definitions.end() ? value(*name, t) : eval(wire->second, t);
+    }
     if (auto u = std::get_if<Unary>(&expr.value)) {
         auto arg = eval(u->operand, t - (u->op == Unary::Past));
         switch (u->op) {

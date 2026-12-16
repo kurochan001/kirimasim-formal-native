@@ -45,6 +45,7 @@ cases = [
     ("logic q; always_ff @(posedge clk) q <= x ~^ y;" + prop, 1, "FAILED"),
     ("logic q; always_ff @(posedge clk) q <= 1;" + prop, 0, "BOUNDED_SAFE"),
     ("logic q = '1; always_ff @(posedge clk) q <= x;" + prop, 0, "BOUNDED_SAFE"),
+    ("logic q; wire w; assign w = x; always_ff @(posedge clk) q <= w;" + prop, 0, "BOUNDED_SAFE"),
 ]
 # Constant-false expressions are ordinary inputs: slang only marks them.
 constant = [
@@ -79,7 +80,6 @@ unsupported = [
     block + "p: assert property (@(posedge clk) $past(x) |=> q);",
     block + "initial q = 1'b0;" + prop,
     block + ";" + prop,
-    "logic q; wire w; assign w = x; always_ff @(posedge clk) q <= w;" + prop,
     "logic q; always_ff @(posedge clk) q <= (x -> y);" + prop,
     "logic q; always_ff @(posedge clk) q <= (x === y);" + prop,
     "logic q; always_ff @(posedge clk) case (x) 1'b1: q <= 1'b1; default: q <= 1'b0; endcase" + prop,

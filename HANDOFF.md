@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest runs nine local tests. `native-vectors` and `native-vector-diff` cover directed examples and all input pairs of small vector designs. `native-induction` and `native-random-induction` check directed cases and enumeration. `native-smoke` covers 57 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
+CTest runs ten local tests. `native-combinational` checks permutations of combinational processes. `native-vectors` and `native-vector-diff` cover directed examples and all input pairs of small vector designs. `native-induction` and `native-random-induction` check directed cases and enumeration. `native-smoke` covers 57 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
 
 ## Using the shared tests
 
