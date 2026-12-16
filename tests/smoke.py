@@ -20,6 +20,7 @@ stop = """logic first = 1'b1;
   a: assume property (@(posedge clk) first);
   p: assert property (@(posedge clk) !first);"""
 cases = [
+    ("logic q; always_ff @(posedge clk) begin q <= x; a1: assert (q || !q); end " + prop, 0, "BOUNDED_SAFE"),
     (block + prop, 0, "BOUNDED_SAFE"),
     (block + bad, 1, "FAILED"),
     (block + prop + " c: cover property (@(posedge clk) x);", 0, "BOUNDED_SAFE"),
@@ -59,7 +60,8 @@ constant = [
 ]
 # Inputs that must stop before the output directory is created, with the expected reason.
 strict = [
-    # The old case rejection accidentally joined "endcase" and the label.
+    # Keep the malformed inputs separate from the legal statements above.
+    ("logic q; always_ff @(posedge clk) begin q <= x; a1: assert (q || !q); end" + prop, "endp"),
     ("logic q; always_ff @(posedge clk) case (x) 1'b1: q <= 1'b1; default: q <= 1'b0; endcase" + prop,
      "endcasep"),
     ("logic q; always_ff @(posedge clk) q <= x\n" + prop, "expected ';'"),
@@ -87,9 +89,8 @@ unsupported = [
     block + ";" + prop,
     "logic q; always_ff @(posedge clk) q <= (x -> y);" + prop,
     "logic q; always_ff @(posedge clk) q <= (x === y);" + prop,
-    "logic q; always_ff @(posedge clk) begin ; q <= x; end" + prop,
-    "logic q; always_ff @(posedge clk) begin q <= x; a1: assert (q || !q); end" + prop,
-    "logic q; always_ff @(posedge clk) begin logic q; q <= x; end" + prop,
+    "logic q; always_ff @(posedge clk) begin ; q <= x; end " + prop,
+    "logic q; always_ff @(posedge clk) begin logic q; q <= x; end " + prop,
     "logic q; always_ff @(posedge clk) q <= zz;" + prop,
 ]
 with tempfile.TemporaryDirectory() as tmp:

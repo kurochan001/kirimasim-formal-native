@@ -27,6 +27,7 @@
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/syntax/SyntaxTree.h>
+#include <algorithm>
 #include <iostream>
 #include <memory>
 #include <set>
@@ -414,7 +415,10 @@ struct Reader {
     void lower(const Statement &s, const Statement *process, ExprId guard) {
         if (auto block = s.as_if<BlockStatement>()) {
             require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
-            lower(block->body, process, guard);
+            if (auto a = block->body.as_if<ImmediateAssertionStatement>())
+                immediate(*block, *a, guard);
+            else
+                lower(block->body, process, guard);
         } else if (auto list = s.as_if<StatementList>()) {
             for (auto child : list->list)
                 lower(*child, process, guard);
@@ -457,14 +461,15 @@ struct Reader {
         } else
             throw std::invalid_argument("unsupported sequential statement");
     }
-    void property(const BlockStatement &block) {
-        auto a = block.body.as_if<ConcurrentAssertionStatement>();
-        require(a && block.blockSymbol && (!a->ifTrue || a->ifTrue->kind == StatementKind::Empty),
+
+    std::pair<Property::Kind, string> propertyInfo(const BlockStatement &block, AssertionKind kind,
+                                                   const Statement *pass, const Statement *fail) {
+        require(block.blockSymbol && (!pass || pass->kind == StatementKind::Empty),
                 "expected a labelled assertion without a pass action");
-        if (a->ifFalse) {
-            auto st = a->ifFalse->as_if<ExpressionStatement>();
+        if (fail) {
+            auto st = fail->as_if<ExpressionStatement>();
             auto call = st ? st->expr.as_if<CallExpression>() : nullptr;
-            require(a->assertionKind == AssertionKind::Assert && call && call->isSystemCall() &&
+            require(kind == AssertionKind::Assert && call && call->isSystemCall() &&
                         call->getSubroutineName() == "$error" && call->arguments().size() == 1 &&
                         call->arguments()[0]->as_if<StringLiteral>(),
                     "only else $error with a literal message is supported");
@@ -473,25 +478,43 @@ struct Reader {
         require(!id.starts_with("_assert_") && !id.starts_with("_cover_") &&
                     !id.starts_with("_assume_"),
                 "reserved property label");
-        id = hierarchy.name(*block.blockSymbol);
+        id = hierarchy.label(*block.blockSymbol);
         require(labels.insert(id).second, "duplicate property label");
-        auto c = a->propertySpec.as_if<ClockingAssertionExpr>();
-        require(c != nullptr, "explicit property clock required");
-        clockOf(c->clocking);
-        Property::Kind kind;
-        switch (a->assertionKind) {
+        switch (kind) {
             case AssertionKind::Assert:
-                kind = Property::Assert;
-                break;
+                return {Property::Assert, id};
             case AssertionKind::Assume:
-                kind = Property::Assume;
-                break;
+                return {Property::Assume, id};
             case AssertionKind::CoverProperty:
-                kind = Property::Cover;
-                break;
+                return {Property::Cover, id};
             default:
                 throw std::invalid_argument("unsupported property kind");
         }
+    }
+
+    void immediate(const BlockStatement &block, const ImmediateAssertionStatement &a,
+                   ExprId guard) {
+        // A named begin/end block around an unlabeled statement is not a label.
+        require(block.syntax && block.syntax == a.syntax && !a.isDeferred && !a.isFinal,
+                "expected a labelled non-deferred immediate assertion");
+        auto [kind, id] = propertyInfo(block, a.assertionKind, a.ifTrue, a.ifFalse);
+        auto condition = expression(a.cond);
+        // A skipped check is vacuously satisfied, but a skipped cover is a miss.
+        if (kind == Property::Cover) {
+            auto reached = model.add({1, false}, Binary{Binary::And, guard, condition});
+            model.properties.push_back({kind, id, std::nullopt, reached, false});
+        } else {
+            model.properties.push_back({kind, id, guard, condition, false});
+        }
+    }
+
+    void property(const BlockStatement &block) {
+        auto a = block.body.as_if<ConcurrentAssertionStatement>();
+        require(a, "expected a labelled assertion");
+        auto [kind, id] = propertyInfo(block, a->assertionKind, a->ifTrue, a->ifFalse);
+        auto c = a->propertySpec.as_if<ClockingAssertionExpr>();
+        require(c != nullptr, "explicit property clock required");
+        clockOf(c->clocking);
         if (auto b = c->expr.as_if<BinaryAssertionExpr>()) {
             bool next = b->op == BinaryAssertionOperator::NonOverlappedImplication;
             require((next && kind == Property::Assert) ||
@@ -628,12 +651,11 @@ struct Reader {
         for (const auto &[name, drivers] : driver)
             for (auto owner : drivers)
                 require(owner, "undriven state bit: " + name);
-        bool target = false;
-        for (auto block : properties) {
+        for (auto block : properties)
             property(*block);
-            if (model.properties.back().kind != Property::Assume) target = true;
-        }
-        require(target, "no assertions or cover goals");
+        require(std::ranges::any_of(model.properties,
+                                    [](const Property &p) { return p.kind != Property::Assume; }),
+                "no assertions or cover goals");
         for (auto &[name, id] : model.definitions) {
             model.states.erase(name);
             model.storage.erase(name);

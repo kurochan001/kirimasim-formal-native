@@ -29,7 +29,7 @@ Bounded checking supports single-clock circuits with scalar and one-dimensional 
 | P1.3 | Time budgets, reasons and signal types (kirimasim-unr N1) | Opt-in implementation of the shared 0.3 proposal. Existing calls retain 0.2 output |
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
-| P3 | Arrays, reset, SVA and witness replay | Waveform export and replay checks implemented. More language support planned |
+| P3 | Arrays, reset, SVA and witness replay | Waveform export, replay checks and immediate assertions implemented. More language support planned |
 | P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | P6 search optimization implemented. Other work planned |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs fifteen local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, hierarchy, long bounds, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs sixteen local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, hierarchy, long bounds, immediate assertions, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -174,7 +174,7 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_pattern "$tmp/waves" \
   --source examples/shift.sv --sim "$KIRIMASIM"
 ```
 
-With both options the tool simulates the original self-contained design in four-state mode and compares every input and state in `replay.vcd` just before each rising edge. A cover must hit on the final sample and have no hits on the shorter prefix. For an assertion, place the label and `assert property` together on their own line. Replay checks the source line, instance and time in the default failure diagnostic. An unverified replay, including an unsupported custom diagnostic, exits with 1 and retains the logs. Successful export or verification exits with 0. Argument and witness format errors exit with 2.
+With both options the tool simulates the original self-contained design in four-state mode and compares every input and state in `replay.vcd` just before each rising edge. A concurrent cover must hit on the final sample and have no hits on the shorter prefix. For an assertion, place the label and `assert property` or `assert (...)` together on their own line. Replay checks the source line, instance and time in the default failure diagnostic. An unverified replay, including an unsupported custom diagnostic or missing immediate cover counts, exits with 1 and retains the logs. Successful export or verification exits with 0. Argument and witness format errors exit with 2.
 
 For a register with arbitrary initial state use `--deposit q`, once per desired state. The bench sets an all-X register to the witness value before the first edge, then immediately releases it. When a parent signal represents a child register, its `signals` entry in the detailed report gives the register path in `storage`.
 
@@ -187,6 +187,7 @@ For a register with arbitrary initial state use `--deposit q`, once per desired 
 - Integral parameters support defaults and child instance overrides. `$clog2` requires a constant argument. Enumerations and ordinary `case` statements are supported. The first matching item wins. An assertion may have `else $error("message");` with one string literal. This action is never executed.
 - always_ff and always, if/else, sequential blocks and nonblocking assignments. Within one process the last enabled assignment wins, and right-hand sides read the state before the update. Multiple drivers are rejected. The checker treats `unique if` and `priority if` as ordinary `if` statements and does not check violations of those qualifiers.
 - Named concurrent assert, assume and cover. Same-cycle implication can be used in assert and assume, and next-cycle implication in assert. $past(x) is limited to the consequent of a next-cycle implication. Covers use simple expressions.
+- Named immediate `assert`, `assume` and `cover` in `always` and `always_ff` at `@(posedge clk)`. Only statements selected by `if` and `case` are evaluated, using values before nonblocking updates. IDs include enclosing named blocks. Deferred checks and pass actions are rejected.
 - Assumptions are checked first at each sample. If the legal paths end partway, first_illegal and any counterexample found before it are kept. A next-cycle implication that only starts at the last sample is unfinished; check it with a greater depth.
 - Instance and generate scopes give properties paths relative to the top, such as `left.ap_sample` or `lane[1].unit.u.copy`. Connect child `clk` ports directly to the top clock. Connect each output to a whole signal matching width, sign and range. Register outputs appear once under their parent names. Open ports, `inout`, instance arrays and hierarchical references in expressions are unsupported.
 - References to package or $unit signals, unpacked arrays, multiplication, division, dynamic indexing, explicit X/Z, asynchronous reset, multiple clocks, disable iff (including default disable iff), general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.

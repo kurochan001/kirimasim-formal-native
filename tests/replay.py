@@ -116,15 +116,26 @@ module outer(input logic clk, x);
   branch u(clk, x, observed);
 endmodule
 """)
+        immediate = tmp / "immediate.sv"
+        immediate.write_text("""module sampled(input logic clk, x);
+  logic q = 0;
+  always @(posedge clk) begin : monitor
+    q <= x;
+    before_write: assert (!q);
+    seen: cover (q);
+  end
+endmodule
+""")
         for name, sv, label in [
             ("shift", ROOT / "examples/shift.sv", "cp_pattern"),
             ("toggle", ROOT / "examples/toggle.sv", "cp_high"),
             ("outer", child, "u.ap_copy"),
+            ("sampled", immediate, "monitor.before_write"),
         ]:
             folder = tmp / name
             r = subprocess.run([args.native, "--details", name, "7", sv, folder],
                                capture_output=True, timeout=15)
-            check(r.returncode == int(name == "outer"), r)
+            check(r.returncode == int(name in ("outer", "sampled")), r)
             report = folder / "report.json"
             data = json.loads(report.read_text())
             goal, = [p for p in data["properties"] if p["id"] == label]
@@ -156,7 +167,7 @@ endmodule
                     # Same failing line and timestamp, different label.
                     child.write_text(child.read_text().replace("ap_copy", "ap_other"))
                     invoke(report, label, folder / "other", *sim, code=1)
-    print(f"checked three exports, {args.count} generated waves and negative cases"
+    print(f"checked four exports, {args.count} generated waves and negative cases"
           + (" with simulation" if args.sim else ""))
 
 

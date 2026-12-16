@@ -181,3 +181,7 @@ Look at `properties[].id`. The checker treats `left.ap_sample` and `right.ap_sam
 ### Q21. Why does a hit at sample 0 replay as X?
 
 The two-state checker can choose either initial bit for uninitialized `logic`. A four-state simulator starts it at X. For `cp_high` in `toggle`, generate the report with `--details` and give the [replay tool](../tools/replay.py) `--deposit q`. The bench sets the all-X register to the witness value and releases it before the first edge. Verify reset conditions separately to determine what is guaranteed on real hardware.
+
+### Q22. What does `p: assert (q);` check immediately after `q <= d;`?
+
+It checks the old value of `q` in that clocked process. To check that `q` takes the value of `d` at the following sample use `p: assert property (@(posedge clk) 1'b1 |=> q == $past(d));` at module level.

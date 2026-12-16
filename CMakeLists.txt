@@ -107,6 +107,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-long-random COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_diff.py"
     $<TARGET_FILE:kirimasim-formal-native> 60 44 40)
+  add_test(NAME native-immediate COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/immediate.py"
+    $<TARGET_FILE:kirimasim-formal-native> 40 1)
   add_test(NAME native-replay COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-build-config COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_config.py"

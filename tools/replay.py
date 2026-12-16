@@ -123,12 +123,17 @@ def check_failure(stderr, design, target):
     times = []
     for line in stderr.splitlines():
         match = re.fullmatch(r"(?:.*/)?design\.sv:(\d+):(?:\d+:)? error: Assertion failed "
-                             rf"\[{re.escape(instance)} @ (\d+)ps\]", line)
-        if match and 1 <= int(match[1]) <= len(source):
-            statement = source[int(match[1]) - 1]
-            if (re.match(rf"\s*{label}\s*:\s*assert\s+property\b", statement)
-                    and len(re.findall(r"\bassert\b", statement)) == 1):
-                times.append(int(match[2]))
+                             r"\[(\S+) @ (\d+)ps\]", line)
+        if not match or not 1 <= int(match[1]) <= len(source):
+            continue
+        statement = source[int(match[1]) - 1]
+        if len(re.findall(r"\bassert\b", statement)) != 1:
+            continue
+        head = rf"\s*{label}\s*:\s*assert"
+        concurrent = match[2] == instance and re.match(head + r"\s+property\b", statement)
+        immediate = match[2] == f"{instance}.{label}" and re.match(head + r"\s*\(", statement)
+        if concurrent or immediate:
+            times.append(int(match[3]))
     require(times == [target["sample"] * 10000 + 5000],
             "could not confirm the labeled assertion at the requested edge")
 

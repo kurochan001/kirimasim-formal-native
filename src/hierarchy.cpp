@@ -37,6 +37,19 @@ string Hierarchy::path(const Symbol &symbol) const {
     return path->second + ident(symbol.name);
 }
 
+string Hierarchy::label(const Symbol &symbol) const {
+    auto id = ident(symbol.name);
+    auto scope = symbol.getParentScope();
+    while (scope && scope->asSymbol().kind == SymbolKind::StatementBlock) {
+        const auto &parent = scope->asSymbol();
+        if (!parent.name.empty()) id = ident(parent.name) + "." + id;
+        scope = parent.getParentScope();
+    }
+    auto it = paths.find(scope);
+    require(it != paths.end(), "expected a label inside an elaborated instance");
+    return it->second + id;
+}
+
 static void checkPort(const PortSymbol &p) {
     require(p.isAnsiPort && !p.hasInitializer() && p.internalSymbol &&
                 p.internalSymbol->name == p.name &&
