@@ -19,7 +19,7 @@ If formal verification is new to you, start with the [introduction to formal ver
 
 ## Development status
 
-The checker supports single-clock, one-bit circuits under shared specification 0.2. Input validation (P1.1) and the implementation split (P2 M0) are complete. CI (P1.2) is in progress. On 2026-12-17, the 317 shared bounded runs on macOS arm64 produced byte-identical `report.json` files before and after the split.
+Bounded checking supports single-clock circuits with scalar and one-dimensional packed signals. On 2026-12-17, the original 317 shared reports matched the pre-split output byte for byte. The 100 shared vector cases also matched their reference verdicts and witness checks.
 
 | Stage | Scope | Status |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ The checker supports single-clock, one-bit circuits under shared specification 0
 | P1.2 | CI, build checks, version output, registration in the series | Local checks passed. GitHub Actions runs and series registration are pending |
 | P1.3 | Time budgets, reasons and signal types (kirimasim-unr N1) | Opt-in implementation of the shared 0.3 proposal. Existing calls retain 0.2 output |
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
-| P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0 complete. Multi-bit inputs are still rejected |
+| P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M2, M5 and M6 checked on shared examples. M3, the rest of M4 and M7 are pending |
 | P3–P7 | Arrays, reset and SVA; k-induction; IC3/PDR; performance and distribution; comparison with external tools | Not started |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
@@ -95,9 +95,9 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs and 100 multi-bit rejections. A fresh build without `KF_SHARED_TESTS` runs seven local tests covering smoke cases, differential testing, CLI behavior, budgets, induction and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs and 100 multi-bit bounded runs. A fresh build without `KF_SHARED_TESTS` runs nine local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
-`native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction.
+`native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
 ## Running
 
@@ -117,6 +117,12 @@ The arguments are the top name, the number of samples (2–256), a self-containe
 | 2 | INCONSISTENT, invalid input, outside the supported scope, or no targets. Input errors create neither a report nor the output directory |
 | 3 | Execution error |
 | 4 | INCONCLUSIVE, for example a cover not reached within the bound or an undecided solver result |
+
+### Multi-bit output
+
+Run `build/kirimasim-formal-native shift 5 examples/shift.sv out-shift` on the [shift register](examples/shift.sv). The `cp_pattern` cover hits at sample 4 with `history` taking the values `"0000" → "0001" → "0010" → "0101" → "1011"`.
+
+When a signal is wider than one bit, `signals` lists the width, signedness, left and right bounds and role of every input and state. The `trace` uses numeric `0` or `1` for one bit. Wider values are exact-width binary strings in declaration order, starting at the left bound. Signed values keep the sign bit.
 
 ### Time limits and detailed results
 
@@ -156,11 +162,13 @@ Three `UNSAT` results give `ALL_UNSAT` (exit 0). Any `SAT` gives `CANDIDATE_REJE
 
 ## Scope
 
-- One top, ANSI ports, posedge clk as the timing control, and one-bit inputs and registers as data. logic is explored as two-valued. An uninitialized state may start as 0 or 1. Declaration initializers with one-bit constants are supported.
+- One top, ANSI ports and `@(posedge clk)`. Inputs and registers are integral scalars or one-dimensional packed vectors of 1–4096 bits. Values are two-valued, including `logic`. Uninitialized state is free. Declaration initializers can be integer literals.
+- Addition, subtraction, signed and unsigned comparisons, logical, bitwise and reduction operations, concatenation, replication, the conditional operator, integral casts, `$signed`, `$unsigned` and integral `localparam` constants. Widths and signs follow the types and conversions from slang.
+- Reads and writes of bits and fixed ranges support ascending, descending and nonzero bounds. Every bit needs a driver. Separate processes must drive disjoint bits.
 - always_ff and always, if/else, sequential blocks and nonblocking assignments. Within one process the last enabled assignment wins, and right-hand sides read the state before the update. Multiple drivers are rejected. The checker treats `unique if` and `priority if` as ordinary `if` statements and does not check violations of those qualifiers.
 - Named concurrent assert, assume and cover. Same-cycle implication can be used in assert and assume, and next-cycle implication in assert. $past(x) is limited to the consequent of a next-cycle implication. Covers use simple expressions.
 - Assumptions are checked first at each sample. If the legal paths end partway, first_illegal and any counterexample found before it are kept. A next-cycle implication that only starts at the last sample is unfinished; check it with a greater depth.
-- Hierarchy, references to package or $unit signals, arrays, multi-bit operations, explicit X/Z, asynchronous reset, multiple clocks, disable iff (including default disable iff), continuous assignments, general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
+- Hierarchy, references to package or $unit signals, unpacked arrays, multiplication, division, dynamic indexing, explicit X/Z, asynchronous reset, multiple clocks, disable iff (including default disable iff), continuous assignments, general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
 - The default Z3 time limit is 3 seconds per query. Inputs must be trusted local files.
 
 ## Documents

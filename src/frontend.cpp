@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-// Scalar, single-clock BMC. All unsupported AST shapes must stop before solving.
+// Single-clock BMC. All unsupported AST shapes must stop before solving.
 #include "model.hpp"
 #include <slang/ast/Compilation.h>
+#include <slang/ast/Lookup.h>
 #include <slang/ast/types/Type.h>
 #include <slang/diagnostics/DiagnosticEngine.h>
 #include <slang/diagnostics/TextDiagnosticClient.h>
@@ -12,11 +13,13 @@
 #include <slang/ast/expressions/LiteralExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
+#include <slang/ast/expressions/SelectExpressions.h>
 #include <slang/ast/statements/ConditionalStatements.h>
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/syntax/SyntaxTree.h>
@@ -34,6 +37,23 @@ using std::string;
 void require(bool ok, const string &message) {
     if (!ok) throw std::invalid_argument(message);
 }
+
+// Constant folding and casts to two-state types can erase X/Z bits before
+// elaboration exposes a parameter value, range bound or selection index.
+void checkLiterals(const slang::syntax::SyntaxNode &node) {
+    using slang::parsing::TokenKind;
+    for (uint32_t i = 0; i < node.getChildCount(); ++i) {
+        if (auto child = node.childNode(i)) {
+            checkLiterals(*child);
+        } else if (auto token = node.childToken(i)) {
+            if (token.kind == TokenKind::IntegerLiteral)
+                require(!token.intValue().hasUnknown(), "explicit X/Z literal");
+            if (token.kind == TokenKind::UnbasedUnsizedLiteral)
+                require(!token.bitValue().isUnknown(), "explicit X/Z literal");
+        }
+    }
+}
+
 string ident(std::string_view s) {
     require(!s.empty() && !(s.front() >= '0' && s.front() <= '9') &&
                 s.find_first_not_of(
@@ -53,13 +73,13 @@ struct Reader {
     Model model;
     const Scope *top = nullptr;
     std::set<string> labels;
-    std::map<string, const Statement *> driver;
+    std::map<string, std::vector<const Statement *>> driver;
 
     // Signals are keyed by name, which is unique only among the top body's own members:
     // pk::g or $unit::g may share a name with a local signal.
     string nameOf(const Expression &e) const {
         auto n = e.as_if<NamedValueExpression>();
-        require(n != nullptr, "expected a scalar signal");
+        require(n != nullptr, "expected a signal");
         require(n->symbol.getParentScope() == top,
                 "only signals declared in the top module: " + string(n->symbol.name));
         return ident(n->symbol.name);
@@ -70,50 +90,185 @@ struct Reader {
                 "only @(posedge clk) is supported");
     }
 
-    ExprId expression(const Expression &e, bool past = false) {
-        require(e.type->isIntegral() && e.type->getBitWidth() == 1, "only one-bit expressions");
-        BitType type{1, e.type->isSigned()};
-        if (auto n = e.as_if<IntegerLiteral>()) {
-            auto v = n->getValue();
-            require(!v.hasUnknown() && v.getBitWidth() == 1, "X/Z or non-scalar literal");
-            return model.add(type, v.as<unsigned>().value() == 1);
+    static BitType typeOf(const Type &type) {
+        require(type.isScalar() || type.isPredefinedInteger() ||
+                    (type.isPackedArray() && type.getArrayElementType()->isScalar()),
+                "expected a scalar or one packed dimension");
+        const auto range = type.getFixedRange();
+        auto width = type.getBitWidth();
+        require(width && width <= 4096 && width == range.fullWidth(),
+                "expected an integral width in 1..4096");
+        return {width, type.isSigned(), range.left, range.right};
+    }
+
+    ExprId literal(BitType type, slang::SVInt v) {
+        require(!v.hasUnknown() && type.width == v.getBitWidth(), "X/Z or invalid literal width");
+        v.setSigned(false);
+        if (type.width == 1) return model.add(type, v.as<unsigned>().value() != 0);
+        return model.add(type, Literal{v.toString(slang::LiteralBase::Decimal, false)});
+    }
+
+    struct Slice {
+        const Expression &base;
+        unsigned offset, width;
+    };
+
+    int index(const Expression &expr) const {
+        ASTContext context(*top, LookupLocation::max);
+        auto n = context.evalInteger(expr);
+        require(n.has_value(), "expected a constant index");
+        return *n;
+    }
+
+    Slice slice(const Expression &e) const {
+        auto locate = [&](const Expression &base, int left, int right) -> Slice {
+            auto range = base.type->getFixedRange();
+            require(range.containsPoint(left) && range.containsPoint(right),
+                    "selection outside declared range");
+            auto high = range.translateIndex(left);
+            auto low = range.translateIndex(right);
+            auto width = typeOf(*e.type).width;
+            require(high >= low && static_cast<unsigned>(high - low + 1) == width,
+                    "invalid selection direction or width");
+            return {base, static_cast<unsigned>(low), width};
+        };
+        if (auto sel = e.as_if<ElementSelectExpression>()) {
+            int i = index(sel->selector());
+            return locate(sel->value(), i, i);
         }
-        if (e.as_if<NamedValueExpression>()) {
+        if (auto sel = e.as_if<RangeSelectExpression>()) {
+            require(sel->getSelectionKind() == RangeSelectionKind::Simple,
+                    "expected a fixed part select");
+            return locate(sel->value(), index(sel->left()), index(sel->right()));
+        }
+        return {e, 0, typeOf(*e.type).width};
+    }
+
+    ExprId unary(const UnaryExpression &u, BitType type, bool past) {
+        auto arg = expression(u.operand(), past);
+        auto apply = [&](Unary::Op op) { return model.add(type, Unary{op, arg}); };
+        auto negate = [&](ExprId id) { return model.add(type, Unary{Unary::Not, id}); };
+        switch (u.op) {
+            case UnaryOperator::Plus:
+                return apply(Unary::Convert);
+            case UnaryOperator::Minus:
+                return apply(Unary::Negate);
+            case UnaryOperator::LogicalNot:
+                return apply(Unary::Not);
+            case UnaryOperator::BitwiseNot:
+                return apply(type.width == 1 ? Unary::Not : Unary::Invert);
+            case UnaryOperator::BitwiseAnd:
+                return apply(Unary::ReduceAnd);
+            case UnaryOperator::BitwiseOr:
+                return apply(Unary::ReduceOr);
+            case UnaryOperator::BitwiseXor:
+                return apply(Unary::ReduceXor);
+            case UnaryOperator::BitwiseNand:
+                return negate(apply(Unary::ReduceAnd));
+            case UnaryOperator::BitwiseNor:
+                return negate(apply(Unary::ReduceOr));
+            case UnaryOperator::BitwiseXnor:
+                return negate(apply(Unary::ReduceXor));
+            default:
+                throw std::invalid_argument("unsupported unary operation");
+        }
+    }
+
+    ExprId binary(const BinaryExpression &b, BitType type, bool past) {
+        auto left = expression(b.left(), past);
+        auto right = expression(b.right(), past);
+        auto apply = [&](Binary::Op op) { return model.add(type, Binary{op, left, right}); };
+        if (b.op == BinaryOperator::LogicalAnd) return apply(Binary::And);
+        if (b.op == BinaryOperator::LogicalOr) return apply(Binary::Or);
+        // slang inserts the conversions required by each context.
+        require(b.left().type->getBitWidth() == b.right().type->getBitWidth(),
+                "unsupported binary operand widths");
+        bool scalar = type.width == 1;
+        switch (b.op) {
+            case BinaryOperator::BinaryAnd:
+                return apply(scalar ? Binary::And : Binary::BitAnd);
+            case BinaryOperator::BinaryOr:
+                return apply(scalar ? Binary::Or : Binary::BitOr);
+            case BinaryOperator::BinaryXor:
+                return apply(scalar ? Binary::NotEqual : Binary::BitXor);
+            case BinaryOperator::BinaryXnor:
+                if (scalar) return apply(Binary::Equal);
+                return model.add(type, Unary{Unary::Invert, apply(Binary::BitXor)});
+            case BinaryOperator::Equality:
+                return apply(Binary::Equal);
+            case BinaryOperator::Inequality:
+                return apply(Binary::NotEqual);
+            case BinaryOperator::Add:
+                return apply(Binary::Add);
+            case BinaryOperator::Subtract:
+                return apply(Binary::Subtract);
+            case BinaryOperator::LessThan:
+                return apply(Binary::Less);
+            case BinaryOperator::LessThanEqual:
+                return apply(Binary::LessEqual);
+            case BinaryOperator::GreaterThan:
+                return apply(Binary::Greater);
+            case BinaryOperator::GreaterThanEqual:
+                return apply(Binary::GreaterEqual);
+            default:
+                throw std::invalid_argument("unsupported binary operation");
+        }
+    }
+
+    ExprId expression(const Expression &e, bool past = false) {
+        auto type = typeOf(*e.type);
+        if (auto n = e.as_if<IntegerLiteral>()) return literal(type, n->getValue());
+        if (auto n = e.as_if<UnbasedUnsizedIntegerLiteral>()) return literal(type, n->getValue());
+        if (auto ref = e.as_if<NamedValueExpression>()) {
             auto name = nameOf(e);
+            if (auto p = ref->symbol.as_if<ParameterSymbol>())
+                return literal(type, p->getValue().integer());
             require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
                     "unknown signal or clock used as data: " + name);
             return model.add(type, name);
         }
-        if (auto c = e.as_if<ConversionExpression>())
-            return model.add(type, Unary{Unary::Convert, expression(c->operand(), past)});
-        if (auto u = e.as_if<UnaryExpression>()) {
-            require(u->op == UnaryOperator::LogicalNot || u->op == UnaryOperator::BitwiseNot,
-                    "unsupported unary operation");
-            return model.add(type, Unary{Unary::Not, expression(u->operand(), past)});
+        if (auto c = e.as_if<ConversionExpression>()) {
+            // Propagation extends using the context sign. A separate assignment
+            // conversion or integral cast extends using the source sign.
+            bool sign = c->conversionKind == ConversionKind::Propagated
+                            ? type.isSigned
+                            : c->operand().type->isSigned();
+            return model.add(type, Unary{sign ? Unary::SignExtend : Unary::Convert,
+                                         expression(c->operand(), past)});
         }
-        if (auto b = e.as_if<BinaryExpression>()) {
-            auto left = expression(b->left(), past);
-            auto right = expression(b->right(), past);
-            switch (b->op) {
-                case BinaryOperator::LogicalAnd:
-                case BinaryOperator::BinaryAnd:
-                    return model.add(type, Binary{Binary::And, left, right});
-                case BinaryOperator::LogicalOr:
-                case BinaryOperator::BinaryOr:
-                    return model.add(type, Binary{Binary::Or, left, right});
-                case BinaryOperator::Equality:
-                    return model.add(type, Binary{Binary::Equal, left, right});
-                case BinaryOperator::Inequality:
-                case BinaryOperator::BinaryXor:
-                    return model.add(type, Binary{Binary::NotEqual, left, right});
-                default:
-                    break;
-            }
+        if (auto u = e.as_if<UnaryExpression>()) return unary(*u, type, past);
+        if (auto b = e.as_if<BinaryExpression>()) return binary(*b, type, past);
+        if (auto c = e.as_if<ConditionalExpression>()) {
+            require(c->conditions.size() == 1 && !c->conditions[0].pattern,
+                    "unsupported condition");
+            return model.add(type, Mux{expression(*c->conditions[0].expr, past),
+                                       expression(c->left(), past), expression(c->right(), past)});
+        }
+        if (auto c = e.as_if<ConcatenationExpression>()) {
+            Concat concat;
+            for (auto element : c->operands())
+                concat.parts.push_back(expression(*element, past));
+            require(!concat.parts.empty(), "empty concatenation");
+            return model.add(type, std::move(concat));
+        }
+        if (auto r = e.as_if<ReplicationExpression>()) {
+            int count = index(r->count());
+            require(count > 0 && static_cast<unsigned>(count) <= type.width,
+                    "invalid replication count");
+            return model.add(type,
+                             Concat{{expression(r->concat(), past)}, static_cast<unsigned>(count)});
+        }
+        if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>()) {
+            auto part = slice(e);
+            return model.add(type, Select{expression(part.base, past), part.offset});
         }
         if (auto call = e.as_if<CallExpression>()) {
-            require(past && call->isSystemCall() && call->getSubroutineName() == "$past" &&
-                        call->arguments().size() == 1,
-                    "only $past(x) in a next-cycle consequent");
+            require(call->isSystemCall() && call->arguments().size() == 1, "unsupported call");
+            auto function = call->getSubroutineName();
+            if (function == "$signed" || function == "$unsigned")
+                return model.add(type,
+                                 Unary{Unary::Convert, expression(*call->arguments()[0], past)});
+            require(past && function == "$past", "only $past(x) in a next-cycle consequent");
             return model.add(type, Unary{Unary::Past, expression(*call->arguments()[0])});
         }
         throw std::invalid_argument("unsupported RTL expression");
@@ -141,11 +296,19 @@ struct Reader {
             auto a = st->expr.as_if<AssignmentExpression>();
             require(a && a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected nonblocking assignment without delay");
-            auto key = nameOf(a->left());
+            auto dest = slice(a->left());
+            auto key = nameOf(dest.base);
             require(model.states.contains(key), "assignment to non-state signal");
-            auto [it, added] = driver.emplace(key, process);
-            require(added || it->second == process, "multiple drivers for " + key);
-            model.updates.push_back({key, guard, expression(a->right())});
+            auto &drivers = driver.at(key);
+            for (unsigned i = dest.offset; i < dest.offset + dest.width; ++i) {
+                auto &owner = drivers.at(i);
+                require(!owner || owner == process, "multiple drivers for " + key);
+                owner = process;
+            }
+            auto rhs = expression(a->right());
+            require(model.expressions.at(rhs).type.width == dest.width,
+                    "assignment width mismatch");
+            model.updates.push_back({key, guard, rhs, dest.offset});
         } else
             throw std::invalid_argument("unsupported sequential statement");
     }
@@ -208,22 +371,34 @@ struct Reader {
         require(inputs.contains("clk"), "missing input clk");
         for (auto &s : body.members()) {
             if (s.kind == SymbolKind::Port || s.kind == SymbolKind::StatementBlock) continue;
+            if (auto param = s.as_if<ParameterSymbol>()) {
+                require(param->isLocalParam(), "only local parameters");
+                typeOf(param->getType());
+                require(param->getValue().isInteger() && !param->getValue().integer().hasUnknown(),
+                        "expected a known integral parameter");
+                continue;
+            }
             if (s.kind == SymbolKind::Net || s.kind == SymbolKind::Variable) {
                 auto &v = s.as<ValueSymbol>();
-                require(v.getType().isIntegral() && v.getType().getBitWidth() == 1,
-                        "expected scalar: " + string(s.name));
+                auto type = typeOf(v.getType());
                 auto n = ident(s.name);
                 if (inputs.contains(n)) {
                     require(!v.getInitializer(), "input initializer");
-                    if (n != "clk") model.inputs.emplace(n, BitType{1, v.getType().isSigned()});
+                    if (n == "clk")
+                        require(type.width == 1, "expected scalar clock");
+                    else
+                        model.inputs.emplace(n, type);
                     continue;
                 }
-                require(s.kind == SymbolKind::Variable, "only scalar registers are supported");
-                model.states.emplace(n, BitType{1, v.getType().isSigned()});
+                require(s.kind == SymbolKind::Variable, "only registers are supported");
+                model.states.emplace(n, type);
+                driver[n].resize(type.width);
                 if (auto init = v.getInitializer()) {
-                    while (auto c = init->as_if<ConversionExpression>())
-                        init = &c->operand();
-                    require(init->as_if<IntegerLiteral>() != nullptr,
+                    auto raw = init;
+                    while (auto c = raw->as_if<ConversionExpression>())
+                        raw = &c->operand();
+                    require(raw->as_if<IntegerLiteral>() ||
+                                raw->as_if<UnbasedUnsizedIntegerLiteral>(),
                             "literal initializer required");
                     model.initial.emplace(n, expression(*init));
                 }
@@ -249,7 +424,9 @@ struct Reader {
         auto enabled = model.add({1, false}, true);
         for (auto block : blocks)
             lower(*block, block, enabled);
-        require(driver.size() == model.states.size(), "undriven state");
+        for (const auto &[name, drivers] : driver)
+            for (auto owner : drivers)
+                require(owner, "undriven state bit: " + name);
         bool target = false;
         for (auto block : properties) {
             property(*block);
@@ -279,6 +456,7 @@ Model readDesign(const std::string &top, const std::string &source) {
             "slang rejected source");
     require(root.topInstances.size() == 1 && root.topInstances.front()->name == top,
             "expected exactly one matching top");
+    checkLiterals((*tree)->root());
     reader.read(root.topInstances.front()->body);
     return std::move(reader.model);
 }

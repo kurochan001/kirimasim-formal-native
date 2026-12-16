@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+VECTOR_TOPS = ("add2", "counter2", "occupancy", "asc2", "sign_extend", "patch4", "wide65")
 SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix", "vectors")
 
 
@@ -44,8 +45,8 @@ def main():
     parser.add_argument("--out", type=Path, help="keep reports in a new directory")
     parser.add_argument("--suite", choices=SUITES, action="append")
     parser.add_argument("--depths", help="override suite depths with N or FIRST..LAST (2..256)")
-    parser.add_argument("--accept-vector", action="append", default=[], metavar="TOP",
-                        help="require BMC for this multi-bit top, keeping the other rejection tests")
+    parser.add_argument("--accept-vector", action="append", metavar="TOP",
+                        help="override the multi-bit acceptance list, rejecting all other vector tops")
     parser.add_argument("--sim", type=Path, help="also replay assertion failures with kirimasim")
     options = parser.parse_args()
     if not (options.shared / "run.py").is_file():
@@ -61,6 +62,8 @@ def main():
     suites = options.suite or SUITES
     if len(suites) != len(set(suites)):
         parser.error("each suite can be selected only once")
+    if options.accept_vector is None:
+        options.accept_vector = VECTOR_TOPS if "vectors" in suites else ()
     if options.accept_vector:
         tops = {top for _, _, top, _ in run.matrix("vectors")}
         if "vectors" not in suites or not set(options.accept_vector) <= tops:

@@ -92,6 +92,10 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-random-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_induction.py"
     $<TARGET_FILE:kirimasim-formal-native> 100 1)
+  add_test(NAME native-vectors COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-vector-diff COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/vector_diff.py"
+    $<TARGET_FILE:kirimasim-formal-native> 120 1)
   add_test(NAME native-build-config COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_config.py"
     "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_GENERATOR}")
   set(KF_SHARED_TESTS "" CACHE PATH "Optional checkout of kirimasim-formal-tests")
@@ -100,5 +104,7 @@ if(BUILD_TESTING)
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
     add_test(NAME native-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
+    add_test(NAME native-packed-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"
+      $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}" --packed)
   endif()
 endif()

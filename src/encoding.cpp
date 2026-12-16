@@ -3,40 +3,129 @@
 #include <stdexcept>
 
 namespace native {
+namespace {
+// Scalar values live in Bool, including at signal and predicate boundaries. Arithmetic,
+// concatenation and selection operate on bit vectors even when the width is one.
+z3::expr bits(const z3::expr &v) {
+    if (!v.is_bool()) return v;
+    return z3::ite(v, v.ctx().bv_val(1, 1), v.ctx().bv_val(0, 1));
+}
+
+z3::expr truth(const z3::expr &v) { return v.is_bool() ? v : v != 0; }
+
+z3::expr nativeValue(const z3::expr &v) {
+    return v.is_bool() || v.get_sort().bv_size() != 1 ? v : truth(v);
+}
+
+z3::expr resize(const z3::expr &value, unsigned width, bool sign) {
+    auto size = value.is_bool() ? 1u : value.get_sort().bv_size();
+    if (size == width) return value;
+    if (size > width) return nativeValue(value.extract(width - 1, 0));
+    return sign ? z3::sext(bits(value), width - size) : z3::zext(bits(value), width - size);
+}
+
+z3::expr binary(Binary::Op op, const z3::expr &a, const z3::expr &b, bool isSigned) {
+    switch (op) {
+        case Binary::And:
+            return truth(a) && truth(b);
+        case Binary::Or:
+            return truth(a) || truth(b);
+        case Binary::Equal:
+            return a == b;
+        case Binary::NotEqual:
+            return a != b;
+        case Binary::Add:
+            return nativeValue(bits(a) + bits(b));
+        case Binary::Subtract:
+            return nativeValue(bits(a) - bits(b));
+        case Binary::BitAnd:
+            return a & b;
+        case Binary::BitOr:
+            return a | b;
+        case Binary::BitXor:
+            return a ^ b;
+        case Binary::Less:
+            return isSigned ? bits(a) < bits(b) : z3::ult(bits(a), bits(b));
+        case Binary::LessEqual:
+            return isSigned ? bits(a) <= bits(b) : z3::ule(bits(a), bits(b));
+        case Binary::Greater:
+            return isSigned ? bits(a) > bits(b) : z3::ugt(bits(a), bits(b));
+        case Binary::GreaterEqual:
+            return isSigned ? bits(a) >= bits(b) : z3::uge(bits(a), bits(b));
+    }
+    throw std::logic_error("unknown binary operator");
+}
+
+z3::expr replace(const z3::expr &prior, const z3::expr &rhs, unsigned offset, unsigned width,
+                 unsigned size) {
+    if (width == size) return rhs;
+    auto result = bits(rhs);
+    if (offset) result = z3::concat(result, prior.extract(offset - 1, 0));
+    if (offset + width < size) result = z3::concat(prior.extract(size - 1, offset + width), result);
+    return result;
+}
+} // namespace
+
 z3::expr Encoder::value(const std::string &name, int t) const {
     if (t < 0) throw std::logic_error("signal read before sample zero");
-    return ctx.bool_const((name + "@" + std::to_string(t)).c_str());
+    const auto symbol = name + "@" + std::to_string(t);
+    auto width = model.signal(name).width;
+    return width == 1 ? ctx.bool_const(symbol.c_str()) : ctx.bv_const(symbol.c_str(), width);
 }
 
 z3::expr Encoder::eval(ExprId id, int t) const {
     const auto &expr = model.expressions.at(id);
-    if (expr.type.width != 1) throw std::logic_error("expected scalar IR");
     if (auto v = std::get_if<bool>(&expr.value)) return ctx.bool_val(*v);
+    if (auto n = std::get_if<Literal>(&expr.value))
+        return ctx.bv_val(n->decimal.c_str(), expr.type.width);
     if (auto name = std::get_if<std::string>(&expr.value)) return value(*name, t);
     if (auto u = std::get_if<Unary>(&expr.value)) {
+        auto arg = eval(u->operand, t - (u->op == Unary::Past));
         switch (u->op) {
             case Unary::Not:
-                return !eval(u->operand, t);
+                return !truth(arg);
             case Unary::Convert:
-                return eval(u->operand, t);
+            case Unary::SignExtend:
+                return resize(arg, expr.type.width, u->op == Unary::SignExtend);
             case Unary::Past:
-                return eval(u->operand, t - 1);
+                return arg;
+            case Unary::Negate:
+                return nativeValue(-bits(arg));
+            case Unary::Invert:
+                return arg.is_bool() ? !arg : ~arg;
+            case Unary::ReduceAnd:
+                return arg.is_bool() ? arg : arg == -1;
+            case Unary::ReduceOr:
+                return truth(arg);
+            case Unary::ReduceXor: {
+                if (arg.is_bool()) return arg;
+                auto parity = arg.extract(0, 0);
+                for (unsigned i = 1; i < arg.get_sort().bv_size(); ++i)
+                    parity = parity ^ arg.extract(i, i);
+                return truth(parity);
+            }
         }
     }
-    const auto &b = std::get<Binary>(expr.value);
-    auto left = eval(b.left, t);
-    auto right = eval(b.right, t);
-    switch (b.op) {
-        case Binary::And:
-            return left && right;
-        case Binary::Or:
-            return left || right;
-        case Binary::Equal:
-            return left == right;
-        case Binary::NotEqual:
-            return left != right;
+    if (auto b = std::get_if<Binary>(&expr.value)) {
+        auto left = eval(b->left, t);
+        auto right = eval(b->right, t);
+        bool sign = model.expressions.at(b->left).type.isSigned &&
+                    model.expressions.at(b->right).type.isSigned;
+        return binary(b->op, left, right, sign);
     }
-    throw std::logic_error("unknown binary operator");
+    if (auto selection = std::get_if<Select>(&expr.value)) {
+        auto arg = bits(eval(selection->operand, t));
+        return nativeValue(arg.extract(selection->offset + expr.type.width - 1, selection->offset));
+    }
+    if (auto concat = std::get_if<Concat>(&expr.value)) {
+        z3::expr_vector parts(ctx);
+        for (auto part : concat->parts)
+            parts.push_back(bits(eval(part, t)));
+        auto word = parts.size() == 1 ? parts[0] : z3::concat(parts);
+        return nativeValue(concat->repeat == 1 ? word : word.repeat(concat->repeat));
+    }
+    const auto &mux = std::get<Mux>(expr.value);
+    return z3::ite(truth(eval(mux.condition, t)), eval(mux.yes, t), eval(mux.no, t));
 }
 
 void Encoder::initialize(z3::solver &solver) const {
@@ -51,16 +140,19 @@ void Encoder::transition(z3::solver &solver, int t) const {
     for (const auto &write : model.updates) {
         auto &dest = next.at(write.state);
         auto guard = eval(write.guard, t);
-        dest = z3::ite(guard, eval(write.rhs, t), dest);
+        auto rhs = eval(write.rhs, t);
+        auto width = model.expressions.at(write.rhs).type.width;
+        auto updated = replace(dest, rhs, write.offset, width, model.states.at(write.state).width);
+        dest = z3::ite(guard, updated, dest);
     }
     for (const auto &[name, expr] : next)
         solver.add(value(name, t + 1) == expr);
 }
 
 z3::expr Encoder::holds(const Property &p, int t) const {
-    auto rhs = eval(p.rhs, t);
+    auto rhs = truth(eval(p.rhs, t));
     if (!p.lhs) return rhs;
-    return z3::implies(eval(*p.lhs, t - (p.delayed ? 1 : 0)), rhs);
+    return z3::implies(truth(eval(*p.lhs, t - (p.delayed ? 1 : 0))), rhs);
 }
 
 void Encoder::assume(z3::solver &solver, int t) const {
@@ -77,9 +169,21 @@ Trace Encoder::trace(const z3::model &solution, int end) const {
     Trace frames;
     for (int t = 0; t <= end; ++t) {
         auto &frame = frames.emplace_back();
-        for (auto group : {&model.inputs, &model.states})
-            for (const auto &[name, type] : *group)
-                frame.emplace_back(name, solution.eval(value(name, t), true).is_true());
+        for (auto group : {&model.inputs, &model.states}) {
+            for (const auto &[name, type] : *group) {
+                auto term = solution.eval(value(name, t), true);
+                if (type.width == 1) {
+                    frame.emplace_back(name, term.is_true() ? "1" : "0");
+                } else {
+                    std::string word;
+                    if (!term.as_binary(word) || word.empty() || word.size() > type.width ||
+                        word.find_first_not_of("01") != std::string::npos)
+                        throw std::logic_error("expected concrete bit vector");
+                    word.insert(0, type.width - word.size(), '0');
+                    frame.emplace_back(name, std::move(word));
+                }
+            }
+        }
     }
     return frames;
 }

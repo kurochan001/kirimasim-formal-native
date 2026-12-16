@@ -14,8 +14,12 @@ void writeTrace(std::ostream &out, const Trace &trace) {
         out << (firstFrame ? "{" : ",{");
         firstFrame = false;
         bool first = true;
-        for (const auto &[name, bit] : frame) {
-            out << (first ? "" : ",") << '"' << name << "\":" << bit;
+        for (const auto &[name, digits] : frame) {
+            out << (first ? "" : ",") << '"' << name << "\":";
+            if (digits.size() == 1)
+                out << digits;
+            else
+                out << '"' << digits << '"';
             first = false;
         }
         out << '}';
@@ -32,6 +36,22 @@ void writeAssumptions(std::ostream &out, const Model &model) {
         }
 }
 
+void writeSignals(std::ostream &out, const Model &model) {
+    out << R"(,"signals":{)";
+    bool first = true;
+    for (const auto *group : {&model.inputs, &model.states}) {
+        for (const auto &[name, type] : *group) {
+            if (!first) out << ',';
+            first = false;
+            out << '"' << name << R"(":{"kind":")" << (group == &model.inputs ? "input" : "state")
+                << R"(","width":)" << type.width << R"(,"signed":)"
+                << (type.isSigned ? "true" : "false") << R"(,"left":)" << type.left
+                << R"(,"right":)" << type.right << '}';
+        }
+    }
+    out << '}';
+}
+
 void writeDetails(std::ostream &out, const Model &model, const Budget &budget) {
     out << R"(,"budget":{"query_timeout_ms":)" << budget.queryMs << R"(,"total_timeout_s":)";
     if (budget.totalSeconds)
@@ -41,18 +61,8 @@ void writeDetails(std::ostream &out, const Model &model, const Budget &budget) {
     Versions versions;
     out << R"(},"versions":{"native":")" << KF_VERSION << R"(","slang":")"
         << versions.slangVersion() << R"(","slang_revision":")" << KF_SLANG_REV << R"(","z3":")"
-        << versions.z3() << R"("},"signals":{)";
-    bool first = true;
-    for (const auto *group : {&model.inputs, &model.states}) {
-        for (const auto &[name, type] : *group) {
-            if (!first) out << ',';
-            first = false;
-            out << '"' << name << R"(":{"kind":")" << (group == &model.inputs ? "input" : "state")
-                << R"(","width":)" << type.width << R"(,"signed":)"
-                << (type.isSigned ? "true" : "false") << R"(,"left":0,"right":0})";
-        }
-    }
-    out << '}';
+        << versions.z3() << R"("})";
+    writeSignals(out, model);
 }
 
 std::string_view reason(const Finding &finding, const Result &result, int depth) {
@@ -116,6 +126,8 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     if (options.details) {
         writeDetails(out, model, options.budget);
         if (result.pathStop) out << R"(,"stop_reason":")" << nameOf(*result.pathStop) << '"';
+    } else if (model.hasVectors()) {
+        writeSignals(out, model);
     }
     out << "}\n";
     out.close();

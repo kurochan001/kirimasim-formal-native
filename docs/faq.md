@@ -156,7 +156,7 @@ First check the exit code and standard error. Common causes are the following.
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit operations, hierarchy, asynchronous reset, `disable iff` and the like are not supported. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Dynamic indexing, hierarchy, asynchronous reset and `disable iff` are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 

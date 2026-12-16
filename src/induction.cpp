@@ -91,12 +91,17 @@ std::string render(const Model &model, ExprId id) {
         return *signal;
     }
     if (auto u = std::get_if<Unary>(&expr.value)) {
-        if (u->op == Unary::Past) throw std::invalid_argument("history in invariant");
+        if (u->op != Unary::Not && u->op != Unary::Convert && u->op != Unary::SignExtend)
+            throw std::invalid_argument("supply --invariant for this expression");
         auto operand = render(model, u->operand);
         if (u->op == Unary::Not) operand.insert(0, "!");
         return operand;
     }
-    const auto &b = std::get<Binary>(expr.value);
+    auto binary = std::get_if<Binary>(&expr.value);
+    if (!binary || (binary->op != Binary::And && binary->op != Binary::Or &&
+                    binary->op != Binary::Equal && binary->op != Binary::NotEqual))
+        throw std::invalid_argument("supply --invariant for this expression");
+    const auto &b = *binary;
     const char *op = b.op == Binary::And     ? " && "
                      : b.op == Binary::Or    ? " || "
                      : b.op == Binary::Equal ? " == "
@@ -112,6 +117,7 @@ Candidate candidate(Model &model, std::string_view label,
     auto target = std::ranges::find(model.properties, label, &Property::id);
     if (target == model.properties.end() || target->kind == Property::Assume)
         throw std::invalid_argument("expected an assert or cover label");
+    if (model.hasVectors()) throw std::invalid_argument("induction requires scalar signals");
     for (const auto &e : model.expressions)
         if (e.type.width != 1) throw std::invalid_argument("induction requires scalar expressions");
     ExprId id;

@@ -17,25 +17,56 @@ namespace native {
 struct BitType {
     unsigned width;
     bool isSigned;
+    int left = 0, right = 0;
 };
 
 using ExprId = std::size_t;
+struct Literal {
+    // Raw bit pattern in unsigned decimal, including for signed constants.
+    std::string decimal;
+};
 struct Unary {
-    enum Op { Not, Convert, Past } op;
+    enum Op { Not, Convert, SignExtend, Past, Negate, Invert, ReduceAnd, ReduceOr, ReduceXor } op;
     ExprId operand;
 };
 struct Binary {
-    enum Op { And, Or, Equal, NotEqual } op;
+    enum Op {
+        And,
+        Or,
+        Equal,
+        NotEqual,
+        Add,
+        Subtract,
+        BitAnd,
+        BitOr,
+        BitXor,
+        Less,
+        LessEqual,
+        Greater,
+        GreaterEqual
+    } op;
     ExprId left, right;
+};
+struct Select {
+    ExprId operand;
+    unsigned offset;
+};
+struct Concat {
+    std::vector<ExprId> parts;
+    unsigned repeat = 1;
+};
+struct Mux {
+    ExprId condition, yes, no;
 };
 struct Expr {
     BitType type;
-    std::variant<bool, std::string, Unary, Binary> value;
+    std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux> value;
 };
 
 struct Update {
     std::string state;
     ExprId guard, rhs;
+    unsigned offset;
 };
 
 struct Property {
@@ -59,9 +90,20 @@ struct Model {
         expressions.emplace_back(type, std::move(value));
         return expressions.size() - 1;
     }
+    const BitType &signal(const std::string &name) const {
+        auto it = inputs.find(name);
+        return it == inputs.end() ? states.at(name) : it->second;
+    }
+    bool hasVectors() const {
+        for (const auto *group : {&inputs, &states})
+            for (const auto &[name, type] : *group)
+                if (type.width > 1) return true;
+        return false;
+    }
 };
 
-using Frame = std::vector<std::pair<std::string, bool>>;
+// Binary digits in declaration order. Preserve width and all leading zeros.
+using Frame = std::vector<std::pair<std::string, std::string>>;
 using Trace = std::vector<Frame>;
 struct Finding {
     Trace trace;

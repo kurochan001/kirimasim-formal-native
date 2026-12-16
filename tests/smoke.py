@@ -39,6 +39,12 @@ cases = [
     ("p: assert property (@(posedge clk) !x |-> x);", 1, "FAILED"),
     ("p: assert property (@(posedge clk) x == x) $display(\"action\");", 2, None),
     ("a: assume property (@(posedge clk) x);", 2, None),
+    ("logic q = 1; always_ff @(posedge clk) q <= x;" + prop, 0, "BOUNDED_SAFE"),
+    ("localparam logic P = 1'b1; logic q; always_ff @(posedge clk) q <= P;" + prop, 0, "BOUNDED_SAFE"),
+    ("logic q; always_ff @(posedge clk) q <= x ? 1'b1 : 1'b0;" + prop, 0, "BOUNDED_SAFE"),
+    ("logic q; always_ff @(posedge clk) q <= x ~^ y;" + prop, 1, "FAILED"),
+    ("logic q; always_ff @(posedge clk) q <= 1;" + prop, 0, "BOUNDED_SAFE"),
+    ("logic q = '1; always_ff @(posedge clk) q <= x;" + prop, 0, "BOUNDED_SAFE"),
 ]
 # Constant-false expressions are ordinary inputs: slang only marks them.
 constant = [
@@ -53,7 +59,6 @@ strict = [
     ('`include "missing.svh"\n' + block + prop, "missing.svh"),
     ("default disable iff (x); c: cover property (@(posedge clk) x);", "default disable iff"),
     ("logic q = 1'bx; always_ff @(posedge clk) q <= x;" + prop, "X/Z"),
-    ("logic q = 1; always_ff @(posedge clk) q <= x;" + prop, "one-bit"),
     # A third item precedes the module. The outer g is 0 and the local g becomes 1.
     ("logic g; always_ff @(posedge clk) g <= 1'b1;\n"
      "p: assert property (@(posedge clk) pk::g == g);", "top module",
@@ -75,17 +80,12 @@ unsupported = [
     block + "initial q = 1'b0;" + prop,
     block + ";" + prop,
     "logic q; wire w; assign w = x; always_ff @(posedge clk) q <= w;" + prop,
-    "localparam logic P = 1'b1; logic q; always_ff @(posedge clk) q <= P;" + prop,
-    "logic q; always_ff @(posedge clk) q <= x ? 1'b1 : 1'b0;" + prop,
-    "logic q; always_ff @(posedge clk) q <= x ~^ y;" + prop,
     "logic q; always_ff @(posedge clk) q <= (x -> y);" + prop,
     "logic q; always_ff @(posedge clk) q <= (x === y);" + prop,
-    "logic q; always_ff @(posedge clk) q <= 1;" + prop,
     "logic q; always_ff @(posedge clk) case (x) 1'b1: q <= 1'b1; default: q <= 1'b0; endcase" + prop,
     "logic q; always_ff @(posedge clk) begin ; q <= x; end" + prop,
     "logic q; always_ff @(posedge clk) begin q <= x; a1: assert (q || !q); end" + prop,
     "logic q; always_ff @(posedge clk) begin logic q; q <= x; end" + prop,
-    "logic q = '1; always_ff @(posedge clk) q <= x;" + prop,
     "logic q; always_ff @(posedge clk) q <= zz;" + prop,
 ]
 with tempfile.TemporaryDirectory() as tmp:

@@ -131,6 +131,8 @@ The completion criteria are that the two L0 points give the results above; that 
 
 ### P2 Multi-bit values, combinational logic, constants, partial updates, hierarchical labels
 
+**Vector progress, 2026-12-17.** M1, M2, M5 and M6 checks cover all 100 vector cases from `43058a8`. With a local build of the fork, `--vectors-both` matched 200 runs, 538 witnesses and 68 replay pairs. Updating shared pins is separate. [Random testing](../tests/vector_diff.py) covered all 20,792 input pairs of 1,000 cases (seed 1). [Directed tests](../tests/vectors.py) detected a build with sign extension changed to zero extension. Proposed shared fixtures include overlapping partial updates, bits driven by separate processes and X/Z erased by two-state conversion.
+
 **M0 complete (2026-12-17).** All 317 bounded reports from shared tests `43058a8`, including the original 21, were byte-identical to the pre-split results at `ccab7a2`. The runner checked 1,463 witnesses and replayed 137 counterexamples in mutant/control pairs with kirimasim 0.6.2. The 57 existing checks and 300 random designs passed, as did the new CLI, configuration and 100 multi-bit rejection checks. A separate build that read a next-cycle antecedent in the current sample failed `irq_ok` at depth 2.
 
 The milestones follow the recommended order of the [handoff](../HANDOFF.md), with the constructs that the target circuits actually use (section 6) added. The order from M2 on is a current proposal.
