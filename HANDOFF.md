@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest runs thirteen local tests. `native-long-bound` and `native-long-random` cover searches of at least 32 samples. `native-structure` checks constants and `case` priority. `native-combinational` checks permutations of combinational processes. `native-vectors` and `native-vector-diff` cover directed examples and all input pairs of small vector designs. `native-induction` and `native-random-induction` check directed cases and enumeration. `native-smoke` covers 58 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
+CTest runs fourteen local tests. `native-instances` checks generated paths and data per instance. `native-long-bound` and `native-long-random` cover searches of at least 32 samples. `native-structure` checks constants and `case` priority. `native-combinational` checks permutations of combinational processes. `native-vectors` and `native-vector-diff` cover directed examples and all input pairs of small vector designs. `native-induction` and `native-random-induction` check directed cases and enumeration. `native-smoke` covers 58 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
 
 ## Using the shared tests
 
@@ -37,7 +37,9 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
   --suite extended --suite prefix --out "$tmp/results"
 ```
 
-By default the script runs eight suites in a temporary directory. Use `--depths 2..256` for every supported depth. Pass the kirimasim executable with `--sim` for mutant and control replay. `--suite vectors` checks bounded results and witnesses on seven vector designs. Use the shared `run.py --vectors-both` to test both engines. The shared `--vectors` still expects rejections from an older native executable.
+By default the script runs nine suites in a temporary directory. Use `--depths 2..256` for every supported depth. Pass the kirimasim executable with `--sim` for mutant and control replay. `--suite vectors` checks bounded results and witnesses on seven vector designs. Use the shared `run.py --vectors-both` to test both engines. The shared `--vectors` still expects rejections from an older native executable.
+
+`--suite hierarchy` checks four configurations of `branches` at depths 2, 3 and 5. It uses the cases from the shared `hierarchy.py` legacy rejection probe and verifies bounded results and witnesses against the reference model.
 
 **Updating pins.** The shared `versions.json` records the initial validation. When updating it, set `kirimasim-formal-native` to the full merged commit SHA and check slang and Z3 against `--version`. Run `./check.sh --all` in the shared repository with the pinned executables and a fresh output directory. Record the comparison while preserving the baseline. To update the reference models used here, test the new checkout locally and then update the workflow `ref` and the README link.
 
@@ -58,6 +60,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | Entry point | What must hold |
 |---|---|
 | [main](src/main.cpp) → [readDesign and Reader](src/frontend.cpp) | Check diagnostics, one top, signal scope, types, clocks, drivers and properties before creating the output directory. |
+| [Hierarchy](src/hierarchy.cpp) | Resolve scopes and port connections by elaborated symbol identity to distinguish repeated instances. |
 | [Model](src/model.hpp) | Own expressions with width and signedness, initial values, ordered guarded assignments, assumptions and targets, independently of slang and Z3. |
 | [Encoder](src/encoding.cpp) | Right-hand sides read the old frame. The last enabled assignment wins. Only next-cycle consequents may use `$past`. |
 | [search](src/search.cpp) | Check assumptions first at each sample. Retain the first witness for each goal even if paths end later. |

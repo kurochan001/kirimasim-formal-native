@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-通常の CTest は13本です。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は58項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
+通常の CTest は14本です。`native-instances` は生成した階層ごとのラベルとデータを調べます。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は58項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
 
 ## 共通テストの使い方
 
@@ -37,7 +37,9 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
   --suite extended --suite prefix --out "$tmp/results"
 ```
 
-省略時は8試験群を一時ディレクトリで実行します。`--depths 2..256` で全深さを選べます。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。`--suite vectors` は多ビット7設計の有界判定と証拠を検算します。両方式を検査する場合は共通テストの `run.py --vectors-both` を使います。共通テスト側の `--vectors` は旧版の拒否を期待します。
+省略時は9試験群を一時ディレクトリで実行します。`--depths 2..256` で全深さを選べます。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。`--suite vectors` は多ビット7設計の有界判定と証拠を検算します。両方式を検査する場合は共通テストの `run.py --vectors-both` を使います。共通テスト側の `--vectors` は旧版の拒否を期待します。
+
+`--suite hierarchy` は共通テストの `branches` の4構成で深さ2、3、5を比較します。従来の CLI の拒否を確認する共通側の `hierarchy.py` から回路と構成だけを読み、判定と証拠は受理する検査用の期待値で検算します。
 
 **版の更新**　共通テスト側の `versions.json` は初期検証の記録です。更新する場合はこの検査器のマージ後の完全な SHA を `kirimasim-formal-native` に設定し、slang と Z3 の版を `--version` と照合します。固定した実行ファイルで共通テストの `./check.sh --all` を新しい出力先に実行し、初期結果を残したまま比較結果を記録します。逆にこのリポジトリが使う共通テストの版は、手元で検証してからワークフローの `ref` と README のリンクを更新します。
 
@@ -58,6 +60,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | 入口 | 守るべき性質 |
 |---|---|
 | [main](src/main.cpp) → [readDesign、Reader](src/frontend.cpp) | slang の診断、単一トップ、信号の所属、型、クロック、駆動元、プロパティを出力作成前に確認します。 |
+| [Hierarchy](src/hierarchy.cpp) | slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。 |
 | [Model](src/model.hpp) | 幅と符号を持つ式、初期値、順序付きの条件付き代入、仮定と目標を保持します。slang と Z3 への参照を持ちません。 |
 | [Encoder](src/encoding.cpp) | 代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。`$past` は次周期含意の後件だけです。 |
 | [search](src/search.cpp) | 各時点で仮定を先に調べ、目標ごとに最初の証拠を保存します。後で経路が消えても保存済みの証拠は有効です。 |

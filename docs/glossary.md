@@ -77,6 +77,7 @@ For more detail, see [Basic Commands in the Z3 Guide](https://microsoft.github.i
 | `properties` | The individual results of the `assert`s and `cover`s. `id` is the label, `kind` the kind, and `status` the verdict of that entry. |
 | Combinational logic | Logic determined entirely by current inputs and state. Its derived signals are omitted from the state trace. |
 | Enumeration (`enum`) | A type that names values such as control states. The trace uses the underlying bits. |
+| Hierarchical label | A property label prefixed by the names of its enclosing instances and generate blocks, relative to the top. |
 | `signals` | Role, width, signedness and declared bounds for each input and state. Multi-bit values are binary strings with the most significant bit on the left. `"10"` represents −2 when signed and 2 when unsigned. |
 | `sample`, `trace` | The sample at which a counterexample (CEX) or a witness was found, and the sequence of inputs and states up to it. `trace[0]` is the first observation point; the clock itself is not included. |
 | `first_illegal` | The number of the first sample at which no legal path remains. It appears when the overall result is `INCONSISTENT`. |

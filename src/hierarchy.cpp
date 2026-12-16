@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#include "hierarchy.hpp"
+#include <slang/ast/Compilation.h>
+#include <slang/ast/expressions/AssignmentExpressions.h>
+#include <slang/ast/expressions/MiscExpressions.h>
+#include <slang/ast/symbols/BlockSymbols.h>
+#include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/PortSymbols.h>
+#include <slang/ast/types/Type.h>
+#include <stdexcept>
+
+namespace native::frontend {
+using namespace slang::ast;
+using std::string;
+
+void require(bool ok, const string &message) {
+    if (!ok) throw std::invalid_argument(message);
+}
+string ident(std::string_view s) {
+    require(!s.empty() && !(s.front() >= '0' && s.front() <= '9') &&
+                s.find_first_not_of(
+                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") ==
+                    std::string_view::npos,
+            "expected a simple identifier");
+    return string(s);
+}
+
+string Hierarchy::name(const Symbol &symbol) const {
+    if (auto it = aliases.find(&symbol); it != aliases.end()) return it->second;
+    auto path = paths.find(symbol.getParentScope());
+    require(path != paths.end(),
+            "expected a signal in the top module or its instances: " + string(symbol.name));
+    return path->second + ident(symbol.name);
+}
+
+static void checkPort(const PortSymbol &p) {
+    require(p.isAnsiPort && !p.hasInitializer() && p.internalSymbol &&
+                p.internalSymbol->name == p.name &&
+                (p.direction == ArgumentDirection::In || p.direction == ArgumentDirection::Out),
+            "only simple ANSI ports");
+    ident(p.name);
+}
+
+void Hierarchy::connect(const InstanceSymbol &child) {
+    require(child.isModule() && !child.body.flags.has(InstanceFlags::FromBind),
+            "expected a module instance");
+    for (auto symbol : child.body.getPortList()) {
+        auto p = symbol->as_if<PortSymbol>();
+        require(p, "expected a simple module port");
+        checkPort(*p);
+        auto connection = child.getPortConnection(*p);
+        auto e = connection ? connection->getExpression() : nullptr;
+        require(e, "unconnected port: " + string(p->name));
+        if (p->direction == ArgumentDirection::In) {
+            if (p->name == "clk") {
+                auto n = e->as_if<NamedValueExpression>();
+                require(n && name(n->symbol) == "clk" && p->getType().getBitWidth() == 1,
+                        "child clock must be connected to clk");
+                aliases.emplace(p->internalSymbol, "clk");
+                inputs.insert(p->internalSymbol);
+            } else {
+                childInputs.emplace(p->internalSymbol, e);
+            }
+            continue;
+        }
+        // Keep one state value, with the parent's visible name. Reject output
+        // slicing or implicit width changes instead of losing part of a driver.
+        auto a = e->as_if<AssignmentExpression>();
+        auto dest = a ? a->left().as_if<NamedValueExpression>() : nullptr;
+        require(dest &&
+                    (dest->symbol.kind == SymbolKind::Net ||
+                     dest->symbol.kind == SymbolKind::Variable) &&
+                    dest->type->getBitWidth() == p->getType().getBitWidth() &&
+                    dest->type->isSigned() == p->getType().isSigned() &&
+                    dest->type->getFixedRange() == p->getType().getFixedRange(),
+                "child output requires a matching whole signal");
+        require(!inputs.contains(&dest->symbol) && !childInputs.contains(&dest->symbol) &&
+                    childOutputs.insert(&dest->symbol).second,
+                "conflicting child output drivers");
+        aliases.emplace(p->internalSymbol, name(dest->symbol));
+    }
+}
+
+void Hierarchy::collect(const Scope &scope, const string &path) {
+    require(paths.emplace(&scope, path).second, "repeated elaborated scope");
+    require(scope.getCompilation().getDefaultDisable(scope) == nullptr,
+            "default disable iff is not supported");
+    for (const auto &s : scope.members()) {
+        if (s.kind == SymbolKind::Port || s.kind == SymbolKind::StatementBlock ||
+            s.kind == SymbolKind::Genvar)
+            continue;
+        if (auto child = s.as_if<InstanceSymbol>()) {
+            connect(*child);
+            collect(child->body, path + ident(child->name) + ".");
+        } else if (auto block = s.as_if<GenerateBlockSymbol>()) {
+            if (!block->isUninstantiated)
+                collect(*block, path + ident(block->getExternalName()) + ".");
+        } else if (auto array = s.as_if<GenerateBlockArraySymbol>()) {
+            auto base = path + ident(array->getExternalName());
+            for (auto entry : array->entries) {
+                if (entry->isUninstantiated) continue;
+                auto index = entry->getArrayIndex();
+                require(index && index->as<int>().has_value(), "invalid generate index");
+                collect(*entry, base + "[" + std::to_string(*index->as<int>()) + "].");
+            }
+        } else {
+            members.push_back(&s);
+        }
+    }
+}
+
+void Hierarchy::read(const Scope &top) {
+    bool clock = false;
+    for (const auto &s : top.members()) {
+        if (auto p = s.as_if<PortSymbol>()) {
+            checkPort(*p);
+            if (p->direction == ArgumentDirection::In) {
+                inputs.insert(p->internalSymbol);
+                if (p->name == "clk") clock = true;
+            }
+        }
+    }
+    require(clock, "missing input clk");
+    collect(top, "");
+}
+} // namespace native::frontend

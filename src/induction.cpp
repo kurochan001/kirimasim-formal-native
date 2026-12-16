@@ -47,7 +47,7 @@ class Predicate {
         if (take("1'b1")) return model.add(bit, true);
         if (take("1'b0")) return model.add(bit, false);
         auto n = rest.find_first_not_of(
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.[]-");
         std::string name(rest.substr(0, n));
         if (!model.states.contains(name))
             throw std::invalid_argument("invariant requires a state signal: " + name);
@@ -83,6 +83,8 @@ class Predicate {
 // Also validate the inferred predicate. Only emit known tokens and validated identifiers.
 std::string render(const Model &model, ExprId id) {
     const auto &expr = model.expressions.at(id);
+    if (expr.type.width != 1)
+        throw std::invalid_argument("supply a scalar --invariant for this expression");
     if (auto v = std::get_if<bool>(&expr.value)) return *v ? "1'b1" : "1'b0";
     if (auto signal = std::get_if<std::string>(&expr.value)) {
         if (!model.states.contains(*signal))
@@ -118,8 +120,8 @@ Candidate candidate(Model &model, std::string_view label,
     if (target == model.properties.end() || target->kind == Property::Assume)
         throw std::invalid_argument("expected an assert or cover label");
     if (model.hasVectors()) throw std::invalid_argument("induction requires scalar signals");
-    for (const auto &e : model.expressions)
-        if (e.type.width != 1) throw std::invalid_argument("induction requires scalar expressions");
+    // An elaborated genvar or a width calculation may be wider than one bit
+    // even when the state, inputs and candidate are all scalar.
     ExprId id;
     if (invariant) {
         id = Predicate(model, *invariant).parse();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 // Single-clock BMC. All unsupported AST shapes must stop before solving.
 #include "model.hpp"
+#include "hierarchy.hpp"
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
 #include <slang/ast/types/AllTypes.h>
@@ -37,9 +38,8 @@ namespace {
 using namespace slang::ast;
 using std::string;
 
-void require(bool ok, const string &message) {
-    if (!ok) throw std::invalid_argument(message);
-}
+using frontend::ident;
+using frontend::require;
 
 // Constant folding and casts to two-state types can erase X/Z bits before
 // elaboration exposes a parameter value, range bound or selection index.
@@ -57,14 +57,6 @@ void checkLiterals(const slang::syntax::SyntaxNode &node) {
     }
 }
 
-string ident(std::string_view s) {
-    require(!s.empty() && !(s.front() >= '0' && s.front() <= '9') &&
-                s.find_first_not_of(
-                    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") ==
-                    std::string_view::npos,
-            "expected a simple identifier");
-    return string(s);
-}
 const Expression &atom(const AssertionExpr &a) {
     // isNullExpr only says that the expression is constant false, which we handle as a literal.
     auto simple = a.as_if<SimpleAssertionExpr>();
@@ -74,20 +66,21 @@ const Expression &atom(const AssertionExpr &a) {
 
 struct Reader {
     Model model;
+    frontend::Hierarchy hierarchy;
     const Scope *top = nullptr;
     std::set<string> labels;
     using Locals = std::map<string, std::optional<ExprId>>;
     Locals locals;
     std::map<string, std::vector<const Statement *>> driver;
 
-    // Signals are keyed by name, which is unique only among the top body's own members:
-    // pk::g or $unit::g may share a name with a local signal.
-    string nameOf(const Expression &e) const {
+    string nameOf(const Expression &e, bool writing = false) const {
         auto n = e.as_if<NamedValueExpression>();
         require(n != nullptr, "expected a signal");
-        require(n->symbol.getParentScope() == top,
-                "only signals declared in the top module: " + string(n->symbol.name));
-        return ident(n->symbol.name);
+        if (writing)
+            require(!hierarchy.childOutputs.contains(&n->symbol) &&
+                        !hierarchy.childInputs.contains(&n->symbol),
+                    "assignment to a connected port");
+        return hierarchy.name(n->symbol);
     }
     void clockOf(const TimingControl &tc) const {
         auto c = tc.as_if<SignalEventControl>();
@@ -227,8 +220,9 @@ struct Reader {
         if (auto ref = e.as_if<NamedValueExpression>()) {
             if (auto item = ref->symbol.as_if<EnumValueSymbol>()) {
                 auto scope = item->getParentScope();
-                require(scope && (scope == top || (scope->asSymbol().kind == SymbolKind::EnumType &&
-                                                   scope->asSymbol().getParentScope() == top)),
+                require(scope && (hierarchy.contains(scope) ||
+                                  (scope->asSymbol().kind == SymbolKind::EnumType &&
+                                   hierarchy.contains(scope->asSymbol().getParentScope()))),
                         "expected an enum in the top module");
                 return literal(type, item->getValue().integer());
             }
@@ -310,7 +304,7 @@ struct Reader {
                     !a->isNonBlocking() && !symbol.getDriveStrength().first &&
                     !symbol.getDriveStrength().second,
                 "expected a continuous assignment without delay or strength");
-        define(nameOf(a->left()), expression(a->right()));
+        define(nameOf(a->left(), true), expression(a->right()));
     }
 
     // Item tests are evaluated in the incoming environment. The first match
@@ -391,7 +385,7 @@ struct Reader {
             auto a = st->expr.as_if<AssignmentExpression>();
             require(a && !a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected a blocking assignment without delay");
-            auto name = nameOf(a->left());
+            auto name = nameOf(a->left(), true);
             require(model.states.contains(name), "invalid combinational assignment target");
             if (collect) {
                 locals.try_emplace(name);
@@ -447,7 +441,7 @@ struct Reader {
             require(a && a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected nonblocking assignment without delay");
             auto dest = slice(a->left());
-            auto key = nameOf(dest.base);
+            auto key = nameOf(dest.base, true);
             require(model.states.contains(key) && !model.definitions.contains(key),
                     "assignment to non-state signal");
             auto &drivers = driver.at(key);
@@ -479,6 +473,7 @@ struct Reader {
         require(!id.starts_with("_assert_") && !id.starts_with("_cover_") &&
                     !id.starts_with("_assume_"),
                 "reserved property label");
+        id = hierarchy.name(*block.blockSymbol);
         require(labels.insert(id).second, "duplicate property label");
         auto c = a->propertySpec.as_if<ClockingAssertionExpr>();
         require(c != nullptr, "explicit property clock required");
@@ -510,27 +505,13 @@ struct Reader {
     }
     void read(const InstanceBodySymbol &body) {
         top = &body;
-        std::set<string> inputs;
+        hierarchy.read(body);
         std::vector<const Statement *> blocks, comb;
         std::vector<const ContinuousAssignSymbol *> assigns;
         std::map<string, const Expression *> nets;
         std::vector<const BlockStatement *> properties;
-        // slang records this declaration in the compilation, not as a member of the body.
-        require(body.getCompilation().getDefaultDisable(body) == nullptr,
-                "default disable iff is not supported");
-        for (auto &s : body.members()) {
-            if (auto p = s.as_if<PortSymbol>()) {
-                require(p->isAnsiPort && !p->hasInitializer() && p->internalSymbol &&
-                            p->internalSymbol->name == p->name &&
-                            (p->direction == ArgumentDirection::In ||
-                             p->direction == ArgumentDirection::Out),
-                        "only simple ANSI ports");
-                if (p->direction == ArgumentDirection::In) inputs.insert(ident(p->name));
-            }
-        }
-        require(inputs.contains("clk"), "missing input clk");
-        for (auto &s : body.members()) {
-            if (s.kind == SymbolKind::Port || s.kind == SymbolKind::StatementBlock) continue;
+        for (auto member : hierarchy.members) {
+            const auto &s = *member;
             if (auto alias = s.as_if<TypeAliasType>()) {
                 require(alias->isEnum(), "only enum type declarations");
                 typeOf(*alias);
@@ -550,8 +531,21 @@ struct Reader {
             if (s.kind == SymbolKind::Net || s.kind == SymbolKind::Variable) {
                 auto &v = s.as<ValueSymbol>();
                 auto type = typeOf(v.getType());
-                auto n = ident(s.name);
-                if (inputs.contains(n)) {
+                auto n = hierarchy.name(s);
+                if (hierarchy.childOutputs.contains(&s)) {
+                    auto net = s.as_if<NetSymbol>();
+                    require(!v.getInitializer() &&
+                                (!net || (net->netType.netKind == NetType::Wire &&
+                                          !net->getDelay() && !net->isImplicit)),
+                            "invalid child output destination");
+                    continue;
+                }
+                if (hierarchy.childInputs.contains(&s)) {
+                    require(!v.getInitializer(), "child input initializer");
+                    model.states.emplace(n, type);
+                    continue;
+                }
+                if (hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
                     if (n == "clk")
                         require(type.width == 1, "expected scalar clock");
@@ -613,6 +607,8 @@ struct Reader {
         }
 
         // Resolve every expression after collecting declarations, even on unreachable paths.
+        for (auto &[symbol, rhs] : hierarchy.childInputs)
+            define(hierarchy.name(*symbol), expression(*rhs));
         for (auto &[name, init] : nets)
             if (init) define(name, expression(*init));
         for (auto symbol : assigns)

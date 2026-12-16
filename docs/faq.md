@@ -156,7 +156,7 @@ First check the exit code and standard error. Common causes are the following.
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Dynamic indexing, hierarchy, asynchronous reset and `disable iff` are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Dynamic indexing, hierarchical references in expressions, asynchronous reset and `disable iff` are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -173,3 +173,7 @@ Use `assign` or a `wire` initializer for a single expression. In `always_comb` u
 ### Q19. What if several `case` items match?
 
 Ordinary `case` selects the first match and uses `default` only if none match. The checker rejects `casex`, `casez`, `unique case` and `priority case`. In combinational blocks provide a default value with a preceding assignment or a `default` branch.
+
+### Q20. How do I tell which instance of the same assertion failed?
+
+Look at `properties[].id`. The checker treats `left.ap_sample` and `right.ap_sample` as distinct targets. Generated paths include indices such as `lane[0]`. Quote indexed labels when passing them to `--induct` to avoid shell expansion.

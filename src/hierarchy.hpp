@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#pragma once
+
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace slang::ast {
+class Expression;
+class InstanceSymbol;
+class Scope;
+class Symbol;
+} // namespace slang::ast
+
+namespace native::frontend {
+void require(bool ok, const std::string &message);
+std::string ident(std::string_view name);
+
+// Symbol identity matters: repeated instances share syntax and local names.
+// Only this frontend table contains pointers into the elaborated design.
+class Hierarchy {
+    using Symbol = slang::ast::Symbol;
+    using Scope = slang::ast::Scope;
+    std::map<const Scope *, std::string> paths;
+    std::map<const Symbol *, std::string> aliases;
+
+    void connect(const slang::ast::InstanceSymbol &child);
+    void collect(const Scope &scope, const std::string &path);
+
+  public:
+    std::vector<const Symbol *> members;
+    std::set<const Symbol *> inputs;
+    std::set<const Symbol *> childOutputs;
+    std::map<const Symbol *, const slang::ast::Expression *> childInputs;
+
+    void read(const Scope &top);
+    bool contains(const Scope *scope) const { return paths.contains(scope); }
+    std::string name(const Symbol &symbol) const;
+};
+} // namespace native::frontend

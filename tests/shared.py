@@ -6,11 +6,19 @@ import tempfile
 from pathlib import Path
 
 VECTOR_TOPS = ("add2", "counter2", "occupancy", "asc2", "sign_extend", "patch4", "wide65")
-SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix", "vectors")
+SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix", "vectors", "hierarchy")
 
 
 def check_suite(run, options, root, suite):
-    plan = run.matrix(suite, options.depths)
+    if suite == "hierarchy":
+        # The shared CLI probe still expects a legacy rejection. Use its designs
+        # and the independent graph and trace checks for the new acceptance path.
+        import hierarchy
+        plan = [(name, depth, hierarchy.TOP, flags)
+                for name, flags in hierarchy.CASES.items()
+                for depth in (options.depths or (2, 3, 5))]
+    else:
+        plan = run.matrix(suite, options.depths)
     if not plan:
         raise RuntimeError(f"empty {suite} suite")
     # Only compute oracle verdicts for designs the checker is expected to accept.
