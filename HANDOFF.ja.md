@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-通常の CTest は10本です。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は57項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
+通常の CTest は11本です。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は58項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
 
 ## 共通テストの使い方
 
@@ -45,6 +45,12 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 
 ```bash
 python3 -B tests/sweep_native.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536
+```
+
+L1 の4構成を確認するには、信頼する kirimasim-unr のチェックアウトを指定します。`--sim` は native の各到達例を直前と到達時点までの2回再生します。`--informal` はフォークの最初の到達時点を照合します。どちらも省略できます。UNR 本体の native 向け読み取り処理は1ビット用なので、[この試験](tests/l1.py)から UNR のテストベンチ生成処理に直接入力列を渡します。
+
+```bash
+python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KIRIMASIM" --informal "$INFORMAL"
 ```
 
 ## 実装の読み順

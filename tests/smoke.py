@@ -46,6 +46,9 @@ cases = [
     ("logic q; always_ff @(posedge clk) q <= 1;" + prop, 0, "BOUNDED_SAFE"),
     ("logic q = '1; always_ff @(posedge clk) q <= x;" + prop, 0, "BOUNDED_SAFE"),
     ("logic q; wire w; assign w = x; always_ff @(posedge clk) q <= w;" + prop, 0, "BOUNDED_SAFE"),
+    (block + "p: assert property (@(posedge clk) x |=> q) else $error(\"bad\");", 0, "BOUNDED_SAFE"),
+    ("logic q; always_ff @(posedge clk) case (x) 1'b1: q <= 1'b1; default: q <= 1'b0; endcase " + prop,
+     0, "BOUNDED_SAFE"),
 ]
 # Constant-false expressions are ordinary inputs: slang only marks them.
 constant = [
@@ -56,6 +59,9 @@ constant = [
 ]
 # Inputs that must stop before the output directory is created, with the expected reason.
 strict = [
+    # The old case rejection accidentally joined "endcase" and the label.
+    ("logic q; always_ff @(posedge clk) case (x) 1'b1: q <= 1'b1; default: q <= 1'b0; endcase" + prop,
+     "endcasep"),
     ("logic q; always_ff @(posedge clk) q <= x\n" + prop, "expected ';'"),
     ('`include "missing.svh"\n' + block + prop, "missing.svh"),
     ("default disable iff (x); c: cover property (@(posedge clk) x);", "default disable iff"),
@@ -75,14 +81,12 @@ unsupported = [
     block + "property pp; @(posedge clk) x |=> q; endproperty p: assert property (pp);",
     block + "a: assume property (@(posedge clk) x |=> x);" + prop,
     block + "c: cover property (@(posedge clk) x |-> q);",
-    block + "p: assert property (@(posedge clk) x |=> q) else $error(\"bad\");",
     block + "default clocking cb @(posedge clk); endclocking p: assert property (x |=> q);",
     block + "p: assert property (@(posedge clk) $past(x) |=> q);",
     block + "initial q = 1'b0;" + prop,
     block + ";" + prop,
     "logic q; always_ff @(posedge clk) q <= (x -> y);" + prop,
     "logic q; always_ff @(posedge clk) q <= (x === y);" + prop,
-    "logic q; always_ff @(posedge clk) case (x) 1'b1: q <= 1'b1; default: q <= 1'b0; endcase" + prop,
     "logic q; always_ff @(posedge clk) begin ; q <= x; end" + prop,
     "logic q; always_ff @(posedge clk) begin q <= x; a1: assert (q || !q); end" + prop,
     "logic q; always_ff @(posedge clk) begin logic q; q <= x; end" + prop,

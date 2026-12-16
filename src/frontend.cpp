@@ -3,6 +3,7 @@
 #include "model.hpp"
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
+#include <slang/ast/types/AllTypes.h>
 #include <slang/ast/types/Type.h>
 #include <slang/ast/types/NetType.h>
 #include <slang/diagnostics/DiagnosticEngine.h>
@@ -75,7 +76,8 @@ struct Reader {
     Model model;
     const Scope *top = nullptr;
     std::set<string> labels;
-    std::map<string, std::optional<ExprId>> locals;
+    using Locals = std::map<string, std::optional<ExprId>>;
+    Locals locals;
     std::map<string, std::vector<const Statement *>> driver;
 
     // Signals are keyed by name, which is unique only among the top body's own members:
@@ -94,7 +96,7 @@ struct Reader {
     }
 
     static BitType typeOf(const Type &type) {
-        require(type.isScalar() || type.isPredefinedInteger() ||
+        require(type.isScalar() || type.isPredefinedInteger() || type.isEnum() ||
                     (type.isPackedArray() && type.getArrayElementType()->isScalar()),
                 "expected a scalar or one packed dimension");
         const auto range = type.getFixedRange();
@@ -223,6 +225,13 @@ struct Reader {
         if (auto n = e.as_if<IntegerLiteral>()) return literal(type, n->getValue());
         if (auto n = e.as_if<UnbasedUnsizedIntegerLiteral>()) return literal(type, n->getValue());
         if (auto ref = e.as_if<NamedValueExpression>()) {
+            if (auto item = ref->symbol.as_if<EnumValueSymbol>()) {
+                auto scope = item->getParentScope();
+                require(scope && (scope == top || (scope->asSymbol().kind == SymbolKind::EnumType &&
+                                                   scope->asSymbol().getParentScope() == top)),
+                        "expected an enum in the top module");
+                return literal(type, item->getValue().integer());
+            }
             auto name = nameOf(e);
             if (auto p = ref->symbol.as_if<ParameterSymbol>())
                 return literal(type, p->getValue().integer());
@@ -272,6 +281,11 @@ struct Reader {
         if (auto call = e.as_if<CallExpression>()) {
             require(call->isSystemCall() && call->arguments().size() == 1, "unsupported call");
             auto function = call->getSubroutineName();
+            if (function == "$clog2") {
+                auto result = ASTContext(*top, LookupLocation::max).tryEval(e);
+                require(result.isInteger(), "expected a constant argument to $clog2");
+                return literal(type, result.integer());
+            }
             if (function == "$signed" || function == "$unsigned")
                 return model.add(type,
                                  Unary{Unary::Convert, expression(*call->arguments()[0], past)});
@@ -299,6 +313,41 @@ struct Reader {
         define(nameOf(a->left()), expression(a->right()));
     }
 
+    // Item tests are evaluated in the incoming environment. The first match
+    // wins even when expressions overlap or multiple items share one body.
+    using Arm = std::pair<ExprId, const Statement *>;
+    std::vector<Arm> cases(const CaseStatement &s) {
+        require(s.condition == CaseStatementCondition::Normal &&
+                    s.check == UniquePriorityCheck::None,
+                "expected a plain case statement");
+        std::vector<Arm> arms;
+        auto selector = expression(s.expr);
+        for (const auto &item : s.items) {
+            std::optional<ExprId> any;
+            for (auto value : item.expressions) {
+                auto choice = expression(*value);
+                require(model.expressions.at(selector).type.width ==
+                            model.expressions.at(choice).type.width,
+                        "unsupported case widths");
+                auto match = model.add({1, false}, Binary{Binary::Equal, selector, choice});
+                any = any ? model.add({1, false}, Binary{Binary::Or, *any, match}) : match;
+            }
+            require(any.has_value(), "empty case item");
+            arms.emplace_back(*any, &*item.stmt);
+        }
+        return arms;
+    }
+
+    void merge(ExprId cond, const Locals &yes) {
+        for (auto &[name, no] : locals) {
+            auto other = yes.at(name);
+            if (!no || !other)
+                no.reset();
+            else if (*no != *other)
+                no = model.add(model.states.at(name), Mux{cond, *other, *no});
+        }
+    }
+
     // Pass one records every output of a block. In pass two, reads of those outputs
     // must see a preceding blocking assignment on every path to the read.
     void combinational(const Statement &s, bool collect) {
@@ -321,12 +370,22 @@ struct Reader {
             combinational(branch->ifTrue, false);
             auto yes = std::exchange(locals, std::move(before));
             if (branch->ifFalse) combinational(*branch->ifFalse, false);
-            for (auto &[name, no] : locals) {
-                auto other = yes.at(name);
-                if (!no || !other)
-                    no.reset();
-                else if (*no != *other)
-                    no = model.add(model.states.at(name), Mux{cond, *other, *no});
+            merge(cond, yes);
+        } else if (auto cs = s.as_if<CaseStatement>()) {
+            if (collect) {
+                for (const auto &item : cs->items)
+                    combinational(*item.stmt, true);
+                if (cs->defaultCase) combinational(*cs->defaultCase, true);
+                return;
+            }
+            auto before = locals;
+            auto arms = cases(*cs);
+            if (cs->defaultCase) combinational(*cs->defaultCase, false);
+            for (auto it = arms.rbegin(); it != arms.rend(); ++it) {
+                auto fallback = std::exchange(locals, before);
+                combinational(*it->second, false);
+                auto yes = std::exchange(locals, std::move(fallback));
+                merge(it->first, yes);
             }
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             auto a = st->expr.as_if<AssignmentExpression>();
@@ -375,6 +434,14 @@ struct Reader {
                 lower(*branch->ifFalse, process,
                       model.add({1, false}, Binary{Binary::And, guard, neg}));
             }
+        } else if (auto cs = s.as_if<CaseStatement>()) {
+            auto remaining = guard;
+            for (auto [match, body] : cases(*cs)) {
+                lower(*body, process, model.add({1, false}, Binary{Binary::And, remaining, match}));
+                auto miss = model.add({1, false}, Unary{Unary::Not, match});
+                remaining = model.add({1, false}, Binary{Binary::And, remaining, miss});
+            }
+            if (cs->defaultCase) lower(*cs->defaultCase, process, remaining);
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             auto a = st->expr.as_if<AssignmentExpression>();
             require(a && a->isNonBlocking() && !a->timingControl && !a->isCompound(),
@@ -398,9 +465,16 @@ struct Reader {
     }
     void property(const BlockStatement &block) {
         auto a = block.body.as_if<ConcurrentAssertionStatement>();
-        require(a && block.blockSymbol && (!a->ifTrue || a->ifTrue->kind == StatementKind::Empty) &&
-                    !a->ifFalse,
-                "expected a labelled assertion without actions");
+        require(a && block.blockSymbol && (!a->ifTrue || a->ifTrue->kind == StatementKind::Empty),
+                "expected a labelled assertion without a pass action");
+        if (a->ifFalse) {
+            auto st = a->ifFalse->as_if<ExpressionStatement>();
+            auto call = st ? st->expr.as_if<CallExpression>() : nullptr;
+            require(a->assertionKind == AssertionKind::Assert && call && call->isSystemCall() &&
+                        call->getSubroutineName() == "$error" && call->arguments().size() == 1 &&
+                        call->arguments()[0]->as_if<StringLiteral>(),
+                    "only else $error with a literal message is supported");
+        }
         auto id = ident(block.blockSymbol->name);
         require(!id.starts_with("_assert_") && !id.starts_with("_cover_") &&
                     !id.starts_with("_assume_"),
@@ -457,8 +531,17 @@ struct Reader {
         require(inputs.contains("clk"), "missing input clk");
         for (auto &s : body.members()) {
             if (s.kind == SymbolKind::Port || s.kind == SymbolKind::StatementBlock) continue;
+            if (auto alias = s.as_if<TypeAliasType>()) {
+                require(alias->isEnum(), "only enum type declarations");
+                typeOf(*alias);
+                continue;
+            }
+            if (auto item = s.as_if<TransparentMemberSymbol>()) {
+                require(item->wrapped.kind == SymbolKind::EnumValue, "expected an enum item");
+                continue;
+            }
+            if (s.kind == SymbolKind::EnumValue) continue;
             if (auto param = s.as_if<ParameterSymbol>()) {
-                require(param->isLocalParam(), "only local parameters");
                 typeOf(param->getType());
                 require(param->getValue().isInteger() && !param->getValue().integer().hasUnknown(),
                         "expected a known integral parameter");
@@ -492,9 +575,12 @@ struct Reader {
                     auto raw = init;
                     while (auto c = raw->as_if<ConversionExpression>())
                         raw = &c->operand();
-                    require(raw->as_if<IntegerLiteral>() ||
+                    auto ref = raw->as_if<NamedValueExpression>();
+                    bool named = ref && (ref->symbol.kind == SymbolKind::Parameter ||
+                                         ref->symbol.kind == SymbolKind::EnumValue);
+                    require(named || raw->as_if<IntegerLiteral>() ||
                                 raw->as_if<UnbasedUnsizedIntegerLiteral>(),
-                            "literal initializer required");
+                            "literal or parameter initializer required");
                     model.initial.emplace(n, expression(*init));
                 }
                 continue;

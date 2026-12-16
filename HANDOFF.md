@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest runs ten local tests. `native-combinational` checks permutations of combinational processes. `native-vectors` and `native-vector-diff` cover directed examples and all input pairs of small vector designs. `native-induction` and `native-random-induction` check directed cases and enumeration. `native-smoke` covers 57 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
+CTest runs eleven local tests. `native-structure` checks constants and `case` priority. `native-combinational` checks permutations of combinational processes. `native-vectors` and `native-vector-diff` cover directed examples and all input pairs of small vector designs. `native-induction` and `native-random-induction` check directed cases and enumeration. `native-smoke` covers 58 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
 
 ## Using the shared tests
 
@@ -45,6 +45,12 @@ By default the script runs eight suites in a temporary directory. Use `--depths 
 
 ```bash
 python3 -B tests/sweep_native.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536
+```
+
+For the four L1 configurations, provide a trusted kirimasim-unr checkout. Optional `--sim` replays the prefix before each native hit and then the prefix including it. Optional `--informal` checks earliest hits on the fork. The UNR native reader expects one-bit values, so [this test](tests/l1.py) passes input sequences directly to its testbench generator.
+
+```bash
+python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KIRIMASIM" --informal "$INFORMAL"
 ```
 
 ## Reading order of the implementation

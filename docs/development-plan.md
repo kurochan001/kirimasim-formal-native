@@ -131,6 +131,8 @@ The completion criteria are that the two L0 points give the results above; that 
 
 ### P2 Multi-bit values, combinational logic, constants, partial updates, hierarchical labels
 
+**M4, 2026-12-17.** Compared 30 targets across four [L1](../tests/l1.py) configurations. For all 23 hits kirimasim replayed prefixes before and including the hit. The `gu_stall` cover in `guarded_unit` first hits at sample 13, or 14 in functional mode. [Random tests](../tests/structure.py) checked 500 designs and detected the loss of first-match priority. Proposed shared cases combine overlapping `case` items and constant size casts.
+
 **M3, 2026-12-17.** Checked [500 combinational designs](../tests/combinational.py) (seed 1) in two process orders for all 16 input pairs. The test detected swapped conditional branches. Proposed shared cases include repeated use of a derived signal and rejection of combinational cycles.
 
 **Vector progress, 2026-12-17.** M1, M2, M5 and M6 checks cover all 100 vector cases from `43058a8`. With a local build of the fork, `--vectors-both` matched 200 runs, 538 witnesses and 68 replay pairs. Updating shared pins is separate. [Random testing](../tests/vector_diff.py) covered all 20,792 input pairs of 1,000 cases (seed 1). [Directed tests](../tests/vectors.py) detected a build with sign extension changed to zero extension. Proposed shared fixtures include overlapping partial updates, bits driven by separate processes and X/Z erased by two-state conversion.

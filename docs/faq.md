@@ -169,3 +169,7 @@ The candidate failed one of three checks. For example, the `frames` for `closure
 ### Q18. How should I drive a combinational signal?
 
 Use `assign` or a `wire` initializer for a single expression. In `always_comb` use blocking assignments and define each output on every path. For example, `always_comb begin y = a; if (sel) y = b; end` defines `y` even when `sel` is zero. A read before the first assignment to a signal written by that same block is rejected.
+
+### Q19. What if several `case` items match?
+
+Ordinary `case` selects the first match and uses `default` only if none match. The checker rejects `casex`, `casez`, `unique case` and `priority case`. In combinational blocks provide a default value with a preceding assignment or a `default` branch.
