@@ -98,5 +98,7 @@ if(BUILD_TESTING)
   if(KF_SHARED_TESTS)
     add_test(NAME native-shared COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared.py"
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
+    add_test(NAME native-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"
+      $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
   endif()
 endif()

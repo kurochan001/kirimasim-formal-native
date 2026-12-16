@@ -25,11 +25,11 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-通常の CTest は5本です。`native-smoke` は57項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
+通常の CTest は7本です。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は57項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
 
 ## 共通テストの使い方
 
-[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、6本目の `native-shared` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
+[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、`native-shared` と `native-machines` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
 
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)
@@ -40,6 +40,12 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 省略時は8試験群を一時ディレクトリで実行します。`--depths 2..256` で全深さを選べます。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。多ビット対応を始めたら、例えば `--suite vectors --accept-vector add2` で加算器だけに有界判定と証拠を要求できます。現在はこの指定で失敗するのが期待どおりです。指定のない多ビット回路は引き続き拒否を検査します。
 
 **版の更新**　共通テスト側の `versions.json` は初期検証の記録です。更新する場合はこの検査器のマージ後の完全な SHA を `kirimasim-formal-native` に設定し、slang と Z3 の版を `--version` と照合します。固定した実行ファイルで共通テストの `./check.sh --all` を新しい出力先に実行し、初期結果を残したまま比較結果を記録します。逆にこのリポジトリが使う共通テストの版は、手元で検証してからワークフローの `ref` と README のリンクを更新します。
+
+`native-machines` の既定は8表です。全65,536表では正常版と各表の1ビット故障を検査します。`--start N` で途中から再開し、`--all-flips` で各表の16通りを全て検査できます。グラフの最短路と時刻展開した全列挙を照合し、到達集合を帰納的検査の候補に使います。
+
+```bash
+python3 -B tests/sweep_native.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536
+```
 
 ## 実装の読み順
 

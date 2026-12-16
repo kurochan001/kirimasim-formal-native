@@ -95,7 +95,9 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs and 100 multi-bit rejections. A fresh build without `KF_SHARED_TESTS` runs five local tests covering smoke cases, differential testing, CLI behavior, budgets and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs and 100 multi-bit rejections. A fresh build without `KF_SHARED_TESTS` runs seven local tests covering smoke cases, differential testing, CLI behavior, budgets, induction and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+
+`native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction.
 
 ## Running
 

@@ -25,11 +25,11 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest runs five local tests. `native-smoke` covers 57 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
+CTest runs seven local tests. `native-induction` and `native-random-induction` check directed cases and enumeration. `native-smoke` covers 57 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
 
 ## Using the shared tests
 
-Set `KF_SHARED_TESTS` as described in the [README](README.md#run-the-shared-tests-with-the-native-checker-alone) to enable `native-shared` as the sixth CTest. Use [tests/shared.py](tests/shared.py) for individual suites. The example saves results in a new directory.
+Set `KF_SHARED_TESTS` as described in the [README](README.md#run-the-shared-tests-with-the-native-checker-alone) to enable `native-shared` and `native-machines`. Use [tests/shared.py](tests/shared.py) for individual suites. The example saves results in a new directory.
 
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)
@@ -40,6 +40,12 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 By default the script runs eight suites in a temporary directory. Use `--depths 2..256` for every supported depth. Pass the kirimasim executable with `--sim` for mutant and control replay. During multi-bit development, `--suite vectors --accept-vector add2` requires bounded results and witnesses for the adder while keeping rejection tests for the other vector designs. This command is expected to fail on the current scalar checker.
 
 **Updating pins.** The shared `versions.json` records the initial validation. When updating it, set `kirimasim-formal-native` to the full merged commit SHA and check slang and Z3 against `--version`. Run `./check.sh --all` in the shared repository with the pinned executables and a fresh output directory. Record the comparison while preserving the baseline. To update the reference models used here, test the new checkout locally and then update the workflow `ref` and the README link.
+
+`native-machines` defaults to eight tables. To check all 65,536 tables and one single-bit fault per table, run the following command. Resume with `--start N` or exercise every fault with `--all-flips`. The test compares graph shortest paths with time-expanded enumeration and uses the reachable set as the induction candidate.
+
+```bash
+python3 -B tests/sweep_native.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536
+```
 
 ## Reading order of the implementation
 
