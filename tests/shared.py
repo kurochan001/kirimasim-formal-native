@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Run the native checker against the shared reference models without building InFormal."""
+import argparse
+import sys
+import tempfile
+from pathlib import Path
+
+SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix", "vectors")
+
+
+def check_suite(run, options, root, suite):
+    plan = run.matrix(suite)
+    if not plan:
+        raise RuntimeError(f"empty {suite} suite")
+    # Only compute oracle verdicts for designs the checker is expected to accept.
+    accepted = [case for case in plan if suite != "vectors" or case[2] in options.accept_vector]
+    expected = run.expectations(accepted)
+    witnesses = replayed = 0
+    for case, depth, top, flags in plan:
+        folder = root / suite / f"{case}-d{depth}"
+        folder.mkdir(parents=True)
+        (folder / "design.sv").write_text(run.source_for(top, flags))
+        reject = suite == "vectors" and top not in options.accept_vector
+        status, hits = ("UNSUPPORTED", {}) if reject else expected[case, depth]
+        row = dict(backend="native", depth=depth, expected=status, hits=hits, replay=0)
+        try:
+            run.execute(options, folder, top, flags, row)
+            if reject and (folder / "native").exists():
+                raise RuntimeError("output directory created for rejected input")
+        except Exception as exc:
+            log = folder / "native.log"
+            detail = log.read_text() if log.exists() else ""
+            raise RuntimeError(f"{suite}/{case} depth {depth}: {exc}\n{detail}") from exc
+        witnesses += row["witnesses"]
+        replayed += row["replay"]
+    print(f"{suite}: {len(accepted)} bounded, {len(plan)-len(accepted)} rejected, "
+          f"{witnesses} witnesses, {replayed} replay pairs", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("native", type=Path)
+    parser.add_argument("shared", type=Path, help="trusted kirimasim-formal-tests checkout")
+    parser.add_argument("--out", type=Path, help="keep reports in a new directory")
+    parser.add_argument("--suite", choices=SUITES, action="append")
+    parser.add_argument("--accept-vector", action="append", default=[], metavar="TOP",
+                        help="require BMC for this multi-bit top, keeping the other rejection tests")
+    parser.add_argument("--sim", type=Path, help="also replay assertion failures with kirimasim")
+    options = parser.parse_args()
+    if not (options.shared / "run.py").is_file():
+        parser.error(f"no run.py in {options.shared}")
+    sys.path.insert(0, str(options.shared.resolve()))
+    import run
+
+    suites = options.suite or SUITES
+    if len(suites) != len(set(suites)):
+        parser.error("each suite can be selected only once")
+    if options.accept_vector:
+        tops = {top for _, _, top, _ in run.matrix("vectors")}
+        if "vectors" not in suites or not set(options.accept_vector) <= tops:
+            parser.error(f"--accept-vector requires the vectors suite and a top in {sorted(tops)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = options.out or Path(tmp)
+        if options.out:
+            root.mkdir(parents=True)
+        for suite in suites:
+            check_suite(run, options, root, suite)
+
+
+if __name__ == "__main__":
+    main()

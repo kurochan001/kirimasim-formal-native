@@ -19,16 +19,16 @@ If formal verification is new to you, start with the [introduction to formal ver
 
 ## Development status
 
-This is an initial implementation for validation. Bounded checking of single-clock, one-bit control circuits works. P1 of shared specification 0.2 and P1.1, which closed gaps in input checking, are done; next is P1.2, which sets up CI and build checks. On 2026-12-13 the build, CTest and the 42 runs of the shared tests were also confirmed on macOS (arm64).
+The checker supports single-clock, one-bit circuits under shared specification 0.2. Input validation (P1.1) and the implementation split (P2 M0) are complete. CI (P1.2) is in progress. On 2026-12-17, the 317 shared bounded runs on macOS arm64 produced byte-identical `report.json` files before and after the split.
 
 | Stage | Scope | Status |
 | --- | --- | --- |
 | P1 | One-bit BMC, two designs, integration with the shared regression runner | Done. The 42 runs, 26 witnesses and 6 replay pairs of the shared tests match the expectations |
 | P1.1 | Closing gaps in input checking, random differential testing | Done ([PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)) |
-| P1.2 | CI, build checks, version output, registration in the series | Next |
+| P1.2 | CI, build checks, version output, registration in the series | Local checks passed. GitHub Actions runs and series registration are pending |
 | P1.3 | Reporting time budgets, reasons for unreached targets and a signal table (kirimasim-unr request N1) | Not started. Argument and field names are settled first in shared specification 0.3 |
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | Not started |
-| P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | Not started. Splitting the implementation (M0) can start in parallel |
+| P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0 complete. Multi-bit inputs are still rejected |
 | P3–P7 | Arrays, reset and SVA; k-induction; IC3/PDR; performance and distribution; comparison with external tools | Not started |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
@@ -41,7 +41,7 @@ The checker reads the SV file with slang, checks the supported scope, and then a
 
 ## Building
 
-You need Linux or macOS, CMake 3.28 or later, a C++23 compiler, Ninja, Python 3.10 or later and Git. Tested with GCC 14.2, CMake 3.31.10 and Python 3.12 on Linux, and with Apple clang 21, CMake 4.4.4 and Python 3.14 on macOS (arm64). Choose one of the routes below.
+You need Linux or macOS, CMake 3.28 or later, a C++23 compiler, Ninja, Python 3.10 or later and Git. Tested with GCC 14.2, CMake 3.31.10 and Python 3.12 on Linux, and with Apple clang 21, CMake 4.4.4 and Python 3.14 on macOS (arm64). The Linux build with slang from source and Z3 from a wheel also passed with GCC 13.3 and CMake 3.28.3. Choose one of the routes below.
 
 ### Reusing an existing kirimasim build
 
@@ -57,6 +57,8 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
+
+Set the same explicit `CMAKE_BUILD_TYPE` for both builds. Configuration checks `KIRIMASIM_BUILD/CMakeCache.txt` and stops for missing or mismatched types.
 
 Use kirimasim [2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea). The route assumes a single-configuration Ninja build on Linux, static slang, threads enabled, SLANG_USE_MIMALLOC=OFF and the same C++ ABI. kirimasim may also be built with KIRIMASIM_WITH_Z3=OFF and KIRIMASIM_WITH_DPI=OFF.
 
@@ -83,12 +85,26 @@ cmake --build build-macos --target kirimasim-formal-native -j"$(sysctl -n hw.ncp
 ctest --test-dir build-macos --output-on-failure
 ```
 
+### Run the shared tests with the native checker alone
+
+[CI](.github/workflows/native.yml) tests the newly built executable against the [pinned shared reference models](https://github.com/kurochan001/kirimasim-formal-tests/tree/43058a893e97ad23bddac986e47a3037a64a9bc1). With a trusted checkout next to this repository, run the following in an existing build. Substitute `build-macos` for `build` on macOS.
+
+```bash
+cmake -S . -B build -DKF_SHARED_TESTS="$PWD/../kirimasim-formal-tests" -DKF_WARNINGS_AS_ERRORS=ON
+cmake --build build --target kirimasim-formal-native -j2
+ctest --test-dir build --output-on-failure
+```
+
+`native-shared` checks 317 one-bit bounded runs and 100 multi-bit rejections. A fresh build without `KF_SHARED_TESTS` runs four local tests covering smoke cases, differential testing, CLI behavior and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+
 ## Running
 
 ```bash
 build/kirimasim-formal-native toggle 5 examples/toggle.sv out-toggle
 cat out-toggle/report.json
 ```
+
+Use `--help` for usage or `--version` for the checker, slang and Z3 versions. With no arguments the checker prints usage to standard error and exits with code 2.
 
 The arguments are the top name, the number of samples (2–256), a self-contained SV file and a new output directory. If you built with the macOS route, read `build/` as `build-macos/`. An existing output directory is never overwritten. The result format is kirimasim-formal/1. In the example the initial values are free, and samples 0 to 4 are observed.
 
@@ -103,7 +119,7 @@ The arguments are the top name, the number of samples (2–256), a self-containe
 ## Scope
 
 - One top, ANSI ports, posedge clk as the timing control, and one-bit inputs and registers as data. logic is explored as two-valued. An uninitialized state may start as 0 or 1. Declaration initializers with one-bit constants are supported.
-- always_ff and always, if/else, sequential blocks and nonblocking assignments. Within one process the last enabled assignment wins, and right-hand sides read the state before the update. Multiple drivers are rejected.
+- always_ff and always, if/else, sequential blocks and nonblocking assignments. Within one process the last enabled assignment wins, and right-hand sides read the state before the update. Multiple drivers are rejected. The checker treats `unique if` and `priority if` as ordinary `if` statements and does not check violations of those qualifiers.
 - Named concurrent assert, assume and cover. Same-cycle implication can be used in assert and assume, and next-cycle implication in assert. $past(x) is limited to the consequent of a next-cycle implication. Covers use simple expressions.
 - Assumptions are checked first at each sample. If the legal paths end partway, first_illegal and any counterexample found before it are kept. A next-cycle implication that only starts at the last sample is unfinished; check it with a greater depth.
 - Hierarchy, references to package or $unit signals, arrays, multi-bit operations, explicit X/Z, asynchronous reset, multiple clocks, disable iff (including default disable iff), continuous assignments, general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
@@ -122,7 +138,7 @@ Every document of this repository is in English and Japanese. The shared specifi
 | [Review record, 2026-12-13](docs/notes/review-2026-12-13.md) | The environments checked, the problems found, what is not confirmed yet |
 | [Development handoff](HANDOFF.md) | Starting point for Claude Code, the next work, what to reproduce before a change, the reading order of the implementation |
 | [Shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | The input and result contract common to both checkers, exit codes, the development order by stage |
-| [Main implementation](src/main.cpp) | Reading the slang AST, building transitions and checked conditions, deciding them with Z3, writing report.json |
+| [CLI](src/main.cpp), [frontend](src/frontend.cpp), [model](src/model.hpp), [Z3 encoding](src/encoding.cpp), [search](src/search.cpp), [report](src/report.cpp) | Implementation from parsing the input to writing `report.json` |
 | [Smoke test](tests/smoke.py) | Examples of verdicts, counterexample samples, inputs that must stop and unsupported inputs |
 | [Random differential test](tests/random_diff.py) | Compares the verdicts and counterexamples of random designs with an exhaustive enumeration written from the specification |
 | [Example](examples/toggle.sv) | The toggle circuit used in [Running](#running), with two asserts and one cover |

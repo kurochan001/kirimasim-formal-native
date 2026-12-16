@@ -48,7 +48,7 @@ These are the results of building and checking `09844f7`. The detailed figures a
 | 2 | P1.2 | CI, build checks, version output, registration in the series | Review R7, R8, R11–R13 | P1.1 |
 | 3 | P1.3 | Reporting time budgets, reasons a goal is not reached, signal table | kirimasim-unr N1 | Agreement on shared specification 0.3 (D2) |
 | 4 | P4a | Induction within the one-bit scope | kirimasim-unr N2 | P1.3, approval of inputs and outputs (D3) |
-| 5 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | Shared specification P2 | M0 any time after P1.1. M1 onward after D4 |
+| 5 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | Shared specification P2 | M0 complete. M1 onward after D4 |
 | 6 | P3 | Arrays, reset, SVA, counterexample replay | Shared specification P3 | P2 |
 | 7 | P4 | k-induction and auxiliary invariants | Shared specification P4 | P4a, P2 |
 | 8 | P5 | IC3/PDR, introducing unbounded verdicts | Shared specification P5 | P4 |
@@ -64,7 +64,7 @@ P1.1 ─┬─► P1.2 ──► P1.3 (N1) ──► P4a (N2) ─┐
 kirimasim-unr uses P1.3 in U1c and P4a in U2b.
 ```
 
-P1.3 and P4a follow the progress of kirimasim-unr. M0 of P2 (splitting the implementation) does not change behavior, so it can start in parallel.
+P1.3 and P4a follow the progress of kirimasim-unr. The implementation split (P2 M0) was completed alongside P1.2.
 
 ## 4. Work and completion criteria by stage
 
@@ -85,16 +85,17 @@ After PR #1, a bug was found that read a package or `$unit` variable as the top 
 
 ### P1.2 CI, build checks, version output
 
-- [ ] In GitHub Actions, build the standalone configuration on Linux (slang through FetchContent, Z3 from the wheel) and run CTest. Cache the slang build.
-- [ ] Enable `-Wall -Wextra`, and treat warnings as errors in CI. There are currently 2 warnings.
-- [ ] Run the same tests in a job built with AddressSanitizer and UndefinedBehaviorSanitizer.
-- [ ] On the `KIRIMASIM_BUILD` route, read the build type from kirimasim's `CMakeCache.txt`, and stop at configure time if it does not match (R11).
-- [ ] Print the versions of the checker, slang and Z3 with `--version`. `--help` and a run without arguments print the usage, without `invalid or unsupported:` (R8).
-- [ ] Add the configuration used this time (GCC 13.3, CMake 3.28.3, slang from source, Z3 from the wheel) to the tested environments in the README. Describe the handling of `unique if` and `priority if` in the supported scope (R13).
-- [ ] Propose registration in kirima-meta's `manifest.toml` (R12). Registering the three repositories (the fork, the native checker, the shared tests) together is the natural choice.
-- [ ] Write the steps for updating `versions.json` of the shared tests in the handoff.
+On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64. The Linux [GitHub Actions workflow](../.github/workflows/native.yml) awaits execution.
 
-The completion criteria are that CI runs on pushes to main and on PRs, and that a failing change is caught before it is merged. The CI run time is recorded with and without the cache. For reference, a full Release build on a 2-core machine took about five and a half minutes.
+- [x] Configure PR and main builds on Linux with slang via FetchContent, Z3 from the wheel, ccache, cache status and build timing.
+- [x] Enable `-Wall -Wextra` for the checker and treat warnings as errors in CI. Both initializer warnings are resolved.
+- [x] Configure a second job with ASan and UBSan running the same CTest suite.
+- [x] Reject missing and mismatched `CMAKE_BUILD_TYPE` values when configuring `KIRIMASIM_BUILD` (R11).
+- [x] Add `--version`, `--help`, usage without arguments and CLI tests (R8).
+- [x] Document the GCC 13.3 and CMake 3.28.3 build and the treatment of `unique if` and `priority if` (R13).
+- [x] Document shared test pin updates in the [handoff](../HANDOFF.md#using-the-shared-tests).
+- [ ] Verify both jobs on PRs and main. Compare timings with and without the cache.
+- [ ] Coordinate registration in kirima-meta (R12). The proposal is to pin both checkers and the shared tests by commit in `manifest.toml`. The tests depend on both checkers and kirimasim. Align each build command with its dependency pins.
 
 ### P1.3 Time budgets, reasons a goal is not reached, signal table (N1)
 
@@ -131,6 +132,8 @@ The current implementation builds the per-sample signals, the transition and the
 The completion criteria are that the two L0 points give the results above; that examples whose invariant does not contain the initial states, is not closed, or overlaps the goal each stop at the right check; and that the random differential test finds no disagreement.
 
 ### P2 Multi-bit values, combinational logic, constants, partial updates, hierarchical labels
+
+**M0 complete (2026-12-17).** All 317 bounded reports from shared tests `43058a8`, including the original 21, were byte-identical to the pre-split results at `ccab7a2`. The runner checked 1,463 witnesses and replayed 137 counterexamples in mutant/control pairs with kirimasim 0.6.2. The 57 existing checks and 300 random designs passed, as did the new CLI, configuration and 100 multi-bit rejection checks. A separate build that read a next-cycle antecedent in the current sample failed `irq_ok` at depth 2.
 
 The milestones follow the recommended order of the [handoff](../HANDOFF.md), with the constructs that the target circuits actually use (section 6) added. The order from M2 on is a current proposal.
 

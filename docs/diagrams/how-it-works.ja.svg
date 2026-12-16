@@ -43,18 +43,18 @@
   </defs>
   <rect x="1" y="1" width="958" height="823" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
   <text x="32" y="46" class="heading">検査の流れ</text>
-  <text x="32" y="74" class="note">未対応の入力は、出力先を作る前に止めます。右端の名前は src/main.cpp の関数です。</text>
+  <text x="32" y="74" class="note">未対応の入力は、出力先を作る前に止めます。右端の名前は src/ の関数です。</text>
   <rect x="32" y="96" width="520" height="62" rx="10" class="box"/>
   <text x="48" y="122" class="step">1. 引数を確かめる</text>
   <text x="538" y="122" class="code end">main</text>
   <text x="48" y="144" class="detail">トップ名、深さ 2〜256、入力ファイル、まだない出力先</text>
   <rect x="32" y="174" width="520" height="62" rx="10" class="box"/>
   <text x="48" y="200" class="step">2. slang で読む</text>
-  <text x="538" y="200" class="code end">main</text>
+  <text x="538" y="200" class="code end">readDesign</text>
   <text x="48" y="222" class="detail">構文解析と展開。誤りは slang の診断を表示する</text>
   <rect x="32" y="252" width="520" height="80" rx="10" class="box"/>
   <text x="48" y="278" class="step">3. 対応範囲を調べる</text>
-  <text x="538" y="278" class="code end">Model::read</text>
+  <text x="538" y="278" class="code end">Reader::read</text>
   <text x="48" y="300" class="detail">トップ 1 個、1 ビットの信号、posedge clk、駆動元、</text>
   <text x="48" y="318" class="detail">ラベル付きのプロパティ。遷移と条件を一度組み立てる</text>
   <rect x="32" y="348" width="520" height="42" rx="10" class="box"/>
@@ -78,7 +78,7 @@
   <path d="M292.0 390 V410" class="arrow"/>
   <rect x="32" y="412" width="520" height="264" rx="12" class="loop"/>
   <text x="48" y="440" class="step">5. 時点 t = 0, 1, …, DEPTH − 1 を順に調べる</text>
-  <text x="538" y="440" class="code end">run</text>
+  <text x="538" y="440" class="code end">search</text>
   <rect x="66" y="458" width="470" height="40" rx="8" class="box"/>
   <text x="80" y="483" class="detail">遷移（t = 0 は初期値）と、時点 t の仮定を加える</text>
   <rect x="66" y="538" width="470" height="40" rx="8" class="box"/>
@@ -104,7 +104,7 @@
   <path d="M292.0 676 V700" class="arrow"/>
   <rect x="32" y="702" width="520" height="42" rx="10" class="box"/>
   <text x="48" y="728" class="step">6. report.json を書いて終える</text>
-  <text x="538" y="728" class="code end">run</text>
+  <text x="538" y="728" class="code end">report</text>
   <path d="M552 723 H646" class="arrow"/>
   <rect x="648" y="694" width="280" height="107" rx="10" class="result"/>
   <text x="664" y="718" class="step">全体の判定と終了値</text>

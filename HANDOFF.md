@@ -2,11 +2,11 @@
 
 [日本語](HANDOFF.ja.md) · [README](README.md) · [Development plan](docs/development-plan.md)
 
-2026-12-13. The implementation baseline is `f65afec`, and the shared specification is [0.2 (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md).
+2026-12-17. The shared specification is [0.2 (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md).
 
-**Current state.** Bounded model checking (BMC) of single-clock, one-bit control circuits works. The design is elaborated with the same C++ slang as kirimasim, and independently built check formulas are passed to Z3. For the next stage, P2, the proposal is to start with a width-2 counter and implement bit-vector arithmetic and reading counterexamples back.
+**Current state.** The P1.2 build checks and CLI and the P2 M0 implementation split passed local tests. The scope remains single-clock, one-bit BMC. All 317 bounded runs from shared tests `43058a8` produced byte-identical `report.json` files compared with the pre-split checker at `ccab7a2`.
 
-**Next work.** Follow the order of the [development plan](docs/development-plan.md). P1.1 (closing gaps in input checking) was finished in [PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1). Next come P1.2 (CI and build checks), P1.3 (reporting time budgets and why goals were not reached) and P4a (induction within the one-bit scope); the last two answer kirimasim-unr requests N1 and N2. The milestones and acceptance criteria for multi-bit support (P2) have been rewritten in section 4 of the plan. "Recommended order and acceptance criteria for P2" below is the draft they came from. The reasons are in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md).
+**Next work.** Verify both Linux [CI jobs](.github/workflows/native.yml) on PRs and main. Record timings with and without the cache. Follow P1.3, P4a and then P2 M1 onward in the [plan](docs/development-plan.md). The [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) rejects a zero budget with exit code 2. The P1.3 test proposal expects budget exhaustion, so resolve this before implementation. The multi-bit value format agrees with D4.
 
 **Handoff of 2026-12-14.** A review of the whole series left work for this repository in the [note of 2026-12-14](docs/notes/claude-code-handoff-2026-12-14.md): keeping the order of the plan while multi-bit support is prepared, and reading the proposal of shared specification 0.3. Commits carry the trailer `Assisted-by: <tool>:<model>` and no `Co-Authored-By`; the maintainer decided this on the same day for every repository of the series.
 
@@ -25,19 +25,31 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-There are two CTest tests. `native-smoke` checks 57 items: the original 23, plus 7 inputs that must stop, 4 constantly false expressions and 23 unsupported inputs. `native-random-diff` compares the verdicts and counterexamples of 300 random designs with an exhaustive enumeration written from the specification. The example gives `BOUNDED_SAFE`, and `cp_high` can be reached at sample 0 because the initial state is free. Use a separate build directory when you change where the dependencies come from or the ABI. On macOS (arm64, Apple clang 21), the build, CTest and the 42 runs of the shared tests have also been confirmed with the `build-macos` configuration, which fetches slang at its pinned commit and takes Z3 from the wheel. The steps are in the README; for the shared tests, set `NATIVE` to this executable. The standalone configuration has been confirmed up to the CMake configure step; a rebuild of all dependencies, Z3 included, has not been confirmed.
+CTest runs four local tests. `native-smoke` covers 57 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. The build with Z3 from source has only been checked through configuration.
+
+## Using the shared tests
+
+Set `KF_SHARED_TESTS` as described in the [README](README.md#run-the-shared-tests-with-the-native-checker-alone) to enable `native-shared` as the fifth CTest. Use [tests/shared.py](tests/shared.py) for individual suites. The example saves results in a new directory.
+
+```bash
+tmp=$(mktemp -d build/shared.XXXXXX)
+python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tests \
+  --suite extended --suite prefix --out "$tmp/results"
+```
+
+By default the script runs eight suites in a temporary directory. Pass the kirimasim executable with `--sim` for mutant and control replay. During multi-bit development, `--suite vectors --accept-vector add2` requires bounded results and witnesses for the adder while keeping rejection tests for the other vector designs. This command is expected to fail on the current scalar checker.
+
+**Updating pins.** The shared `versions.json` records the initial validation. When updating it, set `kirimasim-formal-native` to the full merged commit SHA and check slang and Z3 against `--version`. Run `./check.sh --all` in the shared repository with the pinned executables and a fresh output directory. Record the comparison while preserving the baseline. To update the reference models used here, test the new checkout locally and then update the workflow `ref` and the README link.
 
 ## Reading order of the implementation
 
-The [main implementation](src/main.cpp) can be followed in the order below. The dependencies and build conditions are in [CMakeLists.txt](CMakeLists.txt), and examples of counterexamples and rejection conditions are in [tests/smoke.py](tests/smoke.py). The [diagram in the README](README.md#how-it-works) shows the processing flow and the functions behind each step.
-
 | Entry point | What must hold |
 |---|---|
-| `main` → `Model::read` | Settles a single top with slang and checks types, clocks, drivers and check targets. An unsupported assumption or property is never dropped silently. Signals are looked up by name only among the declarations in the top's own body. |
-| `value`, `eval` | For now, creates a Z3 Bool for each signal name and sample. An uninitialized state is free. X/Z literals are rejected. |
-| `lower`, `transition` | Every right-hand side reads the value before the update. Guarded assignments are combined in source order, and a state that is not assigned keeps its value. Drivers from more than one process are rejected. |
-| `property`, `holds` | Same-cycle and next-cycle implication are kept apart. `$past(x)` is allowed only in the consequent of a next-cycle implication, and no past is created for sample 0. |
-| `run`, `trace` | Checks at each sample that the assumptions can be satisfied, and queries each goal on its own. An early counterexample is kept even when the legal paths end later. |
+| [main](src/main.cpp) → [readDesign and Reader](src/frontend.cpp) | Check diagnostics, one top, signal scope, types, clocks, drivers and properties before creating the output directory. |
+| [Model](src/model.hpp) | Own expressions with width and signedness, initial values, ordered guarded assignments, assumptions and targets, independently of slang and Z3. |
+| [Encoder](src/encoding.cpp) | Right-hand sides read the old frame. The last enabled assignment wins. Only next-cycle consequents may use `$past`. |
+| [search](src/search.cpp) | Check assumptions first at each sample. Retain the first witness for each goal even if paths end later. |
+| [report](src/report.cpp) | Compute individual and overall verdicts, write JSON and return the exit code. |
 
 The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-formal/1` and `backend` is `native`. `sample` counts from 0, and `trace` holds the inputs and states up to that sample. Each cover that is not reached is marked `NOT_REACHED`, and the overall result is undecided. The table of exit codes is in the README.
 

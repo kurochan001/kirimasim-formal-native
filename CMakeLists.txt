@@ -13,6 +13,16 @@ set(KIRIMASIM_BUILD "" CACHE PATH "Existing kirimasim build with pinned slang an
 set(Z3_ROOT "" CACHE PATH "Z3 5.3.3 prefix containing include/ and lib/")
 set(SLANG_REV 1340a98f4ff8bf99fbde96724772d7c2caace103)
 if(KIRIMASIM_BUILD)
+  # The imported archive and its headers must agree on e.g. NDEBUG.
+  if(NOT EXISTS "${KIRIMASIM_BUILD}/CMakeCache.txt")
+    message(FATAL_ERROR "KIRIMASIM_BUILD has no CMakeCache.txt: ${KIRIMASIM_BUILD}")
+  endif()
+  load_cache("${KIRIMASIM_BUILD}" READ_WITH_PREFIX kirimasim_ CMAKE_BUILD_TYPE)
+  if(NOT kirimasim_CMAKE_BUILD_TYPE OR NOT CMAKE_BUILD_TYPE STREQUAL kirimasim_CMAKE_BUILD_TYPE)
+    message(FATAL_ERROR
+      "KIRIMASIM_BUILD requires matching, explicit CMAKE_BUILD_TYPE values "
+      "(kirimasim='${kirimasim_CMAKE_BUILD_TYPE}', native='${CMAKE_BUILD_TYPE}')")
+  endif()
   set(deps "${KIRIMASIM_BUILD}/_deps")
   find_package(Git REQUIRED)
   execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${deps}/slang-src" rev-parse HEAD
@@ -29,7 +39,7 @@ else()
   foreach(opt INCLUDE_TESTS INCLUDE_TOOLS INCLUDE_EXAMPLES INCLUDE_INSTALL USE_MIMALLOC)
     set(SLANG_${opt} OFF CACHE BOOL "" FORCE)
   endforeach()
-  FetchContent_Declare(slang GIT_REPOSITORY https://github.com/kurochan001/slang.git GIT_TAG ${SLANG_REV})
+  FetchContent_Declare(slang SYSTEM GIT_REPOSITORY https://github.com/kurochan001/slang.git GIT_TAG ${SLANG_REV})
   FetchContent_MakeAvailable(slang)
 endif()
 if(Z3_ROOT)
@@ -49,10 +59,22 @@ else()
   FetchContent_MakeAvailable(z3)
   add_library(kf_z3 ALIAS libz3)
 endif()
-add_executable(kirimasim-formal-native src/main.cpp)
+add_executable(kirimasim-formal-native
+  src/main.cpp src/frontend.cpp src/encoding.cpp src/search.cpp src/report.cpp)
+target_compile_definitions(kirimasim-formal-native PRIVATE
+  KF_VERSION="${PROJECT_VERSION}" KF_SLANG_REV="${SLANG_REV}")
+option(KF_WARNINGS_AS_ERRORS "Treat warnings in the checker as errors" OFF)
+option(KF_SANITIZERS "Check the native code with ASan and UBSan" OFF)
+set_target_properties(kirimasim-formal-native PROPERTIES COMPILE_WARNING_AS_ERROR "${KF_WARNINGS_AS_ERRORS}")
+target_compile_options(kirimasim-formal-native PRIVATE -Wall -Wextra)
+if(KF_SANITIZERS)
+  target_compile_options(kirimasim-formal-native PRIVATE
+    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  target_link_options(kirimasim-formal-native PRIVATE -fsanitize=address,undefined)
+endif()
 target_link_libraries(kirimasim-formal-native PRIVATE slang::slang kf_z3 Threads::Threads ${CMAKE_DL_LIBS})
 if(NOT Z3_ROOT)
-  target_include_directories(kirimasim-formal-native PRIVATE
+  target_include_directories(kirimasim-formal-native SYSTEM PRIVATE
     "${z3_SOURCE_DIR}/src/api" "${z3_SOURCE_DIR}/src/api/c++" "${z3_BINARY_DIR}/src/api")
 endif()
 include(CTest)
@@ -62,4 +84,13 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-random-diff COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_diff.py"
     $<TARGET_FILE:kirimasim-formal-native> 300 1)
+  add_test(NAME native-cli COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.py"
+    $<TARGET_FILE:kirimasim-formal-native> "${PROJECT_VERSION}" "${SLANG_REV}")
+  add_test(NAME native-build-config COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_config.py"
+    "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_GENERATOR}")
+  set(KF_SHARED_TESTS "" CACHE PATH "Optional checkout of kirimasim-formal-tests")
+  if(KF_SHARED_TESTS)
+    add_test(NAME native-shared COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared.py"
+      $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
+  endif()
 endif()

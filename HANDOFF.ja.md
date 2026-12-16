@@ -2,11 +2,11 @@
 
 [English](HANDOFF.md) · [README](README.ja.md) · [開発計画](docs/development-plan.ja.md)
 
-2026年12月13日。実装の基準は `f65afec`、共通仕様は [0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) です。
+2026年12月17日。共通仕様は [0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) です。
 
-**現在地**　単一クロック・1ビット制御回路の有界モデル検査（BMC）が動きます。kirimasim と同じ C++ 版 slang で設計を展開し、Z3 に独立した検査式を渡します。次の P2 では、まず幅2のカウンターを使ってビットベクターの演算と反例の読み戻しを実装する案です。
+**現在地**　P1.2 のビルド検査と CLI、P2 M0 の実装分割を手元で検証しました。対象は引き続き単一クロック・1ビットの BMC です。分割前の `ccab7a2` と共通テスト `43058a8` の有界検査317件を比較し、全件で `report.json` がバイト単位で一致しました。
 
-**次の作業**　[開発計画](docs/development-plan.ja.md) の順に進めます。P1.1（入力検査の穴ふさぎ）は [PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1) で終わりました。次は P1.2（CI とビルドの検査）、P1.3（時間予算と未達理由の報告）、P4a（1 ビット範囲の帰納的検査）で、後ろの 2 つは kirimasim-unr の要求 N1 と N2 に当たります。多ビット化（P2）の節目と合格条件は計画の第 4 節にまとめ直しました。下の「P2 の推奨順序と合格条件」はその元になった案です。根拠は [2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md) にあります。
+**次の作業**　[CI](.github/workflows/native.yml) の Linux 2 構成を PR と main で確かめ、キャッシュの有無と所要時間を記録します。続いて [開発計画](docs/development-plan.ja.md) の P1.3、P4a、P2 M1 以降に進みます。[共通仕様 0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) は時間予算 0 を終了値 2 で拒否します。P1.3 の試験案では予算切れを期待しているため、実装前に扱いを決めます。多ビットの値の表現は D4 と一致します。
 
 **2026年12月14日のハンドオフ**　シリーズ全体の調査からこのリポジトリに残った作業を、[2026年12月14日のノート](docs/notes/claude-code-handoff-2026-12-14.ja.md)にまとめました。多ビット対応の準備の間も計画の順序を保つことと、共通仕様 0.3 の提案を読むことです。コミットの trailer は `Assisted-by: <ツール>:<モデル>` で、`Co-Authored-By` は付けません。同じ日に保守者が、シリーズのすべてのリポジトリでそろえると決めました。
 
@@ -25,19 +25,31 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest は2つです。`native-smoke` は当初の23項目に、止めるべき入力7項目、定数で偽の式4項目、未対応の入力23項目を加えた57項目を確認します。`native-random-diff` は乱数で作った300設計の判定と反例を、仕様から書いた全列挙と比べます。例題は `BOUNDED_SAFE`、`cp_high` は初期状態が任意なので時点0で到達できます。依存の取得元や ABI を変更するときは別のビルドディレクトリを使います。macOS（arm64、Apple clang 21）でも、slang を固定コミットから取得し Z3 に wheel を使う `build-macos` 構成で、ビルド、CTest、共通テストの42実行を確認済みです。手順は README にあり、共通テストでは `NATIVE` にこの実行ファイルを指定します。独立構成は CMake の設定まで確認済みで、Z3 を含む全依存の再ビルドは未確認です。
+通常の CTest は4本です。`native-smoke` は57項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Z3 もソースから作る構成は設定までの確認です。
+
+## 共通テストの使い方
+
+[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、5本目の `native-shared` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
+
+```bash
+tmp=$(mktemp -d build/shared.XXXXXX)
+python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tests \
+  --suite extended --suite prefix --out "$tmp/results"
+```
+
+省略時は8試験群を一時ディレクトリで実行します。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。多ビット対応を始めたら、例えば `--suite vectors --accept-vector add2` で加算器だけに有界判定と証拠を要求できます。現在はこの指定で失敗するのが期待どおりです。指定のない多ビット回路は引き続き拒否を検査します。
+
+**版の更新**　共通テスト側の `versions.json` は初期検証の記録です。更新する場合はこの検査器のマージ後の完全な SHA を `kirimasim-formal-native` に設定し、slang と Z3 の版を `--version` と照合します。固定した実行ファイルで共通テストの `./check.sh --all` を新しい出力先に実行し、初期結果を残したまま比較結果を記録します。逆にこのリポジトリが使う共通テストの版は、手元で検証してからワークフローの `ref` と README のリンクを更新します。
 
 ## 実装の読み順
 
-[メインの実装](src/main.cpp) は以下の順で追えます。依存とビルド条件は [CMakeLists.txt](CMakeLists.txt)、反例と拒否条件の実例は [tests/smoke.py](tests/smoke.py) にあります。処理の流れと関数の対応は [README の図](README.ja.md#仕組み)にあります。
-
 | 入口 | 守るべき性質 |
 |---|---|
-| `main` → `Model::read` | slang で単一トップを確定し、型・クロック・駆動元・検査対象を検査します。未対応の仮定やプロパティを黙って落とさないようにします。信号はトップ本体の宣言だけを名前で引きます。 |
-| `value`、`eval` | 現在は信号名と時点ごとに Z3 の Bool を生成します。未初期化状態は自由です。X/Z リテラルは拒否します。 |
-| `lower`、`transition` | 右辺は全て更新前の値です。ガード付き代入を記述順に合成し、代入されない状態を保持します。複数プロセスからの駆動は拒否します。 |
-| `property`、`holds` | 同周期と次周期の含意を区別します。`$past(x)` は次周期含意の後件だけで許可し、時点0の過去を作りません。 |
-| `run`、`trace` | 仮定の充足性を時点ごとに調べ、各目標を個別に問い合わせます。早い反例は後続の経路消失でも保持します。 |
+| [main](src/main.cpp) → [readDesign、Reader](src/frontend.cpp) | slang の診断、単一トップ、信号の所属、型、クロック、駆動元、プロパティを出力作成前に確認します。 |
+| [Model](src/model.hpp) | 幅と符号を持つ式、初期値、順序付きの条件付き代入、仮定と目標を保持します。slang と Z3 への参照を持ちません。 |
+| [Encoder](src/encoding.cpp) | 代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。`$past` は次周期含意の後件だけです。 |
+| [search](src/search.cpp) | 各時点で仮定を先に調べ、目標ごとに最初の証拠を保存します。後で経路が消えても保存済みの証拠は有効です。 |
+| [report](src/report.cpp) | 個別判定と全体判定を集計し、JSON と終了値を返します。 |
 
 検査の深さは2〜256サンプルです。`report.json` の `schema` は `kirimasim-formal/1`、`backend` は `native` です。`sample` は0始まり、`trace` はその時点までの入力と状態を含みます。未達の cover は個別に `NOT_REACHED` とし、全体は未決着にします。終了値の対応表は README にあります。
 

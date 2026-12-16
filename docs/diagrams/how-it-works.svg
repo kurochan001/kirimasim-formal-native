@@ -43,18 +43,18 @@
   </defs>
   <rect x="1" y="1" width="958" height="842" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
   <text x="32" y="46" class="heading">How a check runs</text>
-  <text x="32" y="74" class="note">Unsupported input stops before the output directory exists. Names on the right are functions in src/main.cpp.</text>
+  <text x="32" y="74" class="note">Unsupported input stops before the output directory exists. Names on the right are functions in src/.</text>
   <rect x="32" y="96" width="520" height="62" rx="10" class="box"/>
   <text x="48" y="122" class="step">1. Check the arguments</text>
   <text x="538" y="122" class="code end">main</text>
   <text x="48" y="144" class="detail">Top name, depth 2–256, input file, a new output directory</text>
   <rect x="32" y="174" width="520" height="62" rx="10" class="box"/>
   <text x="48" y="200" class="step">2. Read with slang</text>
-  <text x="538" y="200" class="code end">main</text>
+  <text x="538" y="200" class="code end">readDesign</text>
   <text x="48" y="222" class="detail">Parse and elaborate; on errors, print slang's diagnostics</text>
   <rect x="32" y="252" width="520" height="80" rx="10" class="box"/>
   <text x="48" y="278" class="step">3. Check the supported scope</text>
-  <text x="538" y="278" class="code end">Model::read</text>
+  <text x="538" y="278" class="code end">Reader::read</text>
   <text x="48" y="300" class="detail">One top, one-bit signals, posedge clk, drivers, labelled</text>
   <text x="48" y="318" class="detail">properties. Build transitions and conditions once</text>
   <rect x="32" y="348" width="520" height="42" rx="10" class="box"/>
@@ -78,7 +78,7 @@
   <path d="M292.0 390 V410" class="arrow"/>
   <rect x="32" y="412" width="520" height="264" rx="12" class="loop"/>
   <text x="48" y="440" class="step">5. Check samples t = 0, 1, …, DEPTH − 1 in order</text>
-  <text x="538" y="440" class="code end">run</text>
+  <text x="538" y="440" class="code end">search</text>
   <rect x="66" y="458" width="470" height="40" rx="8" class="box"/>
   <text x="80" y="483" class="detail">Add the transition (initial values at t = 0) and the assumptions at t</text>
   <rect x="66" y="538" width="470" height="40" rx="8" class="box"/>
@@ -104,7 +104,7 @@
   <path d="M292.0 676 V700" class="arrow"/>
   <rect x="32" y="702" width="520" height="42" rx="10" class="box"/>
   <text x="48" y="728" class="step">6. Write report.json and finish</text>
-  <text x="538" y="728" class="code end">run</text>
+  <text x="538" y="728" class="code end">report</text>
   <path d="M552 723 H646" class="arrow"/>
   <rect x="648" y="694" width="280" height="126" rx="10" class="result"/>
   <text x="664" y="718" class="step">Overall verdict and exit code</text>

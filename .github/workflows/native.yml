@@ -1,0 +1,67 @@
+name: Native regression
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Linux / ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Release
+            sanitizers: 'OFF'
+          - name: ASan + UBSan
+            sanitizers: 'ON'
+    env:
+      CXX: g++-14
+      CCACHE_DIR: ${{ github.workspace }}/build-ccache
+      CCACHE_MAXSIZE: 500M
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Get the shared reference models
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: kurochan001/kirimasim-formal-tests
+          ref: 43058a893e97ad23bddac986e47a3037a64a9bc1
+          path: build-shared-tests
+          persist-credentials: false
+      - name: Install build tools and Z3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ccache g++-14 ninja-build python3-venv
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --only-binary=:all: z3-solver==5.3.3.0
+      - name: Cache compiled slang objects
+        id: objects
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ubuntu-24.04-gcc14-${{ matrix.sanitizers }}-${{ hashFiles('CMakeLists.txt') }}
+      - name: Configure and build
+        env:
+          CACHE_HIT: ${{ steps.objects.outputs.cache-hit }}
+        run: |
+          z3_root=$(.venv/bin/python -c 'import pathlib, z3; print(pathlib.Path(z3.__file__).parent)')
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DZ3_ROOT="$z3_root" \
+            -DKF_WARNINGS_AS_ERRORS=ON -DKF_SANITIZERS=${{ matrix.sanitizers }} \
+            -DKF_SHARED_TESTS="$GITHUB_WORKSPACE/build-shared-tests"
+          cmake --build build --target kirimasim-formal-native -j2
+          build/kirimasim-formal-native --version
+          ccache --show-stats
+          echo "Configure and build took ${SECONDS}s (cache hit: ${CACHE_HIT:-false})." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the CLI, build settings, random designs and shared cases
+        run: ctest --test-dir build -V --output-on-failure

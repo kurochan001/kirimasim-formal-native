@@ -98,8 +98,9 @@ with tempfile.TemporaryDirectory() as tmp:
         if p.returncode != wanted:
             raise RuntimeError((i, body, p.returncode, p.stderr))
         if status is None:
-            if (target/"report.json").exists():
-                raise RuntimeError("produced a result for rejected input")
+            reason = p.stderr.strip().splitlines()
+            if target.exists() or not reason or not reason[-1].startswith("invalid or unsupported: "):
+                raise RuntimeError(("bad rejection", i, body, p.stderr))
             continue
         r = json.loads((target/"report.json").read_text())
         if r["status"] != status:

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#pragma once
+
+#include "model.hpp"
+#include <z3++.h>
+
+namespace native {
+class Encoder {
+    const Model &model;
+    z3::context &ctx;
+
+    z3::expr value(const std::string &name, int t) const;
+    z3::expr eval(ExprId id, int t) const;
+
+  public:
+    Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}
+
+    void initialize(z3::solver &solver) const;
+    void transition(z3::solver &solver, int t) const;
+    z3::expr holds(const Property &property, int t) const;
+    Trace trace(const z3::model &solution, int end) const;
+};
+} // namespace native

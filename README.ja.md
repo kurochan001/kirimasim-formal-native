@@ -19,16 +19,16 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 
 ## 開発の状況
 
-検証用の初期実装です。単一クロック・1ビットの制御回路の有界検査が動きます。共通仕様 0.2 の P1 と、入力検査の穴をふさぐ P1.1 を終え、次は CI とビルドの検査を整える P1.2 です。2026年12月13日には macOS（arm64）でも、ビルド、CTest、共通テストの42実行を確認しました。
+共通仕様 0.2 の単一クロック・1ビット回路を有界検査できます。P1.1 の入力検査と P2 M0 の実装分割を終え、P1.2 の CI を整備しています。2026年12月17日、macOS arm64 で分割前後の共通テスト317件の `report.json` がバイト単位で一致しました。
 
 | 段階 | 内容 | 状態 |
 | --- | --- | --- |
 | P1 | 1ビットの BMC、2つの設計、共通の回帰ランナーとの結合 | 完了。共通テストの42実行、26証拠、6組の再生が期待に一致 |
 | P1.1 | 入力検査の穴ふさぎ、乱択差分試験 | 完了（[PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)） |
-| P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | 次に着手 |
+| P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | 手元で検査済み。GitHub Actions の実行とシリーズへの登録は未確認 |
 | P1.3 | 時間予算、未達の理由、信号表の報告（kirimasim-unr の要求 N1） | 未着手。先に共通仕様 0.3 で引数と欄の名前を決める |
 | P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | 未着手 |
-| P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | 未着手。実装の分割（M0）は並行して始められる |
+| P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | M0（実装分割）完了。多ビットの受理は M1 以降 |
 | P3〜P7 | 配列・リセット・SVA、k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | 未着手 |
 
 段階ごとの作業と完了条件は[開発計画](docs/development-plan.ja.md)に、その根拠は[2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md)にあります。次の作業の手順は[開発引き継ぎ](HANDOFF.ja.md)にあります。
@@ -41,7 +41,7 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 
 ## ビルド
 
-Linux または macOS で、CMake 3.28 以上、C++23 対応コンパイラー、Ninja、Python 3.10 以上、Git を使います。検証した環境は Linux の GCC 14.2、CMake 3.31.10、Python 3.12 と、macOS（arm64）の Apple clang 21、CMake 4.4.4、Python 3.14 です。下記の方法を一つ選んでください。
+Linux または macOS で、CMake 3.28 以上、C++23 対応コンパイラー、Ninja、Python 3.10 以上、Git を使います。検証した環境は Linux の GCC 14.2、CMake 3.31.10、Python 3.12 と、macOS（arm64）の Apple clang 21、CMake 4.4.4、Python 3.14 です。Linux の GCC 13.3 と CMake 3.28.3 でも slang をソースから、Z3 を wheel から使う構成を確認しています。下記の方法を一つ選んでください。
 
 ### 既存の kirimasim のビルドを使用
 
@@ -57,6 +57,8 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
+
+両方のビルドで同じ `CMAKE_BUILD_TYPE` を明示してください。設定時に `KIRIMASIM_BUILD/CMakeCache.txt` を読み、不一致や未指定を拒否します。
 
 利用する kirimasim は [2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea) です。Linux の単一構成 Ninja、静的 slang、スレッド有効、SLANG_USE_MIMALLOC=OFF、同一の C++ ABI が前提です。kirimasim 側は KIRIMASIM_WITH_Z3=OFF、KIRIMASIM_WITH_DPI=OFF でも動作します。
 
@@ -83,12 +85,26 @@ cmake --build build-macos --target kirimasim-formal-native -j"$(sysctl -n hw.ncp
 ctest --test-dir build-macos --output-on-failure
 ```
 
+### 共通テストを native 版だけで実行する
+
+[CI](.github/workflows/native.yml) は [kirimasim-formal-tests の固定版](https://github.com/kurochan001/kirimasim-formal-tests/tree/43058a893e97ad23bddac986e47a3037a64a9bc1) の参照モデルを使い、ビルドした検査器を直接試験します。信頼できるチェックアウトが隣にあれば、既存のビルドで次のように実行できます。macOS では `build` を `build-macos` に読み替えます。
+
+```bash
+cmake -S . -B build -DKF_SHARED_TESTS="$PWD/../kirimasim-formal-tests" -DKF_WARNINGS_AS_ERRORS=ON
+cmake --build build --target kirimasim-formal-native -j2
+ctest --test-dir build --output-on-failure
+```
+
+`native-shared` は1ビットの有界検査317件と多ビットの拒否100件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、ビルド設定の4試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
+
 ## 実行方法
 
 ```bash
 build/kirimasim-formal-native toggle 5 examples/toggle.sv out-toggle
 cat out-toggle/report.json
 ```
+
+`--help` で使い方、`--version` で検査器、slang、Z3 の版を表示します。引数なしでは使い方を標準エラーに表示し、終了値2を返します。
 
 引数は順にトップ名、サンプル数（2〜256）、自己完結した SV ファイル、新規出力先です。macOS の手順でビルドした場合は `build/` を `build-macos/` に読み替えます。出力先の上書きは拒否します。結果形式は kirimasim-formal/1 です。上の例では初期値は自由で、時点0から4まで観測します。
 
@@ -103,7 +119,7 @@ cat out-toggle/report.json
 ## 対応範囲
 
 - トップは1個、ANSI ポート、タイミング制御は posedge clk、データは1ビットの入力とレジスタです。logic も2値として探索します。未初期化の状態は0と1の両方を許可します。1ビット定数による宣言初期値に対応します。
-- always_ff と always、if/else、順次ブロック、ノンブロッキング代入を扱います。同一プロセス内の競合は最後の有効な代入を優先し、右辺は更新前の状態を参照します。複数ドライバーは拒否します。
+- always_ff と always、if/else、順次ブロック、ノンブロッキング代入を扱います。同一プロセス内の競合は最後の有効な代入を優先し、右辺は更新前の状態を参照します。複数ドライバーは拒否します。`unique if` と `priority if` は通常の `if` と同じ遷移を作り、修飾子に由来する違反は検査しません。
 - 名前付きの並行 assert、assume、cover を扱います。同じ時点の含意を assert と assume に、次周期含意を assert に使えます。$past(x) は次周期含意の後件に限定します。カバーは単純な式を使います。
 - 各時点で仮定を先に確認します。経路が途中で消失した場合は first_illegal と、それより前に見つかった反例を保持します。最後の時点で始まった未完了の次周期含意は次の深さで検査してください。
 - 階層、パッケージや $unit の信号の参照、配列、多ビット演算、明示 X/Z、非同期リセット、複数クロック、disable iff（default disable iff を含む）、連続代入、一般の SVA、非有界証明は初期版の対象外です。重要な入力の組合せは明示的な cover で検査します。空虚性全般の自動検査は未実装です。
@@ -122,7 +138,7 @@ cat out-toggle/report.json
 | [レビューの記録（2026年12月13日）](docs/notes/review-2026-12-13.ja.md) | 確認した環境、見つけた問題、まだ確認していないこと |
 | [開発引き継ぎ](HANDOFF.ja.md) | Claude Code の開始点、次の作業、変更前に再現する手順、実装の読み順 |
 | [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | 2つの検証器に共通の入力と結果の契約、終了値、段階別の開発順序 |
-| [メインの実装](src/main.cpp) | slang の AST の読み取り、遷移と検査条件の構成、Z3 での判定、report.json の出力 |
+| [CLI](src/main.cpp)・[入力検査](src/frontend.cpp)・[中間表現](src/model.hpp)・[Z3 変換](src/encoding.cpp)・[探索](src/search.cpp)・[報告](src/report.cpp) | 入力の読み取りから `report.json` までの実装 |
 | [スモークテスト](tests/smoke.py) | 判定結果、反例の時点、止めるべき入力と未対応の入力の実例 |
 | [乱択差分試験](tests/random_diff.py) | 乱数で作った設計の判定と反例を、仕様から書いた全列挙と比べる |
 | [例題](examples/toggle.sv) | 実行方法で使うトグル回路と、assert 2件、cover 1件 |

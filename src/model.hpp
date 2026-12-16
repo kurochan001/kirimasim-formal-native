@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#pragma once
+
+#include <cstddef>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace native {
+
+// Expressions own their data. No slang AST or solver object survives in the model.
+struct BitType {
+    unsigned width;
+    bool isSigned;
+};
+
+using ExprId = std::size_t;
+struct Unary {
+    enum Op { Not, Convert, Past } op;
+    ExprId operand;
+};
+struct Binary {
+    enum Op { And, Or, Equal, NotEqual } op;
+    ExprId left, right;
+};
+struct Expr {
+    BitType type;
+    std::variant<bool, std::string, Unary, Binary> value;
+};
+
+struct Update {
+    std::string state;
+    ExprId guard, rhs;
+};
+
+struct Property {
+    enum Kind { Assert, Assume, Cover } kind;
+    std::string id;
+    std::optional<ExprId> lhs;
+    ExprId rhs;
+    bool delayed;
+};
+
+struct Model {
+    std::string top;
+    std::map<std::string, BitType> inputs, states;
+    std::vector<Expr> expressions;
+    std::map<std::string, ExprId> initial;
+    // All operands refer to the old frame. Apply enabled writes in source order.
+    std::vector<Update> updates;
+    std::vector<Property> properties;
+};
+
+using Frame = std::vector<std::pair<std::string, bool>>;
+using Trace = std::vector<Frame>;
+struct Result {
+    int firstIllegal = -1;
+    bool pending = false;
+    // One slot per property. An empty trace means no witness was found.
+    std::vector<Trace> witnesses;
+};
+
+Model readDesign(const std::string &top, const std::string &source);
+Result search(const Model &model, int depth);
+int report(const Model &model, int depth, const Result &result, const std::filesystem::path &dir);
+
+} // namespace native
