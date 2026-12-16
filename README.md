@@ -29,7 +29,8 @@ Bounded checking supports single-clock circuits with scalar and one-dimensional 
 | P1.3 | Time budgets, reasons and signal types (kirimasim-unr N1) | Opt-in implementation of the shared 0.3 proposal. Existing calls retain 0.2 output |
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
-| P3–P7 | Arrays, reset and SVA; k-induction; IC3/PDR; performance and distribution; comparison with external tools | Not started |
+| P3 | Arrays, reset, SVA and witness replay | Waveform export and replay checks implemented. More language support planned |
+| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | P6 search optimization implemented. Other work planned |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
 
@@ -95,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs fourteen local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, hierarchy, long bounds and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs fifteen local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, hierarchy, long bounds, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -161,6 +162,21 @@ For a same-sample property over state only, the default candidate `P` negates th
 | `exclusion` | A state satisfying `P` admits the goal under the assumptions. Next-cycle implications use one transition and assumptions at both samples |
 
 Three `UNSAT` results give `ALL_UNSAT` (exit 0). Any `SAT` gives `CANDIDATE_REJECTED` (1). Remaining cases give `INCONCLUSIVE` (4). An undecided check includes a reason. The `frames` of a `SAT` check can start in an unreachable state. Check assumption consistency separately. This mode does not write `report.json`.
+
+### View and replay a witness
+
+Use `--details` to include the signal table. Give the [replay tool](tools/replay.py) the report, property label and a new directory. Set `KIRIMASIM` to the path of a trusted kirimasim executable. Omit both `--source` and `--sim` to export only the testbench `stimulus.sv` and the two-state witness `witness.vcd`.
+
+```bash
+tmp=$(mktemp -d build/replay.XXXXXX)
+build/kirimasim-formal-native --details shift 6 examples/shift.sv "$tmp/run"
+python3 -B tools/replay.py "$tmp/run/report.json" cp_pattern "$tmp/waves" \
+  --source examples/shift.sv --sim "$KIRIMASIM"
+```
+
+With both options the tool simulates the original self-contained design in four-state mode and compares every input and state in `replay.vcd` just before each rising edge. A cover must hit on the final sample and have no hits on the shorter prefix. For an assertion, place the label and `assert property` together on their own line. Replay checks the source line, instance and time in the default failure diagnostic. An unverified replay, including an unsupported custom diagnostic, exits with 1 and retains the logs. Successful export or verification exits with 0. Argument and witness format errors exit with 2.
+
+For a register with arbitrary initial state use `--deposit q`, once per desired state. The bench sets an all-X register to the witness value before the first edge, then immediately releases it. When a parent signal represents a child register, its `signals` entry in the detailed report gives the register path in `storage`.
 
 ## Scope
 

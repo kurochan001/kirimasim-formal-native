@@ -27,6 +27,10 @@ string ident(std::string_view s) {
 
 string Hierarchy::name(const Symbol &symbol) const {
     if (auto it = aliases.find(&symbol); it != aliases.end()) return it->second;
+    return path(symbol);
+}
+
+string Hierarchy::path(const Symbol &symbol) const {
     auto path = paths.find(symbol.getParentScope());
     require(path != paths.end(),
             "expected a signal in the top module or its instances: " + string(symbol.name));

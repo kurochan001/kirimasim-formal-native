@@ -177,3 +177,7 @@ Ordinary `case` selects the first match and uses `default` only if none match. T
 ### Q20. How do I tell which instance of the same assertion failed?
 
 Look at `properties[].id`. The checker treats `left.ap_sample` and `right.ap_sample` as distinct targets. Generated paths include indices such as `lane[0]`. Quote indexed labels when passing them to `--induct` to avoid shell expansion.
+
+### Q21. Why does a hit at sample 0 replay as X?
+
+The two-state checker can choose either initial bit for uninitialized `logic`. A four-state simulator starts it at X. For `cp_high` in `toggle`, generate the report with `--details` and give the [replay tool](../tools/replay.py) `--deposit q`. The bench sets the all-X register to the witness value and releases it before the first edge. Verify reset conditions separately to determine what is guaranteed on real hardware.

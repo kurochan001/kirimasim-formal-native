@@ -36,7 +36,7 @@ void writeAssumptions(std::ostream &out, const Model &model) {
         }
 }
 
-void writeSignals(std::ostream &out, const Model &model) {
+void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     out << R"(,"signals":{)";
     bool first = true;
     for (const auto *group : {&model.inputs, &model.states}) {
@@ -46,7 +46,10 @@ void writeSignals(std::ostream &out, const Model &model) {
             out << '"' << name << R"(":{"kind":")" << (group == &model.inputs ? "input" : "state")
                 << R"(","width":)" << type.width << R"(,"signed":)"
                 << (type.isSigned ? "true" : "false") << R"(,"left":)" << type.left
-                << R"(,"right":)" << type.right << '}';
+                << R"(,"right":)" << type.right;
+            if (auto it = model.storage.find(name); details && it != model.storage.end())
+                out << R"(,"storage":")" << it->second << '"';
+            out << '}';
         }
     }
     out << '}';
@@ -62,7 +65,7 @@ void writeDetails(std::ostream &out, const Model &model, const Budget &budget) {
     out << R"(},"versions":{"native":")" << KF_VERSION << R"(","slang":")"
         << versions.slangVersion() << R"(","slang_revision":")" << KF_SLANG_REV << R"(","z3":")"
         << versions.z3() << R"("})";
-    writeSignals(out, model);
+    writeSignals(out, model, true);
 }
 
 std::string_view reason(const Finding &finding, const Result &result, int depth) {

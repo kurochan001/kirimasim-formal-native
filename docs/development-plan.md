@@ -162,6 +162,8 @@ Combinational logic (M3) is in neither the handoff's P2 nor the shared specifica
 
 ### P3 Arrays, reset, SVA, counterexample replay
 
+**Witness replay, 2026-12-17.** The [replay tool](../tools/replay.py) exports a VCD and compares every input and state before each rising edge in the kirimasim waveform. The [tests](../tests/replay.py) exercised 1,000 generated waveforms and detected a fault omitting a child register path. The 429 shared runs at `43058a8` produced 1,764 witnesses with 7,230 verified samples and 179 mutant/control replay pairs using kirimasim 0.6.2 (`f49ffb9c1485`). A shared case could initialize a child register and check the first observation.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -192,7 +194,7 @@ Whatever the method, the invariants found go through the three checks of P4a. In
 
 - Measure performance first. Choose benchmark circuits that vary in size and depth, and record time and memory. The current reference figure is 0.08 seconds for the toggle example at depth 256 (Release, a 2-core machine, a single measurement).
 - Unroll only the logic relevant to each goal. Currently all goals share one solver.
-- Building and testing on macOS. The configuration on arm64 with slang from source and Z3 from the wheel was checked on 2026-12-13: build, CTest and the native checker's runs of the shared tests. Continuous checking in CI, and checking the standalone configuration that builds Z3 from source, remain.
+- Building and testing on macOS. The configuration on arm64 with slang from source and Z3 from the wheel was checked on 2026-12-13: build, CTest and the native checker's runs of the shared tests. The standalone build including Z3 from source passed on Ubuntu ARM64 on 2026-12-17. Continuous testing on macOS remains open.
 - Memory limits, and what is output when the run is stopped from outside.
 - License notices for the dependencies included in distributions (slang, fmt, Boost.Regex, toml++, Z3).
 

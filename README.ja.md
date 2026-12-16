@@ -29,7 +29,8 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 | P1.3 | 時間予算、未達の理由、信号表（kirimasim-unr N1） | 共通仕様 0.3 案をオプションで試せます。従来の呼び出しは 0.2 の出力を維持 |
 | P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | `--induct` で候補と3項目の結果を `induction.json` に出力。連携形式は試験中 |
 | P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | M0〜M7 の例題を検証。ポートや式の制限は対応範囲を参照 |
-| P3〜P7 | 配列・リセット・SVA、k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | 未着手 |
+| P3 | 配列、リセット、SVA、反例の再生 | 波形の出力と照合を実装。対応範囲の拡張を継続 |
+| P4〜P7 | k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | P6 の探索短縮を実装。残りは計画段階 |
 
 段階ごとの作業と完了条件は[開発計画](docs/development-plan.ja.md)に、その根拠は[2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md)にあります。次の作業の手順は[開発引き継ぎ](HANDOFF.ja.md)にあります。
 
@@ -95,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` は1ビットの有界検査317件と多ビットの有界検査100件、階層の12件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、帰納的検査とその乱択差分、多ビットの個別例と乱択差分、組合せ論理、定数と分岐、階層、深い検査の個別例と乱択差分、ビルド設定の14試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
+`native-shared` は1ビットの有界検査317件と多ビットの有界検査100件、階層の12件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、帰納的検査とその乱択差分、多ビットの個別例と乱択差分、組合せ論理、定数と分岐、階層、深い検査の個別例と乱択差分、反例の出力、ビルド設定の15試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
 
 `native-machines` は共通の4状態機械8表と各表の1ビット故障を有界検査と帰納的検査で照合します。`native-packed-machines` は同じ遷移表を幅2のレジスタで有界検査します。
 
@@ -161,6 +162,21 @@ cat out-flip/induction.json
 | `exclusion` | `P` を満たす状態で仮定のもとで目標が成立する。次周期含意では両時点に仮定を課す |
 
 3項目すべてが `UNSAT` なら `ALL_UNSAT`（終了値0）、一つでも `SAT` なら `CANDIDATE_REJECTED`（1）、残りは `INCONCLUSIVE`（4）です。未決着の項目には理由を付けます。`SAT` の `frames` は初期状態から到達できない場合もあります。仮定の整合性は別途確認してください。通常の `report.json` は出力しません。
+
+### 反例と到達例を波形で確認する
+
+`--details` で信号表を付け、[再生ツール](tools/replay.py) に `report.json`、ラベル、未作成のディレクトリを渡します。`KIRIMASIM` には信頼できる kirimasim 実行ファイルのパスを設定します。`--source` と `--sim` を両方省くと、試験用の `stimulus.sv` と、2値の証拠を表す `witness.vcd` だけを作成します。
+
+```bash
+tmp=$(mktemp -d build/replay.XXXXXX)
+build/kirimasim-formal-native --details shift 6 examples/shift.sv "$tmp/run"
+python3 -B tools/replay.py "$tmp/run/report.json" cp_pattern "$tmp/waves" \
+  --source examples/shift.sv --sim "$KIRIMASIM"
+```
+
+実行時には元の単一ファイルの設計を4値でシミュレーションし、`replay.vcd` の各立ち上がり直前の入力と状態を照合します。`cover` は最後のサンプルで到達し、それ以前には未達であることを確認します。`assert` はラベルと `assert property` が同じ行に単独である場合に、既定の違反診断の行、階層、時刻を確認します。独自のエラーメッセージなどで照合できないときは終了値1で、ログは出力先に残ります。出力と照合の成功は0、引数や証拠の形式の誤りは2です。
+
+初期値が任意のレジスターには `--deposit q` のように状態名を指定できます。全ビットが X の場合にだけ最初の立ち上がり前に反例の初期値を書き、直ちに解放します。複数の状態には繰り返し指定します。親の信号が子のレジスターを表す場合、詳細出力の `signals` の `storage` に格納先の階層名が入ります。
 
 ## 対応範囲
 

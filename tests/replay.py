@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Check native witness export, VCD sampling, argument validation and optional replay."""
+import argparse
+import copy
+import json
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from random_diff import check
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "tools" / "replay.py"
+sys.path.insert(0, str(TOOL.parent))
+from native_wave import check_wave, witness_vcd
+
+
+def invoke(*args, code=0):
+    result = subprocess.run([sys.executable, "-B", TOOL, *args], timeout=30,
+                            capture_output=True, text=True)
+    check(result.returncode == code and "Traceback" not in result.stderr, result)
+    return result
+
+
+def reject_wave(text, signals, rows):
+    try:
+        check_wave(text, signals, rows, ["m"])
+    except ValueError:
+        return
+    raise RuntimeError("induced waveform error was missed")
+
+
+def generated_waveforms(count):
+    rng = random.Random(125)
+    for _ in range(count):
+        signals = {}
+        for name in ("lane[0].q", "lane[1].q", "data", "en"):
+            width = rng.choice([1, 2, 4, 9, 65, 128]) if name != "en" else 1
+            left, right = rng.choice([(0, width - 1), (width - 1, 0)])
+            signals[name] = dict(width=width, left=left, right=right)
+        rows = []
+        for _ in range(rng.randint(1, 12)):
+            row = {}
+            for name, meta in signals.items():
+                w = meta["width"]
+                bits = rng.getrandbits(w)
+                row[name] = bits if w == 1 else format(bits, f"0{w}b")
+            rows.append(row)
+        text = witness_vcd("m", signals, rows)
+        check("$scope module lane[0] $end" in text and "$scope module lane[1] $end" in text, text)
+        check_wave(text, signals, rows, ["m"])
+        reject_wave(text.replace("#5\n", "#6\n", 1), signals, rows)
+        reject_wave(text.replace("1c\n", "", 1), signals, rows)
+        rows[rng.randrange(len(rows))]["en"] ^= 1
+        reject_wave(text, signals, rows)
+
+    # A DUT register can change in the same timestamp as the rising edge,
+    # even before the clock record. Only its value before that slot is observed.
+    signals = {"q": dict(width=2, left=1, right=0)}
+    rows = [{"q": "00"}, {"q": "01"}]
+    text = witness_vcd("m", signals, rows).replace("b01 s0\n", "")
+    text = text.replace("#5\n", "#5\nb1 s0\n").replace("#15\n", "#15\nb10 s0\n")
+    check_wave(text, signals, rows, ["m"])
+    for old, new in [("b00", "bx"), ("b1 ", "bz "), ("2 s0", "1 s0"),
+                     ("s0 q", "s0 r"), ("#15", "#5"), ("$enddefinitions", "")]:
+        reject_wave(text.replace(old, new), signals, rows)
+
+
+def bad_reports(tmp, original):
+    report, dest = tmp / "bad.json", tmp / "absent"
+    for path, value in [
+        (["top"], "shift;"), (["depth"], False), (["schema"], "kirimasim-formal/induction/1"),
+        (["properties", 2, "trace", 0, "d"], True), (["properties", 2, "sample"], 0),
+        (["properties", 2, "trace", 0, "history"], "1"),
+        (["properties", 2, "trace", 0, "history"], "xxxz"),
+        (["properties", 2, "trace", 0], {}), (["properties", 2, "status"], "NOT_REACHED"),
+        (["signals", "history", "storage"], "x;"),
+        (["signals", "history", "width"], 5), (["signals", "history", "left"], True),
+        (["signals", "history", "kind"], "reg"), (["signals"], None),
+        (["properties"], original["properties"] * 2),
+    ]:
+        data = copy.deepcopy(original)
+        current = data
+        for key in path[:-1]:
+            current = current[key]
+        current[path[-1]] = value
+        report.write_text(json.dumps(data))
+        invoke(report, "cp_pattern", dest, code=2)
+        check(not dest.exists(), path)
+    report.write_text('{"depth":7,' + json.dumps(original)[1:])
+    invoke(report, "cp_pattern", dest, code=2)
+    report.write_text(json.dumps(original))
+    invoke(report, "cp_pattern", dest, "--deposit", "en", code=2)
+    invoke(report, "ap_shift", dest, code=2)
+    check(not dest.exists(), dest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("native", type=Path)
+    parser.add_argument("--sim", type=Path)
+    parser.add_argument("--count", type=int, default=40)
+    args = parser.parse_args()
+    generated_waveforms(args.count)
+    with tempfile.TemporaryDirectory() as work:
+        tmp = Path(work)
+        child = tmp / "child.sv"
+        child.write_text("""module branch(input logic clk, x, output logic q);
+  always_ff @(posedge clk) q <= !x;
+  ap_copy: assert property (@(posedge clk) 1'b1 |=> q == $past(x));
+endmodule
+module outer(input logic clk, x);
+  wire observed;
+  branch u(clk, x, observed);
+endmodule
+""")
+        for name, sv, label in [
+            ("shift", ROOT / "examples/shift.sv", "cp_pattern"),
+            ("toggle", ROOT / "examples/toggle.sv", "cp_high"),
+            ("outer", child, "u.ap_copy"),
+        ]:
+            folder = tmp / name
+            r = subprocess.run([args.native, "--details", name, "7", sv, folder],
+                               capture_output=True, timeout=15)
+            check(r.returncode == int(name == "outer"), r)
+            report = folder / "report.json"
+            data = json.loads(report.read_text())
+            goal, = [p for p in data["properties"] if p["id"] == label]
+            dest = folder / "export"
+            deposit = {"toggle": ["--deposit", "q"], "outer": ["--deposit", "observed"]}.get(name, [])
+            invoke(report, label, dest, *deposit)
+            wave = (dest / "witness.vcd").read_text()
+            check_wave(wave, data["signals"], goal["trace"], [name])
+            bench = (dest / "stimulus.sv").read_text()
+            check(("force dut.q" in bench) == (name == "toggle"), bench)
+            check(("force dut.u.q" in bench) == (name == "outer"), bench)
+            invoke(report, label, dest, code=2)
+            check((dest / "stimulus.sv").read_text() == bench, "overwrote existing output")
+            if name == "shift":
+                check("b1011 s2\n#45\n1c" in wave and "#50\n0c" in wave, wave)
+                bad_reports(tmp, data)
+            if args.sim:
+                sim = ["--sim", args.sim, "--source", sv]
+                invoke(report, label, folder / "simulation", *sim, *deposit)
+                if name == "toggle":
+                    invoke(report, label, folder / "unknown", *sim, code=1)
+                if name == "shift":
+                    goal["trace"][2]["history"] = "1111"
+                    edited = folder / "edited.json"
+                    edited.write_text(json.dumps(data))
+                    error = invoke(edited, label, folder / "mismatch", *sim, code=1)
+                    check("sample 2 history" in error.stderr, error)
+                if name == "outer":
+                    # Same failing line and timestamp, different label.
+                    child.write_text(child.read_text().replace("ap_copy", "ap_other"))
+                    invoke(report, label, folder / "other", *sim, code=1)
+    print(f"checked three exports, {args.count} generated waves and negative cases"
+          + (" with simulation" if args.sim else ""))
+
+
+if __name__ == "__main__":
+    main()

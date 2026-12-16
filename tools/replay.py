@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Export one native BMC witness. Optionally replay trusted RTL with kirimasim."""
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from native_wave import check_wave, require, witness_vcd
+
+IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
+PATH = rf"(?:{IDENT}(?:\[-?[0-9]+\])?\.)*{IDENT}"
+
+
+def unique(pairs):
+    data = {}
+    for key, value in pairs:
+        require(key not in data, f"duplicate key {key}")
+        data[key] = value
+    return data
+
+
+def read_witness(path, target, deposits):
+    report = json.loads(path.read_text(), object_pairs_hook=unique)
+    require(report["schema"] == "kirimasim-formal/1" and report["backend"] == "native",
+            "expected a native BMC report")
+    top, depth = report["top"], report["depth"]
+    require(re.fullmatch(IDENT, top) and type(depth) is int and 2 <= depth <= 256,
+            "invalid top or depth")
+    signals = report.get("signals")
+    require(isinstance(signals, dict), "need a signal table, run the checker with --details")
+    for name, meta in signals.items():
+        kind = meta["kind"]
+        pattern = IDENT if kind == "input" else PATH
+        require(kind in ("input", "state") and name != "clk" and re.fullmatch(pattern, name),
+                f"invalid signal {name}")
+        if "storage" in meta:
+            require(kind == "state" and re.fullmatch(PATH, meta["storage"]),
+                    f"invalid register path for {name}")
+        width, left, right = meta["width"], meta["left"], meta["right"]
+        require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))
+                and 1 <= width <= 4096 and width == abs(left - right) + 1
+                and all(-(2**31) <= x < 2**31 for x in (left, right)), f"invalid type of {name}")
+    require(len(set(deposits)) == len(deposits) and
+            all(name in signals and signals[name]["kind"] == "state" for name in deposits),
+            "each --deposit must name a distinct state signal")
+    goals = [p for p in report["properties"] if p["id"] == target]
+    require(len(goals) == 1 and re.fullmatch(PATH, target), "expected one matching label")
+    goal = goals[0]
+    require((goal["kind"], goal["status"]) in (("assert", "FAILED"), ("cover", "COVERED")),
+            "the selected label has no witness")
+    rows, sample = goal["trace"], goal["sample"]
+    require(isinstance(rows, list) and type(sample) is int and
+            0 <= sample < depth and len(rows) == sample + 1, "invalid trace length")
+    for t, row in enumerate(rows):
+        require(isinstance(row, dict) and row.keys() == signals.keys(), f"invalid frame {t}")
+        for name, value in row.items():
+            width = signals[name]["width"]
+            valid = (type(value) is int and value in (0, 1) if width == 1 else
+                     isinstance(value, str) and len(value) == width and set(value) <= {"0", "1"})
+            require(valid, f"invalid {name} at sample {t}")
+    return top, signals, goal
+
+
+def bench(top, signals, rows, deposits):
+    inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
+    lines = ["`timescale 1ns/1ps", "module kf_tb;", "  logic clock = 0;"]
+    ports = [".clk(clock)"]
+    for i, name in enumerate(inputs):
+        meta = signals[name]
+        signed = " signed" if meta["signed"] else ""
+        lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] drive_{i};")
+        ports.append(f".{name}(drive_{i})")
+    lines += [f"  {top} dut({', '.join(ports)});", "  initial begin"]
+    for t, row in enumerate(rows):
+        for i, name in enumerate(inputs):
+            lines.append(f"    drive_{i} = {signals[name]['width']}'b{row[name]};")
+        if not t and deposits:
+            lines.append("    #1;")
+            for name in deposits:
+                value = f"{signals[name]['width']}'b{row[name]}"
+                reg = signals[name].get("storage", name)
+                lines += [f"    if (dut.{reg} === 'x) begin",
+                          f"      force dut.{reg} = {value};",
+                          f"      release dut.{reg};", "    end"]
+            lines.append("    #4;")
+        else:
+            lines.append("    #5;")
+        lines.append("    clock = 1; #5; clock = 0;")
+    lines += ["    #1; $finish;", "  end", "endmodule"]
+    return "\n".join(lines) + "\n"
+
+
+def simulate(sim, folder, target):
+    cmd = [sim, "--timescale=1ns/1ps", "--state=4", "--top=kf_tb", "--fail-on-error",
+           "-Wno-unconnected-output-port", "--wave=replay.vcd", "--coverage=coverage.json",
+           "--result=result.json", "design.sv", "stimulus.sv"]
+    run = subprocess.run(cmd, cwd=folder, text=True, capture_output=True, timeout=60)
+    (folder / "sim.log").write_text(run.stdout + run.stderr)
+    require(run.returncode in (0, 1), f"simulation failed, see {folder}/sim.log")
+    result = json.loads((folder / "result.json").read_text())
+    reports = result["reports"]
+    require(result["end"]["reason"] == "finish" and not reports["fatal"]
+            and reports["error"] == reports["assertion_failures"]
+            and run.returncode == int(bool(reports["error"])), "unexpected simulator errors")
+    if target["kind"] == "assert":
+        check_failure(run.stderr, (folder / "design.sv").read_text(), target)
+    else:
+        coverage = json.loads((folder / "coverage.json").read_text())
+        matches = [p for p in coverage["directives"] if p["kind"] == "cover-property"
+                   and p["name"] == "kf_tb.dut." + target["id"]]
+        require(len(matches) == 1, "missing or ambiguous cover directive")
+        return matches[0]["successes"]
+
+
+def check_failure(stderr, design, target):
+    # kirimasim identifies a failing assertion by source line, scope and time.
+    # Be conservative where there is no unambiguous same-line label.
+    path, _, label = target["id"].rpartition(".")
+    instance = "kf_tb.dut" + ("." + path if path else "")
+    source = design.splitlines()
+    times = []
+    for line in stderr.splitlines():
+        match = re.fullmatch(r"(?:.*/)?design\.sv:(\d+):(?:\d+:)? error: Assertion failed "
+                             rf"\[{re.escape(instance)} @ (\d+)ps\]", line)
+        if match and 1 <= int(match[1]) <= len(source):
+            statement = source[int(match[1]) - 1]
+            if (re.match(rf"\s*{label}\s*:\s*assert\s+property\b", statement)
+                    and len(re.findall(r"\bassert\b", statement)) == 1):
+                times.append(int(match[2]))
+    require(times == [target["sample"] * 10000 + 5000],
+            "could not confirm the labeled assertion at the requested edge")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("label")
+    parser.add_argument("new_dir", type=Path)
+    parser.add_argument("--deposit", action="append", default=[], metavar="STATE",
+                        help="initialize this all-X state from sample zero before the first edge")
+    parser.add_argument("--source", type=Path, help="trusted, self-contained SystemVerilog source")
+    parser.add_argument("--sim", type=Path, help="kirimasim executable to replay and verify")
+    args = parser.parse_args()
+    root = args.new_dir
+    try:
+        top, signals, goal = read_witness(args.report, args.label, args.deposit)
+        rows = goal["trace"]
+        require(bool(args.source) == bool(args.sim), "provide both --source and --sim to replay")
+        if args.sim:
+            sim = args.sim.resolve(strict=True)
+            require(sim.is_file(), "missing simulator")
+            source = args.source.read_bytes()
+        wave = witness_vcd(top, signals, rows)
+        stimulus = bench(top, signals, rows, args.deposit)
+        root.mkdir()
+        (root / "witness.vcd").write_text(wave)
+        (root / "stimulus.sv").write_text(stimulus)
+    except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
+        parser.error(str(exc))
+    if not args.sim:
+        print(f"Exported {args.label} through sample {goal['sample']}")
+        return 0
+    try:
+        (root / "design.sv").write_bytes(source)
+        hits = simulate(sim, root, goal)
+        check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"])
+        if goal["kind"] == "cover":
+            require(hits == 1, "expected exactly one cover hit")
+            if len(rows) > 1:
+                # Coverage is cumulative. Check the shorter prefix independently.
+                prefix = root / "prefix"
+                prefix.mkdir()
+                (prefix / "design.sv").write_bytes(source)
+                (prefix / "stimulus.sv").write_text(bench(top, signals, rows[:-1], args.deposit))
+                require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
+    except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"replay not verified: {exc}", file=sys.stderr)
+        return 1
+    print(f"Verified {len(rows)} samples and {args.label} at sample {goal['sample']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

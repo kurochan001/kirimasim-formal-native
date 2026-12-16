@@ -1,12 +1,38 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 """Run the native checker against the shared reference models without building InFormal."""
 import argparse
+import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 VECTOR_TOPS = ("add2", "counter2", "occupancy", "asc2", "sign_extend", "patch4", "wide65")
 SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix", "vectors", "hierarchy")
+
+
+def verify_waves(run, options, folder, top, flags, row):
+    # Re-run with the metadata needed to drive the DUT. Check these witnesses
+    # against the shared reference too, even if Z3 picks different input values.
+    meta = folder / "detailed"
+    sv = folder / "design.sv"
+    result = subprocess.run([options.native.resolve(), "--details", top, str(row["depth"]), sv, meta],
+                            timeout=45, text=True, capture_output=True)
+    if result.returncode != row["exit_code"]:
+        raise RuntimeError(result)
+    traces = run.inspect(meta, "native", top, flags, row["depth"], row["expected"], row["hits"])
+    report = meta / "report.json"
+    signals = json.loads(report.read_text())["signals"]
+    deposits = []
+    for name, signal in signals.items():
+        if signal["kind"] == "state":
+            deposits += ["--deposit", name]
+    tool = Path(__file__).resolve().parents[1] / "tools/replay.py"
+    for label in traces:
+        target = meta / label
+        subprocess.run([sys.executable, "-B", tool, report, label, target, "--sim", options.sim,
+                        "--source", sv, *deposits], stdout=subprocess.DEVNULL, check=True, timeout=135)
+    return len(traces), sum(map(len, traces.values()))
 
 
 def check_suite(run, options, root, suite):
@@ -24,7 +50,7 @@ def check_suite(run, options, root, suite):
     # Only compute oracle verdicts for designs the checker is expected to accept.
     accepted = [case for case in plan if suite != "vectors" or case[2] in options.accept_vector]
     expected = run.expectations(accepted)
-    witnesses = replayed = 0
+    witnesses = replayed = verified = samples = 0
     for case, depth, top, flags in plan:
         folder = root / suite / f"{case}-d{depth}"
         folder.mkdir(parents=True)
@@ -34,6 +60,10 @@ def check_suite(run, options, root, suite):
         row = dict(backend="native", depth=depth, expected=status, hits=hits, replay=0)
         try:
             run.execute(options, folder, top, flags, row)
+            if options.verify_waves and not reject:
+                n, frames = verify_waves(run, options, folder, top, flags, row)
+                verified += n
+                samples += frames
             if reject and (folder / "native").exists():
                 raise RuntimeError("output directory created for rejected input")
         except Exception as exc:
@@ -42,8 +72,9 @@ def check_suite(run, options, root, suite):
             raise RuntimeError(f"{suite}/{case} depth {depth}: {exc}\n{detail}") from exc
         witnesses += row["witnesses"]
         replayed += row["replay"]
+    suffix = f", {verified} verified waves ({samples} samples)" if options.verify_waves else ""
     print(f"{suite}: {len(accepted)} bounded, {len(plan)-len(accepted)} rejected, "
-          f"{witnesses} witnesses, {replayed} replay pairs", flush=True)
+          f"{witnesses} witnesses, {replayed} replay pairs{suffix}", flush=True)
 
 
 def main():
@@ -56,7 +87,11 @@ def main():
     parser.add_argument("--accept-vector", action="append", metavar="TOP",
                         help="override the multi-bit acceptance list, rejecting all other vector tops")
     parser.add_argument("--sim", type=Path, help="also replay assertion failures with kirimasim")
+    parser.add_argument("--verify-waves", action="store_true",
+                        help="also use tools/replay.py on every witness (requires --sim)")
     options = parser.parse_args()
+    if options.verify_waves and not options.sim:
+        parser.error("--verify-waves requires --sim")
     if not (options.shared / "run.py").is_file():
         parser.error(f"no run.py in {options.shared}")
     sys.path.insert(0, str(options.shared.resolve()))

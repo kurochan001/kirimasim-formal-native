@@ -82,6 +82,8 @@ struct Model {
     std::map<std::string, BitType> inputs, states;
     std::vector<Expr> expressions;
     std::map<std::string, ExprId> initial;
+    // Output ports can expose a child's register under a different name.
+    std::map<std::string, std::string> storage;
     // Derived signals have no free initial value and never appear in state traces.
     std::map<std::string, ExprId> definitions;
     void checkDependencies() const;

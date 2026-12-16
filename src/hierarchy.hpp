@@ -38,5 +38,6 @@ class Hierarchy {
     void read(const Scope &top);
     bool contains(const Scope *scope) const { return paths.contains(scope); }
     std::string name(const Symbol &symbol) const;
+    std::string path(const Symbol &symbol) const;
 };
 } // namespace native::frontend

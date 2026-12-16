@@ -565,6 +565,7 @@ struct Reader {
                     continue;
                 }
                 driver[n].resize(type.width);
+                if (auto path = hierarchy.path(s); path != n) model.storage.emplace(n, path);
                 if (auto init = v.getInitializer()) {
                     auto raw = init;
                     while (auto c = raw->as_if<ConversionExpression>())
@@ -633,8 +634,10 @@ struct Reader {
             if (model.properties.back().kind != Property::Assume) target = true;
         }
         require(target, "no assertions or cover goals");
-        for (auto &[name, id] : model.definitions)
+        for (auto &[name, id] : model.definitions) {
             model.states.erase(name);
+            model.storage.erase(name);
+        }
     }
 };
 } // namespace
