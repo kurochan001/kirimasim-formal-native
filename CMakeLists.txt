@@ -101,6 +101,10 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native> 40 1)
   add_test(NAME native-structure COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/structure.py"
     $<TARGET_FILE:kirimasim-formal-native> 50 1)
+  add_test(NAME native-long-bound COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/long_bound.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-long-random COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_diff.py"
+    $<TARGET_FILE:kirimasim-formal-native> 60 44 40)
   add_test(NAME native-build-config COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_config.py"
     "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_GENERATOR}")
   set(KF_SHARED_TESTS "" CACHE PATH "Optional checkout of kirimasim-formal-tests")

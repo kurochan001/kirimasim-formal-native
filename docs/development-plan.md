@@ -186,6 +186,8 @@ Whatever the method, the invariants found go through the three checks of P4a. In
 
 ### P6 Performance, portability, resource limits, distribution audit
 
+**Search optimization, 2026-12-17.** The 45-second outer limit on `wide_truncate` at depth 150 prompted optional checks in [bounded search](../src/search.cpp). At depths of at least 32 after an exact eight-sample prefix, check that repeating inputs permits every legal frame to extend. Separately look for an outstanding goal after one to four consecutive hit-free samples. This second check leaves inputs free and includes a preceding frame for delayed implications. Only discharge the remaining bound when both counterexample queries are unsatisfiable. Optional checks are capped at 100 ms each within the configured budgets. Compared 1,000 random cases at depth 40 (seed 17) and [late events](../tests/long_bound.py). Tests detected a mutation bypassing the extension check.
+
 - Measure performance first. Choose benchmark circuits that vary in size and depth, and record time and memory. The current reference figure is 0.08 seconds for the toggle example at depth 256 (Release, a 2-core machine, a single measurement).
 - Unroll only the logic relevant to each goal. Currently all goals share one solver.
 - Building and testing on macOS. The configuration on arm64 with slang from source and Z3 from the wheel was checked on 2026-12-13: build, CTest and the native checker's runs of the shared tests. Continuous checking in CI, and checking the standalone configuration that builds Z3 from source, remain.

@@ -7,7 +7,7 @@ edge, the last enabled assignment wins, assumptions are checked at every sample,
 an early counterexample survives a later dead end, and a next-cycle implication is
 checked from sample 1. Every reported trace is replayed against the same rules.
 
-usage: random_diff.py EXECUTABLE [CASES] [SEED]
+usage: random_diff.py EXECUTABLE [CASES] [SEED] [FIXED_DEPTH]
 """
 import itertools
 import json
@@ -238,7 +238,7 @@ if __name__ == "__main__":
         base = Path(tmp)
         for n in range(count):
             states, init, blocks, goals = make_case()
-            depth = rng.randint(2, 6)
+            depth = int(sys.argv[4]) if len(sys.argv) > 4 else rng.randint(2, 6)
             sv = source(states, init, blocks, goals)
             (base / "case.sv").write_text(sv)
             target = base / str(n)

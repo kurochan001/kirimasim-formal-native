@@ -95,7 +95,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` は1ビットの有界検査317件と多ビットの有界検査100件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、帰納的検査とその乱択差分、多ビットの個別例と乱択差分、組合せ論理、定数と分岐、ビルド設定の11試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
+`native-shared` は1ビットの有界検査317件と多ビットの有界検査100件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、帰納的検査とその乱択差分、多ビットの個別例と乱択差分、組合せ論理、定数と分岐、深い検査の個別例と乱択差分、ビルド設定の13試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
 
 `native-machines` は共通の4状態機械8表と各表の1ビット故障を有界検査と帰納的検査で照合します。`native-packed-machines` は同じ遷移表を幅2のレジスタで有界検査します。
 
@@ -138,6 +138,8 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
 - `budget` に指定値または既定値（制限なしは `null`）、`versions` に検査器と依存の版、`signals` にクロック以外の各入力・状態の種別、幅、符号、添字を記録します。
 - `properties[].checked_samples` は先頭から検査済みのサンプル数です。時点0で完了できない次周期含意も、時点0を観測した時点で1と数えます。証拠があれば `sample + 1` です。
 - `reason` は `witness`（証拠あり）、`bound_exhausted`（指定深さを完了）、`query_timeout`（1問の上限）、`total_timeout`（全体の上限）、`unknown`（その他の未決着）、`inconsistent`（合法な経路が消失）のいずれかです。1問が未決着でも他の目標を調べます。経路の検査や全体の予算で探索が止まると `stop_reason` も記録します。取得済みの証拠は保持します。
+
+深さ32以上では、8サンプルを調べた後、残りの範囲をまとめて検査できるか試します。どの合法な状態でも現在の入力を繰り返せば経路を延長できることと、未検出の目標が新たに成立しないことの両方を確認します。確認できなければ通常の探索を続けます。`checked_samples` にはまとめて確認した範囲も含めます。判定は指定した深さに限ります。
 
 ### 1ビットの帰納的検査（試験機能）
 

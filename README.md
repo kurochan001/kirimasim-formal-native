@@ -95,7 +95,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs and 100 multi-bit bounded runs. A fresh build without `KF_SHARED_TESTS` runs eleven local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs and 100 multi-bit bounded runs. A fresh build without `KF_SHARED_TESTS` runs thirteen local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, long bounds and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -138,6 +138,8 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
 - `budget` gives effective limits (`null` for unlimited), `versions` gives the checker and dependency versions, and `signals` lists the kind, width, signedness and indices of each input and state except the clock.
 - `properties[].checked_samples` counts the completed prefix. Sample zero counts for next-cycle implications even though no obligation can end there. A witness gives `sample + 1`.
 - `reason` is `witness`, `bound_exhausted`, `query_timeout`, `total_timeout`, `unknown` or `inconsistent`. A goal query that times out leaves other goals eligible for checking. If a path query is undecided or the total budget expires, `stop_reason` records why the search stopped. Earlier witnesses remain valid.
+
+At depths of 32 or more, after eight samples the checker tries to discharge the remaining bound at once. It checks that every legal frame can be extended by repeating its inputs and that no outstanding goal can first occur later. If either check is inconclusive or fails, ordinary search continues. `checked_samples` includes samples discharged together. All verdicts remain bounded by the requested depth.
 
 ### One-bit induction (experimental)
 

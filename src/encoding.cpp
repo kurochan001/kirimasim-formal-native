@@ -179,6 +179,11 @@ void Encoder::assume(z3::solver &solver, int t) const {
         if (p.kind == Property::Assume) solver.add(holds(p, t));
 }
 
+void Encoder::repeatInputs(z3::solver &solver, int t) const {
+    for (const auto &[name, type] : model.inputs)
+        solver.add(value(name, t + 1) == value(name, t));
+}
+
 z3::expr Encoder::goal(const Property &p, int t) const {
     auto term = holds(p, t);
     return p.kind == Property::Assert ? !term : term;
