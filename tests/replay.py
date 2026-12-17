@@ -97,6 +97,50 @@ def bad_reports(tmp, original):
     check(not dest.exists(), dest)
 
 
+def induction_replay(args, tmp):
+    source = tmp / "edges.sv"
+    source.write_text("""module edges(input logic clk, x);
+  logic q = 0;
+  always_ff @(posedge clk) q <= 1'b1;
+  immediate_fail: assert property (@(posedge clk) q);
+  repeated: assert property (@(posedge clk) x |=> !x);
+  later: assert property (@(posedge clk) q |=> !q);
+endmodule
+""")
+    for label, sample in (("immediate_fail", 0), ("repeated", 1), ("later", None)):
+        folder = tmp / label
+        result = subprocess.run([args.native, "--k-induct", label, "edges", "1", source, folder],
+                                text=True, capture_output=True, timeout=15)
+        check(result.returncode == (4 if sample is None else 1), result)
+        report = folder / "k-induction.json"
+        data = json.loads(report.read_text())
+        dest = folder / "export"
+        if sample is None:
+            check(data["status"] == "STEP_SAT", data)
+            invoke(report, label, dest, code=2)
+            check(not dest.exists(), dest)
+            continue
+        base = data["checks"]["base"]
+        check(base["sample"] == sample, base)
+        if label == "repeated":
+            # Both checks have frames. Only the shorter initialized trace is valid here.
+            check(data["checks"]["step"]["status"] == "SAT", data)
+        invoke(report, label, dest)
+        check_wave((dest / "witness.vcd").read_text(), data["signals"], base["frames"], ["edges"])
+        if args.sim:
+            invoke(report, label, folder / "simulation", "--sim", args.sim, "--source", source)
+        absent = folder / "absent"
+        invoke(report, "other", absent, code=2)
+        for key, value in (("status", "STEP_SAT"), ("first_sample", True), ("k", 0),
+                           ("checks", {"base": dict(base, checked_samples=0)}),
+                           ("checks", {"base": dict(base, status="UNSAT")}),
+                           ("checks", {"base": dict(base, frames=[])})):
+            edited = folder / "edited.json"
+            edited.write_text(json.dumps({**data, key: value}))
+            invoke(edited, label, absent, code=2)
+        check(not absent.exists(), absent)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -106,6 +150,7 @@ def main():
     generated_waveforms(args.count)
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
+        induction_replay(args, tmp)
         child = tmp / "child.sv"
         child.write_text("""module branch(input logic clk, x, output logic q);
   always_ff @(posedge clk) q <= !x;
@@ -173,7 +218,7 @@ endmodule
                     # Same failing line and timestamp, different label.
                     child.write_text(child.read_text().replace("ap_copy", "ap_other"))
                     invoke(report, label, folder / "other", *sim, code=1)
-    print(f"checked five exports, {args.count} generated waves and negative cases"
+    print(f"checked five BMC exports, two base failures, {args.count} generated waves and negative cases"
           + (" with simulation" if args.sim else ""))
 
 

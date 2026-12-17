@@ -43,14 +43,14 @@ def replay(machine, frames):
     return states
 
 
-def verify(exe, machine, top, text, counts):
+def verify(exe, machine, top, text, counts, sim):
     good = "q != 2'd3" if top == "packed_fsm" else "!hi || !lo"
     check(text.count("endmodule") == 1, text)
     source = text.replace("endmodule", "  p: assert property (@(posedge clk) 1'b1 |=> "
                           + good + ");\nendmodule")
     for k, first, step in expected(machine):
         status = "BASE_FAILED" if first else "STEP_SAT" if step else "ALL_UNSAT"
-        data = invoke(exe, source, k, status, top=top)
+        data = invoke(exe, source, k, status, top=top, sim=sim)
         base, result = data["checks"]["base"], data["checks"]["step"]
         if first:
             check(base["status"] == "SAT" and base["sample"] == first, data)
@@ -90,12 +90,12 @@ def history_step(machine, k):
     return extend((0, machine.flip // 4), ())
 
 
-def verify_history(exe, machine, top, text, k, first, counts):
+def verify_history(exe, machine, top, text, k, first, counts, sim):
     failed = first is not None and first <= k
     step = history_step(machine, k)
     status = "BASE_FAILED" if failed else "STEP_SAT" if step else "ALL_UNSAT"
     check(status != "ALL_UNSAT" or first is None, (machine, first, k))
-    data = invoke(exe, text, k, status, top=top, label="ap_next")
+    data = invoke(exe, text, k, status, top=top, label="ap_next", sim=sim)
     check(data["step_history_samples"] == data["first_sample"] == 1, data)
     for name, sat in (("base", failed), ("step", step)):
         result = data["checks"][name]
@@ -125,6 +125,7 @@ def main():
     parser.add_argument("--stop", type=int, default=8, help="exclusive end, at most 65536")
     parser.add_argument("--history", type=int, choices=range(1, 5), metavar="K",
                         help="check ap_next with one fault and a control at K=1..4")
+    parser.add_argument("--sim", type=Path, help="also replay each initialized failure with kirimasim")
     parser.add_argument("--seconds", type=int, help="finish the current table at this time limit")
     args = parser.parse_args()
     if not 0 <= args.start < args.stop <= 65536 or (args.seconds is not None and args.seconds < 1):
@@ -143,9 +144,9 @@ def main():
                 try:
                     text = machines.source(top, m)
                     if args.history:
-                        verify_history(args.native, m, top, text, args.history, first, totals)
+                        verify_history(args.native, m, top, text, args.history, first, totals, args.sim)
                     else:
-                        verify(args.native, m, top, text, totals)
+                        verify(args.native, m, top, text, totals, args.sim)
                 except Exception as exc:
                     raise RuntimeError(f"index {index}, {m}, {top}") from exc
         elapsed = time.monotonic() - started
@@ -155,6 +156,8 @@ def main():
                           elapsed_s=round(elapsed, 2), counts=dict(totals))
             if args.history:
                 record["history_k"] = args.history
+            if args.sim:
+                record["verified_waves"] = totals["base_witnesses"]
             print(json.dumps(record), flush=True)
         if done:
             break

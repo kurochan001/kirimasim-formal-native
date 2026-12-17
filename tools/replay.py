@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Export one native BMC witness. Optionally replay trusted RTL with kirimasim."""
+"""Export a native BMC witness or k-induction base failure. Optionally replay trusted RTL."""
 import argparse
 import json
 import re
@@ -21,13 +21,39 @@ def unique(pairs):
     return data
 
 
+def select_goal(report, target):
+    require(report["backend"] == "native" and re.fullmatch(PATH, target),
+            "expected a native report and a valid label")
+    if report["schema"] == "kirimasim-formal/k-induction/1":
+        # Only the initialized base starts at a legal initial state. A SAT
+        # step may be unreachable, even if the base also has a witness.
+        base = report["checks"]["base"]
+        require(report["target"] == target and report["status"] == "BASE_FAILED"
+                and base["status"] == "SAT", "expected a failing initialized base for this label")
+        first, k = report["first_sample"], report["k"]
+        sample, checked = base["sample"], base["checked_samples"]
+        require(type(first) is int and first in (0, 1) and type(k) is int and 1 <= k <= 255
+                and type(sample) is int and first <= sample < first + k
+                and type(checked) is int and checked == sample + 1, "invalid base sample")
+        return dict(id=target, kind="assert", sample=sample, trace=base["frames"])
+
+    require(report["schema"] == "kirimasim-formal/1", "unsupported report schema")
+    depth = report["depth"]
+    require(type(depth) is int and 2 <= depth <= 256, "invalid depth")
+    goals = [p for p in report["properties"] if p["id"] == target]
+    require(len(goals) == 1, "expected one matching label")
+    goal = goals[0]
+    require((goal["kind"], goal["status"]) in (("assert", "FAILED"), ("cover", "COVERED")),
+            "the selected label has no witness")
+    require(type(goal["sample"]) is int and 0 <= goal["sample"] < depth, "invalid sample")
+    return goal
+
+
 def read_witness(path, target, deposits):
     report = json.loads(path.read_text(), object_pairs_hook=unique)
-    require(report["schema"] == "kirimasim-formal/1" and report["backend"] == "native",
-            "expected a native BMC report")
-    top, depth = report["top"], report["depth"]
-    require(re.fullmatch(IDENT, top) and type(depth) is int and 2 <= depth <= 256,
-            "invalid top or depth")
+    goal = select_goal(report, target)
+    top = report["top"]
+    require(re.fullmatch(IDENT, top), "invalid top")
     signals = report.get("signals")
     require(isinstance(signals, dict), "need a signal table, run the checker with --details")
     for name, meta in signals.items():
@@ -45,14 +71,8 @@ def read_witness(path, target, deposits):
     require(len(set(deposits)) == len(deposits) and
             all(name in signals and signals[name]["kind"] == "state" for name in deposits),
             "each --deposit must name a distinct state signal")
-    goals = [p for p in report["properties"] if p["id"] == target]
-    require(len(goals) == 1 and re.fullmatch(PATH, target), "expected one matching label")
-    goal = goals[0]
-    require((goal["kind"], goal["status"]) in (("assert", "FAILED"), ("cover", "COVERED")),
-            "the selected label has no witness")
-    rows, sample = goal["trace"], goal["sample"]
-    require(isinstance(rows, list) and type(sample) is int and
-            0 <= sample < depth and len(rows) == sample + 1, "invalid trace length")
+    rows = goal["trace"]
+    require(isinstance(rows, list) and len(rows) == goal["sample"] + 1, "invalid trace length")
     for t, row in enumerate(rows):
         require(isinstance(row, dict) and row.keys() == signals.keys(), f"invalid frame {t}")
         for name, value in row.items():

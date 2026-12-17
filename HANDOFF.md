@@ -48,6 +48,8 @@ Set `KF_SHARED_TESTS` as described in the [README](README.md#run-the-shared-test
 
 `native-k-history` runs the same script with `--history 3`. It checks the original `ap_next` on the control and one single-bit fault from the shared `sweep.designs`. The test compares the first base failure with the shared breadth-first search and checks the step by following correct edges backwards from the faulty row.
 
+Add `--sim "$KIRIMASIM"` to `tests/k_induction.py --shared` or `tests/k_sweep.py` to replay every `BASE_FAILED` trace. The tool checks inputs, states, the failing label and the sample in kirimasim.
+
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)
 python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tests \

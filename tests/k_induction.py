@@ -12,7 +12,7 @@ from pathlib import Path
 from random_diff import check
 
 
-def invoke(exe, text, k, status, *, top="m", label="p", extra=()):
+def invoke(exe, text, k, status, *, top="m", label="p", extra=(), sim=None):
     codes = {"ALL_UNSAT": 0, "BASE_FAILED": 1, "INCONSISTENT": 2, "STEP_SAT": 4, None: 2}
     with tempfile.TemporaryDirectory() as tmp:
         sv, out = Path(tmp) / "dut.sv", Path(tmp) / "proof"
@@ -29,6 +29,15 @@ def invoke(exe, text, k, status, *, top="m", label="p", extra=()):
         check(r["schema"] == "kirimasim-formal/k-induction/1" and r["status"] == status
               and r["k"] == k and r["target"] == label and r["top"] == top
               and r["simple_path"] is True and r["backend"] == "native", r)
+        if sim and status == "BASE_FAILED":
+            tool = Path(__file__).resolve().parents[1] / "tools/replay.py"
+            command = [sys.executable, "-B", tool, out / "k-induction.json", label, out / "replay",
+                       "--sim", sim, "--source", sv]
+            for name, meta in r["signals"].items():
+                if meta["kind"] == "state":
+                    command.extend(["--deposit", name])
+            replay = subprocess.run(command, text=True, capture_output=True, timeout=75)
+            check(replay.returncode == 0, (replay, text, r))
         return r
 
 
@@ -182,7 +191,7 @@ def directed(exe):
     invoke(exe, simple, 1, None, label="unknown")
 
 
-def shared_guard(exe, root):
+def shared_guard(exe, root, sim):
     sys.path.insert(0, str(root.resolve()))
     import induction
     import run
@@ -195,7 +204,7 @@ def shared_guard(exe, root):
             steps = graph.get(f"step{k}_failures", [])
             status = ("BASE_FAILED" if failure is not None and failure <= k else
                       "STEP_SAT" if steps else "ALL_UNSAT")
-            r = invoke(exe, source, k, status, top="guard", label="ap_safe")
+            r = invoke(exe, source, k, status, top="guard", label="ap_safe", sim=sim)
             check(r["first_sample"] == 1, r)
             if status == "STEP_SAT":
                 frames = r["checks"]["step"]["frames"]
@@ -212,12 +221,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
     parser.add_argument("--shared", type=Path)
+    parser.add_argument("--sim", type=Path, help="replay shared base failures with kirimasim")
     parser.add_argument("--count", type=int, default=60, help="designs per group, with and without history")
     parser.add_argument("--seed", type=int, default=505)
     args = parser.parse_args()
     if args.shared:
-        shared_guard(args.native, args.shared)
+        shared_guard(args.native, args.shared, args.sim)
         return
+    if args.sim:
+        parser.error("--sim requires --shared")
     directed(args.native)
     rng = random.Random(args.seed)
     counts = Counter(generated(args.native, rng) for _ in range(args.count))

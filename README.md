@@ -210,6 +210,8 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_pattern "$tmp/waves" \
   --source examples/shift.sv --sim "$KIRIMASIM"
 ```
 
+The tool also accepts `k-induction.json` with the assertion label. It replays only `checks.base.frames` from a `BASE_FAILED` report. A `STEP_SAT` trace can start in an unreachable state, so the tool exits with code 2 before creating the output directory.
+
 With both options the tool simulates the original self-contained design in four-state mode and compares every input and state in `replay.vcd` just before each rising edge. A concurrent cover must hit on the final sample and have no hits on the shorter prefix. For an assertion, place the label and `assert property` or `assert (...)` together on their own line. Replay checks the source line, instance and time in the default failure diagnostic. An unverified replay, including an unsupported custom diagnostic or missing immediate cover counts, exits with 1 and retains the logs. Successful export or verification exits with 0. Argument and witness format errors exit with 2.
 
 For a register with arbitrary initial state use `--deposit q`, once per desired state. The bench sets an all-X register to the witness value before the first edge, then immediately releases it. When a parent signal represents a child register, its `signals` entry in the detailed report gives the register path in `storage`.

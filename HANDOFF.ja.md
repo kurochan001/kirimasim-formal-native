@@ -48,6 +48,8 @@ cat "$tmp/run/report.json"
 
 `native-k-history` は同じスクリプトで `--history 3` を指定します。共通側の `sweep.designs` が返す正常版と1ビット故障版の `ap_next` をそのまま検査します。基底の最初の失敗を共通の幅優先探索と照合し、帰納段階は故障行から正常な辺を遡って検算します。
 
+`tests/k_induction.py --shared` と `tests/k_sweep.py` に `--sim "$KIRIMASIM"` を指定すると、`BASE_FAILED` の各反例を kirimasim で再生し、入力と状態、違反したラベルと時点を照合します。
+
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)
 python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tests \
