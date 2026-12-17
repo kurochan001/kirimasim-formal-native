@@ -32,7 +32,7 @@ kirimasim-unr accepts a proof of unreachability only after it has passed "a chec
 
 ## 2. Current state
 
-**2026-12-17.** The [handoff](../HANDOFF.md) and section 4 record work through `ac34740`. Local tests cover P1.2, P1.3, the P2 examples, selected P3 features, P4a and experimental k-induction. Hosted CI and adoption by the shared specification are unconfirmed.
+**2026-12-17.** The [validation record](notes/validation-2026-12-17.md), [handoff](../HANDOFF.md) and section 4 cover work through `83e1af6`. Local tests cover P1.2, P1.3, the P2 examples, selected P3 features, P4a and experimental k-induction. Hosted CI and adoption by the shared specification are unconfirmed.
 
 ### Original baseline
 

@@ -4,7 +4,7 @@
 
 2026年12月17日。共通仕様は [0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) です。
 
-**現在地**　`ac34740` で macOS と Ubuntu の通常版・サニタイザー版の各30試験が通りました。P2 の M0〜M7 に加えて、小規模メモリー、即時検査、固定長シーケンス、前件の到達性、波形の照合を扱えます。共通試験 `43058a8` の1ビット317件は分割前の `ccab7a2` と `report.json` がバイト単位で一致しました。候補の検査 `--induct` と k 帰納法 `--k-induct` は別々の試験機能です。
+**現在地**　`83e1af6` で macOS と Ubuntu の通常版・サニタイザー版の各32試験が通りました。[検証記録](docs/notes/validation-2026-12-17.ja.md)に共通試験との照合結果と再現方法をまとめました。P2 の M0〜M7 に加えて、小規模メモリー、即時検査、固定長シーケンス、前件の到達性、波形の照合を扱えます。共通試験 `43058a8` の1ビット317件は分割前の `ccab7a2` と `report.json` がバイト単位で一致しました。候補の検査 `--induct` と k 帰納法 `--k-induct` は別々の試験機能です。
 
 **次の作業**　[CI](.github/workflows/native.yml) の Linux 2 構成を PR と main で確かめ、キャッシュの有無と所要時間を記録します。[開発計画](docs/development-plan.ja.md) の P1.3 はオプションで実装しました。[共通仕様 0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) は時間予算 0 を終了値 2 で拒否します。この案に合わせて0を拒否し、実際に時間切れになる検査で未決着を試験します。多ビットの値の表現は D4 と一致します。
 

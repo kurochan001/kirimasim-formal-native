@@ -254,6 +254,7 @@ Every document of this repository is in English and Japanese. The shared specifi
 | [Glossary](docs/glossary.md) | SVA symbols, BMC, Z3's answers, the fields of `report.json` |
 | [FAQ](docs/faq.md) | Choosing the depth, narrowing down a cover that was not reached, exit codes and errors |
 | [Development plan](docs/development-plan.md) | The coming stages, their completion criteria, decisions to make first |
+| [Validation, 2026-12-17](docs/notes/validation-2026-12-17.md) | Shared pins, witness replay, exhaustive transition tables, build timings and reproduction |
 | [Review record, 2026-12-13](docs/notes/review-2026-12-13.md) | The environments checked, the problems found, what is not confirmed yet |
 | [Development handoff](HANDOFF.md) | Starting point for Claude Code, the next work, what to reproduce before a change, the reading order of the implementation |
 | [Shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | The input and result contract common to both checkers, exit codes, the development order by stage |

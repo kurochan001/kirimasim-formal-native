@@ -254,6 +254,7 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
 | [用語集](docs/glossary.ja.md) | SVA の記号、BMC、Z3 の応答、`report.json` の項目 |
 | [よくある質問（FAQ）](docs/faq.ja.md) | 検査の深さの決め方、カバーが未達のときの切り分け、終了値とエラーへの対処 |
 | [開発計画](docs/development-plan.ja.md) | 今後の段階、完了条件、先に決めること |
+| [検証記録（2026年12月17日）](docs/notes/validation-2026-12-17.ja.md) | 共通試験の固定版、反例の波形、全遷移表の照合、ビルド時間と再現方法 |
 | [レビューの記録（2026年12月13日）](docs/notes/review-2026-12-13.ja.md) | 確認した環境、見つけた問題、まだ確認していないこと |
 | [開発引き継ぎ](HANDOFF.ja.md) | Claude Code の開始点、次の作業、変更前に再現する手順、実装の読み順 |
 | [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | 2つの検証器に共通の入力と結果の契約、終了値、段階別の開発順序 |

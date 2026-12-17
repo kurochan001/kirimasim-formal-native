@@ -4,7 +4,7 @@
 
 2026-12-17. The shared specification is [0.2 (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md).
 
-**Current state.** At `ac34740` all 30 tests passed in both Release and sanitizer builds on macOS and Ubuntu. The checker handles the P2 M0–M7 examples plus small memories, immediate checks, fixed sequences, assertion triggers and waveform comparison. The 317 one-bit reports from shared tests `43058a8` were byte-identical to `ccab7a2` before the split. Candidate checking (`--induct`) and k-induction (`--k-induct`) are separate experiments.
+**Current state.** At `83e1af6` all 32 tests passed in both Release and sanitizer builds on macOS and Ubuntu. See the [validation record](docs/notes/validation-2026-12-17.md) for the shared results and reproduction steps. The checker handles the P2 M0–M7 examples plus small memories, immediate checks, fixed sequences, assertion triggers and waveform comparison. The 317 one-bit reports from shared tests `43058a8` were byte-identical to `ccab7a2` before the split. Candidate checking (`--induct`) and k-induction (`--k-induct`) are separate experiments.
 
 **Next work.** Verify both Linux [CI jobs](.github/workflows/native.yml) on PRs and main. Record timings with and without the cache. P1.3 of the [plan](docs/development-plan.md) is opt-in. The [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) rejects a zero budget with exit code 2. The CLI follows that proposal. The timeout tests use a real solver deadline. The multi-bit value format agrees with D4.
 
