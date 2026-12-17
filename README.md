@@ -29,7 +29,7 @@ Bounded checking supports single-clock circuits with scalar and one-dimensional 
 | P1.3 | Time budgets, reasons and signal types (kirimasim-unr N1) | Opt-in implementation of the shared 0.3 proposal. Existing calls retain 0.2 output |
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
-| P3 | Arrays, reset, SVA and witness replay | Waveform export, replay checks, immediate assertions, next-cycle assumptions and sampled values implemented. More language support planned |
+| P3 | Arrays, reset, SVA and witness replay | Small memories, waveform export, replay checks, immediate assertions, next-cycle assumptions and sampled values implemented. More language support planned |
 | P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | P6 search optimization implemented. Other work planned |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs twenty local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, hierarchy, long bounds, immediate assertions, temporal assumptions, sampled values, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs twenty-one local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, hierarchy, long bounds, memories, immediate assertions, temporal assumptions, sampled values, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -184,6 +184,16 @@ With both options the tool simulates the original self-contained design in four-
 
 For a register with arbitrary initial state use `--deposit q`, once per desired state. The bench sets an all-X register to the witness value before the first edge, then immediately releases it. When a parent signal represents a child register, its `signals` entry in the detailed report gives the register path in `storage`.
 
+The [memory example](examples/ram.sv) supplies an initial value for each of four words. The testbench exposes each word on a probe wire. An unpacked word cannot be forced individually. Instead the bench makes a single procedural assignment to each requested all-X word. This requires a design that permits a second procedural writer and excludes arrays assigned by `always_ff`.
+
+```bash
+tmp=$(mktemp -d build/ram.XXXXXX)
+build/kirimasim-formal-native --details ram 5 examples/ram.sv "$tmp/run"
+python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
+  --source examples/ram.sv --sim "$KIRIMASIM" \
+  --deposit 'mem[0]' --deposit 'mem[1]' --deposit 'mem[2]' --deposit 'mem[3]'
+```
+
 ## Scope
 
 - One top, ANSI ports and `@(posedge clk)`. Inputs and registers are integral scalars or one-dimensional packed vectors of 1–4096 bits. Values are two-valued, including `logic`. Uninitialized state is free. Declaration initializers can be integer literals.
@@ -197,7 +207,8 @@ For a register with arbitrary initial state use `--deposit q`, once per desired 
 - Named immediate `assert`, `assume` and `cover` in `always` and `always_ff` at `@(posedge clk)`. Only statements selected by `if` and `case` are evaluated, using values before nonblocking updates. IDs include enclosing named blocks. Deferred checks and pass actions are rejected.
 - Assumptions are checked first at each sample. If the legal paths end partway, first_illegal and any counterexample found before it are kept. A next-cycle implication that only starts at the last sample is unfinished; check it with a greater depth.
 - Instance and generate scopes give properties paths relative to the top, such as `left.ap_sample` or `lane[1].unit.u.copy`. Connect child `clk` ports directly to the top clock. Connect each output to a whole signal matching width, sign and range. Register outputs appear once under their parent names. Open ports, `inout`, instance arrays and hierarchical references in expressions are unsupported.
-- References to package or $unit signals, unpacked arrays, multiplication, division, dynamic indexing, explicit X/Z, asynchronous reset, multiple clocks, disable iff (including default disable iff), general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
+- Internal, one-dimensional, fixed-size unpacked memories of at most 256 words. Each word starts with an independent arbitrary value. Reads and clocked writes accept constant indices and address expressions whose full type range is in bounds. Right-hand sides see the old contents. Each word appears in `trace` under a name such as `mem[0]`.
+- References to package or $unit signals, array ports, whole-array assignments, multiplication, division, dynamic indexing into packed vectors, explicit X/Z, asynchronous reset, multiple clocks, disable iff (including default disable iff), general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
 - The default Z3 time limit is 3 seconds per query. Inputs must be trusted local files.
 
 ## Documents

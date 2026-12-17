@@ -129,6 +129,7 @@ endmodule
         for name, sv, label in [
             ("shift", ROOT / "examples/shift.sv", "cp_pattern"),
             ("toggle", ROOT / "examples/toggle.sv", "cp_high"),
+            ("ram", ROOT / "examples/ram.sv", "cp_read"),
             ("outer", child, "u.ap_copy"),
             ("sampled", immediate, "monitor.before_write"),
         ]:
@@ -141,12 +142,17 @@ endmodule
             goal, = [p for p in data["properties"] if p["id"] == label]
             dest = folder / "export"
             deposit = {"toggle": ["--deposit", "q"], "outer": ["--deposit", "observed"]}.get(name, [])
+            if name == "ram":
+                deposit = [arg for i in range(4) for arg in ("--deposit", f"mem[{i}]")]
             invoke(report, label, dest, *deposit)
             wave = (dest / "witness.vcd").read_text()
             check_wave(wave, data["signals"], goal["trace"], [name])
             bench = (dest / "stimulus.sv").read_text()
             check(("force dut.q" in bench) == (name == "toggle"), bench)
             check(("force dut.u.q" in bench) == (name == "outer"), bench)
+            if name == "ram":
+                check(bench.count(" = dut.mem[") == 4 and "force dut.mem" not in bench, bench)
+                check(goal["sample"] == 1 and goal["trace"][0]["we"] == 1, goal)
             invoke(report, label, dest, code=2)
             check((dest / "stimulus.sv").read_text() == bench, "overwrote existing output")
             if name == "shift":
@@ -167,7 +173,7 @@ endmodule
                     # Same failing line and timestamp, different label.
                     child.write_text(child.read_text().replace("ap_copy", "ap_other"))
                     invoke(report, label, folder / "other", *sim, code=1)
-    print(f"checked four exports, {args.count} generated waves and negative cases"
+    print(f"checked five exports, {args.count} generated waves and negative cases"
           + (" with simulation" if args.sim else ""))
 
 

@@ -2,6 +2,7 @@
 // Single-clock BMC. All unsupported AST shapes must stop before solving.
 #include "model.hpp"
 #include "hierarchy.hpp"
+#include "memory.hpp"
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
 #include <slang/ast/types/AllTypes.h>
@@ -132,6 +133,7 @@ struct Reader {
             return {base, static_cast<unsigned>(low), width};
         };
         if (auto sel = e.as_if<ElementSelectExpression>()) {
+            if (sel->value().type->isUnpackedArray()) return {e, 0, typeOf(*e.type).width};
             int i = index(sel->selector());
             return locate(sel->value(), i, i);
         }
@@ -141,6 +143,35 @@ struct Reader {
             return locate(sel->value(), index(sel->left()), index(sel->right()));
         }
         return {e, 0, typeOf(*e.type).width};
+    }
+
+    void declareMemory(const ValueSymbol &v, const FixedSizeUnpackedArrayType &array) {
+        require(v.kind == SymbolKind::Variable && !v.getInitializer() && !v.getFirstPortBackref() &&
+                    !hierarchy.childOutputs.contains(&v),
+                "expected an internal memory without an initializer");
+        require(array.range.fullWidth() <= 256, "at most 256 memory words");
+        auto type = typeOf(array.elementType);
+        auto base = hierarchy.name(v);
+        for (int i = array.range.lower();; ++i) {
+            auto name = frontend::Words::name(base, i);
+            require(model.states.emplace(name, type).second, "duplicate memory word: " + name);
+            driver[name].resize(type.width);
+            if (i == array.range.upper()) break;
+        }
+    }
+
+    frontend::Words memory(const ElementSelectExpression &sel, bool past) {
+        auto name = nameOf(sel.value());
+        auto range = sel.value().type->getFixedRange();
+        auto constant = ASTContext(*top, LookupLocation::max).tryEval(sel.selector());
+        if (constant.isInteger()) {
+            auto i = constant.integer().as<int>();
+            require(i && range.containsPoint(*i), "selection outside memory: " + name);
+            return {{frontend::Words::name(name, *i)}, std::nullopt};
+        }
+        auto address = expression(sel.selector(), past);
+        return frontend::Words::indexed(name, range.lower(), range.upper(), address,
+                                        model.expressions.at(address).type);
     }
 
     ExprId unary(const UnaryExpression &u, BitType type, bool past) {
@@ -294,6 +325,9 @@ struct Reader {
             return model.add(type,
                              Concat{{expression(r->concat(), past)}, static_cast<unsigned>(count)});
         }
+        if (auto sel = e.as_if<ElementSelectExpression>();
+            sel && sel->value().type->isUnpackedArray())
+            return memory(*sel, past).read(model);
         if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>()) {
             auto part = slice(e);
             return model.add(type, Select{expression(part.base, past), part.offset});
@@ -436,6 +470,18 @@ struct Reader {
         locals.clear();
     }
 
+    void write(const string &key, Slice dest, const Statement *process, ExprId guard, ExprId rhs) {
+        require(model.states.contains(key) && !model.definitions.contains(key),
+                "assignment to non-state signal");
+        auto &drivers = driver.at(key);
+        for (unsigned i = dest.offset; i < dest.offset + dest.width; ++i) {
+            auto &owner = drivers.at(i);
+            require(!owner || owner == process, "multiple drivers for " + key);
+            owner = process;
+        }
+        model.updates.push_back({key, guard, rhs, dest.offset});
+    }
+
     // Every RHS sees the pre-edge frame. Later NBAs override only under their guard.
     void lower(const Statement &s, const Statement *process, ExprId guard) {
         if (auto block = s.as_if<BlockStatement>()) {
@@ -470,19 +516,17 @@ struct Reader {
             require(a && a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected nonblocking assignment without delay");
             auto dest = slice(a->left());
-            auto key = nameOf(dest.base, true);
-            require(model.states.contains(key) && !model.definitions.contains(key),
-                    "assignment to non-state signal");
-            auto &drivers = driver.at(key);
-            for (unsigned i = dest.offset; i < dest.offset + dest.width; ++i) {
-                auto &owner = drivers.at(i);
-                require(!owner || owner == process, "multiple drivers for " + key);
-                owner = process;
-            }
             auto rhs = expression(a->right());
             require(model.expressions.at(rhs).type.width == dest.width,
                     "assignment width mismatch");
-            model.updates.push_back({key, guard, rhs, dest.offset});
+            if (auto sel = dest.base.as_if<ElementSelectExpression>();
+                sel && sel->value().type->isUnpackedArray()) {
+                auto words = memory(*sel, false);
+                for (unsigned i = 0; i < words.names.size(); ++i)
+                    write(words.names[i], dest, process, words.enable(model, guard, i), rhs);
+            } else {
+                write(nameOf(dest.base, true), dest, process, guard, rhs);
+            }
         } else
             throw std::invalid_argument("unsupported sequential statement");
     }
@@ -577,6 +621,11 @@ struct Reader {
             }
             if (s.kind == SymbolKind::Net || s.kind == SymbolKind::Variable) {
                 auto &v = s.as<ValueSymbol>();
+                if (auto array =
+                        v.getType().getCanonicalType().as_if<FixedSizeUnpackedArrayType>()) {
+                    declareMemory(v, *array);
+                    continue;
+                }
                 auto type = typeOf(v.getType());
                 auto n = hierarchy.name(s);
                 if (hierarchy.childOutputs.contains(&s)) {

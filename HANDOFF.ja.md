@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-通常の CTest は20本です。`native-temporal`、`native-random-temporal`、`native-sampled` は次周期の仮定とサンプル比較を確認します。`native-antecedents` は含意の前件と即時検査の実行条件を確認します。`native-immediate` は即時検査と分岐の有効条件を全列挙と照合します。`native-replay` は波形の出力、時点の照合、不正な証拠の拒否を確認します。`native-instances` は生成した階層ごとのラベルとデータを調べます。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は59項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で slang と Z3 を両方ソースから作る構成も確認しました。`c4e086c` で設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
+通常の CTest は21本です。`native-memories` は同時読み書きとアドレスの範囲を検査します。`native-temporal`、`native-random-temporal`、`native-sampled` は次周期の仮定とサンプル比較を確認します。`native-antecedents` は含意の前件と即時検査の実行条件を確認します。`native-immediate` は即時検査と分岐の有効条件を全列挙と照合します。`native-replay` は波形の出力、時点の照合、不正な証拠の拒否を確認します。`native-instances` は生成した階層ごとのラベルとデータを調べます。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は59項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で slang と Z3 を両方ソースから作る構成も確認しました。`c4e086c` で設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
 
 ## 共通テストの使い方
 
@@ -67,6 +67,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 |---|---|
 | [main](src/main.cpp) → [readDesign、Reader](src/frontend.cpp) | slang の診断、単一トップ、信号の所属、型、クロック、駆動元、プロパティを出力作成前に確認します。 |
 | [Hierarchy](src/hierarchy.cpp) | slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。 |
+| [Words](src/memory.cpp) | アドレスのビット列ごとにワードを並べ、読み出しは選択回路、書き込みはワードごとの条件付き代入に展開します。 |
 | [Model](src/model.hpp) | 幅と符号を持つ式、初期値、順序付きの条件付き代入、仮定と目標を保持します。slang と Z3 への参照を持ちません。 |
 | [Encoder](src/encoding.cpp) | 代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。`$past` は次周期含意の後件だけです。 |
 | [search](src/search.cpp) | 各時点で仮定を先に調べ、目標ごとに最初の証拠を保存します。後で経路が消えても保存済みの証拠は有効です。 |

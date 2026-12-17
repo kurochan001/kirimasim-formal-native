@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from native_wave import check_wave, require, witness_vcd
+from native_wave import check_wave, probes, require, witness_vcd
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 PATH = rf"(?:{IDENT}(?:\[-?[0-9]+\])?\.)*{IDENT}"
@@ -32,7 +32,7 @@ def read_witness(path, target, deposits):
     require(isinstance(signals, dict), "need a signal table, run the checker with --details")
     for name, meta in signals.items():
         kind = meta["kind"]
-        pattern = IDENT if kind == "input" else PATH
+        pattern = IDENT if kind == "input" else PATH + r"(?:\[-?[0-9]+\])?"
         require(kind in ("input", "state") and name != "clk" and re.fullmatch(pattern, name),
                 f"invalid signal {name}")
         if "storage" in meta:
@@ -72,7 +72,10 @@ def bench(top, signals, rows, deposits):
         signed = " signed" if meta["signed"] else ""
         lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] drive_{i};")
         ports.append(f".{name}(drive_{i})")
-    lines += [f"  {top} dut({', '.join(ports)});", "  initial begin"]
+    lines.append(f"  {top} dut({', '.join(ports)});")
+    for probe, name in probes(signals).items():
+        lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = dut.{name};")
+    lines.append("  initial begin")
     for t, row in enumerate(rows):
         for i, name in enumerate(inputs):
             lines.append(f"    drive_{i} = {signals[name]['width']}'b{row[name]};")
@@ -81,9 +84,14 @@ def bench(top, signals, rows, deposits):
             for name in deposits:
                 value = f"{signals[name]['width']}'b{row[name]}"
                 reg = signals[name].get("storage", name)
-                lines += [f"    if (dut.{reg} === 'x) begin",
-                          f"      force dut.{reg} = {value};",
-                          f"      release dut.{reg};", "    end"]
+                lines.append(f"    if (dut.{reg} === 'x) begin")
+                if reg.endswith("]"):
+                    # force/release cannot target a single unpacked word.
+                    # This requires a DUT that permits another procedural writer.
+                    lines.append(f"      dut.{reg} = {value};")
+                else:
+                    lines += [f"      force dut.{reg} = {value};", f"      release dut.{reg};"]
+                lines.append("    end")
             lines.append("    #4;")
         else:
             lines.append("    #5;")

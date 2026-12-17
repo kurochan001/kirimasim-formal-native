@@ -41,11 +41,18 @@ def witness_vcd(top, signals, rows):
     return "\n".join(lines) + "\n"
 
 
+def probes(signals):
+    # Unpacked arrays are absent from the kirimasim DUT dump. The bench
+    # connects each constant-index word to a dedicated observable wire.
+    return {f"word_{i}": name for i, name in enumerate(signals) if name.endswith("]")}
+
+
 def declarations(header, root, signals):
     scale = re.search(r"\$timescale\s+1\s*(ns|ps|fs)\s+\$end", header)
     require(scale, "unsupported or missing timescale")
     units = {"ns": 1, "ps": 1000, "fs": 1000000}[scale[1]]
     scope, codes = [], {}
+    aliases = probes(signals) if root == ["kf_tb", "dut"] else {}
     for line in header.splitlines():
         fields = line.split()
         if not fields:
@@ -56,9 +63,14 @@ def declarations(header, root, signals):
         elif fields[0] == "$upscope":
             require(scope, "extra VCD upscope")
             scope.pop()
-        elif fields[0] == "$var" and scope[:len(root)] == root:
+        elif fields[0] == "$var":
             require(len(fields) >= 6, "invalid VCD variable")
-            name = ".".join([*scope[len(root):], fields[4]])
+            if scope == ["kf_tb"] and fields[4] in aliases:
+                name = aliases[fields[4]]
+            elif scope[:len(root)] == root:
+                name = ".".join([*scope[len(root):], fields[4]])
+            else:
+                continue
             if name != "clk" and name not in signals:
                 continue
             width = 1 if name == "clk" else signals[name]["width"]

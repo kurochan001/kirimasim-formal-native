@@ -51,8 +51,8 @@ string Hierarchy::label(const Symbol &symbol) const {
 }
 
 static void checkPort(const PortSymbol &p) {
-    require(p.isAnsiPort && !p.hasInitializer() && p.internalSymbol &&
-                p.internalSymbol->name == p.name &&
+    require(p.isAnsiPort && !p.hasInitializer() && !p.getType().isUnpackedArray() &&
+                p.internalSymbol && p.internalSymbol->name == p.name &&
                 (p.direction == ArgumentDirection::In || p.direction == ArgumentDirection::Out),
             "only simple ANSI ports");
     ident(p.name);

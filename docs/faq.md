@@ -191,3 +191,7 @@ It checks the old value of `q` in that clocked process. To check that `q` takes 
 ### Q23. Does `assume property (@(posedge clk) req |=> ack);` constrain `ack` at sample 0?
 
 There is no preceding observation at sample 0. A true initial `req` constrains `ack` at sample 1. To observe an acknowledgement for the final request, increase the depth by one. Witnesses already found on a legal prefix survive even if it cannot be extended.
+
+### Q24. Why is a two-bit address rejected for a three-word memory?
+
+An unsigned two-bit address can equal 3, outside `mem[0:2]`. To avoid assigning a concrete value to an out-of-range X read, the checker requires the full address type to fit the array. This restriction applies even with an `if` guard or an assumption excluding 3.
