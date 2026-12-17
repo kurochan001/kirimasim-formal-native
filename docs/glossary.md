@@ -37,8 +37,9 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | NBA (Nonblocking Assignment) | An assignment such as `q <= !q;`. The right-hand side reads the value before the update, and the result can be observed at the next sample. |
 | Implication | A rule of the form "if A holds, require B". A is the antecedent and B the consequent. |
 | `A \|-> B` (same-cycle implication) | If A is true, checks B at the same sample. Can be used in `assert` and `assume`. |
-| `A \|=> B` (next-cycle implication) | If A is true, checks B at the next sample. In the current version it can be used in `assert`. |
+| `A \|=> B` (next-cycle implication) | If A is true, checks B at the next sample. Available in `assert` and `assume`. |
 | `$past(q)` | The `q` of the previous sample. In the current version it can be used only in the consequent of a next-cycle implication. |
+| `$rose`, `$fell`, `$stable`, `$changed` | Compare with the preceding sample. The first two detect a 0 to 1 or 1 to 0 transition of the least significant bit. The last two test equality or inequality of the whole value. |
 | Vacuous success | The rule is satisfied without the consequent ever being checked, because the antecedent never holds. Check for it by writing a `cover` of the antecedent. |
 | Overconstraint | Excluding, through assumptions, behavior that should be allowed. It can happen even when legal paths remain. |
 

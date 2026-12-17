@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-通常の CTest は17本です。`native-antecedents` は含意の前件と即時検査の実行条件を確認します。`native-immediate` は即時検査と分岐の有効条件を全列挙と照合します。`native-replay` は波形の出力、時点の照合、不正な証拠の拒否を確認します。`native-instances` は生成した階層ごとのラベルとデータを調べます。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は59項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で slang と Z3 を両方ソースから作る構成も確認しました。`c4e086c` で設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
+通常の CTest は20本です。`native-temporal`、`native-random-temporal`、`native-sampled` は次周期の仮定とサンプル比較を確認します。`native-antecedents` は含意の前件と即時検査の実行条件を確認します。`native-immediate` は即時検査と分岐の有効条件を全列挙と照合します。`native-replay` は波形の出力、時点の照合、不正な証拠の拒否を確認します。`native-instances` は生成した階層ごとのラベルとデータを調べます。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は59項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で slang と Z3 を両方ソースから作る構成も確認しました。`c4e086c` で設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
 
 ## 共通テストの使い方
 
@@ -40,6 +40,8 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 省略時は9試験群を一時ディレクトリで実行します。`--depths 2..256` で全深さを選べます。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。`--suite vectors` は多ビット7設計の有界判定と証拠を検算します。両方式を検査する場合は共通テストの `run.py --vectors-both` を使います。共通テスト側の `--vectors` は旧版の拒否を期待します。
 
 `--sim "$KIRIMASIM" --verify-waves` で、通常の再生に加えて全証拠を [再生ツール](tools/replay.py) で検算します。`--details` の結果も共通試験の期待値と照合し、各状態に `--deposit` を指定します。少数の例は `python3 -B tests/replay.py build/kirimasim-formal-native --sim "$KIRIMASIM"` で確認できます。
+
+`python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` で、2ビットの16通りの遷移を照合します。kirimasim 0.6.2（`00e538d1f030`）は `!$rose(x)` などを後件に置くと拒否したため、再生用には各関数を直接後件に置きました。
 
 `native-shared-antecedents` は [前件の検査](tests/antecedents.py) から共通側の `vacuity.py` を読みます。10構成で深さ12までの前件96件（到達52件、未達44件）と到達例の遷移を照合します。
 

@@ -20,6 +20,7 @@ stop = """logic first = 1'b1;
   a: assume property (@(posedge clk) first);
   p: assert property (@(posedge clk) !first);"""
 cases = [
+    (block + "a: assume property (@(posedge clk) x |=> x);" + prop, 0, "BOUNDED_SAFE"),
     ("logic q; always_ff @(posedge clk) begin q <= x; a1: assert (q || !q); end " + prop, 0, "BOUNDED_SAFE"),
     (block + prop, 0, "BOUNDED_SAFE"),
     (block + bad, 1, "FAILED"),
@@ -81,7 +82,6 @@ unsupported = [
     block + "p: assert property (@(posedge clk) disable iff (y) x |=> q);",
     block + "p: assert property (@(posedge clk) x ##1 q);",
     block + "property pp; @(posedge clk) x |=> q; endproperty p: assert property (pp);",
-    block + "a: assume property (@(posedge clk) x |=> x);" + prop,
     block + "c: cover property (@(posedge clk) x |-> q);",
     block + "default clocking cb @(posedge clk); endclocking p: assert property (x |=> q);",
     block + "p: assert property (@(posedge clk) $past(x) |=> q);",

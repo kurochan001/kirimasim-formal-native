@@ -7,7 +7,7 @@ edge, the last enabled assignment wins, assumptions are checked at every sample,
 an early counterexample survives a later dead end, and a next-cycle implication is
 checked from sample 1. Every reported trace is replayed against the same rules.
 
-usage: random_diff.py EXECUTABLE [CASES] [SEED] [FIXED_DEPTH]
+usage: random_diff.py EXECUTABLE [CASES] [SEED] [FIXED_DEPTH] [--temporal]
 """
 import itertools
 import json
@@ -105,7 +105,7 @@ def assigned(s):
     return set().union(*(assigned(c) for c in parts))
 
 
-def make_case():
+def make_case(temporal=False):
     states = ["r%d" % i for i in range(rng.randint(1, 3))]
     sigs = INPUTS + states
     init = {s: rng.randint(0, 1) for s in states if rng.random() < 0.4}
@@ -135,6 +135,10 @@ def make_case():
             goals.append(("p%d" % i, kind, lhs, gen_expr(sigs, 2, form == "next"), form == "next"))
     if all(g[1] == "assume" for g in goals):
         goals.append(("cx", "cover", None, gen_expr(sigs, 2), False))
+    if temporal:
+        for i in range(rng.randint(1, 2)):
+            goals.append(("at%d" % i, "assume", gen_expr(sigs, 2),
+                          gen_expr(sigs, 2, past=True), True))
     return states, init, blocks, goals
 
 
@@ -152,6 +156,8 @@ def source(states, init, blocks, goals):
 
 def holds(goal, cur, prev):
     lhs, rhs, delayed = goal[2:]
+    if delayed and prev is None:
+        return True
     if lhs is None:
         return ev(rhs, cur, prev)
     return (1 - ev(lhs, prev if delayed else cur)) | ev(rhs, cur, prev)
@@ -182,7 +188,8 @@ def reference(states, init, blocks, goals, depth):
                 frame = dict(nxt, **dict(zip(INPUTS, bits)))
                 cand.add((cur, tuple(frame[s] for s in sigs)))
         pairs = {(prev, cur) for prev, cur in cand
-                 if all(holds(a, dict(zip(sigs, cur)), None) for a in assumes)}
+                 if all(holds(a, dict(zip(sigs, cur)), dict(zip(sigs, prev)) if prev else None)
+                        for a in assumes)}
         if not pairs:
             stop = t
             break
@@ -219,7 +226,8 @@ def replay(states, init, blocks, goals, label, sample, trace):
     for t, frame in enumerate(trace):
         check(sorted(frame) == sorted(INPUTS + states), "trace signals")
         check(all(v in (0, 1) for v in frame.values()), "non-Boolean value")
-        check(all(holds(a, frame, None) for a in goals if a[1] == "assume"), "illegal inputs")
+        check(all(holds(a, frame, trace[t - 1] if t else None)
+                  for a in goals if a[1] == "assume"), "illegal inputs")
         if t:
             nxt = step(states, blocks, trace[t - 1])
             check(all(frame[s] == nxt[s] for s in states), "wrong transition")
@@ -229,6 +237,9 @@ def replay(states, init, blocks, goals, label, sample, trace):
 
 
 if __name__ == "__main__":
+    temporal = sys.argv[-1] == "--temporal"
+    if temporal:
+        sys.argv.pop()
     exe = Path(sys.argv[1]).resolve()
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 300
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
@@ -237,7 +248,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         for n in range(count):
-            states, init, blocks, goals = make_case()
+            states, init, blocks, goals = make_case(temporal)
             depth = int(sys.argv[4]) if len(sys.argv) > 4 else rng.randint(2, 6)
             sv = source(states, init, blocks, goals)
             (base / "case.sv").write_text(sv)

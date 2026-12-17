@@ -107,6 +107,12 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-long-random COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_diff.py"
     $<TARGET_FILE:kirimasim-formal-native> 60 44 40)
+  add_test(NAME native-sampled COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sampled.py"
+    $<TARGET_FILE:kirimasim-formal-native> 25 11)
+  add_test(NAME native-temporal COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/temporal.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-random-temporal COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_diff.py"
+    $<TARGET_FILE:kirimasim-formal-native> 120 81 --temporal)
   add_test(NAME native-antecedents COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/antecedents.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-immediate COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/immediate.py"

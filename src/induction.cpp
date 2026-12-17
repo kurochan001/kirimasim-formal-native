@@ -119,6 +119,8 @@ Candidate candidate(Model &model, std::string_view label,
     auto target = std::ranges::find(model.properties, label, &Property::id);
     if (target == model.properties.end() || target->kind == Property::Assume)
         throw std::invalid_argument("expected an assert or cover label");
+    if (model.hasDelayedAssumptions())
+        throw std::invalid_argument("induction requires same-cycle assumptions");
     if (model.hasVectors()) throw std::invalid_argument("induction requires scalar signals");
     // An elaborated genvar or a width calculation may be wider than one bit
     // even when the state, inputs and candidate are all scalar.

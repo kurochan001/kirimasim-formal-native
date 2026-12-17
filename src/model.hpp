@@ -101,6 +101,11 @@ struct Model {
         auto it = inputs.find(name);
         return it == inputs.end() ? states.at(name) : it->second;
     }
+    bool hasDelayedAssumptions() const {
+        for (const auto &p : properties)
+            if (p.kind == Property::Assume && p.delayed) return true;
+        return false;
+    }
     bool hasVectors() const {
         for (const auto *group : {&inputs, &states})
             for (const auto &[name, type] : *group)

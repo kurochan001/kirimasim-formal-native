@@ -214,6 +214,31 @@ struct Reader {
         }
     }
 
+    ExprId sampled(std::string_view function, const Expression &arg, BitType result) {
+        require(function == "$past" || function == "$stable" || function == "$changed" ||
+                    function == "$rose" || function == "$fell",
+                "unsupported sampled value function");
+        // Exactly one prior frame is available. Recurse without allowing
+        // sampled calls in the argument so no negative time is ever read.
+        auto value = expression(arg);
+        auto type = model.expressions.at(value).type;
+        if (function == "$past") return model.add(result, Unary{Unary::Past, value});
+
+        if (function == "$stable" || function == "$changed") {
+            auto prior = model.add(type, Unary{Unary::Past, value});
+            auto op = function == "$stable" ? Binary::Equal : Binary::NotEqual;
+            return model.add(result, Binary{op, prior, value});
+        }
+
+        // A transition samples the rightmost bit for either index direction.
+        if (type.width != 1) value = model.add({1, false}, Select{value, 0});
+        auto prior = model.add({1, false}, Unary{Unary::Past, value});
+        auto low = function == "$rose" ? prior : value;
+        auto high = function == "$rose" ? value : prior;
+        auto wasLow = model.add({1, false}, Unary{Unary::Not, low});
+        return model.add(result, Binary{Binary::And, wasLow, high});
+    }
+
     ExprId expression(const Expression &e, bool past = false) {
         auto type = typeOf(*e.type);
         if (auto n = e.as_if<IntegerLiteral>()) return literal(type, n->getValue());
@@ -284,8 +309,8 @@ struct Reader {
             if (function == "$signed" || function == "$unsigned")
                 return model.add(type,
                                  Unary{Unary::Convert, expression(*call->arguments()[0], past)});
-            require(past && function == "$past", "only $past(x) in a next-cycle consequent");
-            return model.add(type, Unary{Unary::Past, expression(*call->arguments()[0])});
+            require(past, "sampled functions require a next-cycle consequent");
+            return sampled(function, *call->arguments()[0], type);
         }
         throw std::invalid_argument("unsupported RTL expression");
     }
@@ -517,9 +542,8 @@ struct Reader {
         clockOf(c->clocking);
         if (auto b = c->expr.as_if<BinaryAssertionExpr>()) {
             bool next = b->op == BinaryAssertionOperator::NonOverlappedImplication;
-            require((next && kind == Property::Assert) ||
-                        (b->op == BinaryAssertionOperator::OverlappedImplication &&
-                         kind != Property::Cover),
+            require(kind != Property::Cover &&
+                        (next || b->op == BinaryAssertionOperator::OverlappedImplication),
                     "unsupported temporal operator");
             model.properties.push_back(
                 {kind, id, expression(atom(b->left)), expression(atom(b->right), next), next});

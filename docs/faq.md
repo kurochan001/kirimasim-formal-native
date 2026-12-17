@@ -187,3 +187,7 @@ The two-state checker can choose either initial bit for uninitialized `logic`. A
 ### Q22. What does `p: assert (q);` check immediately after `q <= d;`?
 
 It checks the old value of `q` in that clocked process. To check that `q` takes the value of `d` at the following sample use `p: assert property (@(posedge clk) 1'b1 |=> q == $past(d));` at module level.
+
+### Q23. Does `assume property (@(posedge clk) req |=> ack);` constrain `ack` at sample 0?
+
+There is no preceding observation at sample 0. A true initial `req` constrains `ack` at sample 1. To observe an acknowledgement for the final request, increase the depth by one. Witnesses already found on a legal prefix survive even if it cannot be extended.

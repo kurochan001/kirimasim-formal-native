@@ -180,7 +180,7 @@ z3::expr Encoder::holds(const Property &p, int t) const {
 
 void Encoder::assume(z3::solver &solver, int t) const {
     for (const auto &p : model.properties)
-        if (p.kind == Property::Assume) solver.add(holds(p, t));
+        if (p.kind == Property::Assume && (!p.delayed || t > 0)) solver.add(holds(p, t));
 }
 
 void Encoder::repeatInputs(z3::solver &solver, int t) const {

@@ -23,6 +23,8 @@ struct Target {
 // fall back to the original search, whose solver and witnesses stay untouched.
 bool canFinishBound(const Model &model, const std::vector<Target> &targets, const Result &prefix,
                     Budget budget) {
+    // The extension shortcut is restricted to assumptions on one frame.
+    if (model.hasDelayedAssumptions()) return false;
     std::vector<Target> remaining;
     for (const auto &target : targets) {
         const auto &finding = prefix.findings[target.index];
