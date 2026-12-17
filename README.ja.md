@@ -30,7 +30,7 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 | P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | `--induct` で候補と3項目の結果を `induction.json` に出力。連携形式は試験中 |
 | P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | M0〜M7 の例題を検証。ポートや式の制限は対応範囲を参照 |
 | P3 | 配列、リセット、SVA、反例の再生 | 小規模メモリー、波形の出力・照合、即時アサーション、固定遅延、連続反復、サンプル比較を実装。対応範囲の拡張を継続 |
-| P4〜P7 | k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | P6 の探索短縮を実装。残りは計画段階 |
+| P4〜P7 | k 帰納法、IC3/PDR、性能と配布、外部ツールとの比較 | k 帰納法の試験機能と P6 の探索短縮を実装。残りは計画段階 |
 
 段階ごとの作業と完了条件は[開発計画](docs/development-plan.ja.md)に、その根拠は[2026年12月13日のレビューの記録](docs/notes/review-2026-12-13.ja.md)にあります。次の作業の手順は[開発引き継ぎ](HANDOFF.ja.md)にあります。
 
@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` は1ビットの有界検査317件と多ビットの有界検査100件、階層の12件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、帰納的検査とその乱択差分、多ビットの個別例と乱択差分、組合せ論理、定数と分岐、階層、深い検査の個別例と乱択差分、メモリー、即時アサーション、固定遅延、連続反復、サンプル比較、前件の到達性、反例の出力、固定長シーケンス、可変ビット選択、ビルド設定の23試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
+`native-shared` は1ビットの有界検査317件と多ビットの有界検査100件、階層の12件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、帰納的検査とその乱択差分、多ビットの個別例と乱択差分、組合せ論理、定数と分岐、階層、深い検査の個別例と乱択差分、メモリー、即時アサーション、固定遅延、連続反復、サンプル比較、前件の到達性、反例の出力、固定長シーケンス、可変ビット選択、k 帰納法、ビルド設定の24試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
 
 `native-machines` は共通の4状態機械8表と各表の1ビット故障を有界検査と帰納的検査で照合します。`native-packed-machines` は同じ遷移表を幅2のレジスタで有界検査します。
 
@@ -168,6 +168,27 @@ cat out-flip/induction.json
 | `exclusion` | `P` を満たす状態で仮定のもとで目標が成立する。次周期含意では両時点に仮定を課す |
 
 3項目すべてが `UNSAT` なら `ALL_UNSAT`（終了値0）、一つでも `SAT` なら `CANDIDATE_REJECTED`（1）、残りは `INCONCLUSIVE`（4）です。未決着の項目には理由を付けます。`SAT` の `frames` は初期状態から到達できない場合もあります。仮定の整合性は別途確認してください。通常の `report.json` は出力しません。
+
+### k 帰納法（試験機能）
+
+`--k-induct LABEL TOP K SOURCE.sv NEW_DIR` は指定した `assert` だけを検査します。K は1〜255です。スカラーとベクターを扱い、仮定は同一時点のものに限ります。対象は同一時点の検査、または `1'b1 |=> P` で、P に過去の値を使えません。共通試験の `guard.sv` で試せます。
+
+```bash
+build/kirimasim-formal-native --k-induct ap_safe guard 2 ../kirimasim-formal-tests/rtl/guard.sv out-k
+cat out-k/k-induction.json
+```
+
+`k-induction.json` の `checks.base` は初期状態から K 回の観測を調べます。`first_sample` は通常0、`1'b1 |=> P` では1です。`checks.step` は任意の状態から始め、連続して K 回成立した後に失敗する経路を探します。レジスタとメモリーの値の組が全時点で異なる経路に限ります。入力の違いは状態に含めません。
+
+| 結果 | 終了値 | 読み方 |
+| --- | --- | --- |
+| `BASE_FAILED` | 1 | 初期状態からの実反例が `checks.base.frames` にある |
+| `STEP_SAT` | 4 | 帰納段階にだけ反例がある。開始状態への到達は未確認 |
+| `ALL_UNSAT` | 0 | 両方の問いに反例がない |
+| `INCONSISTENT` | 2 | 基底で合法経路が途切れた。`first_illegal` より前の反例は保持する |
+| `INCONCLUSIVE` | 4 | 時間切れなどで未決着 |
+
+この出力は試験用です。証明書の外部検査は行わず、共通の `report.json` も出力しません。
 
 ### 反例と到達例を波形で確認する
 

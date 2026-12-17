@@ -199,3 +199,7 @@ An unsigned two-bit address can equal 3, outside `mem[0:2]`. To avoid assigning 
 ### Q25. How much depth does `req |-> ##2 ack[*2]` need?
 
 A request at sample 0 requires `ack` at samples 2 and 3. A low `ack` at sample 2 already fails at depth 3. Use depth 4 to observe both samples. The earliest hit of `cover property (@(posedge clk) req ##2 ack[*2]);` is at sample 3.
+
+### Q26. Why can a `STEP_SAT` path fail to reproduce after reset?
+
+The step starts in an arbitrary state. Even the control in the shared `guard.sv` example admits `10 → 11` at K=1. No path can reach `10` after reset, and K=2 gives `ALL_UNSAT`. With `ESCAPE` defined, K=3 finds a base path through `00 → 01 → 11` and reports `BASE_FAILED` at sample 3.

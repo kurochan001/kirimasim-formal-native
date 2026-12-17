@@ -221,6 +221,22 @@ void Encoder::assume(z3::solver &solver, int t) const {
         if (p.kind == Property::Assume && t >= p.firstCheck()) solver.add(holds(p, t));
 }
 
+void Encoder::simplePath(z3::solver &solver, int end) const {
+    // Include all registers (and memory words), but no primary inputs or
+    // combinational signals. A stateless design has one possible state.
+    z3::expr_vector states(ctx);
+    for (int t = 0; t <= end; ++t) {
+        z3::expr_vector parts(ctx);
+        for (const auto &[name, type] : model.states)
+            parts.push_back(bits(value(name, t)));
+        if (parts.empty())
+            states.push_back(ctx.bool_val(true));
+        else
+            states.push_back(parts.size() == 1 ? parts[0] : z3::concat(parts));
+    }
+    solver.add(z3::distinct(states));
+}
+
 void Encoder::repeatInputs(z3::solver &solver, int t) const {
     for (const auto &[name, type] : model.inputs)
         solver.add(value(name, t + 1) == value(name, t));

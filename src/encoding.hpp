@@ -27,6 +27,7 @@ class Encoder {
     void initialize(z3::solver &solver) const;
     void transition(z3::solver &solver, int t) const;
     void assume(z3::solver &solver, int t) const;
+    void simplePath(z3::solver &solver, int end) const;
     void repeatInputs(z3::solver &solver, int t) const;
     z3::expr eval(ExprId id, int t) const;
     z3::expr antecedent(const Property &property, int t) const;

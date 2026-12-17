@@ -10,9 +10,11 @@ namespace {
 constexpr std::string_view usage =
     "usage: kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR [options]\n"
     "       kirimasim-formal-native --induct LABEL TOP SOURCE.sv NEW_DIR [options]\n"
+    "       kirimasim-formal-native --k-induct LABEL TOP K SOURCE.sv NEW_DIR [options]\n"
     "       kirimasim-formal-native --help | --version\n"
     "DEPTH is 2..256 samples. NEW_DIR must not exist.\n"
     "  --induct LABEL        Check a candidate for one assert or cover in induction.json\n"
+    "  --k-induct LABEL      Check an assertion at K=1..255 in k-induction.json\n"
     "  --invariant EXPR      State predicate for --induct (default: negate the goal)\n"
     "  --antecedents         Also check assertion triggers within the bound\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
@@ -30,7 +32,7 @@ unsigned positive(std::string_view key, std::string_view text) {
 }
 
 struct Command : native::Options {
-    std::optional<std::string> target, invariant;
+    std::optional<std::string> target, invariant, kTarget;
     bool antecedents = false;
 };
 
@@ -59,7 +61,7 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         auto split = arg.find('=');
         auto key = arg.substr(0, split);
         if (key != "--query-timeout-ms" && key != "--total-timeout-s" && key != "--induct" &&
-            key != "--invariant")
+            key != "--invariant" && key != "--k-induct")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
             (key == "--total-timeout-s" && options.budget.totalSeconds))
@@ -67,8 +69,10 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (split == arg.npos && ++i == argc)
             throw std::invalid_argument("missing value for " + std::string(key));
         auto value = split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1);
-        if (key == "--induct" || key == "--invariant") {
-            auto &dest = key == "--induct" ? options.target : options.invariant;
+        if (key == "--induct" || key == "--invariant" || key == "--k-induct") {
+            auto &dest = key == "--induct"     ? options.target
+                         : key == "--k-induct" ? options.kTarget
+                                               : options.invariant;
             if (dest || value.empty())
                 throw std::invalid_argument("invalid or repeated " + std::string(key));
             dest = value;
@@ -82,6 +86,10 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
             options.budget.totalSeconds = n;
         }
     }
+    if (options.kTarget &&
+        (options.target || options.invariant || options.antecedents || args.size() != 4))
+        throw std::invalid_argument(
+            "expected --k-induct LABEL TOP K SOURCE.sv NEW_DIR (see --help)");
     if (options.target && options.antecedents)
         throw std::invalid_argument("--antecedents is only available for bounded checks");
     if (options.target && args.size() != 3)
@@ -121,6 +129,16 @@ int main(int argc, char **argv) {
                 throw std::invalid_argument("output directory already exists");
             auto result = native::induct(model, predicate, options.budget);
             return native::reportInduction(model, predicate, result, options.budget, args[2]);
+        }
+        if (options.kTarget) {
+            auto k = positive("K", args[1]);
+            if (k > 255) throw std::invalid_argument("K must be 1..255");
+            auto model = native::readDesign(args[0], args[2]);
+            auto target = native::prepareKInduction(model, *options.kTarget);
+            if (!std::filesystem::create_directory(args[3]))
+                throw std::invalid_argument("output directory already exists");
+            auto result = native::kInduct(model, target, k, options.budget);
+            return native::reportKInduction(model, target, k, result, options.budget, args[3]);
         }
         const auto &raw = args[1];
         int depth = 0;

@@ -106,6 +106,7 @@ struct Model {
     // Derived signals have no free initial value and never appear in state traces.
     std::map<std::string, ExprId> definitions;
     void checkDependencies() const;
+    bool usesPast(ExprId id) const;
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<Property> properties;

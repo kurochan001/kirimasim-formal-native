@@ -157,6 +157,19 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     return inconsistent ? 2 : failed ? 1 : undecided ? 4 : 0;
 }
 
+static void writeObligation(std::ostream &out, const Obligation &check) {
+    out << R"({"status":")";
+    if (check.stop) {
+        out << R"(INCONCLUSIVE","reason":")" << nameOf(*check.stop) << '"';
+    } else if (!check.frames.empty()) {
+        out << R"(SAT","frames":)";
+        writeTrace(out, check.frames);
+    } else {
+        out << "UNSAT\"";
+    }
+    out << '}';
+}
+
 int reportInduction(const Model &model, const Candidate &candidate, const Induction &result,
                     const Budget &budget, const std::filesystem::path &dir) {
     std::ofstream out;
@@ -170,18 +183,10 @@ int reportInduction(const Model &model, const Candidate &candidate, const Induct
     out << R"(],"checks":{)";
     bool sat = false, pending = false;
     auto write = [&](std::string_view name, const Obligation &check) {
-        out << '"' << name << R"(":{"status":")";
-        if (check.stop) {
-            pending = true;
-            out << R"(INCONCLUSIVE","reason":")" << nameOf(*check.stop) << '"';
-        } else if (!check.frames.empty()) {
-            sat = true;
-            out << R"(SAT","frames":)";
-            writeTrace(out, check.frames);
-        } else {
-            out << "UNSAT\"";
-        }
-        out << '}';
+        sat |= !check.frames.empty();
+        pending |= check.stop.has_value();
+        out << '"' << name << R"(":)";
+        writeObligation(out, check);
     };
     write("initiation", result.initiation);
     out << ',';
@@ -195,5 +200,49 @@ int reportInduction(const Model &model, const Candidate &candidate, const Induct
     out.close();
     std::cout << status << '\n';
     return sat ? 1 : pending ? 4 : 0;
+}
+
+int reportKInduction(const Model &model, const KTarget &target, int k, const KInduction &result,
+                     const Budget &budget, const std::filesystem::path &dir) {
+    const auto &base = result.base;
+    const auto &finding = base.findings.at(target.index);
+    const int first = model.properties.at(target.index).firstCheck();
+    const auto &step = result.step;
+    bool failed = !finding.trace.empty();
+    bool inconsistent = base.firstIllegal >= 0;
+    bool pending = finding.stop || base.pathStop || step.stop;
+    bool stepSat = !step.frames.empty();
+    auto status = inconsistent ? "INCONSISTENT"
+                  : failed     ? "BASE_FAILED"
+                  : pending    ? "INCONCLUSIVE"
+                  : stepSat    ? "STEP_SAT"
+                               : "ALL_UNSAT";
+    std::ofstream out;
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out.open(dir / "k-induction.json");
+    out << R"({"schema":"kirimasim-formal/k-induction/1","backend":"native","top":")" << model.top
+        << R"(","target":")" << target.step.id << R"(","k":)" << k << R"(,"first_sample":)" << first
+        << R"(,"simple_path":true,"assumptions":[)";
+    writeAssumptions(out, model);
+    out << R"(],"checks":{"base":{"checked_samples":)" << finding.checkedSamples
+        << R"(,"status":")";
+    if (failed) {
+        out << R"(SAT","sample":)" << finding.trace.size() - 1 << R"(,"frames":)";
+        writeTrace(out, finding.trace);
+    } else if (inconsistent || finding.stop || base.pathStop) {
+        out << R"(INCONCLUSIVE","reason":")" << reason(finding, base, first + k) << '"';
+    } else {
+        out << "UNSAT\"";
+    }
+    out << R"(},"step":)";
+    writeObligation(out, step);
+    out << R"(},"status":")" << status << '"';
+    if (inconsistent) out << R"(,"first_illegal":)" << base.firstIllegal;
+    if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';
+    writeDetails(out, model, budget);
+    out << "}\n";
+    out.close();
+    std::cout << status << '\n';
+    return inconsistent ? 2 : failed ? 1 : (pending || stepSat) ? 4 : 0;
 }
 } // namespace native

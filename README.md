@@ -30,7 +30,7 @@ Bounded checking supports single-clock circuits with scalar and one-dimensional 
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
 | P3 | Arrays, reset, SVA and witness replay | Small memories, waveform export, replay checks, immediate assertions, fixed delays, consecutive repetition and sampled values implemented. More language support planned |
-| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | P6 search optimization implemented. Other work planned |
+| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | Experimental k-induction and P6 search optimization implemented. Other work planned |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
 
@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs twenty-three local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, variable bit indices, combinational logic, constants, branching, hierarchy, long bounds, memories, immediate assertions, temporal assumptions, fixed sequences, sampled values, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs twenty-four local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, k-induction, vectors, variable bit indices, combinational logic, constants, branching, hierarchy, long bounds, memories, immediate assertions, temporal assumptions, fixed sequences, sampled values, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -168,6 +168,27 @@ For a same-sample property over state only, the default candidate `P` negates th
 | `exclusion` | A state satisfying `P` admits the goal under the assumptions. Next-cycle implications use one transition and assumptions at both samples |
 
 Three `UNSAT` results give `ALL_UNSAT` (exit 0). Any `SAT` gives `CANDIDATE_REJECTED` (1). Remaining cases give `INCONCLUSIVE` (4). An undecided check includes a reason. The `frames` of a `SAT` check can start in an unreachable state. Check assumption consistency separately. This mode does not write `report.json`.
+
+### k-induction (experimental)
+
+`--k-induct LABEL TOP K SOURCE.sv NEW_DIR` checks one assertion for K from 1 to 255. It accepts scalars and vectors with same-sample assumptions. Select a same-sample assertion or `1'b1 |=> P` where P reads only the current frame. Try the shared `guard.sv` example.
+
+```bash
+build/kirimasim-formal-native --k-induct ap_safe guard 2 ../kirimasim-formal-tests/rtl/guard.sv out-k
+cat out-k/k-induction.json
+```
+
+In `k-induction.json`, `checks.base` checks K observations from the initialized design. `first_sample` is 0, or 1 for `1'b1 |=> P`. The independent `checks.step` starts in an arbitrary state and looks for K successful observations followed by a failure. All states on this path must differ in register or memory contents. Inputs do not count toward state identity.
+
+| Result | Exit code | Meaning |
+| --- | --- | --- |
+| `BASE_FAILED` | 1 | `checks.base.frames` contains a failure from an initial state |
+| `STEP_SAT` | 4 | Only the induction step found a failure. Its starting state may be unreachable |
+| `ALL_UNSAT` | 0 | Neither query found a counterexample and both returned UNSAT |
+| `INCONSISTENT` | 2 | Legal paths ended during the base. Any earlier failure is retained |
+| `INCONCLUSIVE` | 4 | A query timed out or remained undecided |
+
+This experimental mode does not check certificates externally or issue the shared `report.json`.
 
 ### View and replay a witness
 

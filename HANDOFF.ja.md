@@ -25,11 +25,13 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-通常の CTest は23本です。`native-indexing` は可変ビット選択と同一時点の書き込み順序を確認します。`native-sequences` は固定遅延と連続反復を全列挙と照合します。`native-memories` は同時読み書きとアドレスの範囲を検査します。`native-temporal`、`native-random-temporal`、`native-sampled` は次周期の仮定とサンプル比較を確認します。`native-antecedents` は含意の前件と即時検査の実行条件を確認します。`native-immediate` は即時検査と分岐の有効条件を全列挙と照合します。`native-replay` は波形の出力、時点の照合、不正な証拠の拒否を確認します。`native-instances` は生成した階層ごとのラベルとデータを調べます。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は59項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で slang と Z3 を両方ソースから作る構成も確認しました。`c4e086c` で設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
+通常の CTest は24本です。`native-k-induction` は基底と帰納段階を全列挙と照合します。`native-indexing` は可変ビット選択と同一時点の書き込み順序を確認します。`native-sequences` は固定遅延と連続反復を全列挙と照合します。`native-memories` は同時読み書きとアドレスの範囲を検査します。`native-temporal`、`native-random-temporal`、`native-sampled` は次周期の仮定とサンプル比較を確認します。`native-antecedents` は含意の前件と即時検査の実行条件を確認します。`native-immediate` は即時検査と分岐の有効条件を全列挙と照合します。`native-replay` は波形の出力、時点の照合、不正な証拠の拒否を確認します。`native-instances` は生成した階層ごとのラベルとデータを調べます。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は59項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で slang と Z3 を両方ソースから作る構成も確認しました。`c4e086c` で設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
 
 ## 共通テストの使い方
 
-[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、`native-shared`、`native-shared-antecedents`、`native-machines`、`native-packed-machines` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
+[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、`native-shared`、`native-shared-antecedents`、`native-shared-k-induction`、`native-k-machines`、`native-machines`、`native-packed-machines` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
+
+`native-shared-k-induction` は `guard.sv` の正常版と不具合版を1〜3段で検査します。`native-k-machines` は4状態の遷移表8個を2表現、1〜4段で検査します。全表は `python3 -B tests/k_sweep.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536` で実行できます。
 
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)

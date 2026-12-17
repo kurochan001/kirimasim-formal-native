@@ -61,7 +61,7 @@ else()
 endif()
 add_executable(kirimasim-formal-native
   src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/sequence.cpp src/dependencies.cpp src/encoding.cpp src/search.cpp
-  src/induction.cpp src/report.cpp)
+  src/induction.cpp src/k_induction.cpp src/report.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
   KF_VERSION="${PROJECT_VERSION}" KF_SLANG_REV="${SLANG_REV}")
 option(KF_WARNINGS_AS_ERRORS "Treat warnings in the checker as errors" OFF)
@@ -90,6 +90,8 @@ if(BUILD_TESTING)
   add_test(NAME native-budget COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/budget.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/induction.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-k-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_induction.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-random-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_induction.py"
     $<TARGET_FILE:kirimasim-formal-native> 100 1)
@@ -133,6 +135,10 @@ if(BUILD_TESTING)
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
     add_test(NAME native-shared-antecedents COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/antecedents.py"
       $<TARGET_FILE:kirimasim-formal-native> --shared "${KF_SHARED_TESTS}")
+    add_test(NAME native-shared-k-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_induction.py"
+      $<TARGET_FILE:kirimasim-formal-native> --shared "${KF_SHARED_TESTS}")
+    add_test(NAME native-k-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_sweep.py"
+      $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
     add_test(NAME native-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
     add_test(NAME native-packed-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"

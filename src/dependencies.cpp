@@ -3,8 +3,11 @@
 #include <stdexcept>
 
 namespace native {
-void Model::checkDependencies() const {
-    if (definitions.empty()) return;
+namespace {
+bool walk(const Model &model, std::optional<ExprId> root) {
+    const auto &definitions = model.definitions;
+    const auto &expressions = model.expressions;
+    bool past = false;
     enum Mark { Unseen, Active, Done };
     std::vector<Mark> marks(expressions.size());
     auto visit = [&](auto &self, ExprId id) -> void {
@@ -15,9 +18,10 @@ void Model::checkDependencies() const {
         const auto &value = expressions.at(id).value;
         if (auto name = std::get_if<std::string>(&value)) {
             if (auto it = definitions.find(*name); it != definitions.end()) self(self, it->second);
-        } else if (auto u = std::get_if<Unary>(&value))
+        } else if (auto u = std::get_if<Unary>(&value)) {
+            if (u->op == Unary::Past) past = true;
             self(self, u->operand);
-        else if (auto b = std::get_if<Binary>(&value)) {
+        } else if (auto b = std::get_if<Binary>(&value)) {
             self(self, b->left);
             self(self, b->right);
         } else if (auto s = std::get_if<Select>(&value)) {
@@ -33,7 +37,18 @@ void Model::checkDependencies() const {
         }
         mark = Done;
     };
-    for (const auto &[name, id] : definitions)
-        visit(visit, id);
+    if (root)
+        visit(visit, *root);
+    else
+        for (const auto &[name, id] : definitions)
+            visit(visit, id);
+    return past;
 }
+} // namespace
+
+void Model::checkDependencies() const {
+    if (!definitions.empty()) walk(*this, std::nullopt);
+}
+
+bool Model::usesPast(ExprId id) const { return walk(*this, id); }
 } // namespace native
