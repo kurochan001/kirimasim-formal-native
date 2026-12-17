@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. There are 24 local CTest entries. Include the `native-` prefix when selecting a test with `-R`. Enabling the shared tests adds seven entries.
+The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. There are 24 local CTest entries. Include the `native-` prefix when selecting a test with `-R`. Enabling the shared tests adds eight entries.
 
 | Test names without `native-` | What to check |
 | --- | --- |
@@ -42,9 +42,11 @@ Use a separate build directory when changing dependencies or ABI. A clean Ubuntu
 
 ## Using the shared tests
 
-Set `KF_SHARED_TESTS` as described in the [README](README.md#run-the-shared-tests-with-the-native-checker-alone) to enable `native-shared`, `native-shared-baseline`, `native-shared-antecedents`, `native-shared-k-induction`, `native-k-machines`, `native-machines` and `native-packed-machines`. Use [tests/shared.py](tests/shared.py) for individual suites. The example saves results in a new directory.
+Set `KF_SHARED_TESTS` as described in the [README](README.md#run-the-shared-tests-with-the-native-checker-alone) to enable `native-shared`, `native-shared-baseline`, `native-shared-antecedents`, `native-shared-k-induction`, `native-k-machines`, `native-k-history`, `native-machines` and `native-packed-machines`. Use [tests/shared.py](tests/shared.py) for individual suites. The example saves results in a new directory.
 
 `native-shared-k-induction` checks both versions of `guard.sv` at K=1..3. `native-k-machines` checks eight four-state transition tables in both encodings at K=1..4. For all tables run `python3 -B tests/k_sweep.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536`.
+
+`native-k-history` runs the same script with `--history 3`. It checks the original `ap_next` on the control and one single-bit fault from the shared `sweep.designs`. The test compares the first base failure with the shared breadth-first search and checks the step by following correct edges backwards from the faulty row.
 
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)

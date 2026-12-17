@@ -155,6 +155,8 @@ if(BUILD_TESTING)
       $<TARGET_FILE:kirimasim-formal-native> --shared "${KF_SHARED_TESTS}")
     add_test(NAME native-k-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_sweep.py"
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
+    add_test(NAME native-k-history COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_sweep.py"
+      $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}" --history 3)
     add_test(NAME native-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
     add_test(NAME native-packed-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"

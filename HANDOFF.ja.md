@@ -25,7 +25,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-トグルの例では `BOUNDED_SAFE` になり、`cp_high` は時点0で成立します。通常の CTest は24本です。`-R` で絞るときは表の名前に `native-` を付けます。共通試験を設定すると7本増えます。
+トグルの例では `BOUNDED_SAFE` になり、`cp_high` は時点0で成立します。通常の CTest は24本です。`-R` で絞るときは表の名前に `native-` を付けます。共通試験を設定すると8本増えます。
 
 | 試験名（`native-` を省略） | 確認内容 |
 | --- | --- |
@@ -42,9 +42,11 @@ cat "$tmp/run/report.json"
 
 ## 共通テストの使い方
 
-[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、`native-shared`、`native-shared-baseline`、`native-shared-antecedents`、`native-shared-k-induction`、`native-k-machines`、`native-machines`、`native-packed-machines` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
+[README の手順](README.ja.md#共通テストを-native-版だけで実行する)で `KF_SHARED_TESTS` を設定すると、`native-shared`、`native-shared-baseline`、`native-shared-antecedents`、`native-shared-k-induction`、`native-k-machines`、`native-k-history`、`native-machines`、`native-packed-machines` が有効になります。個別実行には [tests/shared.py](tests/shared.py) を使います。下の例では新規のディレクトリに結果を残します。
 
 `native-shared-k-induction` は `guard.sv` の正常版と不具合版を1〜3段で検査します。`native-k-machines` は4状態の遷移表8個を2表現、1〜4段で検査します。全表は `python3 -B tests/k_sweep.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536` で実行できます。
+
+`native-k-history` は同じスクリプトで `--history 3` を指定します。共通側の `sweep.designs` が返す正常版と1ビット故障版の `ap_next` をそのまま検査します。基底の最初の失敗を共通の幅優先探索と照合し、帰納段階は故障行から正常な辺を遡って検算します。
 
 ```bash
 tmp=$(mktemp -d build/shared.XXXXXX)
