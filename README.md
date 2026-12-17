@@ -59,7 +59,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-Set the same explicit `CMAKE_BUILD_TYPE` for both builds. Configuration checks `KIRIMASIM_BUILD/CMakeCache.txt` and stops for missing or mismatched types.
+Set the same explicit `CMAKE_BUILD_TYPE` for both builds. Configuration checks `KIRIMASIM_BUILD/CMakeCache.txt` and stops for missing or mismatched types. It also rejects incompatible settings for static libraries, threading and mimalloc. On each configure CMake searches the requested `Z3_ROOT` for both the header and the library.
 
 Use kirimasim [2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea). The route assumes a single-configuration Ninja build on Linux, static slang, threads enabled, SLANG_USE_MIMALLOC=OFF and the same C++ ABI. kirimasim may also be built with KIRIMASIM_WITH_Z3=OFF and KIRIMASIM_WITH_DPI=OFF.
 

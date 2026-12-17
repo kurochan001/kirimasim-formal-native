@@ -59,7 +59,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-両方のビルドで同じ `CMAKE_BUILD_TYPE` を明示してください。設定時に `KIRIMASIM_BUILD/CMakeCache.txt` を読み、不一致や未指定を拒否します。
+両方のビルドで同じ `CMAKE_BUILD_TYPE` を明示してください。設定時に `KIRIMASIM_BUILD/CMakeCache.txt` を読み、不一致や未指定を拒否します。静的ライブラリ、スレッド、メモリー割り当ての設定が非対応の場合も設定時に拒否します。`Z3_ROOT` を変更したときは、指定先のヘッダーとライブラリを再検索します。
 
 利用する kirimasim は [2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea) です。Linux の単一構成 Ninja、静的 slang、スレッド有効、SLANG_USE_MIMALLOC=OFF、同一の C++ ABI が前提です。kirimasim 側は KIRIMASIM_WITH_Z3=OFF、KIRIMASIM_WITH_DPI=OFF でも動作します。
 

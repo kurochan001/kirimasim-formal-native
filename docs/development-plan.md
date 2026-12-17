@@ -95,6 +95,7 @@ On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64
 - [x] Enable `-Wall -Wextra` for the checker and treat warnings as errors in CI. Both initializer warnings are resolved.
 - [x] Configure a second job with ASan and UBSan running the same CTest suite.
 - [x] Reject missing and mismatched `CMAKE_BUILD_TYPE` values when configuring `KIRIMASIM_BUILD` (R11).
+- [x] Reject shared libraries, disabled threads and enabled mimalloc when importing slang. [Configuration tests](../tests/build_config.py) reproduced a stale header and library search after changing `Z3_ROOT`. Both are now searched on each configure.
 - [x] Add `--version`, `--help`, usage without arguments and CLI tests (R8).
 - [x] Document the GCC 13.3 and CMake 3.28.3 build and the treatment of `unique if` and `priority if` (R13).
 - [x] Document shared test pin updates in the [handoff](../HANDOFF.md#using-the-shared-tests).

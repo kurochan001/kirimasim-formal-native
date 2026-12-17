@@ -95,6 +95,7 @@ PR #1 の後、パッケージや `$unit` の変数を、同じ名前のトッ�
 - [x] 検査器で `-Wall -Wextra` を有効にし、CI で警告をエラーにする。従来の初期化警告 2 件は解消。
 - [x] ASan・UBSan を有効にしたジョブで同じ CTest を実行する設定を追加。
 - [x] `KIRIMASIM_BUILD` の設定時に `CMAKE_BUILD_TYPE` の不一致と未指定を拒否（R11）。
+- [x] 取り込み先が共有ライブラリ、スレッド無効、mimalloc 有効の場合を拒否。`Z3_ROOT` の変更後に以前の検索結果を使う誤りを[設定試験](../tests/build_config.py)で再現して修正。
 - [x] `--version`、`--help`、引数なしの使い方表示と試験を追加（R8）。
 - [x] README に GCC 13.3、CMake 3.28.3 の構成と `unique if`、`priority if` の扱いを記載（R13）。
 - [x] [引き継ぎ](../HANDOFF.ja.md#共通テストの使い方) に共通テストの版の更新方法を記載。
