@@ -168,19 +168,37 @@ void Encoder::transition(z3::solver &solver, int t) const {
         solver.add(value(name, t + 1) == expr);
 }
 
+z3::expr Encoder::matches(const Sequence &sequence, int last) const {
+    const int start = last - sequence.back().offset;
+    auto match = truth(eval(sequence.front().test, start + sequence.front().offset));
+    for (std::size_t i = 1; i < sequence.size(); ++i)
+        match = match && truth(eval(sequence[i].test, start + sequence[i].offset));
+    return match;
+}
+
 z3::expr Encoder::antecedent(const Property &p, int t) const {
-    return truth(eval(p.lhs.value(), t - (p.delayed ? 1 : 0)));
+    return matches(p.lhs, t - p.rhs.back().offset);
 }
 
 z3::expr Encoder::holds(const Property &p, int t) const {
-    auto rhs = truth(eval(p.rhs, t));
-    if (!p.lhs) return rhs;
-    return z3::implies(antecedent(p, t), rhs);
+    // A cover needs a complete match. For assert and assume each clause
+    // becomes due separately. A later pending clause cannot hide an early
+    // failure, and overlapping attempts can have different start samples.
+    if (p.kind == Property::Cover) return matches(p.rhs, t);
+    std::optional<z3::expr> result;
+    for (const auto &step : p.rhs) {
+        int trigger = t - step.offset;
+        if (trigger < p.triggerOffset()) break;
+        auto term = truth(eval(step.test, t));
+        if (!p.lhs.empty()) term = z3::implies(matches(p.lhs, trigger), term);
+        result = result ? *result && term : term;
+    }
+    return result.value();
 }
 
 void Encoder::assume(z3::solver &solver, int t) const {
     for (const auto &p : model.properties)
-        if (p.kind == Property::Assume && (!p.delayed || t > 0)) solver.add(holds(p, t));
+        if (p.kind == Property::Assume && t >= p.firstCheck()) solver.add(holds(p, t));
 }
 
 void Encoder::repeatInputs(z3::solver &solver, int t) const {

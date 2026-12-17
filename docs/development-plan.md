@@ -162,6 +162,8 @@ Combinational logic (M3) is in neither the handoff's P2 nor the shared specifica
 
 ### P3 Arrays, reset, SVA, counterexample replay
 
+**Fixed sequences, 2026-12-17.** [Enumeration](../tests/sequences.py) on 1,500 designs (seed 178) checked fixed delays, consecutive repetitions of an expression, triggers and early failures at the bound. Tests caught a mutation that ignored the span of a repetition. Proposed shared fixtures include a failure of `req |-> ##2 ack[*2]` at depth 3 and the first complete match of the corresponding `cover` at depth 4.
+
 **Small memories, 2026-12-17.** [Enumeration on 1,000 designs](../tests/memories.py) (seed 146) checked dynamic addressing, read/write collisions, partial updates and signed addresses. It caught a swapped mux input. The [four-word example](../examples/ram.sv) replayed in kirimasim with each word and the hit sample checked. A proposed shared case would cover simultaneous reads and priority between partial writes.
 
 **Next-cycle assumptions and sample comparisons, 2026-12-17.** [Enumeration](../tests/random_diff.py) matched 3,000 designs (seed 161) with 4,452 replayed traces. [Sample comparisons](../tests/sampled.py) matched 16,000 ordered pairs on 1,000 circuits (seed 151). Tests detected ignoring next-cycle assumptions and using the most significant bit for an edge. Proposed shared fixtures include a legal but non-extendible prefix and a change confined to the upper bit of an ascending vector.

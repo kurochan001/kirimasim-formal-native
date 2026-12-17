@@ -69,14 +69,23 @@ struct Update {
     unsigned offset;
 };
 
+struct TimedTest {
+    int offset;
+    ExprId test;
+};
+using Sequence = std::vector<TimedTest>;
+
 struct Property {
     enum Kind { Assert, Assume, Cover } kind;
     std::string id;
-    std::optional<ExprId> lhs;
-    ExprId rhs;
-    bool delayed;
+    Sequence lhs, rhs;
 
-    bool hasAntecedent() const { return kind == Assert && lhs.has_value(); }
+    bool hasAntecedent() const { return kind == Assert && !lhs.empty(); }
+    int triggerOffset() const { return lhs.empty() ? 0 : lhs.back().offset; }
+    int duration() const { return triggerOffset() + rhs.back().offset; }
+    int firstCheck() const {
+        return kind == Cover ? duration() : triggerOffset() + rhs.front().offset;
+    }
 };
 
 struct Model {
@@ -103,7 +112,7 @@ struct Model {
     }
     bool hasDelayedAssumptions() const {
         for (const auto &p : properties)
-            if (p.kind == Property::Assume && p.delayed) return true;
+            if (p.kind == Property::Assume && p.duration() > 0) return true;
         return false;
     }
     bool hasVectors() const {

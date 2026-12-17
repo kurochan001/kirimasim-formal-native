@@ -20,6 +20,7 @@ stop = """logic first = 1'b1;
   a: assume property (@(posedge clk) first);
   p: assert property (@(posedge clk) !first);"""
 cases = [
+    (block + "p: assert property (@(posedge clk) x ##1 q);", 1, "FAILED"),
     (block + "a: assume property (@(posedge clk) x |=> x);" + prop, 0, "BOUNDED_SAFE"),
     ("logic q; always_ff @(posedge clk) begin q <= x; a1: assert (q || !q); end " + prop, 0, "BOUNDED_SAFE"),
     (block + prop, 0, "BOUNDED_SAFE"),
@@ -80,7 +81,6 @@ strict = [
 # Unsupported inputs. Each one stays here until a later phase accepts it on purpose.
 unsupported = [
     block + "p: assert property (@(posedge clk) disable iff (y) x |=> q);",
-    block + "p: assert property (@(posedge clk) x ##1 q);",
     block + "property pp; @(posedge clk) x |=> q; endproperty p: assert property (pp);",
     block + "c: cover property (@(posedge clk) x |-> q);",
     block + "default clocking cb @(posedge clk); endclocking p: assert property (x |=> q);",

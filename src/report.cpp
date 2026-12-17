@@ -88,7 +88,7 @@ void writeAntecedent(std::ostream &out, const Property &property, const Result &
         << reason(check, result, depth) << R"(","checked_samples":)" << check.checkedSamples;
     if (!trace.empty()) {
         auto last = trace.size() - 1;
-        out << R"(,"sample":)" << last - (property.delayed ? 1 : 0) << R"(,"completion_sample":)"
+        out << R"(,"sample":)" << last - property.rhs.back().offset << R"(,"completion_sample":)"
             << last << R"(,"trace":)";
         writeTrace(out, trace);
     }

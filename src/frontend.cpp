@@ -3,6 +3,7 @@
 #include "model.hpp"
 #include "hierarchy.hpp"
 #include "memory.hpp"
+#include "sequence.hpp"
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
 #include <slang/ast/types/AllTypes.h>
@@ -57,13 +58,6 @@ void checkLiterals(const slang::syntax::SyntaxNode &node) {
                 require(!token.bitValue().isUnknown(), "explicit X/Z literal");
         }
     }
-}
-
-const Expression &atom(const AssertionExpr &a) {
-    // isNullExpr only says that the expression is constant false, which we handle as a literal.
-    auto simple = a.as_if<SimpleAssertionExpr>();
-    require(simple && !simple->repetition, "unsupported property expression");
-    return simple->expr;
 }
 
 struct Reader {
@@ -249,7 +243,7 @@ struct Reader {
         require(function == "$past" || function == "$stable" || function == "$changed" ||
                     function == "$rose" || function == "$fell",
                 "unsupported sampled value function");
-        // Exactly one prior frame is available. Recurse without allowing
+        // Read only the preceding frame. Recurse without allowing
         // sampled calls in the argument so no negative time is ever read.
         auto value = expression(arg);
         auto type = model.expressions.at(value).type;
@@ -343,7 +337,7 @@ struct Reader {
             if (function == "$signed" || function == "$unsigned")
                 return model.add(type,
                                  Unary{Unary::Convert, expression(*call->arguments()[0], past)});
-            require(past, "sampled functions require a next-cycle consequent");
+            require(past, "sampled functions require a previous sample");
             return sampled(function, *call->arguments()[0], type);
         }
         throw std::invalid_argument("unsupported RTL expression");
@@ -571,10 +565,22 @@ struct Reader {
         // A skipped check is vacuously satisfied, but a skipped cover is a miss.
         if (kind == Property::Cover) {
             auto reached = model.add({1, false}, Binary{Binary::And, guard, condition});
-            model.properties.push_back({kind, id, std::nullopt, reached, false});
+            model.properties.push_back({kind, id, {}, {{0, reached}}});
         } else {
-            model.properties.push_back({kind, id, guard, condition, false});
+            model.properties.push_back({kind, id, {{0, guard}}, {{0, condition}}});
         }
+    }
+
+    Sequence tests(const AssertionExpr &expr, int delay, int origin) {
+        Sequence result;
+        for (const auto &part : frontend::sequence(expr, delay)) {
+            require(origin + part.start + part.count <= 256,
+                    "property spans more than 256 samples");
+            auto id = expression(*part.expression, origin + part.start > 0);
+            for (int i = 0; i < part.count; ++i)
+                result.push_back({part.start + i, id});
+        }
+        return result;
     }
 
     void property(const BlockStatement &block) {
@@ -589,11 +595,14 @@ struct Reader {
             require(kind != Property::Cover &&
                         (next || b->op == BinaryAssertionOperator::OverlappedImplication),
                     "unsupported temporal operator");
-            model.properties.push_back(
-                {kind, id, expression(atom(b->left)), expression(atom(b->right), next), next});
-        } else
-            model.properties.push_back({kind, id, std::nullopt, expression(atom(c->expr)), false});
+            auto lhs = tests(b->left, 0, 0);
+            auto rhs = tests(b->right, next ? 1 : 0, lhs.back().offset);
+            model.properties.push_back({kind, id, std::move(lhs), std::move(rhs)});
+        } else {
+            model.properties.push_back({kind, id, {}, tests(c->expr, 0, 0)});
+        }
     }
+
     void read(const InstanceBodySymbol &body) {
         top = &body;
         hierarchy.read(body);

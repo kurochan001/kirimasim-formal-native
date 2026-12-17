@@ -136,7 +136,7 @@ Even then, a counterexample found up to sample 0 stays in the individual results
 
 Limit input constraints to those that the external specification can justify. In particular, check that you have not already fixed with `assume` an output value that you want to check. Next, put `cover`s on the antecedent of each `assert` and on important behavior such as reset release or back-to-back requests. If one is not reached, remove the assumptions one at a time to find which one blocks the behavior. The current version does not detect vacuous success exhaustively and automatically.
 
-Add `--antecedents` to look for legal triggers of each implication. If an assertion is `BOUNDED_SAFE` but `antecedent.status` is `NOT_REACHED`, no path exercises the consequent within the bound. Check that reset can be released and the bound includes the next observation after a delayed trigger.
+Add `--antecedents` to look for legal triggers of each implication. If an assertion is `BOUNDED_SAFE` but `antecedent.status` is `NOT_REACHED`, no legal path includes both a trigger and the full observation window within the bound. Check that reset can be released and the bound includes the final observation after the trigger.
 
 ## Problems when running
 
@@ -151,7 +151,7 @@ First check the exit code and standard error. Common causes are the following.
 | `expected exactly one matching top` | Check that the file has one top, and that the argument matches the module name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
 | `only @(posedge clk) is supported` | Check the clock name, the edge and the event condition. |
-| `only $past(x) in a next-cycle consequent` | Use `$past(q)` in the consequent of a next-cycle implication. |
+| `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
 | `default disable iff is not supported` | The current version does not handle `disable iff`. Removing the declaration changes the meaning of the check. If you rewrite the disable condition into the antecedent, check that the result means the same as the original. |
 | `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
@@ -195,3 +195,7 @@ There is no preceding observation at sample 0. A true initial `req` constrains `
 ### Q24. Why is a two-bit address rejected for a three-word memory?
 
 An unsigned two-bit address can equal 3, outside `mem[0:2]`. To avoid assigning a concrete value to an out-of-range X read, the checker requires the full address type to fit the array. This restriction applies even with an `if` guard or an assumption excluding 3.
+
+### Q25. How much depth does `req |-> ##2 ack[*2]` need?
+
+A request at sample 0 requires `ack` at samples 2 and 3. A low `ack` at sample 2 already fails at depth 3. Use depth 4 to observe both samples. The earliest hit of `cover property (@(posedge clk) req ##2 ack[*2]);` is at sample 3.

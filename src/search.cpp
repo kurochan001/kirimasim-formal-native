@@ -5,8 +5,8 @@
 
 namespace native {
 namespace {
-// Sample t is always the completion edge. A next-cycle antecedent at t-1
-// only counts when a legal path reaches t, even in the diagnostic pass.
+// A trigger witness includes a legal path through the final consequent.
+// In ordinary checking an earlier clause can fail before that edge.
 struct Target {
     const Property &p;
     std::size_t index;
@@ -28,7 +28,7 @@ bool canFinishBound(const Model &model, const std::vector<Target> &targets, cons
     std::vector<Target> remaining;
     for (const auto &target : targets) {
         const auto &finding = prefix.findings[target.index];
-        if (finding.stop) return false;
+        if (finding.stop || target.p.duration() > 1) return false;
         if (finding.trace.empty()) remaining.push_back(target);
     }
 
@@ -123,8 +123,10 @@ Result search(const Model &model, int depth, const Budget &budget, SearchMode mo
         for (const auto &target : targets) {
             auto &finding = result.findings[target.index];
             if (!finding.trace.empty() || finding.stop) continue;
-            if (target.p.delayed && !t) {
-                finding.checkedSamples = 1; // No obligation can finish at sample zero.
+            auto first =
+                mode == SearchMode::Antecedents ? target.p.duration() : target.p.firstCheck();
+            if (t < first) {
+                finding.checkedSamples = t + 1;
                 continue;
             }
             auto term = target.event(encoder, t);

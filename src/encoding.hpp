@@ -18,6 +18,7 @@ class Encoder {
     mutable std::array<Cache, 2> cache;
     z3::expr value(const std::string &name, int t) const;
     z3::expr encode(ExprId id, int t) const;
+    z3::expr matches(const Sequence &sequence, int last) const;
 
   public:
     Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}

@@ -121,6 +121,9 @@ Candidate candidate(Model &model, std::string_view label,
         throw std::invalid_argument("expected an assert or cover label");
     if (model.hasDelayedAssumptions())
         throw std::invalid_argument("induction requires same-cycle assumptions");
+    if (target->duration() > 1 || target->lhs.size() > 1 || target->rhs.size() != 1 ||
+        (target->duration() && target->lhs.empty()))
+        throw std::invalid_argument("induction requires a simple assertion or cover");
     if (model.hasVectors()) throw std::invalid_argument("induction requires scalar signals");
     // An elaborated genvar or a width calculation may be wider than one bit
     // even when the state, inputs and candidate are all scalar.
@@ -128,11 +131,11 @@ Candidate candidate(Model &model, std::string_view label,
     if (invariant) {
         id = Predicate(model, *invariant).parse();
     } else {
-        if (target->delayed)
+        if (target->duration())
             throw std::invalid_argument("next-cycle assertion requires --invariant");
-        id = target->rhs;
-        if (target->lhs) {
-            auto neg = model.add(bit, Unary{Unary::Not, *target->lhs});
+        id = target->rhs.front().test;
+        if (!target->lhs.empty()) {
+            auto neg = model.add(bit, Unary{Unary::Not, target->lhs.front().test});
             id = model.add(bit, Binary{Binary::Or, neg, id});
         }
         if (target->kind == Property::Cover) id = model.add(bit, Unary{Unary::Not, id});
@@ -167,7 +170,7 @@ Induction induct(const Model &model, const Candidate &candidate, const Budget &b
         encoder.transition(solver, 0);
         solver.add(!encoder.eval(candidate.predicate, 1));
     });
-    const int end = candidate.target.delayed ? 1 : 0;
+    const int end = candidate.target.duration();
     result.exclusion = check(end, [&](auto &solver) {
         solver.add(predicate);
         encoder.assume(solver, 0);
