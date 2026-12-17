@@ -36,7 +36,7 @@ native `ac34740` と kirimasim-unr `3603bbb` の組み合わせで、連携機�
 
 ## ビルドの実測
 
-[CI 設定](../../.github/workflows/native.yml)と同じ検査器の設定を使い、Ubuntu arm64、GCC 14.2、CMake 3.28.3、Ninja、ccache 4.9.1、wheel の Z3 5.3.3.0 で実測しました。構成ごとに空のキャッシュを用意しました。2回目は `ninja -t clean` で生成物を消し、取得したソースと依存関係を再利用しました。他の処理も動く環境で CPU 上限1.55コア、並列数2、各1回の計測です。GitHub Actions 上での所要時間は未確認です。
+[CI 設定](../../.github/workflows/native.yml)と同じ検査器の設定を使い、Ubuntu arm64、GCC 14.2、CMake 3.28.3、Ninja、ccache 4.9.1、wheel の Z3 5.3.3.0 で実測しました。構成ごとに空のキャッシュを用意しました。2回目は `ninja -t clean` で生成物を消し、取得したソースと依存関係を再利用しました。他の処理も動く環境で CPU 上限1.55コア、並列数2、各1回の計測です。その後に実行した [main の GitHub Actions](../../HANDOFF.ja.md#main-の-ci) の計測値は引き継ぎに記載しました。
 
 | 構成 | コンパイルとリンク（初回 / 再ビルド） | CTest（初回 / 再ビルド） |
 |---|---|---|

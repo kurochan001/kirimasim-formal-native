@@ -25,7 +25,7 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 | --- | --- | --- |
 | P1 | 1ビットの BMC、2つの設計、共通の回帰ランナーとの結合 | 完了。共通テストの42実行、26証拠、6組の再生が期待に一致 |
 | P1.1 | 入力検査の穴ふさぎ、乱択差分試験 | 完了（[PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)） |
-| P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | 手元で検査済み。GitHub Actions の実行とシリーズへの登録は未確認 |
+| P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | [main の CI](HANDOFF.ja.md#main-の-ci) は両構成で成功。PR での確認とシリーズへの登録が残る |
 | P1.3 | 時間予算、未達の理由、信号表（kirimasim-unr N1） | 共通仕様 0.3 案をオプションで試せます。従来の呼び出しは 0.2 の出力を維持 |
 | P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | `--induct` で候補と3項目の結果を `induction.json` に出力。連携形式は試験中 |
 | P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | M0〜M7 の例題を検証。ポートや式の制限は対応範囲を参照 |

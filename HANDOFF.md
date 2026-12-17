@@ -2,17 +2,45 @@
 
 [日本語](HANDOFF.ja.md) · [README](README.md) · [Development plan](docs/development-plan.md)
 
-2026-12-17. The shared specification is [0.2 (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md).
+## Resume here, 2026-12-17
 
-**Current state.** At `83e1af6` all 32 tests passed in both Release and sanitizer builds on macOS and Ubuntu. See the [validation record](docs/notes/validation-2026-12-17.md) for the shared results and reproduction steps. The checker handles the P2 M0–M7 examples plus small memories, immediate checks, fixed sequences, assertion triggers and waveform comparison. The 317 one-bit reports from shared tests `43058a8` were byte-identical to `ccab7a2` before the split. Candidate checking (`--induct`) and k-induction (`--k-induct`) are separate experiments.
+**Start at [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) on `main`.** All 26 commits since `ccab7a2` are included. The last checker change was `28f3524` and the last replay and test changes were `83e1af6`. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps.
 
-**Next work.** Verify both Linux [CI jobs](.github/workflows/native.yml) on PRs and main. Record timings with and without the cache. P1.3 of the [plan](docs/development-plan.md) is opt-in. The [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) rejects a zero budget with exit code 2. The CLI follows that proposal. The timeout tests use a real solver deadline. The multi-bit value format agrees with D4.
+**The recommended next task is P3 reset behavior and `disable iff`.** First decide when a reset cancels an attempt already in progress. See [next steps](#next-steps) for a small example, code locations and checks.
 
-**Handoff of 2026-12-14.** A review of the whole series left work for this repository in the [note of 2026-12-14](docs/notes/claude-code-handoff-2026-12-14.md): keeping the order of the plan while multi-bit support is prepared, and reading the proposal of shared specification 0.3. Commits carry the trailer `Assisted-by: <tool>:<model>` and no `Co-Authored-By`; the maintainer decided this on the same day for every repository of the series.
+| Stage | Implemented and checked | Still open |
+|---|---|---|
+| P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | PR run, warm cache measurements, kirima-meta registration and agreement on shared specification 0.3 |
+| P2 | M0–M7 examples. Verdicts and witnesses checked on 317 scalar, 100 vector and 12 hierarchical runs | Preserve scalar output as syntax support grows and count new cases separately |
+| P3 | Small memories, immediate checks, fixed sequences, sampled values and waveform replay | Asynchronous reset, `disable iff` and comparison on the bounded portion of the 38 handbook exercises |
+| P4a, P4 and P5 | Experimental candidate checking with `--induct` and one sample of history in `--k-induct` | Longer history, delayed assumptions, native IC3/PDR and certificate checking |
+| P6 and P7 | Long-bound optimization, comparisons with the shared models and the fork | Resource limits, distribution license review and external comparisons under matching assumptions and sampling |
+
+### Quick check
+
+From the repository root, use an existing build directory. Set `b=build` on Linux if appropriate. For a fresh checkout, start with the [build steps below](#what-to-reproduce-before-a-change) or the [macOS instructions](README.md#macos).
+
+```bash
+b=build-macos
+cmake --build "$b" --target kirimasim-formal-native -j2
+"$b/kirimasim-formal-native" --version
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|antecedents|k-induction|replay)$' --output-on-failure
+```
+
+This runs six tests. Run `ctest --test-dir "$b" --output-on-failure` for all 24 local tests or 32 with the [shared tests](#using-the-shared-tests) enabled. All 32 passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
+
+### CI on main
+
+Both jobs passed on Ubuntu 24.04 with GCC 14.2 in the [first GitHub Actions run](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891). Each had zero cache hits out of 149 compilations and saved its cache. Configure and build times are estimates from log timestamps.
+
+| Job | Configure and build | CTest |
+|---|---:|---:|
+| [Release](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891/job/154266846636) | ~451 s | 32/32 in 84.87 s |
+| [ASan + UBSan](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891/job/154266847177) | ~376 s | 32/32 in 148.21 s |
 
 ## What to reproduce before a change
 
-Check the steps in the [README](README.md) for reusing an existing build. The configuration confirmed on Linux is C++23, GCC 14.2, CMake 3.31, Ninja, Python 3.12, slang `1340a98f` and Z3 5.3.3. Set `KBUILD` to the kirimasim build directory and `Z3_ROOT` to the directory that holds the C++ headers and library, then run the following from the repository root.
+Check the steps in the [README](README.md) for reusing an existing build. The configuration confirmed on Ubuntu arm64 is C++23, GCC 14.2, CMake 3.28.3, Ninja, Python 3.12, slang `1340a98f` and Z3 5.3.3. Set `KBUILD` to the kirimasim build directory and `Z3_ROOT` to the directory that holds the C++ headers and library, then run the following from the repository root.
 
 ```bash
 set -eu
@@ -25,7 +53,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. There are 24 local CTest entries. Include the `native-` prefix when selecting a test with `-R`. Enabling the shared tests adds eight entries.
+The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Include the `native-` prefix when selecting a test with `-R`.
 
 | Test names without `native-` | What to check |
 | --- | --- |
@@ -66,7 +94,7 @@ By default the script runs nine suites in a temporary directory. Use `--depths 2
 
 `--suite hierarchy` checks four configurations of `branches` at depths 2, 3 and 5. It uses the cases from the shared `hierarchy.py` legacy rejection probe and verifies bounded results and witnesses against the reference model.
 
-**Updating pins.** The shared `versions.json` records the initial validation. When updating it, set `kirimasim-formal-native` to the full merged commit SHA and check slang and Z3 against `--version`. Run `./check.sh --all` in the shared repository with the pinned executables and a fresh output directory. Record the comparison while preserving the baseline. To update the reference models used here, test the new checkout locally and then update the workflow `ref` and the README link.
+**Pins.** CI uses shared tests `43058a8`. That revision pins native `f65afec` in `versions.json`. Use `./check.sh --all` with the original pins to reproduce the baseline. Before updating the native pin, align vector and hierarchy expectations with the accepted subset. Record the full SHA, slang and Z3 versions and comparison results separately from the baseline. To update the reference models used here, test the new checkout locally and then update the workflow `ref` and the README link.
 
 `native-machines` defaults to eight tables. To check all 65,536 tables and one single-bit fault per table, run the following command. Resume with `--start N` or exercise every fault with `--all-flips`. The test compares graph shortest paths with time-expanded enumeration and uses the reachable set as the induction candidate.
 
@@ -94,13 +122,21 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [kInduct](src/k_induction.cpp) | Initialize only the base. Require distinct states in the step. A step-only witness gives exit code 4. |
 | [report](src/report.cpp) | Compute individual and overall verdicts, write JSON and return the exit code. |
 
-The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-formal/1` and `backend` is `native`. `sample` counts from 0, and `trace` holds the inputs and states up to that sample. Each cover that is not reached is marked `NOT_REACHED`, and the overall result is undecided. The table of exit codes is in the README.
+The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-formal/1` and `backend` is `native`. `sample` counts from 0, and `trace` holds the inputs and states up to that sample. An unreached cover is `NOT_REACHED` after a complete search and `INCONCLUSIVE` if interrupted. Overall, `INCONSISTENT` and `FAILED` take precedence over an undecided result. The table of exit codes is in the README.
 
-## What to check next
+## Next steps
 
-1. Record results and cold and warm build times for the Release and ASan/UBSan jobs on GitHub Actions.
-2. Reset behavior and `disable iff` remain open in P3. Define the behavior between samples and the order of observation before writing the RTL and an independent reference. Continue rejecting cases that require four-state behavior.
-3. The k-induction step can now include one frame of history in state identity. Longer sequences and delayed assumptions remain open. Unbounded verdicts and certificate handling still need agreement in the shared specification.
-4. For each newly accepted construct, record positive cases, nearby rejections, random differential results and a detected checker mutation. Keep new cases separate from the 317 one-bit, 100 multi-bit and 12 hierarchical runs.
+### 1. Define P3 reset behavior with a small example
 
-So that this implementation does not inherit errors from its port source or from the translation, do not set expectations from another checker's verdicts alone; check them against the specification, an independent enumeration and replay in kirimasim. Do not bring upstream or other repositories' sources, or private regression data, into this implementation.
+1. Reproduce the [rejections](tests/smoke.py) of explicit `disable iff` and `default disable iff`. Both exit with code 2, end stderr with a reason starting with `invalid or unsupported:` and leave the output directory absent.
+2. For `disable iff (rst) req |=> ack`, issue a request at sample 0 and hold the response low at sample 1. Compare no reset, reset at the response and a reset pulse entirely between rising edges. Sampling only at the edges cannot distinguish the last case from the first. Document observation order and the supported subset before changing acceptance. Keep rejecting behavior the model cannot distinguish and cases requiring four-state values.
+3. Once the subset is defined, follow the [frontend](src/frontend.cpp) and [hierarchy](src/hierarchy.cpp) through the [model](src/model.hpp), [encoding](src/encoding.cpp) and [search](src/search.cpp). Independently enumerate cancellation, overlapping requests and failure at the bound in the [temporal](tests/temporal.py) and [sequence](tests/sequences.py) tests. Revisit the long-bound shortcut and `--antecedents`.
+4. Add positive cases and nearby rejections. Verify the tests detect a deliberate change that ignores cancellation. Record proposed shared cases, random differential results and kirimasim replay in the [plan](docs/development-plan.md).
+
+### 2. Check compatibility and integration
+
+- Preserve the four positional arguments of [shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec.md). The [0.3 draft](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) detail fields are opt-in. A zero time budget gives exit code 2. With a saved baseline, use [`--scalar --baseline`](README.md#run-the-shared-tests-with-the-native-checker-alone) to compare all 317 inputs and reports byte for byte.
+- In the [k-induction tests](tests/k_induction.py), the `guard.sv` control returns `STEP_SAT` at K=1 and `ALL_UNSAT` at K=2. With `ESCAPE`, K=3 returns `BASE_FAILED` at sample 3. Only `BASE_FAILED` is replayed from an initial state. The fork's external certificate checks are separate from native solver results. The native checker does not issue a shared `PROVEN` verdict.
+- On the next PR, compare cache restoration, hit counts and elapsed times for both [CI jobs](.github/workflows/native.yml) with the first run. Editing `CMakeLists.txt` changes the cache key.
+
+Follow the [2026-12-14 handoff](docs/notes/claude-code-handoff-2026-12-14.md) for commit trailers. Use `Assisted-by: <tool>:<model>` and omit `Co-Authored-By`. Keep upstream code, other repositories' sources and private regression data out of this implementation.

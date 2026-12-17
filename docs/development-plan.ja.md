@@ -32,7 +32,7 @@ kirimasim-unr は、到達不能の証明を「証明を見つけた側と SV �
 
 ## 2. 現在地
 
-**2026年12月17日**　`83e1af6` までの実装と試験は[検証記録](notes/validation-2026-12-17.ja.md)、[引き継ぎ](../HANDOFF.ja.md)と第4節にまとめました。P1.2・P1.3、P2 の例題、P3 の一部、P4a と k 帰納法の試験機能を手元で検証しました。GitHub Actions の実行と共通仕様への採用は未確認です。
+**2026年12月17日**　`83e1af6` までの実装と試験は[検証記録](notes/validation-2026-12-17.ja.md)、[引き継ぎ](../HANDOFF.ja.md)と第4節にまとめました。P1.2・P1.3、P2 の例題、P3 の一部、P4a と k 帰納法の試験機能を手元で検証しました。`a9ef35d` の main で Linux CI も通りました。共通仕様への採用は未確認です。
 
 ### 計画開始時の基準
 
@@ -89,7 +89,7 @@ PR #1 の後、パッケージや `$unit` の変数を、同じ名前のトッ�
 
 ### P1.2　CI、ビルドの検査、版の表示
 
-2026年12月17日、macOS arm64 で Release と ASan・UBSan 付き Release の両方を検証しました。Linux の [GitHub Actions](../.github/workflows/native.yml) は実行待ちです。
+2026年12月17日、macOS arm64 で Release と ASan・UBSan 付き Release の両方を検証しました。Linux の [GitHub Actions 初回実行](../HANDOFF.ja.md#main-の-ci)でも各32試験が通りました。
 
 - [x] Linux の PR と main 向けに slang を FetchContent、Z3 を wheel から使う構成を追加。ccache でコンパイル結果を保存し、キャッシュの有無とビルド時間を記録する。
 - [x] 検査器で `-Wall -Wextra` を有効にし、CI で警告をエラーにする。従来の初期化警告 2 件は解消。
@@ -99,7 +99,8 @@ PR #1 の後、パッケージや `$unit` の変数を、同じ名前のトッ�
 - [x] `--version`、`--help`、引数なしの使い方表示と試験を追加（R8）。
 - [x] README に GCC 13.3、CMake 3.28.3 の構成と `unique if`、`priority if` の扱いを記載（R13）。
 - [x] [引き継ぎ](../HANDOFF.ja.md#共通テストの使い方) に共通テストの版の更新方法を記載。
-- [ ] PR と main で両ジョブが通ることを確認し、キャッシュの有無別に所要時間を比較する。
+- [x] main で両ジョブの成功とキャッシュ未使用時の所要時間を確認。
+- [ ] PR で両ジョブの成功を確認し、キャッシュ復元時の所要時間を初回と比較する。
 - [ ] kirima-meta 側で登録を検討する（R12）。提案は `manifest.toml` に両検査器と共通テストをコミット固定で登録し、共通テストの依存に両検査器と kirimasim を指定すること。各ツール固有のビルド手順と固定版の整合が必要。
 
 ### P1.3　時間予算、未達の理由、信号表（N1）

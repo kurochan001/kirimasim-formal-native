@@ -32,7 +32,7 @@ kirimasim-unr accepts a proof of unreachability only after it has passed "a chec
 
 ## 2. Current state
 
-**2026-12-17.** The [validation record](notes/validation-2026-12-17.md), [handoff](../HANDOFF.md) and section 4 cover work through `83e1af6`. Local tests cover P1.2, P1.3, the P2 examples, selected P3 features, P4a and experimental k-induction. Hosted CI and adoption by the shared specification are unconfirmed.
+**2026-12-17.** The [validation record](notes/validation-2026-12-17.md), [handoff](../HANDOFF.md) and section 4 cover work through `83e1af6`. Local tests cover P1.2, P1.3, the P2 examples, selected P3 features, P4a and experimental k-induction. Linux CI passed on `main` at `a9ef35d`. Adoption by the shared specification remains open.
 
 ### Original baseline
 
@@ -89,7 +89,7 @@ After PR #1, a bug was found that read a package or `$unit` variable as the top 
 
 ### P1.2 CI, build checks, version output
 
-On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64. The Linux [GitHub Actions workflow](../.github/workflows/native.yml) awaits execution.
+On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64. Both Linux jobs also passed 32 tests each in the [first GitHub Actions run](../HANDOFF.md#ci-on-main).
 
 - [x] Configure PR and main builds on Linux with slang via FetchContent, Z3 from the wheel, ccache, cache status and build timing.
 - [x] Enable `-Wall -Wextra` for the checker and treat warnings as errors in CI. Both initializer warnings are resolved.
@@ -99,7 +99,8 @@ On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64
 - [x] Add `--version`, `--help`, usage without arguments and CLI tests (R8).
 - [x] Document the GCC 13.3 and CMake 3.28.3 build and the treatment of `unique if` and `priority if` (R13).
 - [x] Document shared test pin updates in the [handoff](../HANDOFF.md#using-the-shared-tests).
-- [ ] Verify both jobs on PRs and main. Compare timings with and without the cache.
+- [x] Verify both jobs on main and record cold cache timings.
+- [ ] Verify both jobs on a PR and compare warm cache timings with the first run.
 - [ ] Coordinate registration in kirima-meta (R12). The proposal is to pin both checkers and the shared tests by commit in `manifest.toml`. The tests depend on both checkers and kirimasim. Align each build command with its dependency pins.
 
 ### P1.3 Time budgets, reasons a goal is not reached, signal table (N1)

@@ -36,7 +36,7 @@ With native `ac34740`, kirimasim-unr `3603bbb` passed 488 tests with optional in
 
 ## Build measurements
 
-The local arm64 Ubuntu builds used the [CI checker settings](../../.github/workflows/native.yml), GCC 14.2, CMake 3.28.3, Ninja, ccache 4.9.1 and Z3 5.3.3.0 from the wheel. Each configuration had its own empty cache. The repeat used `ninja -t clean` and retained the source and dependencies. Each row is one measurement under concurrent load with a 1.55 CPU quota and two build jobs. GitHub Actions timing remains open.
+The local arm64 Ubuntu builds used the [CI checker settings](../../.github/workflows/native.yml), GCC 14.2, CMake 3.28.3, Ninja, ccache 4.9.1 and Z3 5.3.3.0 from the wheel. Each configuration had its own empty cache. The repeat used `ninja -t clean` and retained the source and dependencies. Each row is one measurement under concurrent load with a 1.55 CPU quota and two build jobs. See the handoff for the subsequent [GitHub Actions timings on main](../../HANDOFF.md#ci-on-main).
 
 | Build | Compilation and linking, empty / warm cache | CTest, empty / warm |
 |---|---|---|
