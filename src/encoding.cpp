@@ -168,10 +168,14 @@ void Encoder::transition(z3::solver &solver, int t) const {
         solver.add(value(name, t + 1) == expr);
 }
 
+z3::expr Encoder::antecedent(const Property &p, int t) const {
+    return truth(eval(p.lhs.value(), t - (p.delayed ? 1 : 0)));
+}
+
 z3::expr Encoder::holds(const Property &p, int t) const {
     auto rhs = truth(eval(p.rhs, t));
     if (!p.lhs) return rhs;
-    return z3::implies(truth(eval(*p.lhs, t - (p.delayed ? 1 : 0))), rhs);
+    return z3::implies(antecedent(p, t), rhs);
 }
 
 void Encoder::assume(z3::solver &solver, int t) const {

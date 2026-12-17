@@ -27,6 +27,7 @@ class Encoder {
     void assume(z3::solver &solver, int t) const;
     void repeatInputs(z3::solver &solver, int t) const;
     z3::expr eval(ExprId id, int t) const;
+    z3::expr antecedent(const Property &property, int t) const;
     z3::expr holds(const Property &property, int t) const;
     z3::expr goal(const Property &property, int t) const;
     Trace trace(const z3::model &solution, int end) const;

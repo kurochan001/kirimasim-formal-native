@@ -75,6 +75,8 @@ struct Property {
     std::optional<ExprId> lhs;
     ExprId rhs;
     bool delayed;
+
+    bool hasAntecedent() const { return kind == Assert && lhs.has_value(); }
 };
 
 struct Model {
@@ -122,8 +124,10 @@ struct Result {
 };
 
 Model readDesign(const std::string &top, const std::string &source);
-Result search(const Model &model, int depth, const Budget &budget);
+enum class SearchMode { Properties, Antecedents };
+Result search(const Model &model, int depth, const Budget &budget,
+              SearchMode mode = SearchMode::Properties);
 int report(const Model &model, int depth, const Result &result, const Options &options,
-           const std::filesystem::path &dir);
+           const std::filesystem::path &dir, const Result *antecedents);
 
 } // namespace native

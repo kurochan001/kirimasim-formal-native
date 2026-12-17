@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` は1ビットの有界検査317件と多ビットの有界検査100件、階層の12件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、帰納的検査とその乱択差分、多ビットの個別例と乱択差分、組合せ論理、定数と分岐、階層、深い検査の個別例と乱択差分、即時アサーション、反例の出力、ビルド設定の16試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
+`native-shared` は1ビットの有界検査317件と多ビットの有界検査100件、階層の12件を確認します。`KF_SHARED_TESTS` を省略した新規ビルドでは、スモーク、乱択差分、CLI、時間予算、帰納的検査とその乱択差分、多ビットの個別例と乱択差分、組合せ論理、定数と分岐、階層、深い検査の個別例と乱択差分、即時アサーション、前件の到達性、反例の出力、ビルド設定の17試験が動きます。別のビルドに `-DKF_SANITIZERS=ON` を指定すると検査器に ASan と UBSan が付きます。[個別の実行方法](HANDOFF.ja.md#共通テストの使い方)も参照してください。
 
 `native-machines` は共通の4状態機械8表と各表の1ビット故障を有界検査と帰納的検査で照合します。`native-packed-machines` は同じ遷移表を幅2のレジスタで有界検査します。
 
@@ -141,6 +141,12 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
 - `reason` は `witness`（証拠あり）、`bound_exhausted`（指定深さを完了）、`query_timeout`（1問の上限）、`total_timeout`（全体の上限）、`unknown`（その他の未決着）、`inconsistent`（合法な経路が消失）のいずれかです。1問が未決着でも他の目標を調べます。経路の検査や全体の予算で探索が止まると `stop_reason` も記録します。取得済みの証拠は保持します。
 
 深さ32以上では、8サンプルを調べた後、残りの範囲をまとめて検査できるか試します。どの合法な状態でも現在の入力を繰り返せば経路を延長できることと、未検出の目標が新たに成立しないことの両方を確認します。確認できなければ通常の探索を続けます。`checked_samples` にはまとめて確認した範囲も含めます。判定は指定した深さに限ります。
+
+### アサーションの前提条件を確認する
+
+`build/kirimasim-formal-native --antecedents toggle 5 examples/toggle.sv out-trigger` は通常の検査に続けて、各 `assert` の含意の前件や即時検査を実行する条件が成立するかを調べます。仮定を満たす入力と状態を使い、残り時間を共有します。診断の結果は通常の判定と終了値に影響しません。`--details` も有効になります。
+
+`properties[].antecedent` の `status` は `REACHED`、`NOT_REACHED`、`INCONCLUSIVE` のいずれかです。到達した場合、`sample` は前件が成立した時点、`completion_sample` は後件を観測する時点です。`|=>` では次の時点まで合法な経路が必要で、`trace` はそこまで含みます。`checked_samples` は後件の観測時点を基準に数えます。未達は指定した深さに限ります。
 
 ### 1ビットの帰納的検査（試験機能）
 

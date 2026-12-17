@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs sixteen local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, hierarchy, long bounds, immediate assertions, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs seventeen local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, vectors, combinational logic, constants, branching, hierarchy, long bounds, immediate assertions, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -141,6 +141,12 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
 - `reason` is `witness`, `bound_exhausted`, `query_timeout`, `total_timeout`, `unknown` or `inconsistent`. A goal query that times out leaves other goals eligible for checking. If a path query is undecided or the total budget expires, `stop_reason` records why the search stopped. Earlier witnesses remain valid.
 
 At depths of 32 or more, after eight samples the checker tries to discharge the remaining bound at once. It checks that every legal frame can be extended by repeating its inputs and that no outstanding goal can first occur later. If either check is inconclusive or fails, ordinary search continues. `checked_samples` includes samples discharged together. All verdicts remain bounded by the requested depth.
+
+### Check whether an assertion can trigger
+
+`build/kirimasim-formal-native --antecedents toggle 5 examples/toggle.sv out-trigger` first checks the original properties. It then uses the remaining budget to look for legal activation of each assertion's implication or immediate execution guard. This diagnostic enables `--details` and preserves the original verdict and exit code.
+
+The `status` of `properties[].antecedent` can be `REACHED`, `NOT_REACHED` or `INCONCLUSIVE`. On a hit, `sample` is the triggering sample and `completion_sample` is the sample at which the consequent is observed. For `|=>` the path must stay legal through that next sample and the `trace` includes it. `checked_samples` counts completion samples. A miss applies only within the specified depth.
 
 ### One-bit induction (experimental)
 

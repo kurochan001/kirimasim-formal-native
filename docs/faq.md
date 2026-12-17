@@ -136,6 +136,8 @@ Even then, a counterexample found up to sample 0 stays in the individual results
 
 Limit input constraints to those that the external specification can justify. In particular, check that you have not already fixed with `assume` an output value that you want to check. Next, put `cover`s on the antecedent of each `assert` and on important behavior such as reset release or back-to-back requests. If one is not reached, remove the assumptions one at a time to find which one blocks the behavior. The current version does not detect vacuous success exhaustively and automatically.
 
+Add `--antecedents` to look for legal triggers of each implication. If an assertion is `BOUNDED_SAFE` but `antecedent.status` is `NOT_REACHED`, no path exercises the consequent within the bound. Check that reset can be released and the bound includes the next observation after a delayed trigger.
+
 ## Problems when running
 
 ### Q14. No `report.json` is created. Where do I look?

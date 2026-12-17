@@ -14,6 +14,7 @@ constexpr std::string_view usage =
     "DEPTH is 2..256 samples. NEW_DIR must not exist.\n"
     "  --induct LABEL        Check a candidate for one assert or cover in induction.json\n"
     "  --invariant EXPR      State predicate for --induct (default: negate the goal)\n"
+    "  --antecedents         Also check assertion triggers within the bound\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
     "  --query-timeout-ms N  Limit each solver query (default 3000 ms)\n"
     "  --total-timeout-s N   Limit elapsed search time from startup (default unlimited)\n"
@@ -30,6 +31,7 @@ unsigned positive(std::string_view key, std::string_view text) {
 
 struct Command : native::Options {
     std::optional<std::string> target, invariant;
+    bool antecedents = false;
 };
 
 std::vector<std::string> parse(int argc, char **argv, Command &options) {
@@ -48,6 +50,10 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         options.details = true;
         if (arg == "--details" && !detailsSet) {
             detailsSet = true;
+            continue;
+        }
+        if (arg == "--antecedents" && !options.antecedents) {
+            options.antecedents = true;
             continue;
         }
         auto split = arg.find('=');
@@ -76,6 +82,8 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
             options.budget.totalSeconds = n;
         }
     }
+    if (options.target && options.antecedents)
+        throw std::invalid_argument("--antecedents is only available for bounded checks");
     if (options.target && args.size() != 3)
         throw std::invalid_argument("expected --induct LABEL TOP SOURCE.sv NEW_DIR (see --help)");
     if (!options.target && options.invariant)
@@ -123,7 +131,14 @@ int main(int argc, char **argv) {
         if (!std::filesystem::create_directory(args[3]))
             throw std::invalid_argument("output directory already exists");
         auto result = native::search(model, depth, options.budget);
-        return native::report(model, depth, result, options, args[3]);
+        // Run diagnostics after the regular search so they cannot change its
+        // solver state, witnesses or verdict. Both passes share the same deadline.
+        std::optional<native::Result> antecedents;
+        if (options.antecedents)
+            antecedents =
+                native::search(model, depth, options.budget, native::SearchMode::Antecedents);
+        return native::report(model, depth, result, options, args[3],
+                              antecedents ? &*antecedents : nullptr);
     } catch (const std::invalid_argument &e) {
         std::cerr << "invalid or unsupported: " << e.what() << '\n';
         return 2;

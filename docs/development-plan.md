@@ -162,6 +162,8 @@ Combinational logic (M3) is in neither the handoff's P2 nor the shared specifica
 
 ### P3 Arrays, reset, SVA, counterexample replay
 
+**Antecedent reachability, 2026-12-17.** `--antecedents` checks triggers after the primary run using the remaining budget. The path must stay legal through the consequent sample. [Enumeration](../tests/antecedents.py) matched on 1,500 circuits (seed 771). At depth 12 the 96 checks against the shared `vacuity.py` detected reading an antecedent one sample late. A bounded miss leaves unbounded reachability open.
+
 **Immediate assertions, 2026-12-17.** The [tests](../tests/immediate.py) compared branches, assumptions, earliest samples and witnesses over all inputs of 1,500 circuits (seed 491). They detected replacing the conjunction of a branch and a cover condition with a disjunction. A proposed shared test would check labels and samples for immediate and concurrent forms of the same FIFO checks.
 
 **Witness replay, 2026-12-17.** The [replay tool](../tools/replay.py) exports a VCD and compares every input and state before each rising edge in the kirimasim waveform. The [tests](../tests/replay.py) exercised 1,000 generated waveforms and detected a fault omitting a child register path. The 429 shared runs at `43058a8` produced 1,764 witnesses with 7,230 verified samples and 179 mutant/control replay pairs using kirimasim 0.6.2 (`f49ffb9c1485`). A shared case could initialize a child register and check the first observation.

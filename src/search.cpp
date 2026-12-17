@@ -5,17 +5,29 @@
 
 namespace native {
 namespace {
+// Sample t is always the completion edge. A next-cycle antecedent at t-1
+// only counts when a legal path reaches t, even in the diagnostic pass.
+struct Target {
+    const Property &p;
+    std::size_t index;
+    SearchMode mode;
+
+    z3::expr event(const Encoder &encoder, int t) const {
+        return mode == SearchMode::Antecedents ? encoder.antecedent(p, t) : encoder.goal(p, t);
+    }
+};
+
 // The first eight samples have a legal path and exact BMC results. Try to
 // discharge the rest of a long bound without changing the bounded verdicts.
 // These optional checks have no initial constraints. Inconclusive checks always
 // fall back to the original search, whose solver and witnesses stay untouched.
-bool canFinishBound(const Model &model, const Result &prefix, Budget budget) {
-    std::vector<const Property *> remaining;
-    for (std::size_t i = 0; i < model.properties.size(); ++i) {
-        const auto &p = model.properties[i];
-        const auto &finding = prefix.findings[i];
+bool canFinishBound(const Model &model, const std::vector<Target> &targets, const Result &prefix,
+                    Budget budget) {
+    std::vector<Target> remaining;
+    for (const auto &target : targets) {
+        const auto &finding = prefix.findings[target.index];
         if (finding.stop) return false;
-        if (p.kind != Property::Assume && finding.trace.empty()) remaining.push_back(&p);
+        if (finding.trace.empty()) remaining.push_back(target);
     }
 
     budget.queryMs = std::min(budget.queryMs, 100u);
@@ -41,8 +53,8 @@ bool canFinishBound(const Model &model, const Result &prefix, Budget budget) {
 
     auto hit = [&](int t) {
         auto goal = ctx.bool_val(false);
-        for (auto p : remaining)
-            goal = goal || encoder.goal(*p, t);
+        for (const auto &target : remaining)
+            goal = goal || target.event(encoder, t);
         return goal;
     };
 
@@ -65,7 +77,14 @@ bool canFinishBound(const Model &model, const Result &prefix, Budget budget) {
 }
 } // namespace
 
-Result search(const Model &model, int depth, const Budget &budget) {
+Result search(const Model &model, int depth, const Budget &budget, SearchMode mode) {
+    std::vector<Target> targets;
+    for (std::size_t i = 0; i < model.properties.size(); ++i) {
+        const auto &p = model.properties[i];
+        if (mode == SearchMode::Properties ? p.kind != Property::Assume : p.hasAntecedent())
+            targets.push_back({p, i, mode});
+    }
+    if (targets.empty()) return {};
     z3::context ctx;
     Encoder encoder(model, ctx);
     Queries queries(ctx, budget);
@@ -79,11 +98,10 @@ Result search(const Model &model, int depth, const Budget &budget) {
             result.pathStop = Stop::TotalTimeout;
             break;
         }
-        if (t == 8 && depth >= 32 && canFinishBound(model, result, budget)) {
-            for (std::size_t i = 0; i < result.findings.size(); ++i) {
-                auto &finding = result.findings[i];
-                if (model.properties[i].kind != Property::Assume && finding.trace.empty())
-                    finding.checkedSamples = depth;
+        if (t == 8 && depth >= 32 && canFinishBound(model, targets, result, budget)) {
+            for (const auto &target : targets) {
+                auto &finding = result.findings[target.index];
+                if (finding.trace.empty()) finding.checkedSamples = depth;
             }
             break;
         }
@@ -100,15 +118,14 @@ Result search(const Model &model, int depth, const Budget &budget) {
             result.firstIllegal = t;
             break;
         }
-        for (std::size_t i = 0; i < model.properties.size(); ++i) {
-            const auto &p = model.properties[i];
-            auto &finding = result.findings[i];
-            if (p.kind == Property::Assume || !finding.trace.empty() || finding.stop) continue;
-            if (p.delayed && !t) {
+        for (const auto &target : targets) {
+            auto &finding = result.findings[target.index];
+            if (!finding.trace.empty() || finding.stop) continue;
+            if (target.p.delayed && !t) {
                 finding.checkedSamples = 1; // No obligation can finish at sample zero.
                 continue;
             }
-            auto term = encoder.goal(p, t);
+            auto term = target.event(encoder, t);
             solver.push();
             solver.add(term);
             auto answer = queries.check();
@@ -125,6 +142,13 @@ Result search(const Model &model, int depth, const Budget &budget) {
             }
         }
         if (result.pathStop) break;
+        // Only the primary pass needs path feasibility for the entire bound.
+        if (mode == SearchMode::Antecedents &&
+            std::ranges::all_of(targets, [&](const Target &target) {
+                const auto &f = result.findings[target.index];
+                return !f.trace.empty() || f.stop.has_value();
+            }))
+            break;
     }
     return result;
 }

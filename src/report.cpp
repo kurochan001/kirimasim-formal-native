@@ -76,10 +76,28 @@ std::string_view reason(const Finding &finding, const Result &result, int depth)
     if (result.pathStop) return nameOf(*result.pathStop);
     throw std::logic_error("incomplete goal without a reason");
 }
+
+void writeAntecedent(std::ostream &out, const Property &property, const Result &result,
+                     std::size_t index, int depth) {
+    const auto &check = result.findings.at(index);
+    const auto &trace = check.trace;
+    const char *status = !trace.empty()                  ? "REACHED"
+                         : check.checkedSamples == depth ? "NOT_REACHED"
+                                                         : "INCONCLUSIVE";
+    out << R"(,"antecedent":{"status":")" << status << R"(","reason":")"
+        << reason(check, result, depth) << R"(","checked_samples":)" << check.checkedSamples;
+    if (!trace.empty()) {
+        auto last = trace.size() - 1;
+        out << R"(,"sample":)" << last - (property.delayed ? 1 : 0) << R"(,"completion_sample":)"
+            << last << R"(,"trace":)";
+        writeTrace(out, trace);
+    }
+    out << '}';
+}
 } // namespace
 
 int report(const Model &model, int depth, const Result &result, const Options &options,
-           const std::filesystem::path &dir) {
+           const std::filesystem::path &dir, const Result *antecedents) {
     bool inconsistent = result.firstIllegal >= 0;
     bool pending = result.pathStop.has_value();
     bool failed = false, uncovered = false, anyAssert = false;
@@ -111,6 +129,7 @@ int report(const Model &model, int depth, const Result &result, const Options &o
         if (options.details)
             out << R"(,"reason":")" << reason(finding, result, depth) << R"(","checked_samples":)"
                 << finding.checkedSamples;
+        if (antecedents && p.hasAntecedent()) writeAntecedent(out, p, *antecedents, i, depth);
         if (!trace.empty()) {
             out << ",\"sample\":" << trace.size() - 1 << ",\"trace\":";
             writeTrace(out, trace);

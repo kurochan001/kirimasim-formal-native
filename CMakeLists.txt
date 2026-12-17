@@ -107,6 +107,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-long-random COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_diff.py"
     $<TARGET_FILE:kirimasim-formal-native> 60 44 40)
+  add_test(NAME native-antecedents COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/antecedents.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-immediate COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/immediate.py"
     $<TARGET_FILE:kirimasim-formal-native> 40 1)
   add_test(NAME native-replay COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py"
@@ -117,6 +119,8 @@ if(BUILD_TESTING)
   if(KF_SHARED_TESTS)
     add_test(NAME native-shared COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared.py"
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
+    add_test(NAME native-shared-antecedents COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/antecedents.py"
+      $<TARGET_FILE:kirimasim-formal-native> --shared "${KF_SHARED_TESTS}")
     add_test(NAME native-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
     add_test(NAME native-packed-machines COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sweep_native.py"

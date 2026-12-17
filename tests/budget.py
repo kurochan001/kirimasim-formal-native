@@ -86,7 +86,7 @@ check(r["first_illegal"] == 1 and findings(r) == {
 }, r)
 
 
-def pigeonhole(n):
+def pigeonhole(n, trigger=False):
     # An unsatisfiable cover between two trivial goals makes the two limits observable.
     bits = [[f"x{p}_{h}" for h in range(n - 1)] for p in range(n)]
     terms = ["(" + " || ".join(row) + ")" for row in bits]
@@ -94,14 +94,21 @@ def pigeonhole(n):
     while len(terms) > 1:
         terms = ["(" + " && ".join(terms[i:i+2]) + ")" for i in range(0, len(terms), 2)]
     inputs = ",".join(itertools.chain.from_iterable(bits))
+    statement = (f"assert property (@(posedge clk) {terms[0]} |-> 1'b1)" if trigger else
+                 f"cover property (@(posedge clk) {terms[0]})")
     return f"""module m(input logic clk,{inputs});
       hit: cover property (@(posedge clk) 1'b1);
-      hard: cover property (@(posedge clk) {terms[0]});
+      hard: {statement};
       ok: assert property (@(posedge clk) 1'b1);
     endmodule
     """
 
 
+# The implication is trivial. Its antecedent alone is difficult to resolve.
+r = run(pigeonhole(12, trigger=True), 0, "--antecedents", "--query-timeout-ms", "100")
+check(r["status"] == "BOUNDED_SAFE" and r["properties"][1]["antecedent"] == {
+    "status": "INCONCLUSIVE", "reason": "query_timeout", "checked_samples": 0,
+}, r)
 hard = pigeonhole(12)
 r = run(hard, 4, "--query-timeout-ms", "100")
 check(findings(r) == {
@@ -118,6 +125,10 @@ check(r["stop_reason"] == "total_timeout" and findings(r) == {
 with tempfile.TemporaryDirectory() as work:
     sv, out = Path(work) / "hard.sv", Path(work) / "out"
     sv.write_text(hard)
+    p = subprocess.run([exe, "--induct", "hard", "--antecedents", "m", sv, out],
+                       text=True, capture_output=True, timeout=15)
+    check(p.returncode == 2 and not out.exists() and
+          p.stderr.startswith("invalid or unsupported:"), p)
     p = subprocess.run([exe, "--induct", "hard", "--invariant", "1'b1", "m", sv, out,
                         "--query-timeout-ms=100"], text=True, capture_output=True, timeout=15)
     check(p.returncode == 4, p)
