@@ -4,7 +4,7 @@
 
 2026年12月17日。共通仕様は [0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) です。
 
-**現在地**　P1.2 のビルド検査と CLI、P2 M0 の実装分割を手元で検証しました。単一クロックの多ビット BMC に加えて1ビットの帰納的検査をオプションで試せます。分割前の `ccab7a2` と共通テスト `43058a8` の有界検査317件を比較し、全件で `report.json` がバイト単位で一致しました。
+**現在地**　`ac34740` で macOS と Ubuntu の通常版・サニタイザー版の各30試験が通りました。P2 の M0〜M7 に加えて、小規模メモリー、即時検査、固定長シーケンス、前件の到達性、波形の照合を扱えます。共通試験 `43058a8` の1ビット317件は分割前の `ccab7a2` と `report.json` がバイト単位で一致しました。候補の検査 `--induct` と k 帰納法 `--k-induct` は別々の試験機能です。
 
 **次の作業**　[CI](.github/workflows/native.yml) の Linux 2 構成を PR と main で確かめ、キャッシュの有無と所要時間を記録します。[開発計画](docs/development-plan.ja.md) の P1.3 はオプションで実装しました。[共通仕様 0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) は時間予算 0 を終了値 2 で拒否します。この案に合わせて0を拒否し、実際に時間切れになる検査で未決着を試験します。多ビットの値の表現は D4 と一致します。
 
@@ -25,7 +25,20 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-通常の CTest は24本です。`native-k-induction` は基底と帰納段階を全列挙と照合します。`native-indexing` は可変ビット選択と同一時点の書き込み順序を確認します。`native-sequences` は固定遅延と連続反復を全列挙と照合します。`native-memories` は同時読み書きとアドレスの範囲を検査します。`native-temporal`、`native-random-temporal`、`native-sampled` は次周期の仮定とサンプル比較を確認します。`native-antecedents` は含意の前件と即時検査の実行条件を確認します。`native-immediate` は即時検査と分岐の有効条件を全列挙と照合します。`native-replay` は波形の出力、時点の照合、不正な証拠の拒否を確認します。`native-instances` は生成した階層ごとのラベルとデータを調べます。`native-long-bound` と `native-long-random` は深さ32以上の探索を検査します。`native-structure` は定数や `case` の優先順位を検査します。`native-combinational` は記述順を変えた回路を比較します。`native-vectors` と `native-vector-diff` で多ビットの個別例と小さい幅の全入力対を調べます。`native-induction` と `native-random-induction` は帰納的検査を個別例と全列挙で検算します。`native-smoke` は59項目、`native-random-diff` は300設計と全列挙の比較、`native-cli` はヘルプと版の表示、`native-budget` は詳細出力、引数の拒否、検査別と全体の時間切れ、`native-build-config` は外部ビルドの設定エラーを確認します。例題は `BOUNDED_SAFE`、`cp_high` は時点0で到達します。依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で slang と Z3 を両方ソースから作る構成も確認しました。`c4e086c` で設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
+トグルの例では `BOUNDED_SAFE` になり、`cp_high` は時点0で成立します。通常の CTest は24本です。`-R` で絞るときは表の名前に `native-` を付けます。共通試験を設定すると6本増えます。
+
+| 試験名（`native-` を省略） | 確認内容 |
+| --- | --- |
+| `smoke`、`random-diff` | 59項目と乱択300回路の全列挙 |
+| `cli`、`budget`、`build-config` | 版、終了値、検査ごとと全体の時間切れ、依存先の設定エラー |
+| `vectors`、`vector-diff`、`indexing`、`memories` | 算術、符号、添字範囲、部分書き込みと読み出しの衝突 |
+| `combinational`、`structure`、`instances` | 依存関係、定数、分岐の優先順位、階層ラベル |
+| `long-bound`、`long-random` | 深さ32以上での経路延長と遅い違反 |
+| `temporal`、`random-temporal`、`sampled`、`sequences` | 次周期の仮定、サンプル比較、固定遅延、連続反復 |
+| `immediate`、`antecedents`、`replay` | 即時検査の分岐条件、前件の到達性、波形と不正な証拠 |
+| `induction`、`random-induction`、`k-induction` | 候補の3条件と k 帰納法の基底・帰納段階 |
+
+依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で `c4e086c` の slang と Z3 をソースから作る構成は設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
 
 ## 共通テストの使い方
 
@@ -57,7 +70,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 python3 -B tests/sweep_native.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536
 ```
 
-L1 の4構成を確認するには、信頼する kirimasim-unr のチェックアウトを指定します。`--sim` は native の各到達例を直前と到達時点までの2回再生します。`--informal` はフォークの最初の到達時点を照合します。どちらも省略できます。UNR 本体の native 向け読み取り処理は1ビット用なので、[この試験](tests/l1.py)から UNR のテストベンチ生成処理に直接入力列を渡します。
+L1 の4構成を確認するには、信頼する kirimasim-unr のチェックアウトを指定します。`--sim` は native の各到達例を直前と到達時点までの2回再生します。`--informal` はフォークの最初の到達時点を照合します。どちらも省略できます。[この試験](tests/l1.py)では UNR のテストベンチ生成処理に直接入力列を渡します。UNR `3603bbb` では多ビットの結果を読み込む `analyze` も検証しました。同じ版の `tests/README.md` の手順に従って各機能を有効にします。
 
 ```bash
 python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KIRIMASIM" --informal "$INFORMAL"
@@ -74,15 +87,16 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [Encoder](src/encoding.cpp) | 代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。[シーケンスの読み取り](src/sequence.cpp)で各条件の位置を決め、直前の時点が必ずある場合に `$past` を許します。 |
 | [search](src/search.cpp) | 各時点で仮定を先に調べ、目標ごとに最初の証拠を保存します。後で経路が消えても保存済みの証拠は有効です。 |
 | [induct](src/induction.cpp) | 候補は状態だけを参照します。3つの式を別々に解き、初期値は包含の検査だけに課します。 |
+| [kInduct](src/k_induction.cpp) | 基底は初期状態から調べます。帰納段階では状態の重複を禁じ、初期値を課しません。帰納段階だけの反例に終了値1を返しません。 |
 | [report](src/report.cpp) | 個別判定と全体判定を集計し、JSON と終了値を返します。 |
 
 検査の深さは2〜256サンプルです。`report.json` の `schema` は `kirimasim-formal/1`、`backend` は `native` です。`sample` は0始まり、`trace` はその時点までの入力と状態を含みます。未達の cover は個別に `NOT_REACHED` とし、全体は未決着にします。終了値の対応表は README にあります。
 
-## P2 の推奨順序と合格条件
+## 次に確認すること
 
-1. **型と出力形式を先に決める。** 幅、符号、宣言の左右の添字を持ち、slang の暗黙変換を保持します。Bool と幅1の BitVec の境界を明示します。多ビットの JSON 表現は共通テスト担当と決め、既存スカラーの0と1を引き続き読めることを確認します。
-2. **最小の算術試験を通す。** 幅2の加算器で全16入力対と桁あふれを検査します。同期カウンターではリセット、保持、3から0への折返し、誤実装での最初の違反位置を独立の期待値と照合します。比較、符号拡張、固定部分選択を順に追加します。
-3. **FIFO 制御に広げる。** 段数1と3で占有数、空・満杯、同時要求、再リセットを検査します。非ゼロ下限と昇順の選択、部分書込みの優先順位は個別に試験します。データ配列と非有界証明は後続です。
-4. **回帰を確認する。** 既存23項目を保持し、[共通テスト](https://github.com/kurochan001/kirimasim-formal-tests) で既存42実行の判断が変わらないことを確認します。試験を追加したときは既存分と追加分を分けて報告します。
+1. GitHub Actions の Release と ASan・UBSan で、キャッシュの有無による所要時間と終了値を記録します。
+2. P3 ではリセットと `disable iff` が保留です。時点間の動作と観測の順序を決めてから、同じ条件を RTL と独立の期待値に書きます。4値が必要な入力は引き続き拒否します。
+3. k 帰納法で履歴に依存する式を扱う場合は、その履歴を状態の重複判定にも含めます。共通仕様の非有界判定と証明書の扱いは別途合意が必要です。
+4. 構文を追加するときは、受理例、隣接する拒否例、乱択差分、検査器に意図的な誤りを入れた結果を残します。既存の1ビット317件、多ビット100件、階層12件と追加分を区別します。
 
 移植元と変換の誤りを共有しないよう、他方式の判定結果だけで期待値を決めず、仕様、独立列挙、kirimasim の再生で照合します。上流や他リポジトリのソース、非公開の回帰データはこの実装に取り込みません。

@@ -27,8 +27,8 @@ CASES = {
 
 
 def replay_hit(sim, plan, source, prop, signals):
-    # Use UNR's testbench generator directly until its report reader takes
-    # fixed-width binary strings. Only the input sequence is driven.
+    # This check isolates the first hit with two simulation lengths. The
+    # consumer's analyze tests also check signal metadata and the full trace.
     from kirimasim_unr import replay
     from kirimasim_unr.plan import FormalInput
 

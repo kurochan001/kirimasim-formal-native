@@ -4,7 +4,7 @@
 
 2026-12-17. The shared specification is [0.2 (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md).
 
-**Current state.** The P1.2 build checks and CLI and the P2 M0 implementation split passed local tests. One-bit induction is available alongside single-clock BMC for scalars and packed vectors. All 317 bounded runs from shared tests `43058a8` produced byte-identical `report.json` files compared with the pre-split checker at `ccab7a2`.
+**Current state.** At `ac34740` all 30 tests passed in both Release and sanitizer builds on macOS and Ubuntu. The checker handles the P2 M0–M7 examples plus small memories, immediate checks, fixed sequences, assertion triggers and waveform comparison. The 317 one-bit reports from shared tests `43058a8` were byte-identical to `ccab7a2` before the split. Candidate checking (`--induct`) and k-induction (`--k-induct`) are separate experiments.
 
 **Next work.** Verify both Linux [CI jobs](.github/workflows/native.yml) on PRs and main. Record timings with and without the cache. P1.3 of the [plan](docs/development-plan.md) is opt-in. The [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) rejects a zero budget with exit code 2. The CLI follows that proposal. The timeout tests use a real solver deadline. The multi-bit value format agrees with D4.
 
@@ -25,7 +25,20 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv "$tmp/run"
 cat "$tmp/run/report.json"
 ```
 
-CTest runs twenty-four local tests. `native-k-induction` checks the base and step against enumeration. `native-indexing` checks variable bit indices and write order. `native-sequences` compares fixed delays and consecutive repetitions with enumeration. `native-memories` checks read/write collisions and address ranges. `native-temporal`, `native-random-temporal` and `native-sampled` check next-cycle assumptions and sample comparisons. `native-antecedents` checks implication triggers and immediate execution guards. `native-immediate` enumerates the active branches of immediate checks. `native-replay` covers waveform export, sampling and rejection of invalid evidence. `native-instances` checks generated paths and data per instance. `native-long-bound` and `native-long-random` cover searches of at least 32 samples. `native-structure` checks constants and `case` priority. `native-combinational` checks permutations of combinational processes. `native-vectors` and `native-vector-diff` cover directed examples and all input pairs of small vector designs. `native-induction` and `native-random-induction` check directed cases and enumeration. `native-smoke` covers 59 cases, `native-random-diff` compares 300 designs with exhaustive enumeration, `native-cli` checks usage and version reporting, `native-budget` checks reporting and both time limits, and `native-build-config` checks invalid imported builds. The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Use a separate build directory when changing dependencies or ABI. A clean Ubuntu 24.04 ARM64 build of `c4e086c` compiled both slang and Z3 from source in 40 min 17 s including configuration with two build jobs. All 14 tests at that revision passed in 52 s.
+The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. There are 24 local CTest entries. Include the `native-` prefix when selecting a test with `-R`. Enabling the shared tests adds six entries.
+
+| Test names without `native-` | What to check |
+| --- | --- |
+| `smoke`, `random-diff` | 59 directed checks and enumeration for 300 generated circuits |
+| `cli`, `budget`, `build-config` | Versions, exit codes, query and total timeouts, invalid dependencies |
+| `vectors`, `vector-diff`, `indexing`, `memories` | Arithmetic, signs, index ranges, overlapping writes and reads |
+| `combinational`, `structure`, `instances` | Dependencies, constants, branch priority and hierarchical names |
+| `long-bound`, `long-random` | Path extension and late failures at depths of 32 or more |
+| `temporal`, `random-temporal`, `sampled`, `sequences` | Next-cycle assumptions, sample comparisons, fixed delays and consecutive repetition |
+| `immediate`, `antecedents`, `replay` | Execution guards, triggers, waveform sampling and invalid evidence |
+| `induction`, `random-induction`, `k-induction` | Three candidate obligations, the initialized base and the induction step |
+
+Use a separate build directory when changing dependencies or ABI. A clean Ubuntu 24.04 ARM64 build of `c4e086c` with slang and Z3 built from source took 40 min 17 s including configuration with two build jobs. All 14 tests at that revision passed in 52 s.
 
 ## Using the shared tests
 
@@ -57,7 +70,7 @@ By default the script runs nine suites in a temporary directory. Use `--depths 2
 python3 -B tests/sweep_native.py build/kirimasim-formal-native ../kirimasim-formal-tests --stop 65536
 ```
 
-For the four L1 configurations, provide a trusted kirimasim-unr checkout. Optional `--sim` replays the prefix before each native hit and then the prefix including it. Optional `--informal` checks earliest hits on the fork. The UNR native reader expects one-bit values, so [this test](tests/l1.py) passes input sequences directly to its testbench generator.
+For the four L1 configurations, provide a trusted kirimasim-unr checkout. Optional `--sim` replays the prefix before each native hit and then the prefix including it. Optional `--informal` checks earliest hits on the fork. [This test](tests/l1.py) passes inputs directly to the testbench generator. The UNR `analyze` reader at `3603bbb` also passed the multi-bit tests. See `tests/README.md` at that UNR revision to enable each feature.
 
 ```bash
 python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KIRIMASIM" --informal "$INFORMAL"
@@ -74,15 +87,16 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [Encoder](src/encoding.cpp) | Right-hand sides read the old frame. The last enabled assignment wins. The [sequence reader](src/sequence.cpp) supplies offsets. Require a previous sample for `$past`. |
 | [search](src/search.cpp) | Check assumptions first at each sample. Retain the first witness for each goal even if paths end later. |
 | [induct](src/induction.cpp) | Candidates refer only to state. Check three formulas independently and apply initial values only to initiation. |
+| [kInduct](src/k_induction.cpp) | Initialize only the base. Require distinct states in the step. A step-only witness gives exit code 4. |
 | [report](src/report.cpp) | Compute individual and overall verdicts, write JSON and return the exit code. |
 
 The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-formal/1` and `backend` is `native`. `sample` counts from 0, and `trace` holds the inputs and states up to that sample. Each cover that is not reached is marked `NOT_REACHED`, and the overall result is undecided. The table of exit codes is in the README.
 
-## Recommended order and acceptance criteria for P2
+## What to check next
 
-1. **Settle the types and the output format first.** A type carries the width, the signedness and the left and right indices of its declaration, and slang's implicit conversions are kept. Make the boundary between Bool and a width-1 BitVec explicit. Agree on the JSON form of multi-bit values with the owners of the shared tests, and confirm that the existing scalar 0 and 1 can still be read.
-2. **Pass the smallest arithmetic tests.** With a width-2 adder, check all 16 input pairs and the overflow. With a synchronous counter, compare reset, hold, the wrap from 3 to 0 and the first violation in a faulty implementation with independent expectations. Then add comparison, sign extension and fixed part-selects, in that order.
-3. **Extend to FIFO control.** With FIFOs of 1 and 3 entries, check the occupancy count, empty and full, simultaneous requests and a second reset. Test selects with a nonzero lower bound or an ascending range, and the priority of partial writes, separately. Data arrays and unbounded proofs come later.
-4. **Check for regressions.** Keep the existing 23 items, and confirm with the [shared tests](https://github.com/kurochan001/kirimasim-formal-tests) that the verdicts of the existing 42 runs do not change. When tests are added, report the existing ones and the added ones separately.
+1. Record results and cold and warm build times for the Release and ASan/UBSan jobs on GitHub Actions.
+2. Reset behavior and `disable iff` remain open in P3. Define the behavior between samples and the order of observation before writing the RTL and an independent reference. Continue rejecting cases that require four-state behavior.
+3. For k-induction on history-dependent predicates, include the relevant history in state identity. Unbounded verdicts and certificate handling still need agreement in the shared specification.
+4. For each newly accepted construct, record positive cases, nearby rejections, random differential results and a detected checker mutation. Keep new cases separate from the 317 one-bit, 100 multi-bit and 12 hierarchical runs.
 
 So that this implementation does not inherit errors from its port source or from the translation, do not set expectations from another checker's verdicts alone; check them against the specification, an independent enumeration and replay in kirimasim. Do not bring upstream or other repositories' sources, or private regression data, into this implementation.

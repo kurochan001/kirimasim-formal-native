@@ -32,13 +32,17 @@ kirimasim-unr accepts a proof of unreachability only after it has passed "a chec
 
 ## 2. Current state
 
+**2026-12-17.** The [handoff](../HANDOFF.md) and section 4 record work through `ac34740`. Local tests cover P1.2, P1.3, the P2 examples, selected P3 features, P4a and experimental k-induction. Hosted CI and adoption by the shared specification are unconfirmed.
+
+### Original baseline
+
 These are the results of building and checking `09844f7`. The detailed figures are in the [review record](notes/review-2026-12-13.md).
 
 - Bounded model checking of single-clock, one-bit synchronous circuits works. The existing 23 items, the native checker's 21 runs in the shared tests and the examples in the documents all reproduced.
 - On 9,821 random designs, the verdicts, the first violating samples, `first_illegal` and the counterexamples matched the exhaustive enumeration.
 - Outside the supported scope there were two wrong acceptances: files with syntax errors or a missing `` `include `` were checked, and `default disable iff` was ignored. [PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1) fixed both.
 - This repository's tests alone missed 3 of the 4 faults injected into the checker. PR #1 added the random differential test, and all 4 are now detected.
-- There is no CI, version output, time budget option, multi-bit support, combinational logic, hierarchy or unbounded checking.
+- At this baseline there was no CI, version output, time budget option, multi-bit support, combinational logic, hierarchy or unbounded checking.
 
 ## 3. Overall order
 
