@@ -69,6 +69,7 @@ def main():
     options = parser.parse_args()
     src = options.unr / "docs" / "example-l1"
     sys.path.insert(0, str(options.unr.resolve()))
+    targets = reached = replays = 0
     for name, (depth, hits) in CASES.items():
         plan = json.loads((src / f"plan-{name}.json").read_text())["formal"]
         check(plan["depth"] == depth, plan)
@@ -92,10 +93,16 @@ def main():
                         check(prop["status"] == "COVERED", prop)
                         if options.sim and backend == "native":
                             replay_hit(options.sim.resolve(), plan, source, prop, report["signals"])
+                            replays += 2
                     else:
                         expected = "NOT_REACHED" if backend == "native" else "INCONCLUSIVE"
                         check(prop["status"] == expected, prop)
-                print(name, backend, len(props), "goals matched", flush=True)
+                count = sum(prop["status"] == "COVERED" for prop in props)
+                if backend == "native":
+                    targets += len(props)
+                    reached += count
+                print(name, backend, len(props), "goals matched,", count, "hits", flush=True)
+    print(f"native total: {targets} goals, {reached} hits, {replays} simulated prefixes")
 
 
 if __name__ == "__main__":

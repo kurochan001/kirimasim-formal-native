@@ -138,7 +138,7 @@ The completion criteria are that the two L0 points give the results above; that 
 
 **M7, 2026-12-17.** Checked 12 shared `branches` runs, verified 32 witnesses and replayed eight mutant/control pairs. [250 generated fixtures](../tests/instances.py) cover repeated labels, nested instances, both generate loop directions and parameter overrides. Repeated labels in generated scopes are a proposed shared fixture.
 
-**M4, 2026-12-17.** Compared 30 targets across four [L1](../tests/l1.py) configurations. For all 23 hits kirimasim replayed prefixes before and including the hit. The `gu_stall` cover in `guarded_unit` first hits at sample 13, or 14 in functional mode. [Random tests](../tests/structure.py) checked 500 designs and detected the loss of first-match priority. Proposed shared cases combine overlapping `case` items and constant size casts.
+**M4, 2026-12-17.** Compared 30 targets across four [L1](../tests/l1.py) configurations. For all 22 hits kirimasim replayed prefixes before and including the hit. The `gu_stall` cover in `guarded_unit` first hits at sample 13, or 14 in functional mode. [Random tests](../tests/structure.py) checked 500 designs and detected the loss of first-match priority. Proposed shared cases combine overlapping `case` items and constant size casts.
 
 **M3, 2026-12-17.** Checked [500 combinational designs](../tests/combinational.py) (seed 1) in two process orders for all 16 input pairs. The test detected swapped conditional branches. Proposed shared cases include repeated use of a derived signal and rejection of combinational cycles.
 
