@@ -158,7 +158,7 @@ First check the exit code and standard error. Common causes are the following.
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Dynamic indexing, hierarchical references in expressions, asynchronous reset and `disable iff` are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Indexed part-selects, hierarchical references in expressions, asynchronous reset and `disable iff` are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -194,7 +194,7 @@ There is no preceding observation at sample 0. A true initial `req` constrains `
 
 ### Q24. Why is a two-bit address rejected for a three-word memory?
 
-An unsigned two-bit address can equal 3, outside `mem[0:2]`. To avoid assigning a concrete value to an out-of-range X read, the checker requires the full address type to fit the array. This restriction applies even with an `if` guard or an assumption excluding 3.
+An unsigned two-bit address can equal 3, outside `mem[0:2]`. To avoid assigning a concrete value to an out-of-range X read, the checker requires the full address type to fit the array. This restriction applies even with an `if` guard or an assumption excluding 3. The same rule applies to selecting a bit of a packed vector. A two-bit unsigned index can select a bit of `logic [3:0] q` or `logic [0:3] q`.
 
 ### Q25. How much depth does `req |-> ##2 ack[*2]` need?
 

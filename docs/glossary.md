@@ -12,6 +12,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 |---|---|
 | Formal verification | A method that represents the circuit and its specification mathematically and checks whether the specification holds. Which initial values and inputs are allowed also affects the result. |
 | DUT (Design Under Test) | The circuit being verified. In the example it is the `toggle` module. |
+| Bit-select | `q[i]` selects a single bit of a packed vector. With `logic [0:3] q` the least significant bit is `q[3]`. |
 | Unpacked array | An array with dimensions after the variable name. For example, `logic [7:0] mem [0:3]` contains four independent eight-bit words. |
 | RTL (Register Transfer Level) | A description of how registers update with the clock, and of the logic that determines their values. |
 | State and initial state | A state is the set of values the circuit holds. The state at the first observation point is called the initial state. The example has two initial states, `q=0` and `q=1`. |

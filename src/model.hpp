@@ -47,9 +47,16 @@ struct Binary {
     } op;
     ExprId left, right;
 };
+// The rightmost declared index always denotes the least significant bit.
+struct BitIndex {
+    ExprId selector;
+    int right;
+    bool ascending;
+};
 struct Select {
     ExprId operand;
     unsigned offset;
+    std::optional<BitIndex> index = std::nullopt;
 };
 struct Concat {
     std::vector<ExprId> parts;
@@ -67,6 +74,7 @@ struct Update {
     std::string state;
     ExprId guard, rhs;
     unsigned offset;
+    std::optional<BitIndex> index = std::nullopt;
 };
 
 struct TimedTest {

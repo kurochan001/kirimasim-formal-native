@@ -8,14 +8,20 @@ std::string Words::name(const std::string &base, int index) {
     return base + "[" + std::to_string(index) + "]";
 }
 
-Words Words::indexed(const std::string &base, int lower, int upper, ExprId address, BitType type) {
-    // The two-state model cannot represent an out-of-bounds X. Require every
-    // possible address to be valid even if an assumption would mask the access.
-    require(type.width <= 8, "memory address too wide: " + base);
+std::pair<int, int> indexRange(BitType type, int lower, int upper) {
+    // No declaration has more than 4096 elements. Reject wide subscripts
+    // before shifting. Out-of-range reads would need four-state semantics.
+    require(type.width <= 12, "subscript too wide");
     int count = 1 << type.width;
     int start = type.isSigned ? -count / 2 : 0;
-    require(lower <= start && upper >= start + count - 1,
-            "memory address may be out of range: " + base);
+    int end = start + count - 1;
+    require(lower <= start && upper >= end, "subscript may be out of range");
+    return {start, end};
+}
+
+Words Words::indexed(const std::string &base, int lower, int upper, ExprId address, BitType type) {
+    auto [start, end] = indexRange(type, lower, upper);
+    int count = end - start + 1;
     Words words{{}, address};
     for (int pos = 0; pos < count; ++pos) {
         int index = type.isSigned && pos >= count / 2 ? pos - count : pos;

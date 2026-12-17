@@ -104,7 +104,10 @@ struct Reader {
 
     struct Slice {
         const Expression &base;
+        // The footprint for driver conflicts can include more than the one
+        // bit written by a variable selector on a particular edge.
         unsigned offset, width;
+        std::optional<BitIndex> bit = std::nullopt;
     };
 
     int index(const Expression &expr) const {
@@ -114,7 +117,7 @@ struct Reader {
         return *n;
     }
 
-    Slice slice(const Expression &e) const {
+    Slice slice(const Expression &e, bool past = false) {
         auto locate = [&](const Expression &base, int left, int right) -> Slice {
             auto range = base.type->getFixedRange();
             require(range.containsPoint(left) && range.containsPoint(right),
@@ -128,8 +131,20 @@ struct Reader {
         };
         if (auto sel = e.as_if<ElementSelectExpression>()) {
             if (sel->value().type->isUnpackedArray()) return {e, 0, typeOf(*e.type).width};
-            int i = index(sel->selector());
-            return locate(sel->value(), i, i);
+            auto constant = ASTContext(*top, LookupLocation::max).tryEval(sel->selector());
+            if (constant.isInteger()) {
+                auto i = constant.integer().as<int>();
+                require(i.has_value(), "invalid bit index");
+                return locate(sel->value(), *i, *i);
+            }
+            auto selector = expression(sel->selector(), past);
+            auto range = sel->value().type->getFixedRange();
+            auto [lo, hi] = frontend::indexRange(model.expressions.at(selector).type, range.lower(),
+                                                 range.upper());
+            bool ascending = range.left < range.right;
+            auto first = range.translateIndex(ascending ? hi : lo);
+            return {sel->value(), static_cast<unsigned>(first), static_cast<unsigned>(hi - lo + 1),
+                    BitIndex{selector, range.right, ascending}};
         }
         if (auto sel = e.as_if<RangeSelectExpression>()) {
             require(sel->getSelectionKind() == RangeSelectionKind::Simple,
@@ -323,8 +338,8 @@ struct Reader {
             sel && sel->value().type->isUnpackedArray())
             return memory(*sel, past).read(model);
         if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>()) {
-            auto part = slice(e);
-            return model.add(type, Select{expression(part.base, past), part.offset});
+            auto part = slice(e, past);
+            return model.add(type, Select{expression(part.base, past), part.offset, part.bit});
         }
         if (auto call = e.as_if<CallExpression>()) {
             require(call->isSystemCall() && call->arguments().size() == 1, "unsupported call");
@@ -473,7 +488,7 @@ struct Reader {
             require(!owner || owner == process, "multiple drivers for " + key);
             owner = process;
         }
-        model.updates.push_back({key, guard, rhs, dest.offset});
+        model.updates.push_back({key, guard, rhs, dest.offset, dest.bit});
     }
 
     // Every RHS sees the pre-edge frame. Later NBAs override only under their guard.
@@ -511,7 +526,7 @@ struct Reader {
                     "expected nonblocking assignment without delay");
             auto dest = slice(a->left());
             auto rhs = expression(a->right());
-            require(model.expressions.at(rhs).type.width == dest.width,
+            require(model.expressions.at(rhs).type.width == (dest.bit ? 1u : dest.width),
                     "assignment width mismatch");
             if (auto sel = dest.base.as_if<ElementSelectExpression>();
                 sel && sel->value().type->isUnpackedArray()) {

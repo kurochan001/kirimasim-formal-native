@@ -89,14 +89,18 @@ check(r["signals"]["q"]["signed"], r)
 check(r["properties"][1]["trace"] == [{"q": "1" * 129}, {"q": "0" * 129}], r)
 check(r["properties"][2]["sample"] == 0, r)
 
+invoke("""module m(input logic clk, x);
+  logic [1:0] q, r;
+  always_ff @(posedge clk) begin q <= q[x]; r <= '0; r[x] <= x; end
+  ok: assert property (@(posedge clk) 1'b1 |=> q == $past(q[x]) && r == {$past(x), 1'b0});
+endmodule""")
+
 for body in [
-    "logic [1:0] q; always_ff @(posedge clk) q <= q[x];",
     "logic [1:0] q; always_ff @(posedge clk) q <= q[2];",
     "logic [1:0] q; always_ff @(posedge clk) q <= q[0:1];",
     "logic [1:0] q; always_ff @(posedge clk) q <= q[2:1];",
     "logic [1:0] q; always_ff @(posedge clk) q <= q[0 +: 2];",
     "logic [1:0] q; always_ff @(posedge clk) q[0] <= x;",
-    "logic [1:0] q; always_ff @(posedge clk) begin q <= '0; q[x] <= x; end",
     "logic [1:0] q; always_ff @(posedge clk) q <= {q[1], 1'bz};",
     "logic [1:0] q; always_ff @(posedge clk) q <= 'x;",
     "logic [1:0] q; always_ff @(posedge clk) q <= q[bit'(1'bx)];",

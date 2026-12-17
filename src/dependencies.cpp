@@ -20,9 +20,10 @@ void Model::checkDependencies() const {
         else if (auto b = std::get_if<Binary>(&value)) {
             self(self, b->left);
             self(self, b->right);
-        } else if (auto s = std::get_if<Select>(&value))
+        } else if (auto s = std::get_if<Select>(&value)) {
             self(self, s->operand);
-        else if (auto c = std::get_if<Concat>(&value)) {
+            if (s->index) self(self, s->index->selector);
+        } else if (auto c = std::get_if<Concat>(&value)) {
             for (auto part : c->parts)
                 self(self, part);
         } else if (auto m = std::get_if<Mux>(&value)) {

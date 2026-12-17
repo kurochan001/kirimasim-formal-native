@@ -89,6 +89,15 @@ z3::expr Encoder::eval(ExprId id, int t) const {
     return result;
 }
 
+z3::expr Encoder::bitOffset(const BitIndex &bit, unsigned size, int t) const {
+    // Bounds were checked for the entire subscript type. Extend before
+    // subtracting so a negative index retains its sign.
+    auto sign = model.expressions.at(bit.selector).type.isSigned;
+    auto index = resize(eval(bit.selector, t), size, sign);
+    auto right = ctx.bv_val(bit.right, size);
+    return bit.ascending ? right - index : index - right;
+}
+
 z3::expr Encoder::encode(ExprId id, int t) const {
     const auto &expr = model.expressions.at(id);
     if (auto v = std::get_if<bool>(&expr.value)) return ctx.bool_val(*v);
@@ -134,6 +143,10 @@ z3::expr Encoder::encode(ExprId id, int t) const {
     }
     if (auto selection = std::get_if<Select>(&expr.value)) {
         auto arg = bits(eval(selection->operand, t));
+        if (selection->index) {
+            auto pos = bitOffset(*selection->index, arg.get_sort().bv_size(), t);
+            return nativeValue(z3::lshr(arg, pos).extract(0, 0));
+        }
         return nativeValue(arg.extract(selection->offset + expr.type.width - 1, selection->offset));
     }
     if (auto concat = std::get_if<Concat>(&expr.value)) {
@@ -161,7 +174,14 @@ void Encoder::transition(z3::solver &solver, int t) const {
         auto guard = eval(write.guard, t);
         auto rhs = eval(write.rhs, t);
         auto width = model.expressions.at(write.rhs).type.width;
-        auto updated = replace(dest, rhs, write.offset, width, model.states.at(write.state).width);
+        auto size = model.states.at(write.state).width;
+        auto updated = [&] {
+            if (!write.index) return replace(dest, rhs, write.offset, width, size);
+            // The index and RHS come from the old frame. Apply the mask to
+            // the accumulated destination, including any earlier writes.
+            auto mask = z3::shl(ctx.bv_val(1, size), bitOffset(*write.index, size, t));
+            return z3::ite(rhs, dest | mask, dest & ~mask);
+        }();
         dest = z3::ite(guard, updated, dest);
     }
     for (const auto &[name, expr] : next)
