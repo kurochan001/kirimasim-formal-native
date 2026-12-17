@@ -222,7 +222,9 @@ int reportKInduction(const Model &model, const KTarget &target, int k, const KIn
     out.open(dir / "k-induction.json");
     out << R"({"schema":"kirimasim-formal/k-induction/1","backend":"native","top":")" << model.top
         << R"(","target":")" << target.step.id << R"(","k":)" << k << R"(,"first_sample":)" << first
-        << R"(,"simple_path":true,"assumptions":[)";
+        << R"(,"simple_path":true)";
+    if (target.step.firstCheck()) out << R"(,"step_history_samples":)" << target.step.firstCheck();
+    out << R"(,"assumptions":[)";
     writeAssumptions(out, model);
     out << R"(],"checks":{"base":{"checked_samples":)" << finding.checkedSamples
         << R"(,"status":")";

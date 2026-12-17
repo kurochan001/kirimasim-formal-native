@@ -178,14 +178,16 @@ Three `UNSAT` results give `ALL_UNSAT` (exit 0). Any `SAT` gives `CANDIDATE_REJE
 
 ### k-induction (experimental)
 
-`--k-induct LABEL TOP K SOURCE.sv NEW_DIR` checks one assertion for K from 1 to 255. It accepts scalars and vectors with same-sample assumptions. Select a same-sample assertion or `1'b1 |=> P` where P reads only the current frame. Try the shared `guard.sv` example.
+`--k-induct LABEL TOP K SOURCE.sv NEW_DIR` checks one assertion for K from 1 to 255. It accepts scalars and vectors with same-sample assumptions. Use a same-sample assertion or one whose checks all fall one cycle later, such as `req |=> ack` or `1'b1 |=> $stable(q)`. Try the shared `guard.sv` example.
 
 ```bash
 build/kirimasim-formal-native --k-induct ap_safe guard 2 ../kirimasim-formal-tests/rtl/guard.sv out-k
 cat out-k/k-induction.json
 ```
 
-In `k-induction.json`, `checks.base` checks K observations from the initialized design. `first_sample` is 0, or 1 for `1'b1 |=> P`. The independent `checks.step` starts in an arbitrary state and looks for K successful observations followed by a failure. All states on this path must differ in register or memory contents. Inputs do not count toward state identity.
+In `k-induction.json`, `checks.base` checks K observations from the initialized design starting at `first_sample` (0 or 1). The independent `checks.step` starts in an arbitrary state and looks for K successful observations followed by a failure. The observation states on this path must be distinct.
+
+Normally, registers and memory words define a state. For a check that uses history, `step_history_samples` is 1 and the state also includes the preceding inputs and registers, including memory. The step trace then has K+2 frames, starting with one frame of history. Current inputs never count toward state identity. For `1'b1 |=> P` with a current-frame P, the step needs no history.
 
 | Result | Exit code | Meaning |
 | --- | --- | --- |

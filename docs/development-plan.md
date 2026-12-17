@@ -191,7 +191,9 @@ The completion criteria are those of P3 in the shared specification: compare the
 
 ### P4 k-induction and auxiliary invariants
 
-**Experimental implementation, 2026-12-17.** Checked the [base and step](../src/k_induction.cpp) separately for both shared `guard.sv` versions at K=1..3. [Enumeration](../tests/k_induction.py) on 5,000 designs (seed 302) gave 2,647 base failures, 592 step-only witnesses and 1,761 cases with both UNSAT. Tests caught allowing a repeated state and initializing the induction step. A proposed shared case changes only the input while holding state. History-dependent predicates and external certificate checking are outside this experiment.
+**Experimental implementation, 2026-12-17.** Checked the [base and step](../src/k_induction.cpp) separately for both shared `guard.sv` versions at K=1..3. [Enumeration](../tests/k_induction.py) on 5,000 designs (seed 302) gave 2,647 base failures, 592 step-only witnesses and 1,761 cases with both UNSAT. Tests caught allowing a repeated state and initializing the induction step. A proposed shared case changes only the input while holding state. External certificate checking remains outside this experiment.
+
+**One sample of history, 2026-12-17.** A proposed shared case checks `q |=> !q` on `0 → 1 → 1`. The two observations have the same register contents and different predecessors. K=1 returns `STEP_SAT` and K=2 returns `BASE_FAILED` at sample 2. The [tests](../tests/k_induction.py) detected missing previous registers and missing previous inputs in state identity. They enumerate the base and step separately on generated designs and inspect every reachable transition for `ALL_UNSAT`.
 
 Extend the one step of P4a to k steps, and report the base case and the inductive step separately. Add the constraint that all states on a path are distinct. A counterexample found only in the inductive step is not classified as a violation. The completion criteria are those of P4 in the shared specification.
 

@@ -19,16 +19,18 @@ KTarget prepareKInduction(Model &model, std::string_view label) {
     auto index = static_cast<std::size_t>(it - model.properties.begin());
     if (it->duration() == 0) return {index, *it};
 
-    // For 1'b1 |=> P the base starts observing P at sample 1. Its step
-    // needs only P in the current frame. A history-dependent P would
-    // require extra state both here and in the simple-path constraint.
-    if (it->duration() == 1 && it->lhs.size() == 1 && it->triggerOffset() == 0 &&
-        it->rhs.size() == 1 && !model.usesPast(it->rhs.front().test)) {
+    if (it->firstCheck() != 1 || it->duration() != 1)
+        throw std::invalid_argument("expected all assertion clauses due together at sample 0 or 1");
+
+    // Keep the smaller, memoryless step for 1'b1 |=> P when P only
+    // reads the current frame. The base still starts at sample 1.
+    if (it->lhs.size() == 1 && it->triggerOffset() == 0 && it->rhs.size() == 1 &&
+        !model.usesPast(it->rhs.front().test)) {
         auto trigger = std::get_if<bool>(&model.expressions.at(it->lhs.front().test).value);
         if (trigger && *trigger)
             return {index, {Property::Assert, it->id, {}, {{0, it->rhs.front().test}}}};
     }
-    throw std::invalid_argument("expected a same-cycle assertion or 1'b1 |=> P without history");
+    return {index, *it};
 }
 
 KInduction kInduct(const Model &model, const KTarget &target, int k, const Budget &budget) {
@@ -41,24 +43,27 @@ KInduction kInduct(const Model &model, const KTarget &target, int k, const Budge
     Encoder encoder(model, ctx);
     Queries queries(ctx, budget);
     auto &solver = queries.solver;
-    // The step starts in an arbitrary state. A shortest violating path
-    // cannot repeat a state, since the intervening loop could be removed.
-    for (int t = 0; t <= k; ++t) {
+    // The step starts in an arbitrary state. A history-dependent check
+    // needs one legal predecessor before its K successful observations.
+    const int first = target.step.firstCheck();
+    const int end = first + k;
+    for (int t = 0; t <= end; ++t) {
         if (budget.expired(Budget::Clock::now())) {
             result.step.stop = Stop::TotalTimeout;
             return result;
         }
         if (t) encoder.transition(solver, t - 1);
         encoder.assume(solver, t);
+        if (t < first) continue;
         auto fail = encoder.goal(target.step, t);
-        solver.add(t == k ? fail : !fail);
+        solver.add(t == end ? fail : !fail);
     }
-    encoder.simplePath(solver, k);
+    encoder.simplePath(solver, first, end);
     auto answer = queries.check();
     if (!answer)
         result.step.stop = answer.error();
     else if (*answer == z3::sat)
-        result.step.frames = encoder.trace(solver.get_model(), k);
+        result.step.frames = encoder.trace(solver.get_model(), end);
     return result;
 }
 } // namespace native

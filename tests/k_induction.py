@@ -32,9 +32,9 @@ def invoke(exe, text, k, status, *, top="m", label="p", extra=()):
         return r
 
 
-def generated(exe, rng):
+def generated(exe, rng, history=False):
     k = rng.randint(1, 5)
-    skip = rng.randrange(2)
+    skip = 1 if history else rng.randrange(2)
     init, bad = rng.randrange(4), rng.randrange(4)
     graph = [[rng.randrange(4), rng.randrange(4)] for _ in range(4)]
     # Every state admits at least one input. Some goals further depend on the input.
@@ -43,6 +43,14 @@ def generated(exe, rng):
     terms = "\n".join(f"2'd{q}: q <= x ? 2'd{b} : 2'd{a};" for q, (a, b) in enumerate(graph))
     delay = "1'b1 |=> " if skip else ""
     goal = f"q != 2'd{bad}" + (" || !x" if needs_x else "")
+    if history:
+        delay, triggered = rng.choice([
+            ("x |=> ", lambda q, x, nxt, y: x),
+            ("1'b1 |=> !$changed(q) || ", lambda q, x, nxt, y: q != nxt),
+            ("x ##1 !x |-> ", lambda q, x, nxt, y: x and not y),
+            ("1'b1 |=> $past(x) || ", lambda q, x, nxt, y: not x),
+            ("q[0] |=> !$rose(x) || ", lambda q, x, nxt, y: q & 1 and not x and y),
+        ])
     sv = f"""module m(input logic clk, x);
       logic [1:0] q = 2'd{init};
       always_ff @(posedge clk) case(q)
@@ -53,17 +61,25 @@ def generated(exe, rng):
       other: assert property (@(posedge clk) 1'b0);
     endmodule"""
 
-    def fail(q, x):
-        return q == bad and (x or not needs_x)
+    def fail(path, t):
+        q, x = path[t]
+        return (q == bad and (x or not needs_x) and
+                (not history or triggered(*path[t-1], q, x)))
 
     def paths(length, start, distinct):
         for q0 in start:
             for xs in itertools.product(range(2), repeat=length):
                 rows = []
+                visited = set()
                 q = q0
                 for x in xs:
-                    if (q == blocked and x) or (distinct and any(old == q for old, _ in rows)):
+                    if q == blocked and x:
                         break
+                    if distinct and (rows or not history):
+                        state = (rows[-1], q) if history else q
+                        if state in visited:
+                            break
+                        visited.add(state)
                     rows.append((q, x))
                     q = graph[q][x]
                 else:
@@ -71,14 +87,34 @@ def generated(exe, rng):
 
     base = set()
     for length in range(1 + skip, k + skip + 1):
-        base = {path for path in paths(length, [init], False) if fail(*path[-1])}
+        base = {path for path in paths(length, [init], False) if fail(path, length-1)}
         if base:
             break
-    step = {path for path in paths(k + 1, range(4), True) if fail(*path[-1]) and
-            not any(fail(*row) for row in path[:-1])}
+    end = k + int(history)
+    step = {path for path in paths(end + 1, range(4), True) if fail(path, end) and
+            not any(fail(path, t) for t in range(int(history), end))}
     status = "BASE_FAILED" if base else "STEP_SAT" if step else "ALL_UNSAT"
     r = invoke(exe, sv, k, status)
+    # Cross-check safety without the step's distinct-state rule or any
+    # depth limit. Inspect every legal outgoing edge, including back edges.
+    if status == "ALL_UNSAT":
+        def choices(q):
+            return {(q, x) for x in (0, 1) if not (q == blocked and x)}
+
+        seen = set()
+        todo = choices(init)
+        if not skip:
+            check(not any(fail([row], 0) for row in todo), (r, sv))
+        while todo:
+            row = todo.pop()
+            q, x = row
+            seen.add(row)
+            for nxt in choices(graph[q][x]):
+                check(not fail([row, nxt], 1), (r, sv, row, nxt))
+                if nxt not in seen:
+                    todo.add(nxt)
     check(r["first_sample"] == skip and r["assumptions"] == ["a"], r)
+    check(r.get("step_history_samples", 0) == int(history), r)
     for name, expected in (("base", base), ("step", step)):
         result = r["checks"][name]
         if not expected:
@@ -108,6 +144,24 @@ def directed(exe):
     broken = simple.replace("q <= q", "q <= 1'b1")
     check(invoke(exe, broken, 1, "STEP_SAT")["checks"]["base"]["status"] == "UNSAT", broken)
     check(invoke(exe, broken, 2, "BASE_FAILED")["checks"]["base"]["sample"] == 1, broken)
+    # At the two observation points q is 1 both times. Dropping the preceding
+    # register from state identity would give an unsound ALL_UNSAT at K=1.
+    delayed = broken.replace("clk, x", "clk").replace("!q", "q |=> !q")
+    r = invoke(exe, delayed, 1, "STEP_SAT")
+    check([f["q"] for f in r["checks"]["step"]["frames"]] == [0, 1, 1], r)
+    check(invoke(exe, delayed, 2, "BASE_FAILED")["checks"]["base"]["sample"] == 2, delayed)
+    # A stateless circuit still has two possible previous input values.
+    inputs = """module m(input logic clk, x);
+      p: assert property (@(posedge clk) x |=> !x);
+    endmodule"""
+    r = invoke(exe, inputs, 1, "BASE_FAILED")
+    check(r["checks"]["step"]["status"] == "SAT", r)
+    check([f["x"] for f in r["checks"]["step"]["frames"]] == [0, 1, 1], r)
+    r = invoke(exe, inputs, 2, "BASE_FAILED")
+    check(r["checks"]["step"]["status"] == "UNSAT", r)
+    for prop in ("x |=> !q", "1'b1 |=> (!$past(q) || $rose(x))", "x ##1 x |-> !q"):
+        r = invoke(exe, simple.replace("!q", prop), 1, "STEP_SAT")
+        check([f["q"] for f in r["checks"]["step"]["frames"]] == [1, 1, 1], r)
     contradiction = broken.replace("endmodule", """
       gate: assume property (@(posedge clk) !q);
       endmodule""")
@@ -120,8 +174,7 @@ def directed(exe):
         invoke(exe, simple, 1, None, extra=extra)
     for k in (0, -1, 256, "1x"):
         invoke(exe, simple, k, None)
-    for text in (simple.replace("!q", "x |=> q"), simple.replace("!q", "1'b1 |=> $past(q)"),
-                 simple.replace("!q", "1'b1 |=> (!q || $rose(x))"),
+    for text in (simple.replace("!q", "x |=> ##1 q"), simple.replace("!q", "q[*2]"),
                  simple.replace("!q", "1'b1 ##1 !q"), simple.replace("assert", "cover"),
                  simple.replace("endmodule",
                                 "a: assume property (@(posedge clk) x |=> q); endmodule")):
@@ -159,7 +212,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
     parser.add_argument("--shared", type=Path)
-    parser.add_argument("--count", type=int, default=60)
+    parser.add_argument("--count", type=int, default=60, help="designs per group, with and without history")
     parser.add_argument("--seed", type=int, default=505)
     args = parser.parse_args()
     if args.shared:
@@ -169,6 +222,8 @@ def main():
     rng = random.Random(args.seed)
     counts = Counter(generated(args.native, rng) for _ in range(args.count))
     print(args.count, "k-induction designs and all satisfying traces checked", dict(counts))
+    counts = Counter(generated(args.native, rng, history=True) for _ in range(args.count))
+    print(args.count, "one-sample history designs and all satisfying traces checked", dict(counts))
 
 
 if __name__ == "__main__":

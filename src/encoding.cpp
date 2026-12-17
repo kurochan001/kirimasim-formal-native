@@ -221,14 +221,19 @@ void Encoder::assume(z3::solver &solver, int t) const {
         if (p.kind == Property::Assume && t >= p.firstCheck()) solver.add(holds(p, t));
 }
 
-void Encoder::simplePath(z3::solver &solver, int end) const {
-    // Include all registers (and memory words), but no primary inputs or
-    // combinational signals. A stateless design has one possible state.
+void Encoder::simplePath(z3::solver &solver, int history, int end) const {
+    // A shortest path to failure cannot repeat an observation state: the
+    // loop could be removed. Include the entire preceding frame when the
+    // next observation depends on history. The current input remains free.
     z3::expr_vector states(ctx);
-    for (int t = 0; t <= end; ++t) {
+    for (int t = history; t <= end; ++t) {
         z3::expr_vector parts(ctx);
         for (const auto &[name, type] : model.states)
             parts.push_back(bits(value(name, t)));
+        for (int prev = t - history; prev < t; ++prev)
+            for (const auto *group : {&model.inputs, &model.states})
+                for (const auto &[name, type] : *group)
+                    parts.push_back(bits(value(name, prev)));
         if (parts.empty())
             states.push_back(ctx.bool_val(true));
         else

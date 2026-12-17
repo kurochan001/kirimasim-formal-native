@@ -178,14 +178,16 @@ cat out-flip/induction.json
 
 ### k 帰納法（試験機能）
 
-`--k-induct LABEL TOP K SOURCE.sv NEW_DIR` は指定した `assert` だけを検査します。K は1〜255です。スカラーとベクターを扱い、仮定は同一時点のものに限ります。対象は同一時点の検査、または `1'b1 |=> P` で、P に過去の値を使えません。共通試験の `guard.sv` で試せます。
+`--k-induct LABEL TOP K SOURCE.sv NEW_DIR` は指定した `assert` だけを検査します。K は1〜255です。スカラーとベクターを扱い、仮定は同一時点のものに限ります。対象は同一時点の検査と、`req |=> ack` や `1'b1 |=> $stable(q)` のように全条件を1周期後に判定する検査です。共通試験の `guard.sv` で試せます。
 
 ```bash
 build/kirimasim-formal-native --k-induct ap_safe guard 2 ../kirimasim-formal-tests/rtl/guard.sv out-k
 cat out-k/k-induction.json
 ```
 
-`k-induction.json` の `checks.base` は初期状態から K 回の観測を調べます。`first_sample` は通常0、`1'b1 |=> P` では1です。`checks.step` は任意の状態から始め、連続して K 回成立した後に失敗する経路を探します。レジスタとメモリーの値の組が全時点で異なる経路に限ります。入力の違いは状態に含めません。
+`k-induction.json` の `checks.base` は初期状態から `first_sample`（0または1）以降の K 回の観測を調べます。`checks.step` は任意の状態から始め、連続して K 回成立した後に失敗する経路を探します。同じ状態を2回通る経路は除外します。
+
+通常はレジスタとメモリーの値で状態を区別します。前周期の値を使う場合は `step_history_samples` が1になり、前周期の入力と状態も区別に使います。帰納段階の `frames` は履歴用の先頭1時点を含む K+2 個です。現在の入力は状態に含めません。`1'b1 |=> P` で P が現在の値だけを使う場合は帰納段階の履歴を省きます。
 
 | 結果 | 終了値 | 読み方 |
 | --- | --- | --- |

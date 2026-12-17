@@ -96,7 +96,7 @@ The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-fo
 
 1. Record results and cold and warm build times for the Release and ASan/UBSan jobs on GitHub Actions.
 2. Reset behavior and `disable iff` remain open in P3. Define the behavior between samples and the order of observation before writing the RTL and an independent reference. Continue rejecting cases that require four-state behavior.
-3. For k-induction on history-dependent predicates, include the relevant history in state identity. Unbounded verdicts and certificate handling still need agreement in the shared specification.
+3. The k-induction step can now include one frame of history in state identity. Longer sequences and delayed assumptions remain open. Unbounded verdicts and certificate handling still need agreement in the shared specification.
 4. For each newly accepted construct, record positive cases, nearby rejections, random differential results and a detected checker mutation. Keep new cases separate from the 317 one-bit, 100 multi-bit and 12 hierarchical runs.
 
 So that this implementation does not inherit errors from its port source or from the translation, do not set expectations from another checker's verdicts alone; check them against the specification, an independent enumeration and replay in kirimasim. Do not bring upstream or other repositories' sources, or private regression data, into this implementation.
