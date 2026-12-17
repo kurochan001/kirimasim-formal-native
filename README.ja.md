@@ -100,6 +100,13 @@ ctest --test-dir build --output-on-failure
 
 `native-machines` は共通の4状態機械8表と各表の1ビット故障を有界検査と帰納的検査で照合します。`native-packed-machines` は同じ遷移表を幅2のレジスタで有界検査します。
 
+`--scalar` で1ビットの7試験群に絞れます。`--baseline` に共通テストの `./check.sh --all` または `tests/shared.py --out` で保存した結果を指定すると、各ケースの `design.sv` と `native/report.json` をバイト単位で照合します。入力の違いも検出するため、同じ版の共通テストを使います。
+
+```bash
+python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tests \
+  --scalar --baseline /path/to/saved-results
+```
+
 ## 実行方法
 
 ```bash

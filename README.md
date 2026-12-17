@@ -100,6 +100,13 @@ ctest --test-dir build --output-on-failure
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
+Use `--scalar` to select the seven one-bit suites. Point `--baseline` at results saved by the shared `./check.sh --all` or by `tests/shared.py --out`. This compares the bytes of `design.sv` and `native/report.json` for each selected case. Use the same revision of the shared tests to keep the inputs identical.
+
+```bash
+python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tests \
+  --scalar --baseline /path/to/saved-results
+```
+
 ## Running
 
 ```bash

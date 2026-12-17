@@ -147,6 +147,8 @@ if(BUILD_TESTING)
   if(KF_SHARED_TESTS)
     add_test(NAME native-shared COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/shared.py"
       $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
+    add_test(NAME native-shared-baseline COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/baseline.py"
+      $<TARGET_FILE:kirimasim-formal-native> "${KF_SHARED_TESTS}")
     add_test(NAME native-shared-antecedents COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/antecedents.py"
       $<TARGET_FILE:kirimasim-formal-native> --shared "${KF_SHARED_TESTS}")
     add_test(NAME native-shared-k-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_induction.py"

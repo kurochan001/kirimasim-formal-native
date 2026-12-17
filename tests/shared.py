@@ -8,7 +8,23 @@ import tempfile
 from pathlib import Path
 
 VECTOR_TOPS = ("add2", "counter2", "occupancy", "asc2", "sign_extend", "patch4", "wide65")
-SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix", "vectors", "hierarchy")
+SCALAR_SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix")
+SUITES = SCALAR_SUITES + ("vectors", "hierarchy")
+
+
+def compare_baseline(folder, baseline, reject):
+    paths = [Path("design.sv")]
+    if reject:
+        if (baseline / "native").exists():
+            raise RuntimeError(f"baseline accepted rejected input: {baseline}")
+    else:
+        paths.append(Path("native/report.json"))
+    for path in paths:
+        original = baseline / path
+        if not original.is_file():
+            raise RuntimeError(f"baseline missing: {path.name} in {baseline}")
+        if original.read_bytes() != (folder / path).read_bytes():
+            raise RuntimeError(f"baseline mismatch: {path.name} in {baseline}")
 
 
 def verify_waves(run, options, folder, top, flags, row):
@@ -60,6 +76,8 @@ def check_suite(run, options, root, suite):
         row = dict(backend="native", depth=depth, expected=status, hits=hits, replay=0)
         try:
             run.execute(options, folder, top, flags, row)
+            if options.baseline:
+                compare_baseline(folder, options.baseline / suite / folder.name, reject)
             if options.verify_waves and not reject:
                 n, frames = verify_waves(run, options, folder, top, flags, row)
                 verified += n
@@ -73,6 +91,8 @@ def check_suite(run, options, root, suite):
         witnesses += row["witnesses"]
         replayed += row["replay"]
     suffix = f", {verified} verified waves ({samples} samples)" if options.verify_waves else ""
+    if options.baseline:
+        suffix += f", {len(accepted)} byte-identical reports"
     print(f"{suite}: {len(accepted)} bounded, {len(plan)-len(accepted)} rejected, "
           f"{witnesses} witnesses, {replayed} replay pairs{suffix}", flush=True)
 
@@ -82,7 +102,11 @@ def main():
     parser.add_argument("native", type=Path)
     parser.add_argument("shared", type=Path, help="trusted kirimasim-formal-tests checkout")
     parser.add_argument("--out", type=Path, help="keep reports in a new directory")
-    parser.add_argument("--suite", choices=SUITES, action="append")
+    parser.add_argument("--baseline", type=Path,
+                        help="compare design.sv and native/report.json bytes with a previous run")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--suite", choices=SUITES, action="append")
+    selection.add_argument("--scalar", action="store_true", help="run the seven legacy scalar suites")
     parser.add_argument("--depths", help="override suite depths with N or FIRST..LAST (2..256)")
     parser.add_argument("--accept-vector", action="append", metavar="TOP",
                         help="override the multi-bit acceptance list, rejecting all other vector tops")
@@ -92,6 +116,11 @@ def main():
     options = parser.parse_args()
     if options.verify_waves and not options.sim:
         parser.error("--verify-waves requires --sim")
+    if options.baseline:
+        if not options.baseline.is_dir():
+            parser.error(f"no baseline directory at {options.baseline}")
+        if options.out and options.out.resolve().is_relative_to(options.baseline.resolve()):
+            parser.error("--out must be outside the baseline directory")
     if not (options.shared / "run.py").is_file():
         parser.error(f"no run.py in {options.shared}")
     sys.path.insert(0, str(options.shared.resolve()))
@@ -102,7 +131,7 @@ def main():
             options.depths = run.depth_range(options.depths)
         except argparse.ArgumentTypeError as exc:
             parser.error(str(exc))
-    suites = options.suite or SUITES
+    suites = SCALAR_SUITES if options.scalar else options.suite or SUITES
     if len(suites) != len(set(suites)):
         parser.error("each suite can be selected only once")
     if options.accept_vector is None:
