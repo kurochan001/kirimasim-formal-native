@@ -58,7 +58,7 @@ These are the results of building and checking `09844f7`. The detailed figures a
 | 8 | P5 | IC3/PDR, introducing unbounded verdicts | Shared specification P5 | P4 |
 | 9 | P6 | Performance, portability, resource limits, distribution audit | Shared specification P6 | Any time. Completed after P5 |
 | 10 | P7 | Comparison with external tools | Shared specification P7 | P3 |
-| Any time | N3 | Studying where to turn coverage points into reachability goals | kirimasim-unr N3 | Proposal for kirimasim P12 M1 |
+| Any time | N3 | Review goal generation and plan independent checks | kirimasim-unr N3 and F8 | D6 prototype and point mappings |
 
 ```text
 P1.1 ─┬─► P1.2 ──► P1.3 (N1) ──► P4a (N2) ─┐
@@ -226,7 +226,10 @@ Compare under the same assumptions and observation points, reduce disagreements 
 
 ### N3 Where to turn coverage points into reachability goals
 
-kirimasim-unr's U3 turns code coverage points into reachability goals. The conversion needs semantic analysis of SV, and this repository, which uses the same pinned slang as kirimasim, is a candidate. Once the proposal for kirimasim's P12 M1 is out, check whether the names of the points and the way they are counted can be obtained from the same AST, and write a proposal. The implementation is decided after that.
+[D6 in kirimasim-unr](https://github.com/kurochan001/kirimasim-unr/blob/main/docs/development-priorities.ja.md) already has a prototype for lines and branches. Where to maintain it remains open. Keep the P3 reset and `disable iff` work in place and plan these comparisons for P7.
+
+1. On the [U4 example](https://github.com/kurochan001/kirimasim-unr/blob/main/docs/example-u4/README.md), elaborate the RTL independently and express equivalent goals without using the fork's `check_cov` verdict as input. Match initial conditions, assumptions, sampling and depth. Distinguish skipped terms from false ones and state reachability from direct transitions.
+2. Compare the first hit sample with exhaustive enumeration on small designs. Return replay inputs or the checked range and stopping reason to UNR. Two bounded misses cannot establish unreachability. Check candidate invariants separately with N2 where supported and reduce disagreements to minimal examples. UNR handles four-state replay and the final verdict.
 
 ## 5. Rules across stages
 
