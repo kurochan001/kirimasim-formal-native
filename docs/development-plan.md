@@ -261,6 +261,40 @@ Find invariants automatically. The method is chosen at the start of P5 by evalua
 
 Whatever the method, the invariants found go through the three checks of P4a. Introducing the verdict name `PROVEN` follows the conditions of the shared specification and is not decided by this repository alone.
 
+**Comparison of the methods, 2026-12-23.** A prototype outside this repository took initial states, transitions and failure conditions from the checker's own encoder and gave them to all three methods. A check that spans two samples reads the inputs of the next sample as extra inputs, so no history registers are needed. The external route wrote Btor2 for the IC3 engine of the local fork build and AIGER for the ABC that comes with Yosys 0.70. The table counts correct answers within 10 s on macOS arm64. No method gave a wrong one.
+
+| Cases | Own PDR | Spacer | ABC `pdr` | Fork IC3 |
+|---|---:|---:|---:|---:|
+| 266 handbook checks: each assertion of 32 exercises alone, and the eight proofs jointly | 266 | 266 | 266 | 266 |
+| Reachability of 300 states in 100 transition tables | 300 | 300 | 300 | 300 |
+| 240 random designs with resets, `disable iff` and history | 240 | 240 | 240 | 240 |
+| 40 designs of growing size | 33 | 33 | 37 | 32 |
+
+The answers come from enumeration for the tables and random designs, and from the construction of the 40 designs. For 153 handbook checks the bounded search only shows that no failure occurs in the first 10 samples, and all four methods proved them. Each assertion of the proof exercises was proved without support from the others. On 2,000 more random designs (seeds 9101 to 9105, 9111 to 9115, 9121 to 9125 and 9131 to 9135, 100 each) our PDR and Spacer again matched enumeration.
+
+- **Our PDR** needs more time as designs grow. With 45 s it also proved FIFO data integrity for 8 entries of 4 and 8 bits, but not an 8-bit credit counter or a pipeline of 16 stages. Its invariants are clauses over single register bits, which translate directly to RTL names. Two equal 32-bit counters took 34 s and 1,121 clauses.
+- **Spacer** proved the same counters in 0.04 s with two word-level equalities. It did not finish FIFO data integrity for 4 entries of 4 bits, even with 45 s. Seven of its 153 proofs for the 240 random designs used an invariant with quantifiers.
+- **ABC** was the fastest on larger designs. Its `read_aiger` command takes registers without an initial value as 0 and then reported 237 reachable states as unreachable. Reading the same files with `&r` gave the correct answers. Invariants from this route would have to be mapped back from bits to RTL names.
+- **Licenses** on 2026-12-23: ABC has its own permissive license, Pono and rIC3 use BSD-3-Clause and AVR uses GPL-3.0. Pono, rIC3 and AVR were not run.
+
+Our PDR needs a similar number of queries to ABC, at 0.1 to 0.2 ms each instead of about 0.03 ms. Three changes brought the FIFO with 4 entries of 4 bits from more than 15 s down to 1.5 s: one timer for the whole run instead of a Z3 timeout for each query, reading a model only when it starts a new obligation, and rebuilding the solver every 300 queries.
+
+**Checking an invariant independently.** Three checks of increasing distance from the search were tried on 307 of our PDR's proofs. Of these, 129 needed an invariant and the others hold in every state.
+
+| Check | Shares with the search | Result |
+|---|---|---|
+| The three P4a checks in a new Z3 context | Encoder and solver | All accepted |
+| The same formulas as SMT-LIB 2 files in Yices 2 | Encoder | The same answers as Z3. After removing a clause or flipping a literal, both rejected the same 236 variants |
+| The invariant as an added assertion, proved by the fork | Nothing but the source text | All 54 invariants of the handbook proofs proved. After negating one clause, all 54 failed |
+
+[D9](#7-decisions-to-make-first) chose our own PDR. The next steps are:
+
+- [x] Compare the three methods and ways to check their results
+- [x] Decide D9
+- [ ] Search for an invariant for the assertions that `--k-induct` accepts, and confirm each failure with the bounded search
+- [ ] Accept an invariant only after the three checks in a new context, and write the formulas as SMT-LIB 2 files
+- [ ] Test against enumeration, damaged invariants, the handbook assertions one by one and the fork
+
 ### P6 Performance, portability, resource limits, distribution audit
 
 **Search optimization, 2026-12-17.** The 45-second outer limit on `wide_truncate` at depth 150 prompted optional checks in [bounded search](../src/search.cpp). At depths of at least 32 after an exact eight-sample prefix, check that repeating inputs permits every legal frame to extend. Separately look for an outstanding goal after one to four consecutive hit-free samples. This second check leaves inputs free and includes a preceding frame for delayed implications. Only discharge the remaining bound when both counterexample queries are unsatisfiable. Optional checks are capped at 100 ms each within the configured budgets. Compared 1,000 random cases at depth 40 (seed 17) and [late events](../tests/long_bound.py). Tests detected a mutation bypassing the extension check.
@@ -324,6 +358,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D6 | Handling of `===` and X literals in the two-valued model | Keep rejecting them. Accept them only in branches that constant evaluation removes. Implemented for the right operand of `&&` and `\|\|` on 2026-12-23. Two handbook exercises still need a decision on comparisons with X | Before P3 |
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
+| D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
 
 ## 8. Risks and mitigations
 
