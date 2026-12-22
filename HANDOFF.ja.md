@@ -27,7 +27,7 @@ cmake --build "$b" --target kirimasim-formal-native -j2
 ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|antecedents|k-induction|replay)$' --output-on-failure
 ```
 
-上記は6試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら24本、[共通テスト](#共通テストの使い方)を設定すれば32本です。手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は6試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら24本、[共通テスト](#共通テストの使い方)を設定すれば32本です。手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -88,7 +88,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 
 `--sim "$KIRIMASIM" --verify-waves` で、通常の再生に加えて全証拠を [再生ツール](tools/replay.py) で検算します。`--details` の結果も共通試験の期待値と照合し、各状態に `--deposit` を指定します。少数の例は `python3 -B tests/replay.py build/kirimasim-formal-native --sim "$KIRIMASIM"` で確認できます。
 
-`python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` で、2ビットの16通りの遷移を照合します。kirimasim 0.6.2（`00e538d1f030`）は `!$rose(x)` などを後件に置くと拒否したため、再生用には各関数を直接後件に置きました。
+`python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` で、2ビットの16通りの遷移を照合します。kirimasim 0.6.2（`00e538d1f030`）と公開版の 0.7.1（`e7a1e0c8ec14`）は `!$rose(x)` などを後件に置くと拒否するため、再生用には各関数を直接後件に置きました。
 
 `native-shared-antecedents` は [前件の検査](tests/antecedents.py) から共通側の `vacuity.py` を読みます。10構成で深さ12までの前件96件（到達52件、未達44件）と到達例の遷移を照合します。
 

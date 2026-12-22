@@ -27,7 +27,7 @@ cmake --build "$b" --target kirimasim-formal-native -j2
 ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|antecedents|k-induction|replay)$' --output-on-failure
 ```
 
-This runs six tests. Run `ctest --test-dir "$b" --output-on-failure` for all 24 local tests or 32 with the [shared tests](#using-the-shared-tests) enabled. All 32 passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
+This runs six tests. Run `ctest --test-dir "$b" --output-on-failure` for all 24 local tests or 32 with the [shared tests](#using-the-shared-tests) enabled. All 32 passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. On 2026-12-22 they passed again at `1cecfc1` on macOS, and [every replay test passed with kirimasim 0.7.1](docs/notes/validation-2026-12-17.md#replay-with-kirimasim-071-2026-12-22). The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
 
 ### CI on main
 
@@ -88,7 +88,7 @@ By default the script runs nine suites in a temporary directory. Use `--depths 2
 
 `--sim "$KIRIMASIM" --verify-waves` adds the [replay tool](tools/replay.py) for every witness. It also verifies the `--details` report against the shared reference and requests `--deposit` for each state. Try `python3 -B tests/replay.py build/kirimasim-formal-native --sim "$KIRIMASIM"` for a smaller set.
 
-`python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` checks all 16 transitions of a two-bit signal. The local kirimasim 0.6.2 build (`00e538d1f030`) rejected negated calls such as `!$rose(x)` in consequents. The replay fixture uses each function directly as the consequent.
+`python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` checks all 16 transitions of a two-bit signal. The local kirimasim 0.6.2 build (`00e538d1f030`) and the published 0.7.1 (`e7a1e0c8ec14`) reject negated calls such as `!$rose(x)` in consequents. The replay fixture uses each function directly as the consequent.
 
 `native-shared-antecedents` uses the shared `vacuity.py` in the [antecedent tests](tests/antecedents.py). Across ten configurations at depth 12 it checks 96 antecedents (52 hits, 44 misses within the bound) and the transitions in the witnesses.
 

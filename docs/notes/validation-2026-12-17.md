@@ -34,6 +34,21 @@ At `5aeac35`, ten generators each ran 1,500 designs for each seed from 121800 th
 
 With native `ac34740`, kirimasim-unr `3603bbb` passed 488 tests with optional integrations enabled. For 4,096 sampled tables (seed 20261217), both representations agreed with a separate breadth-first search on 12,288 goals. There were 9,064 hits and 3,224 misses. The L1 comparison covered 30 goals across four plans, with 22 hits and 44 simulated prefixes.
 
+## Replay with kirimasim 0.7.1, 2026-12-22
+
+The published macOS build of [kirimasim 0.7.1](https://github.com/kurochan001/kirimasim/releases/tag/v0.7.1) (`e7a1e0c8ec14`) replayed the results of the checker at `1cecfc1` without a mismatch. The checker sources are unchanged since `28f3524`, and the tests and replay tool since `83e1af6`. The runs used a Release build on macOS 27.3, arm64, with shared tests `43058a8`. All 32 CTest entries also passed at `1cecfc1` in the Release and ASan/UBSan builds on the same machine.
+
+| Test with `--sim` | Result |
+|---|---|
+| `tests/shared.py --verify-waves` | 317 scalar, 100 vector and 12 hierarchical runs. Checked all 1,764 witnesses over 7,230 samples and 179 mutant/control pairs. These counts equal those with `2772e55f` above. |
+| `tests/replay.py` | Five BMC exports, two base failures, 40 generated waves and invalid evidence |
+| `tests/sampled.py` | 40 failure traces across all 16 transitions of a two-bit signal |
+| `tests/k_induction.py --shared` | The base failure of `guard.sv` with `ESCAPE` at K=3 |
+| `tests/k_sweep.py`, default eight tables | All 12 base failures at K=1–4, and all 10 with `--history 3` |
+| `tests/l1.py` with kirimasim-unr `c29566a` | 30 goals, 22 hits and 44 simulated prefixes |
+
+kirimasim 0.7.1 still rejects a negated sampled value function in a consequent. In a separate probe, `!$rose(x)`, `!$fell(x)`, `!$stable(x)` and `!$changed(x)` each gave `unsupported: effectful sampled operand`. The full set of 65,536 tables, the other depths and the comparison with the fork were not repeated.
+
 ## Build measurements
 
 The local arm64 Ubuntu builds used the [CI checker settings](../../.github/workflows/native.yml), GCC 14.2, CMake 3.28.3, Ninja, ccache 4.9.1 and Z3 5.3.3.0 from the wheel. Each configuration had its own empty cache. The repeat used `ninja -t clean` and retained the source and dependencies. Each row is one measurement under concurrent load with a 1.55 CPU quota and two build jobs. See the handoff for the subsequent [GitHub Actions timings on main](../../HANDOFF.md#ci-on-main).
