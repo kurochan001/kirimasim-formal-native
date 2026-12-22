@@ -162,7 +162,8 @@ def check_failure(stderr, design, target):
         immediate = match[2] == f"{instance}.{label}" and re.match(head + r"\s*\(", statement)
         if concurrent or immediate:
             times.append(int(match[3]))
-    require(times == [target["sample"] * 10000 + 5000],
+    # Overlapping attempts of one sequence can fail together at this edge.
+    require(set(times) == {target["sample"] * 10000 + 5000},
             "could not confirm the labeled assertion at the requested edge")
 
 
