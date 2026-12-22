@@ -50,6 +50,9 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ubuntu-24.04-gcc14-${{ matrix.sanitizers }}-${{ hashFiles('CMakeLists.txt') }}
+          # ccache recompiles whatever changed, so an older cache is safe to reuse.
+          restore-keys: |
+            ubuntu-24.04-gcc14-${{ matrix.sanitizers }}-
       - name: Configure and build
         env:
           CACHE_HIT: ${{ steps.objects.outputs.cache-hit }}
