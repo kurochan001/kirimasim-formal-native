@@ -148,14 +148,18 @@ Candidate candidate(Model &model, std::string_view label,
     return {*target, id, render(model, id)};
 }
 
-Induction induct(const Model &model, const Candidate &candidate, const Budget &budget) {
+Induction induct(const Model &model, const std::vector<const Property *> &targets,
+                 ExprId predicate, const Budget &budget) {
     z3::context ctx;
     Encoder encoder(model, ctx);
-    auto predicate = encoder.eval(candidate.predicate, 0);
+    auto holds = encoder.eval(predicate, 0);
     auto check = [&](int end, auto constrain) {
         Obligation result;
-        Queries queries(ctx, budget);
+        // For a single query, the default solver of Z3 5.3.3 applies a bit-vector
+        // strategy that does not finish on some small formulas. Skip it.
+        Queries queries(budget, z3::solver(ctx, z3::solver::simple()));
         constrain(queries.solver);
+        result.formula = "(set-logic QF_BV)\n" + queries.solver.to_smt2();
         auto answer = queries.check();
         if (!answer)
             result.stop = answer.error();
@@ -167,24 +171,28 @@ Induction induct(const Model &model, const Candidate &candidate, const Budget &b
     Induction result;
     result.initiation = check(0, [&](auto &solver) {
         encoder.initialize(solver);
-        solver.add(!predicate);
+        solver.add(!holds);
     });
     result.closure = check(1, [&](auto &solver) {
-        solver.add(predicate);
+        solver.add(holds);
+        encoder.startAnywhere(solver);
         encoder.assume(solver, 0);
         encoder.transition(solver, 0);
-        solver.add(!encoder.eval(candidate.predicate, 1));
+        solver.add(!encoder.eval(predicate, 1));
     });
-    const int end = candidate.target.duration();
-    result.exclusion = check(end, [&](auto &solver) {
-        solver.add(predicate);
-        encoder.assume(solver, 0);
-        if (end) {
-            encoder.transition(solver, 0);
-            encoder.assume(solver, 1);
-        }
-        solver.add(encoder.goal(candidate.target, end));
-    });
+    for (const auto *target : targets) {
+        const int end = target->duration();
+        result.exclusions.push_back(check(end, [&](auto &solver) {
+            solver.add(holds);
+            encoder.startAnywhere(solver);
+            encoder.assume(solver, 0);
+            if (end) {
+                encoder.transition(solver, 0);
+                encoder.assume(solver, 1);
+            }
+            solver.add(encoder.goal(*target, end));
+        }));
+    }
     return result;
 }
 } // namespace native

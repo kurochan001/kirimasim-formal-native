@@ -3,6 +3,7 @@
 
 #include "budget.hpp"
 #include <expected>
+#include <utility>
 #include <z3++.h>
 
 namespace native {
@@ -13,8 +14,9 @@ class Queries {
 
   public:
     z3::solver solver;
-    Queries(z3::context &ctx, const Budget &budget)
-        : budget(budget), configuredMs(budget.queryMs), solver(ctx) {
+    Queries(z3::context &ctx, const Budget &budget) : Queries(budget, z3::solver(ctx)) {}
+    Queries(const Budget &budget, z3::solver chosen)
+        : budget(budget), configuredMs(budget.queryMs), solver(std::move(chosen)) {
         solver.set("timeout", configuredMs);
     }
 

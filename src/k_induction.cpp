@@ -78,7 +78,7 @@ Obligation checkStep(const Model &model, const KPlan &plan, const Property &goal
 // base search. Other checks must not affect its witnesses or budget.
 KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels) {
     if (model.hasDelayedAssumptions())
-        throw std::invalid_argument("k-induction requires same-cycle assumptions");
+        throw std::invalid_argument("induction requires same-cycle assumptions");
     std::erase_if(model.properties, [&](const Property &p) {
         return p.kind != Property::Assume &&
                (p.kind != Property::Assert || !std::ranges::contains(labels, p.id));

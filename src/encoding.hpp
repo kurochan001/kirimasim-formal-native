@@ -16,7 +16,6 @@ class Encoder {
         std::unordered_map<ExprId, z3::expr> terms;
     };
     mutable std::array<Cache, 2> cache;
-    z3::expr value(const std::string &name, int t) const;
     z3::expr unknown(std::size_t read, int t) const;
     z3::expr encode(ExprId id, int t) const;
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
@@ -28,6 +27,8 @@ class Encoder {
   public:
     Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}
 
+    // The variable for an input or a register at a sample.
+    z3::expr value(const std::string &name, int t) const;
     void initialize(z3::solver &solver) const;
     // Sample 0 may have any state in which a visible reset has already acted.
     void startAnywhere(z3::solver &solver) const;

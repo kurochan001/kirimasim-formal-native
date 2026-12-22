@@ -250,3 +250,32 @@ The first value of an input also counts as a change, so a reset that is high at 
 As a result, `assert property (@(posedge clk) n == 2 |=> n == 3);` fails for a counter `n` with this reset, even under `assume property (@(posedge clk) !rst);`. The assumption constrains only the samples. Write `disable iff (rst)` to cancel checks interrupted by a reset, including one seen only between edges.
 
 `--k-induct` uses the same timing. With `n` starting at 0, the assertion with `disable iff (rst)` gives `ALL_UNSAT` at K=1. Without it, K=3 gives `BASE_FAILED` with a pulse before sample 3. The step may start in any state that agrees with the resets visible at its first frame. `reset_pulses` next to its `frames` counts `before_sample` from that frame.
+
+### Q29. How do I read the invariant that `--find-invariant` reports?
+
+Take two counters that always advance together, and an assertion about one bit of each.
+
+```systemverilog
+module twins(input logic clk, en);
+  logic [1:0] a = 0, b = 0;
+  always_ff @(posedge clk) if (en) begin
+    a <= a + 1;
+    b <= b + 1;
+  end
+  ap_same: assert property (@(posedge clk) a[1] == b[1]);
+endmodule
+```
+
+The assertion does not imply itself one step later. From `a = 1` and `b = 0`, bit 1 is equal, but the next edge changes only `a[1]`. The design never reaches that state, and the invariant says why.
+
+```bash
+build/kirimasim-formal-native --find-invariant ap_same twins twins.sv out-twins
+```
+
+`invariant.json` lists `!a[1] || b[1]`, `a[0] || !b[0]`, `a[1] || !b[1]` and `!a[0] || b[0]`. Two clauses that mirror each other mean that the bits are equal, so together the four clauses say `a == b`. The initial state satisfies this, every step keeps it, and it implies `ap_same`.
+
+The names and bit indices are those of the source. You can therefore put each clause in parentheses, join them with `&&`, add the result as an assertion and check it like any other. In a hierarchical design the names contain instance paths such as `u.q[0]`, which the checker does not accept in expressions.
+
+The order and choice of clauses can change with the design or the version of Z3. Another invariant can be just as valid, so do not compare them in a regression. Compare `status` instead.
+
+A result of `INCONCLUSIVE` says nothing about the assertion. Allow more time, make counters and memories smaller with parameters, or name simpler facts as assertions and repeat the option for each of them.

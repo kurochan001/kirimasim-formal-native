@@ -12,11 +12,15 @@ constexpr std::string_view usage =
     "usage: kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR [options]\n"
     "       kirimasim-formal-native --induct LABEL TOP SOURCE.sv NEW_DIR [options]\n"
     "       kirimasim-formal-native --k-induct LABEL TOP K SOURCE.sv NEW_DIR [options]\n"
+    "       kirimasim-formal-native --find-invariant LABEL TOP SOURCE.sv NEW_DIR [options]\n"
     "       kirimasim-formal-native --help | --version\n"
     "DEPTH is 2..256 samples. NEW_DIR must not exist.\n"
     "  --induct LABEL        Check a candidate for one assert or cover in induction.json\n"
     "  --k-induct LABEL      Check an assertion at K=1..255 in k-induction.json.\n"
     "                        Repeat the option to check several assertions together\n"
+    "  --find-invariant LABEL\n"
+    "                        Search for an invariant that proves an assertion and check it.\n"
+    "                        Write invariant.json. Repeat the option for several assertions\n"
     "  --invariant EXPR      State predicate for --induct (default: negate the goal)\n"
     "  --antecedents         Also check assertion triggers within the bound\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
@@ -35,7 +39,7 @@ unsigned positive(std::string_view key, std::string_view text) {
 
 struct Command : native::Options {
     std::optional<std::string> target, invariant;
-    std::vector<std::string> kTargets;
+    std::vector<std::string> kTargets, proved;
     bool antecedents = false;
 };
 
@@ -64,7 +68,7 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         auto split = arg.find('=');
         auto key = arg.substr(0, split);
         if (key != "--query-timeout-ms" && key != "--total-timeout-s" && key != "--induct" &&
-            key != "--invariant" && key != "--k-induct")
+            key != "--invariant" && key != "--k-induct" && key != "--find-invariant")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
             (key == "--total-timeout-s" && options.budget.totalSeconds))
@@ -72,10 +76,11 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (split == arg.npos && ++i == argc)
             throw std::invalid_argument("missing value for " + std::string(key));
         auto value = split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1);
-        if (key == "--k-induct") {
-            if (value.empty() || std::ranges::contains(options.kTargets, value))
-                throw std::invalid_argument("invalid or repeated label for --k-induct");
-            options.kTargets.emplace_back(value);
+        if (key == "--k-induct" || key == "--find-invariant") {
+            auto &labels = key == "--k-induct" ? options.kTargets : options.proved;
+            if (value.empty() || std::ranges::contains(labels, value))
+                throw std::invalid_argument("invalid or repeated label for " + std::string(key));
+            labels.emplace_back(value);
             continue;
         }
         if (key == "--induct" || key == "--invariant") {
@@ -97,13 +102,17 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         (options.target || options.invariant || options.antecedents || args.size() != 4))
         throw std::invalid_argument(
             "expected --k-induct LABEL TOP K SOURCE.sv NEW_DIR (see --help)");
+    if (!options.proved.empty() && (!options.kTargets.empty() || options.target ||
+                                    options.invariant || options.antecedents || args.size() != 3))
+        throw std::invalid_argument(
+            "expected --find-invariant LABEL TOP SOURCE.sv NEW_DIR (see --help)");
     if (options.target && options.antecedents)
         throw std::invalid_argument("--antecedents is only available for bounded checks");
     if (options.target && args.size() != 3)
         throw std::invalid_argument("expected --induct LABEL TOP SOURCE.sv NEW_DIR (see --help)");
     if (!options.target && options.invariant)
         throw std::invalid_argument("--invariant requires --induct");
-    if (!options.target && args.size() != 4)
+    if (!options.target && options.proved.empty() && args.size() != 4)
         throw std::invalid_argument("expected TOP DEPTH SOURCE.sv NEW_DIR (see --help)");
     return args;
 }
@@ -134,7 +143,8 @@ int main(int argc, char **argv) {
             auto predicate = native::candidate(model, *options.target, options.invariant);
             if (!std::filesystem::create_directory(args[2]))
                 throw std::invalid_argument("output directory already exists");
-            auto result = native::induct(model, predicate, options.budget);
+            auto result =
+                native::induct(model, {&predicate.target}, predicate.predicate, options.budget);
             return native::reportInduction(model, predicate, result, options.budget, args[2]);
         }
         if (!options.kTargets.empty()) {
@@ -146,6 +156,14 @@ int main(int argc, char **argv) {
                 throw std::invalid_argument("output directory already exists");
             auto result = native::kInduct(model, plan, k, options.budget);
             return native::reportKInduction(model, plan, k, result, options.budget, args[3]);
+        }
+        if (!options.proved.empty()) {
+            auto model = native::readDesign(args[0], args[1]);
+            auto plan = native::prepareKInduction(model, options.proved);
+            if (!std::filesystem::create_directory(args[2]))
+                throw std::invalid_argument("output directory already exists");
+            auto result = native::findInvariant(model, plan, options.budget);
+            return native::reportInvariant(model, plan, result, options.budget, args[2]);
         }
         const auto &raw = args[1];
         int depth = 0;

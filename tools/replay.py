@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Export a native BMC witness or k-induction base failure. Optionally replay trusted RTL."""
+"""Export a native BMC witness or an initialized failure of k-induction or an invariant search.
+
+Optionally replay trusted RTL.
+"""
 import argparse
 import json
 import re
@@ -19,6 +22,12 @@ def unique(pairs):
         require(key not in data, f"duplicate key {key}")
         data[key] = value
     return data
+
+
+def failure_of(target, base):
+    return dict(id=target, kind="assert", sample=base["sample"], trace=base["frames"],
+                unknown_reads=base.get("unknown_reads", []),
+                reset_pulses=base.get("reset_pulses", []))
 
 
 def select_goal(report, target):
@@ -41,9 +50,17 @@ def select_goal(report, target):
         require(type(first) is int and first in (0, 1) and type(k) is int and 1 <= k <= 255
                 and type(sample) is int and earliest <= sample < first + k
                 and type(checked) is int and checked == sample + 1, "invalid base sample")
-        return dict(id=target, kind="assert", sample=sample, trace=base["frames"],
-                    unknown_reads=base.get("unknown_reads", []),
-                    reset_pulses=base.get("reset_pulses", []))
+        return failure_of(target, base)
+
+    if report["schema"] == "kirimasim-formal/invariant/1":
+        checked = [t["checks"]["base"] for t in report["targets"] if t["id"] == target]
+        require(len(checked) == 1 and report["status"] == "FAILED"
+                and checked[0]["status"] == "SAT", "expected a failure of this label")
+        base, depth = checked[0], report["depth"]
+        require(type(depth) is int and type(base["sample"]) is int
+                and 0 <= base["sample"] < depth and type(base["checked_samples"]) is int
+                and base["checked_samples"] == base["sample"] + 1, "invalid base sample")
+        return failure_of(target, base)
 
     require(report["schema"] == "kirimasim-formal/1", "unsupported report schema")
     depth = report["depth"]

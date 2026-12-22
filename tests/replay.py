@@ -141,6 +141,45 @@ endmodule
         check(not absent.exists(), absent)
 
 
+def invariant_replay(args, tmp):
+    source = tmp / "late.sv"
+    source.write_text("""module late(input logic clk, x);
+  logic [3:0] n = 0;
+  always_ff @(posedge clk) if (x) n <= n + 1;
+  early: assert property (@(posedge clk) x |=> n != 4'd2);
+  deep: assert property (@(posedge clk) n != 4'd9);
+  never: assert property (@(posedge clk) x || !x);
+endmodule
+""")
+    for label, sample in (("early", 2), ("deep", 9), ("never", None)):
+        folder = tmp / label
+        result = subprocess.run([args.native, "--find-invariant", label, "late", source, folder],
+                                text=True, capture_output=True, timeout=15)
+        check(result.returncode == (0 if sample is None else 1), result)
+        report, dest, absent = folder / "invariant.json", folder / "export", folder / "absent"
+        data = json.loads(report.read_text())
+        if sample is None:
+            invoke(report, label, absent, code=2)
+            check(not absent.exists(), absent)
+            continue
+        base = data["targets"][0]["checks"]["base"]
+        check(base["sample"] == sample, base)
+        invoke(report, label, dest)
+        check_wave((dest / "witness.vcd").read_text(), data["signals"], base["frames"], ["late"])
+        if args.sim:
+            invoke(report, label, folder / "simulation", "--sim", args.sim, "--source", source)
+        invoke(report, "other", absent, code=2)
+        for change in ({"status": "INVARIANT_FOUND"}, {"depth": sample}, {"depth": True},
+                       {"targets": data["targets"] * 2},
+                       *({"targets": [{"id": label, "checks": {"base": {**base, **edit}}}]}
+                         for edit in ({"status": "UNSAT"}, {"checked_samples": sample},
+                                      {"frames": base["frames"][:-1]}))):
+            edited = folder / "edited.json"
+            edited.write_text(json.dumps({**data, **change}))
+            invoke(edited, label, absent, code=2)
+        check(not absent.exists(), absent)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -151,6 +190,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
         induction_replay(args, tmp)
+        invariant_replay(args, tmp)
         child = tmp / "child.sv"
         child.write_text("""module branch(input logic clk, x, output logic q);
   always_ff @(posedge clk) q <= !x;
@@ -218,8 +258,8 @@ endmodule
                     # Same failing line and timestamp, different label.
                     child.write_text(child.read_text().replace("ap_copy", "ap_other"))
                     invoke(report, label, folder / "other", *sim, code=1)
-    print(f"checked five BMC exports, two base failures, {args.count} generated waves and negative cases"
-          + (" with simulation" if args.sim else ""))
+    print("checked five BMC exports, two base failures, two failures of an invariant search, "
+          f"{args.count} generated waves and negative cases" + (" with simulation" if args.sim else ""))
 
 
 if __name__ == "__main__":

@@ -291,9 +291,21 @@ Our PDR needs a similar number of queries to ABC, at 0.1 to 0.2 ms each instead 
 
 - [x] Compare the three methods and ways to check their results
 - [x] Decide D9
-- [ ] Search for an invariant for the assertions that `--k-induct` accepts, and confirm each failure with the bounded search
-- [ ] Accept an invariant only after the three checks in a new context, and write the formulas as SMT-LIB 2 files
-- [ ] Test against enumeration, damaged invariants, the handbook assertions one by one and the fork
+- [x] Search for an invariant for the assertions that `--k-induct` accepts, and confirm each failure with the bounded search
+- [x] Accept an invariant only after the three checks in a new context, and write the formulas as SMT-LIB 2 files
+- [x] Test against enumeration, damaged invariants, the handbook assertions one by one and the fork
+- [ ] Report assumptions that contradict each other at any later sample
+- [ ] Let another program check the whole result, including the translation from SystemVerilog
+
+**Search for invariants, 2026-12-23.** `--find-invariant` runs the bounded search over eight samples, then [our PDR](../src/pdr.cpp), and writes `invariant.json`. The search only proposes. A failing path counts once the bounded search finds it as well, and an invariant once it passes the [three checks](../src/induction.cpp) of P4a, now for several assertions and with resets. A proposal that fails its check ends the run with exit code 3. [README](../README.md#search-for-an-invariant-experimental) and [FAQ Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports) describe the output.
+
+[The tests](../tests/invariants.py) read the reported clauses and repeat the three checks in Python over every state, input and reset pulse. They matched on 3,000 random designs (seeds 1 to 10, 150 of each of two kinds). Of these, 926 failed and 2,074 had an invariant, which was not empty for 1,757. Yices 2.7.0 answered `unsat` to every query. In another 600 designs with resets (seeds 31 to 35 and 1226, 100 each), kirimasim 0.7.1 reproduced every failure that needs no value from outside a memory.
+
+[The handbook comparison](../tests/handbook.py) now finds an invariant for each of the 62 assertions of the eight proof exercises alone. For 16 of them it is empty. Yices accepted all queries, and the fork proved the other 46 invariants as added assertions. The 18 exercises with a failing assertion gave the same first failures as the bounded search. Of the 40 designs of growing size, 32 finished within 10 s, with no wrong answer. Those left were the 6-, 8- and 12-bit credit counters, FIFO data integrity with 8 entries, one pair of 32-bit counters, the 16-stage pipeline and a failure at sample 100, which the search found but the bounded search did not confirm in time.
+
+Tests detected 19 deliberate errors. Five lost or added a clause, with the checks intact or disabled. The others include ignoring resets or assumptions in the search or in a check, a bounded search that is one sample short, swapped bit indices and a failure missing from the status.
+
+For a single query, the default solver of Z3 5.3.3 chooses a strategy of its own for bit vectors. On one design with three state bits it did not finish within the limit, while the basic solver and Yices answered at once. The three checks now use the basic solver, also for `--induct`.
 
 ### P6 Performance, portability, resource limits, distribution audit
 
