@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+#include "unknown.hpp"
+
+namespace native {
+namespace {
+z3::expr truth(const z3::expr &v) { return v.is_bool() ? v : v != 0; }
+} // namespace
+
+bool Known::readsUnknown(ExprId id) {
+    if (auto it = reads.find(id); it != reads.end()) return it->second;
+    const auto &value = model.expressions.at(id).value;
+    bool result = std::holds_alternative<Unknown>(value);
+    if (auto name = std::get_if<std::string>(&value)) {
+        auto wire = model.definitions.find(*name);
+        result = wire != model.definitions.end() && readsUnknown(wire->second);
+    } else if (auto u = std::get_if<Unary>(&value)) {
+        result = readsUnknown(u->operand);
+    } else if (auto b = std::get_if<Binary>(&value)) {
+        result = readsUnknown(b->left) || readsUnknown(b->right);
+    } else if (auto s = std::get_if<Select>(&value)) {
+        result = readsUnknown(s->operand) || (s->index && readsUnknown(s->index->selector));
+    } else if (auto c = std::get_if<Concat>(&value)) {
+        for (auto part : c->parts)
+            result = result || readsUnknown(part);
+    } else if (auto m = std::get_if<Mux>(&value)) {
+        result = readsUnknown(m->condition) || readsUnknown(m->yes) || readsUnknown(m->no);
+    }
+    reads.emplace(id, result);
+    return result;
+}
+
+z3::expr Known::value(ExprId id, int t) {
+    if (!readsUnknown(id)) return ctx.bool_val(true);
+    if (auto it = cache.find({id, t}); it != cache.end()) return it->second;
+    const auto &expr = model.expressions.at(id).value;
+    auto result = ctx.bool_val(false);
+    if (auto name = std::get_if<std::string>(&expr)) {
+        result = value(model.definitions.at(*name), t);
+    } else if (auto u = std::get_if<Unary>(&expr)) {
+        result = value(u->operand, t - (u->op == Unary::Past));
+    } else if (auto b = std::get_if<Binary>(&expr)) {
+        result = value(b->left, t) && value(b->right, t);
+        if (b->op == Binary::And || b->op == Binary::Or) {
+            bool decisive = b->op == Binary::Or;
+            result = result || holds(b->left, t, decisive) || holds(b->right, t, decisive);
+        }
+    } else if (auto s = std::get_if<Select>(&expr)) {
+        result = value(s->operand, t);
+        if (s->index) result = result && value(s->index->selector, t);
+    } else if (auto c = std::get_if<Concat>(&expr)) {
+        result = ctx.bool_val(true);
+        for (auto part : c->parts)
+            result = result && value(part, t);
+    } else if (auto m = std::get_if<Mux>(&expr)) {
+        result = value(m->condition, t) && z3::ite(truth(encoder.eval(m->condition, t)),
+                                                   value(m->yes, t), value(m->no, t));
+    }
+    cache.emplace(std::pair{id, t}, result);
+    return result;
+}
+
+z3::expr Known::holds(ExprId id, int t, bool expected) {
+    auto actual = truth(encoder.eval(id, t));
+    return value(id, t) && (expected ? actual : !actual);
+}
+
+z3::expr Known::transition(int t) {
+    auto result = ctx.bool_val(true);
+    for (const auto &update : model.updates) {
+        auto written = value(update.rhs, t);
+        if (update.index) written = written && value(update.index->selector, t);
+        result = result && (holds(update.guard, t, false) || (value(update.guard, t) && written));
+    }
+    return result;
+}
+
+z3::expr Known::assumptions(int t) {
+    auto result = ctx.bool_val(true);
+    for (const auto &p : model.properties) {
+        if (p.kind != Property::Assume) continue;
+        for (const auto &step : p.rhs) {
+            int trigger = t - step.offset;
+            if (trigger < p.triggerOffset()) break;
+            auto clause = holds(step.test, t, true);
+            for (const auto &part : p.lhs)
+                clause =
+                    clause || holds(part.test, trigger - p.triggerOffset() + part.offset, false);
+            if (p.disable) clause = clause || !encoder.active(p, trigger - p.triggerOffset(), t);
+            result = result && clause;
+        }
+    }
+    return result;
+}
+
+z3::expr Known::goal(const Property &p, int t, bool antecedent) {
+    auto matched = [&](const Sequence &sequence, int start) {
+        auto result = ctx.bool_val(true);
+        for (const auto &part : sequence)
+            result = result && holds(part.test, start + part.offset, true);
+        return result;
+    };
+    // A disable condition reads only inputs, and the caller asserts the goal itself.
+    if (antecedent) return matched(p.lhs, t - p.duration());
+    if (p.kind == Property::Cover) return matched(p.rhs, t - p.duration());
+    auto result = ctx.bool_val(false);
+    for (const auto &step : p.rhs) {
+        int start = t - step.offset - p.triggerOffset();
+        if (start < 0) break;
+        auto failed = matched(p.lhs, start) && holds(step.test, t, false);
+        if (p.disable) failed = failed && encoder.active(p, start, t);
+        result = result || failed;
+    }
+    return result;
+}
+} // namespace native

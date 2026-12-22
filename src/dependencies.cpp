@@ -47,6 +47,9 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
             self(self, m->condition);
             self(self, m->yes);
             self(self, m->no);
+        } else if (std::holds_alternative<Unknown>(value)) {
+            ++uses.reads;
+            uses.state = true;
         }
         mark = Done;
     };
@@ -67,6 +70,78 @@ bool Model::usesPast(ExprId id) const { return walk(*this, id).past; }
 bool Model::readsState(ExprId id) const { return walk(*this, id).state; }
 
 bool Model::isConstant(ExprId id) const { return walk(*this, id).reads == 0; }
+
+std::optional<std::uint64_t> Model::valueAtStart(ExprId root) const {
+    using Value = std::optional<std::uint64_t>;
+    std::map<ExprId, Value> known;
+    auto visit = [&](auto &self, ExprId id) -> Value {
+        if (auto it = known.find(id); it != known.end()) return it->second;
+        const auto &[type, value] = expressions.at(id);
+        auto compute = [&]() -> Value {
+            if (type.width > 64) return std::nullopt;
+            const auto mask = ~std::uint64_t{0} >> (64 - type.width);
+            if (auto bit = std::get_if<bool>(&value)) return *bit;
+            if (auto word = std::get_if<Literal>(&value)) return std::stoull(word->decimal);
+            if (auto name = std::get_if<std::string>(&value)) {
+                if (auto it = definitions.find(*name); it != definitions.end())
+                    return self(self, it->second);
+                auto it = initial.find(*name);
+                if (it == initial.end()) return std::nullopt;
+                auto start = self(self, it->second);
+                // An active reset replaces the initial value before sample 0.
+                for (const auto &reset : resets)
+                    for (const auto &update : reset.updates)
+                        if (update.state == *name &&
+                            (update.index || expressions.at(update.rhs).type.width != type.width ||
+                             self(self, update.rhs) != start))
+                            return std::nullopt;
+                return start;
+            }
+            if (auto u = std::get_if<Unary>(&value)) {
+                if (u->op == Unary::Past) return std::nullopt;
+                auto arg = self(self, u->operand);
+                if (!arg) return std::nullopt;
+                auto width = expressions.at(u->operand).type.width;
+                switch (u->op) {
+                    case Unary::Not:
+                        return *arg == 0;
+                    case Unary::SignExtend:
+                        if (width < 64 && (*arg >> (width - 1))) *arg |= ~std::uint64_t{0} << width;
+                        return *arg & mask;
+                    case Unary::Convert:
+                        return *arg & mask;
+                    case Unary::ReduceOr:
+                        return *arg != 0;
+                    default:
+                        return std::nullopt;
+                }
+            }
+            if (auto b = std::get_if<Binary>(&value)) {
+                auto left = self(self, b->left), right = self(self, b->right);
+                bool conjunction = b->op == Binary::And;
+                if (conjunction || b->op == Binary::Or) {
+                    // One operand can decide the result while the other is unknown.
+                    for (auto side : {left, right})
+                        if (side && (*side != 0) != conjunction) return !conjunction;
+                    return left && right ? Value(conjunction) : std::nullopt;
+                }
+                if (!left || !right) return std::nullopt;
+                if (b->op == Binary::Equal) return *left == *right;
+                if (b->op == Binary::NotEqual) return *left != *right;
+                return std::nullopt;
+            }
+            if (auto m = std::get_if<Mux>(&value)) {
+                auto condition = self(self, m->condition);
+                return condition ? self(self, *condition ? m->yes : m->no) : std::nullopt;
+            }
+            return std::nullopt;
+        };
+        auto result = compute();
+        known.emplace(id, result);
+        return result;
+    };
+    return visit(visit, root);
+}
 
 std::optional<std::pair<std::string, bool>> Model::inputLevel(ExprId id) const {
     const auto &expr = expressions.at(id);

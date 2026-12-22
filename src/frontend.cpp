@@ -19,7 +19,9 @@
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/expressions/SelectExpressions.h>
+#include <slang/ast/EvalContext.h>
 #include <slang/ast/statements/ConditionalStatements.h>
+#include <slang/ast/statements/LoopStatements.h>
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
@@ -28,9 +30,13 @@
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
+#include <slang/syntax/AllSyntax.h>
 #include <slang/syntax/SyntaxTree.h>
 #include <algorithm>
+#include <cstdint>
+#include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -44,13 +50,17 @@ using std::string;
 using frontend::ident;
 using frontend::require;
 
+using SyntaxNodes = std::set<const slang::syntax::SyntaxNode *>;
+
 // Constant folding and casts to two-state types can erase X/Z bits before
 // elaboration exposes a parameter value, range bound or selection index.
-void checkLiterals(const slang::syntax::SyntaxNode &node) {
+// Skip only operands that no instance or loop iteration evaluates.
+void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unused) {
     using slang::parsing::TokenKind;
+    if (unused.contains(&node)) return;
     for (uint32_t i = 0; i < node.getChildCount(); ++i) {
         if (auto child = node.childNode(i)) {
-            checkLiterals(*child);
+            checkLiterals(*child, unused);
         } else if (auto token = node.childToken(i)) {
             if (token.kind == TokenKind::IntegerLiteral)
                 require(!token.intValue().hasUnknown(), "explicit X/Z literal");
@@ -58,6 +68,18 @@ void checkLiterals(const slang::syntax::SyntaxNode &node) {
                 require(!token.bitValue().isUnknown(), "explicit X/Z literal");
         }
     }
+}
+
+// The variables of "for (int i = 0; ...)" are declared in one list with the loop.
+const ForLoopStatement *declaredLoop(const StatementList &list) {
+    if (list.list.empty()) return nullptr;
+    auto loop = list.list.back()->as_if<ForLoopStatement>();
+    if (!loop || loop->loopVars.size() + 1 != list.list.size()) return nullptr;
+    for (std::size_t i = 0; i < loop->loopVars.size(); ++i) {
+        auto declaration = list.list[i]->as_if<VariableDeclStatement>();
+        if (!declaration || &declaration->symbol != loop->loopVars[i]) return nullptr;
+    }
+    return loop;
 }
 
 struct Reader {
@@ -69,6 +91,16 @@ struct Reader {
     Locals locals;
     std::map<string, std::vector<const Statement *>> driver;
     std::set<string> procedural;
+    // Right operands of && and || that a constant left operand decides, or not.
+    SyntaxNodes skipped, evaluated;
+    // Values of the enclosing loop variables while a loop is unrolled.
+    EvalContext *bindings = nullptr;
+    std::set<string> loopVariables;
+    unsigned iterations = 0;
+    // $past reads no sample before 0 if these guards are false there.
+    std::vector<ExprId> sampledGuards;
+    unsigned sampledCalls = 0;
+    bool sampledBranch = false, resetBlock = false;
 
     string nameOf(const Expression &e, bool writing = false) const {
         auto n = e.as_if<NamedValueExpression>();
@@ -116,7 +148,8 @@ struct Reader {
     }
 
     ExprId literal(BitType type, slang::SVInt v) {
-        require(!v.hasUnknown() && type.width == v.getBitWidth(), "X/Z or invalid literal width");
+        require(!v.hasUnknown(), "X/Z bits in a constant");
+        require(type.width == v.getBitWidth(), "invalid literal width");
         v.setSigned(false);
         if (type.width == 1) return model.add(type, v.as<unsigned>().value() != 0);
         return model.add(type, Literal{v.toString(slang::LiteralBase::Decimal, false)});
@@ -130,11 +163,23 @@ struct Reader {
         std::optional<BitIndex> bit = std::nullopt;
     };
 
+    slang::ConstantValue constant(const Expression &expr) const {
+        if (bindings) return expr.eval(*bindings);
+        return ASTContext(*top, LookupLocation::max).tryEval(expr);
+    }
+
     int index(const Expression &expr) const {
-        ASTContext context(*top, LookupLocation::max);
-        auto n = context.evalInteger(expr);
+        auto value = constant(expr);
+        auto n = value.isInteger() ? value.integer().as<int>() : std::nullopt;
         require(n.has_value(), "expected a constant index");
         return *n;
+    }
+
+    // Operations that the model lacks may still appear between constants.
+    ExprId fold(const Expression &expr, BitType type, const string &message) {
+        auto value = constant(expr);
+        require(value.isInteger(), message);
+        return literal(type, value.integer());
     }
 
     Slice slice(const Expression &e, bool past = false) {
@@ -151,9 +196,9 @@ struct Reader {
         };
         if (auto sel = e.as_if<ElementSelectExpression>()) {
             if (sel->value().type->isUnpackedArray()) return {e, 0, typeOf(*e.type).width};
-            auto constant = ASTContext(*top, LookupLocation::max).tryEval(sel->selector());
-            if (constant.isInteger()) {
-                auto i = constant.integer().as<int>();
+            auto value = constant(sel->selector());
+            if (value.isInteger()) {
+                auto i = value.integer().as<int>();
                 require(i.has_value(), "invalid bit index");
                 return locate(sel->value(), *i, *i);
             }
@@ -167,9 +212,20 @@ struct Reader {
                     BitIndex{selector, range.right, ascending}};
         }
         if (auto sel = e.as_if<RangeSelectExpression>()) {
-            require(sel->getSelectionKind() == RangeSelectionKind::Simple,
-                    "expected a fixed part select");
-            return locate(sel->value(), index(sel->left()), index(sel->right()));
+            auto kind = sel->getSelectionKind();
+            int left = index(sel->left()), right = index(sel->right());
+            if (kind != RangeSelectionKind::Simple) {
+                // For base +: width and base -: width, order the bounds as declared.
+                require(right > 0 && right <= 4096 && std::abs(std::int64_t{left}) <= 1 << 30,
+                        "invalid part select");
+                bool up = kind == RangeSelectionKind::IndexedUp;
+                int end = up ? left + (right - 1) : left - (right - 1);
+                const int low = std::min(left, end), high = std::max(left, end);
+                bool ascending = !sel->value().type->getFixedRange().isDescending();
+                left = ascending ? low : high;
+                right = ascending ? high : low;
+            }
+            return locate(sel->value(), left, right);
         }
         return {e, 0, typeOf(*e.type).width};
     }
@@ -192,9 +248,9 @@ struct Reader {
     frontend::Words memory(const ElementSelectExpression &sel, bool past) {
         auto name = nameOf(sel.value());
         auto range = sel.value().type->getFixedRange();
-        auto constant = ASTContext(*top, LookupLocation::max).tryEval(sel.selector());
-        if (constant.isInteger()) {
-            auto i = constant.integer().as<int>();
+        auto value = constant(sel.selector());
+        if (value.isInteger()) {
+            auto i = value.integer().as<int>();
             require(i && range.containsPoint(*i), "selection outside memory: " + name);
             return {{frontend::Words::name(name, *i)}, std::nullopt};
         }
@@ -233,15 +289,38 @@ struct Reader {
         }
     }
 
+    // A constant left operand of && or || can decide the result. The right one is
+    // then not part of the circuit and may contain an X/Z literal.
+    std::optional<ExprId> decided(const BinaryExpression &b, BitType type) {
+        bool either = b.op == BinaryOperator::LogicalOr;
+        if (!either && b.op != BinaryOperator::LogicalAnd) return std::nullopt;
+        auto right = &b.right();
+        while (!right->syntax && right->as_if<ConversionExpression>())
+            right = &right->as<ConversionExpression>().operand();
+        auto value = constant(b.left());
+        bool skip = value.isInteger() && !value.integer().hasUnknown() && value.isTrue() == either;
+        if (right->syntax) (skip ? skipped : evaluated).insert(right->syntax);
+        if (!skip) return std::nullopt;
+        return model.add(type, either);
+    }
+
+    SyntaxNodes unusedOperands() const {
+        SyntaxNodes result;
+        std::ranges::set_difference(skipped, evaluated, std::inserter(result, result.end()));
+        return result;
+    }
+
     ExprId binary(const BinaryExpression &b, BitType type, bool past) {
+        if (auto result = decided(b, type)) return *result;
         auto left = expression(b.left(), past);
         auto right = expression(b.right(), past);
         auto apply = [&](Binary::Op op) { return model.add(type, Binary{op, left, right}); };
         if (b.op == BinaryOperator::LogicalAnd) return apply(Binary::And);
         if (b.op == BinaryOperator::LogicalOr) return apply(Binary::Or);
-        // slang inserts the conversions required by each context.
-        require(b.left().type->getBitWidth() == b.right().type->getBitWidth(),
-                "unsupported binary operand widths");
+        // slang inserts the conversions required by each context. Only shifts and
+        // powers keep operands of different widths.
+        if (b.left().type->getBitWidth() != b.right().type->getBitWidth())
+            return fold(b, type, "unsupported binary operand widths");
         bool scalar = type.width == 1;
         switch (b.op) {
             case BinaryOperator::BinaryAnd:
@@ -270,7 +349,7 @@ struct Reader {
             case BinaryOperator::GreaterThanEqual:
                 return apply(Binary::GreaterEqual);
             default:
-                throw std::invalid_argument("unsupported binary operation");
+                return fold(b, type, "unsupported binary operation");
         }
     }
 
@@ -278,6 +357,7 @@ struct Reader {
         require(function == "$past" || function == "$stable" || function == "$changed" ||
                     function == "$rose" || function == "$fell",
                 "unsupported sampled value function");
+        ++sampledCalls;
         // Read only the preceding frame. Recurse without allowing
         // sampled calls in the argument so no negative time is ever read.
         auto value = expression(arg);
@@ -312,6 +392,8 @@ struct Reader {
                         "expected an enum in the top module");
                 return literal(type, item->getValue().integer());
             }
+            if (auto value = bindings ? bindings->findLocal(&ref->symbol) : nullptr)
+                return literal(type, value->integer());
             auto name = nameOf(e);
             if (auto p = ref->symbol.as_if<ParameterSymbol>())
                 return literal(type, p->getValue().integer());
@@ -365,9 +447,7 @@ struct Reader {
             require(call->isSystemCall() && call->arguments().size() == 1, "unsupported call");
             auto function = call->getSubroutineName();
             if (function == "$clog2") {
-                auto result = ASTContext(*top, LookupLocation::max).tryEval(e);
-                require(result.isInteger(), "expected a constant argument to $clog2");
-                return literal(type, result.integer());
+                return fold(e, type, "expected a constant argument to $clog2");
             }
             if (function == "$signed" || function == "$unsigned")
                 return model.add(type,
@@ -431,6 +511,58 @@ struct Reader {
         }
     }
 
+    // Run the body once for each value of the loop variables. slang evaluates the
+    // bounds and steps, which may depend only on constants and enclosing loops.
+    template <typename Body> void unroll(const ForLoopStatement &loop, Body body) {
+        std::vector<std::pair<const ValueSymbol *, slang::ConstantValue>> variables;
+        auto start = [&](const ValueSymbol &symbol, const Expression &expr) {
+            typeOf(symbol.getType());
+            auto value = constant(expr);
+            require(value.isInteger() && !value.integer().hasUnknown(),
+                    "expected a constant loop start");
+            require(!bindings || !bindings->findLocal(&symbol), "nested loops share a variable");
+            variables.emplace_back(&symbol, std::move(value));
+        };
+        for (auto symbol : loop.loopVars) {
+            require(symbol->getInitializer(), "expected a constant loop start");
+            start(*symbol, *symbol->getInitializer());
+        }
+        for (auto init : loop.initializers) {
+            auto a = init->as_if<AssignmentExpression>();
+            require(a && !a->isNonBlocking() && !a->timingControl && !a->isCompound(),
+                    "expected a constant loop start");
+            auto name = nameOf(a->left(), true);
+            require(model.states.contains(name) && !model.initial.contains(name),
+                    "expected an uninitialized loop variable: " + name);
+            loopVariables.insert(name);
+            start(a->left().as<NamedValueExpression>().symbol, a->right());
+        }
+        require(!variables.empty() && loop.stopExpr && !loop.steps.empty(),
+                "expected a loop with a start, a condition and a step");
+
+        std::optional<EvalContext> outermost;
+        auto enclosing = bindings;
+        if (!bindings) {
+            bindings = &outermost.emplace(ASTContext(*top, LookupLocation::max));
+            bindings->pushEmptyFrame();
+        }
+        for (auto &[symbol, value] : variables)
+            bindings->createLocal(symbol, std::move(value));
+        while (true) {
+            auto more = loop.stopExpr->eval(*bindings);
+            require(more.isInteger() && !more.integer().hasUnknown(),
+                    "expected a constant loop condition");
+            if (!more.isTrue()) break;
+            require(++iterations <= 65536, "loops need more than 65536 iterations");
+            body(loop.body);
+            for (auto step : loop.steps)
+                require(step->eval(*bindings).isInteger(), "expected a constant loop step");
+        }
+        for (auto &[symbol, value] : variables)
+            bindings->deleteLocal(symbol);
+        bindings = enclosing;
+    }
+
     // Pass one records every output of a block. In pass two, reads of those outputs
     // must see a preceding blocking assignment on every path to the read.
     void combinational(const Statement &s, bool collect) {
@@ -438,6 +570,7 @@ struct Reader {
             require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
             combinational(block->body, collect);
         } else if (auto list = s.as_if<StatementList>()) {
+            if (auto loop = declaredLoop(*list)) return combinational(*loop, collect);
             for (auto child : list->list)
                 combinational(*child, collect);
         } else if (auto branch = s.as_if<ConditionalStatement>()) {
@@ -470,12 +603,18 @@ struct Reader {
                 auto yes = std::exchange(locals, std::move(fallback));
                 merge(it->first, yes);
             }
+        } else if (auto loop = s.as_if<ForLoopStatement>()) {
+            if (collect)
+                combinational(loop->body, true);
+            else
+                unroll(*loop, [&](const Statement &body) { combinational(body, false); });
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             auto a = st->expr.as_if<AssignmentExpression>();
             require(a && !a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected a blocking assignment without delay");
             auto name = nameOf(a->left(), true);
-            require(model.states.contains(name), "invalid combinational assignment target");
+            require(model.states.contains(name) && !loopVariables.contains(name),
+                    "invalid combinational assignment target");
             if (collect) {
                 locals.try_emplace(name);
                 return;
@@ -520,18 +659,23 @@ struct Reader {
             else
                 lower(block->body, process, guard);
         } else if (auto list = s.as_if<StatementList>()) {
+            if (auto loop = declaredLoop(*list)) return lower(*loop, process, guard);
             for (auto child : list->list)
                 lower(*child, process, guard);
         } else if (auto branch = s.as_if<ConditionalStatement>()) {
             require(branch->conditions.size() == 1 && !branch->conditions[0].pattern,
                     "unsupported conditional");
-            auto cond = expression(*branch->conditions[0].expr);
+            // Checks under this branch may use $past. Registers may not depend on it.
+            auto calls = sampledCalls;
+            auto cond = expression(*branch->conditions[0].expr, true);
+            bool outer = std::exchange(sampledBranch, sampledBranch || sampledCalls != calls);
             lower(branch->ifTrue, process, model.add({1, false}, Binary{Binary::And, guard, cond}));
             if (branch->ifFalse) {
                 auto neg = model.add({1, false}, Unary{Unary::Not, cond});
                 lower(*branch->ifFalse, process,
                       model.add({1, false}, Binary{Binary::And, guard, neg}));
             }
+            sampledBranch = outer;
         } else if (auto cs = s.as_if<CaseStatement>()) {
             auto remaining = guard;
             for (auto [match, body] : cases(*cs)) {
@@ -540,10 +684,13 @@ struct Reader {
                 remaining = model.add({1, false}, Binary{Binary::And, remaining, miss});
             }
             if (cs->defaultCase) lower(*cs->defaultCase, process, remaining);
+        } else if (auto loop = s.as_if<ForLoopStatement>()) {
+            unroll(*loop, [&](const Statement &body) { lower(body, process, guard); });
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             auto a = st->expr.as_if<AssignmentExpression>();
             require(a && a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected nonblocking assignment without delay");
+            require(!sampledBranch, "sampled functions cannot control an assignment");
             auto dest = slice(a->left());
             auto rhs = expression(a->right());
             require(model.expressions.at(rhs).type.width == (dest.bit ? 1u : dest.width),
@@ -562,7 +709,9 @@ struct Reader {
 
     void lowerClocked(const Statement &body, const SignalEventControl *event, ExprId enabled) {
         if (event) asyncReset(body, *event, enabled);
+        resetBlock = event != nullptr;
         lower(body, &body, enabled);
+        resetBlock = false;
     }
 
     // The reset branch runs at the reset edge as well as at each clock edge.
@@ -643,13 +792,22 @@ struct Reader {
         require(block.syntax && block.syntax == a.syntax && !a.isDeferred && !a.isFinal,
                 "expected a labelled non-deferred immediate assertion");
         auto [kind, id] = propertyInfo(block, a.assertionKind, a.ifTrue, a.ifFalse);
-        auto condition = expression(a.cond);
+        auto calls = sampledCalls;
+        auto condition = expression(a.cond, true);
+        bool sampled = sampledBranch || sampledCalls != calls;
+        if (sampled) {
+            require(!resetBlock, "sampled functions in a block with an asynchronous reset");
+            sampledGuards.push_back(guard);
+        }
+        // The guard is false at sample 0, so begin one sample earlier and let the
+        // check start at sample 1, where $past has a sample to read.
+        int start = sampled ? 1 : 0;
         // A skipped check is vacuously satisfied, but a skipped cover is a miss.
         if (kind == Property::Cover) {
             auto reached = model.add({1, false}, Binary{Binary::And, guard, condition});
-            model.properties.push_back({kind, id, {}, {{0, reached}}});
+            model.properties.push_back({kind, id, {}, {{start, reached}}});
         } else {
-            model.properties.push_back({kind, id, {{0, guard}}, {{0, condition}}});
+            model.properties.push_back({kind, id, {{start, guard}}, {{0, condition}}});
         }
     }
 
@@ -789,16 +947,7 @@ struct Reader {
                 driver[n].resize(type.width);
                 if (auto path = hierarchy.path(s); path != n) model.storage.emplace(n, path);
                 if (auto init = v.getInitializer()) {
-                    auto raw = init;
-                    while (auto c = raw->as_if<ConversionExpression>())
-                        raw = &c->operand();
-                    auto ref = raw->as_if<NamedValueExpression>();
-                    bool named = ref && (ref->symbol.kind == SymbolKind::Parameter ||
-                                         ref->symbol.kind == SymbolKind::EnumValue);
-                    require(named || raw->as_if<IntegerLiteral>() ||
-                                raw->as_if<UnbasedUnsizedIntegerLiteral>(),
-                            "literal or parameter initializer required");
-                    model.initial.emplace(n, expression(*init));
+                    model.initial.emplace(n, fold(*init, type, "constant initializer required"));
                 }
                 continue;
             }
@@ -849,11 +998,26 @@ struct Reader {
         auto enabled = model.add({1, false}, true);
         for (auto [block, reset] : blocks)
             lowerClocked(*block, reset, enabled);
+        for (auto guard : sampledGuards)
+            require(model.valueAtStart(guard) == 0,
+                    "sampled functions require a guard that is false at sample 0");
+        // Simulation leaves the final value in the variable. The model has no such value.
+        for (const auto &name : loopVariables) {
+            require(!model.definitions.contains(name) &&
+                        std::ranges::none_of(driver.at(name), [](auto owner) { return owner; }),
+                    "assignment to a loop variable: " + name);
+            driver.erase(name);
+            model.states.erase(name);
+            model.storage.erase(name);
+        }
         for (const auto &[name, drivers] : driver)
             for (auto owner : drivers)
                 require(owner, "undriven state bit: " + name);
         for (auto block : properties)
             property(*block);
+        for (const auto &expr : model.expressions)
+            if (auto name = std::get_if<string>(&expr.value))
+                require(!loopVariables.contains(*name), "loop variable read outside: " + *name);
         require(std::ranges::any_of(model.properties,
                                     [](const Property &p) { return p.kind != Property::Assume; }),
                 "no assertions or cover goals");
@@ -884,8 +1048,8 @@ Model readDesign(const std::string &top, const std::string &source) {
             "slang rejected source");
     require(root.topInstances.size() == 1 && root.topInstances.front()->name == top,
             "expected exactly one matching top");
-    checkLiterals((*tree)->root());
     reader.read(root.topInstances.front()->body);
+    checkLiterals((*tree)->root(), reader.unusedOperands());
     return std::move(reader.model);
 }
 } // namespace native

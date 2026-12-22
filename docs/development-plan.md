@@ -200,6 +200,23 @@ Tests detected six deliberate errors: ignoring pulses, delaying a visible reset 
 
 The local fork build based on `2e6dd92` treats an asynchronous reset as a synchronous one and reports states at a visible reset that kirimasim does not produce. Verdicts and earliest samples were therefore compared only where those states cannot matter: 300 designs (seeds 51 to 53, 100 each) with one reset for all registers and `disable iff` on it in every property. All matched. A proposed shared case checks `rst |-> !q` and a cover of `!q` after a pulse for one register.
 
+**Handbook exercises, 2026-12-23.** The 38 exercises are 16 for the FIFO and 22 for the reset at handbook `7293e38`. At first the checker rejected all of them. These additions were needed:
+
+| Construct | Exercises |
+|---|---:|
+| `$past` in immediate checks under a guard, constant operands with X | 16 |
+| Addresses that can select no word or are wider than 12 bits | 16 |
+| `for` loops, arithmetic between constants | 38 |
+| `+:` and `-:` with a constant base, replicated initial values | 22 |
+
+[The comparison](../tests/handbook.py) now accepts 36 exercises, each at the depth its plan gives (10 or 12). Every one gives the result that the handbook expects within the bound. For the eight exercises that ask for a proof this covers only the bounded part. All 211 witnesses replayed in kirimasim 0.7.1 (`e7a1e0c8ec14`) with every one of 845 samples equal. kirimasim does not count immediate covers, so the test prints them in the simulated copy. Verdicts and earliest samples matched the local fork build based on `2e6dd92` on 478 goals. The fork calls an unreached cover `INCONCLUSIVE` and omits a check whose guard is constantly false. It cannot read labels in generate blocks, so the test inlines the selected branch for it.
+
+The two rejected exercises are `detect-mutation3` at both FIFO depths. Their reset depends on `(^count) === 1'bx`, which D6 keeps out of scope.
+
+A read outside a memory returns any value in the two-state model and X in simulation. [FAQ Q24](faq.md#q24-what-does-an-address-outside-a-memory-read) explains `unknown_reads`. [Enumeration](../tests/memories.py) of every unknown value matched on 600 designs (seeds 401 to 410, 60 each). The report listed such reads for 137 witnesses, exactly where no path at that sample avoids them. [Loops](../tests/loops.py) equaled circuits expanded in Python on 360 designs, and guarded immediate checks equaled `|=>` properties on 360 more (seeds 401 to 406, 60 each). kirimasim reproduced the failures of both sets.
+
+Tests detected eleven deliberate errors, among them running a loop step before the body, reading 0 outside a memory, dropping the check of the guard at sample 0, and accepting an X literal that one of two instances evaluates. All 317 scalar reports are byte-identical to those of `ed94c7e`, and the 429 shared runs replayed with the same counts as above.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -288,7 +305,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D3 | Inputs and outputs of the induction check: the result file and status names, how auxiliary invariants are passed | Results in a file separate from the bounded check. The first version uses only the negation of the goal | Before P4a, together with kirimasim-unr's U2a |
 | D4 | Representation of multi-bit values in `trace` | Width 1 as a number, width 2 and above as a binary string. The signal table declares the width | Before P2 M1, with the shared tests side |
 | D5 | Whether the native checker reads the immediate-assertion style of the teaching material, or a version rewritten as concurrent properties goes into the shared tests | Put the rewritten version in the shared tests. The constructs the native checker reads are widened in P3 | Before P3 |
-| D6 | Handling of `===` and X literals in the two-valued model | Keep rejecting them. Accept them only in branches that constant evaluation removes | Before P3 |
+| D6 | Handling of `===` and X literals in the two-valued model | Keep rejecting them. Accept them only in branches that constant evaluation removes. Implemented for the right operand of `&&` and `\|\|` on 2026-12-23. Two handbook exercises still need a decision on comparisons with X | Before P3 |
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 

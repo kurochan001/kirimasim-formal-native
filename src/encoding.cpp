@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "encoding.hpp"
+#include <memory>
 #include <stdexcept>
 
 namespace native {
@@ -73,8 +74,14 @@ z3::expr Encoder::value(const std::string &name, int t) const {
     return width == 1 ? ctx.bool_const(symbol.c_str()) : ctx.bv_const(symbol.c_str(), width);
 }
 
+z3::expr Encoder::unknown(std::size_t read, int t) const {
+    const auto symbol = "unknown!" + std::to_string(read) + "@" + std::to_string(t);
+    auto width = model.expressions.at(model.outsideReads.at(read).value).type.width;
+    return width == 1 ? ctx.bool_const(symbol.c_str()) : ctx.bv_const(symbol.c_str(), width);
+}
+
 z3::expr Encoder::eval(ExprId id, int t) const {
-    if (model.definitions.empty()) return encode(id, t);
+    if (model.definitions.empty() && model.outsideReads.empty()) return encode(id, t);
     if (t < 0) throw std::logic_error("expression before sample zero");
     // A shared expression graph can have exponentially many paths. Keep the
     // current and preceding sample so $past also shares computed terms.
@@ -107,6 +114,7 @@ z3::expr Encoder::encode(ExprId id, int t) const {
         auto wire = model.definitions.find(*name);
         return wire == model.definitions.end() ? value(*name, t) : eval(wire->second, t);
     }
+    if (auto u = std::get_if<Unknown>(&expr.value)) return unknown(u->read, t);
     if (auto u = std::get_if<Unary>(&expr.value)) {
         auto arg = eval(u->operand, t - (u->op == Unary::Past));
         switch (u->op) {
@@ -315,6 +323,28 @@ z3::expr Encoder::goal(const Property &p, int t) const {
     return p.kind == Property::Assert ? !term : term;
 }
 
+namespace {
+// Binary digits without a prefix, padded to the full width.
+std::string digits(const z3::expr &term, unsigned width) {
+    if (width == 1) return term.is_true() ? "1" : "0";
+    std::string word;
+    if (!term.as_binary(word) || word.empty() || word.size() > width ||
+        word.find_first_not_of("01") != std::string::npos)
+        throw std::logic_error("expected concrete bit vector");
+    word.insert(0, width - word.size(), '0');
+    return word;
+}
+
+z3::expr equals(const z3::expr &term, const std::string &digits) {
+    if (term.is_bool()) return digits == "1" ? term : !term;
+    auto size = static_cast<unsigned>(digits.size());
+    auto bits = std::make_unique<bool[]>(size);
+    for (unsigned i = 0; i < size; ++i)
+        bits[i] = digits[size - 1 - i] == '1';
+    return term == term.ctx().bv_val(size, bits.get());
+}
+} // namespace
+
 Trace Encoder::trace(const z3::model &solution, int end) const {
     Trace frames;
     for (int t = 0; t <= end; ++t) {
@@ -322,16 +352,7 @@ Trace Encoder::trace(const z3::model &solution, int end) const {
         for (auto group : {&model.inputs, &model.states}) {
             for (const auto &[name, type] : *group) {
                 auto term = solution.eval(value(name, t), true);
-                if (type.width == 1) {
-                    frame.emplace_back(name, term.is_true() ? "1" : "0");
-                } else {
-                    std::string word;
-                    if (!term.as_binary(word) || word.empty() || word.size() > type.width ||
-                        word.find_first_not_of("01") != std::string::npos)
-                        throw std::logic_error("expected concrete bit vector");
-                    word.insert(0, type.width - word.size(), '0');
-                    frame.emplace_back(name, std::move(word));
-                }
+                frame.emplace_back(name, digits(term, type.width));
             }
         }
     }
@@ -343,6 +364,32 @@ std::vector<Pulse> Encoder::pulses(const z3::model &solution, int end) const {
     for (int t = 0; t <= end; ++t)
         for (const auto &name : resetInputs())
             if (solution.eval(pulse(name, t), true).is_true()) result.push_back({name, t});
+    return result;
+}
+
+std::vector<UnknownRead> Encoder::unknownReads(const z3::model &solution, int end) const {
+    std::vector<UnknownRead> result;
+    for (int t = 0; t <= end; ++t)
+        for (std::size_t i = 0; i < model.outsideReads.size(); ++i) {
+            const auto &read = model.outsideReads[i];
+            if (t < read.firstSample ||
+                !solution.eval(truth(eval(read.condition, t)), true).is_true())
+                continue;
+            auto width = model.expressions.at(read.value).type.width;
+            result.push_back({i, t, digits(solution.eval(unknown(i, t), true), width)});
+        }
+    return result;
+}
+
+z3::expr Encoder::matches(const UnknownRead &read) const {
+    return equals(unknown(read.read, read.sample), read.digits);
+}
+
+z3::expr Encoder::matches(const Frame &frame, int t, bool inputs, bool states) const {
+    auto result = ctx.bool_val(true);
+    for (const auto &[name, digits] : frame)
+        if (model.inputs.contains(name) ? inputs : states)
+            result = result && equals(value(name, t), digits);
     return result;
 }
 } // namespace native

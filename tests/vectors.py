@@ -99,7 +99,7 @@ for body in [
     "logic [1:0] q; always_ff @(posedge clk) q <= q[2];",
     "logic [1:0] q; always_ff @(posedge clk) q <= q[0:1];",
     "logic [1:0] q; always_ff @(posedge clk) q <= q[2:1];",
-    "logic [1:0] q; always_ff @(posedge clk) q <= q[0 +: 2];",
+    "logic [1:0] q; always_ff @(posedge clk) q <= {2{q[x +: 1]}};",
     "logic [1:0] q; always_ff @(posedge clk) q[0] <= x;",
     "logic [1:0] q; always_ff @(posedge clk) q <= {q[1], 1'bz};",
     "logic [1:0] q; always_ff @(posedge clk) q <= 'x;",

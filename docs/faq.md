@@ -103,7 +103,7 @@ This result alone cannot decide a coverage exclusion. `NOT_REACHED` shows only t
 
 ### Q10. Why is `q=1` from the start when I gave no initial value?
 
-The current version treats `logic` as two-valued too, and allows both 0 and 1 for an uninitialized register. The `X` of four-valued simulation never appears in the output. Explicit X/Z literals are also out of scope. If you fix an initial value, check that the design guarantees that value.
+The current version treats `logic` as two-valued too, and allows both 0 and 1 for an uninitialized register. The `X` of four-valued simulation never appears in the output. Explicit X/Z literals are also out of scope, except in an operand of `&&` or `||` that a constant left operand makes irrelevant. If you fix an initial value, check that the design guarantees that value.
 
 ### Q11. How do I require a synchronous reset only the first time?
 
@@ -152,6 +152,8 @@ First check the exit code and standard error. Common causes are the following.
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
 | `only @(posedge clk) is supported` | Check the clock name, the edge and the event condition. |
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. |
+| `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
+| `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |
 | `asynchronous reset must copy or invert one scalar input` | The reset comes from a register, a vector bit or a combination of signals. A reset synchronizer is not supported yet. See [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset). |
 | `asynchronous reset values must be constant` | The reset branch reads a signal. Assign literals or parameters there. |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
@@ -162,7 +164,7 @@ First check the exit code and standard error. Common causes are the following.
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Indexed part-selects, hierarchical references in expressions, register-driven asynchronous resets and `disable iff` conditions that read registers are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Part-selects with a variable base, hierarchical references in expressions, register-driven asynchronous resets and `disable iff` conditions that read registers are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -190,15 +192,19 @@ The two-state checker can choose either initial bit for uninitialized `logic`. A
 
 ### Q22. What does `p: assert (q);` check immediately after `q <= d;`?
 
-It checks the old value of `q` in that clocked process. To check that `q` takes the value of `d` at the following sample use `p: assert property (@(posedge clk) 1'b1 |=> q == $past(d));` at module level.
+It checks the old value of `q` in that clocked process. With `logic past_valid = 0;` and `past_valid <= 1;`, the statement `if (past_valid) p: assert (q == $past(d));` compares it with the previous sample. To check that `q` takes the value of `d` at the following sample use `p: assert property (@(posedge clk) 1'b1 |=> q == $past(d));` at module level.
 
 ### Q23. Does `assume property (@(posedge clk) req |=> ack);` constrain `ack` at sample 0?
 
 There is no preceding observation at sample 0. A true initial `req` constrains `ack` at sample 1. To observe an acknowledgement for the final request, increase the depth by one. Witnesses already found on a legal prefix survive even if it cannot be extended.
 
-### Q24. Why is a two-bit address rejected for a three-word memory?
+### Q24. What does an address outside a memory read?
 
-An unsigned two-bit address can equal 3, outside `mem[0:2]`. To avoid assigning a concrete value to an out-of-range X read, the checker requires the full address type to fit the array. This restriction applies even with an `if` guard or an assumption excluding 3. The same rule applies to selecting a bit of a packed vector. A two-bit unsigned index can select a bit of `logic [3:0] q` or `logic [0:3] q`.
+An unsigned two-bit address can equal 3, outside `mem[0:2]`. A write there changes nothing, as in simulation. A read returns X in simulation. The two-state checker therefore allows any value, and `BOUNDED_SAFE` covers all of them.
+
+The checker prefers a witness that is the same whatever these reads return. If none exists at that sample, the report lists the reads that the witness needs, for example `"unknown_reads":[{"memory":"mem","sample":3}]`. The [replay tool](../tools/replay.py) refuses such a witness because simulation would show X. Assert that the address is in range whenever it is used to find the cause.
+
+`--induct` and `--k-induct` accept only addresses that always select a word. A variable index into a packed vector must still fit for every value of its type. A two-bit unsigned index can select a bit of `logic [3:0] q` or `logic [0:3] q`.
 
 ### Q25. How much depth does `req |-> ##2 ack[*2]` need?
 

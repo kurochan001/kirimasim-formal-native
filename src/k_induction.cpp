@@ -19,6 +19,8 @@ KTarget prepareKInduction(Model &model, std::string_view label) {
     if (model.hasDisable()) throw std::invalid_argument("k-induction does not support disable iff");
     if (!model.resets.empty())
         throw std::invalid_argument("k-induction does not support asynchronous reset");
+    if (!model.outsideReads.empty())
+        throw std::invalid_argument("k-induction requires addresses inside each memory");
     auto index = static_cast<std::size_t>(it - model.properties.begin());
     if (it->duration() == 0) return {index, *it};
 

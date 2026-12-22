@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "encoding.hpp"
 #include "queries.hpp"
+#include "unknown.hpp"
 #include <algorithm>
 
 namespace native {
@@ -77,6 +78,12 @@ bool canFinishBound(const Model &model, const std::vector<Target> &targets, cons
     }
     return false;
 }
+void record(const Encoder &encoder, const z3::model &solution, Finding &finding, int t) {
+    finding.trace = encoder.trace(solution, t);
+    finding.pulses = encoder.pulses(solution, t);
+    finding.unknownReads = encoder.unknownReads(solution, t);
+}
+
 // Prefer a path without reset pulses. Otherwise drop each pulse the goal does
 // not need. The caller has asserted the goal, and any inconclusive query keeps
 // the pulse, so the witness stays valid.
@@ -92,11 +99,7 @@ void simplify(const Encoder &encoder, Queries &queries, Finding &finding, int t)
                     solver.add(!encoder.pulse(name, i));
         auto answer = queries.check();
         bool found = answer && *answer == z3::sat;
-        if (found) {
-            auto solution = solver.get_model();
-            finding.trace = encoder.trace(solution, t);
-            finding.pulses = encoder.pulses(solution, t);
-        }
+        if (found) record(encoder, solver.get_model(), finding, t);
         solver.pop();
         return found;
     };
@@ -110,6 +113,83 @@ void simplify(const Encoder &encoder, Queries &queries, Finding &finding, int t)
     }
 }
 
+// Keep only the unknown values that the witness needs. Replay its inputs, first
+// state and pulses, and ask whether another value changes a later state, breaks
+// an assumption or loses the goal. An inconclusive query keeps the value.
+void dropIrrelevantReads(const Model &model, const Target &target, Finding &finding, int end,
+                         const Budget &budget) {
+    if (finding.unknownReads.empty()) return;
+    z3::context ctx;
+    Encoder encoder(model, ctx);
+    Queries queries(ctx, budget);
+    auto &solver = queries.solver;
+    auto same = target.event(encoder, end);
+    for (int t = 0; t <= end; ++t) {
+        const auto &frame = finding.trace.at(static_cast<std::size_t>(t));
+        solver.add(encoder.matches(frame, t, true, t == 0));
+        if (t) {
+            encoder.transition(solver, t - 1);
+            same = same && encoder.matches(frame, t, false, true);
+        }
+        for (const auto &name : encoder.resetInputs()) {
+            bool pulsed = std::ranges::any_of(finding.pulses, [&](const Pulse &pulse) {
+                return pulse.input == name && pulse.sample == t;
+            });
+            solver.add(pulsed ? encoder.pulse(name, t) : !encoder.pulse(name, t));
+        }
+        for (const auto &p : model.properties)
+            if (p.kind == Property::Assume && t >= p.firstCheck())
+                same = same && encoder.holds(p, t);
+    }
+    solver.add(!same);
+    auto holdsWith = [&](const std::vector<UnknownRead> &fixed) {
+        solver.push();
+        for (const auto &read : fixed)
+            solver.add(encoder.matches(read));
+        auto answer = queries.check();
+        solver.pop();
+        return answer && *answer == z3::unsat;
+    };
+    if (holdsWith({})) {
+        finding.unknownReads.clear();
+        return;
+    }
+    for (std::size_t i = 0; i < finding.unknownReads.size();) {
+        auto rest = finding.unknownReads;
+        rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(i));
+        if (holdsWith(rest))
+            finding.unknownReads = std::move(rest);
+        else
+            ++i;
+    }
+}
+
+// Prefer a path that is the same for every value read outside a memory, as
+// simulation shows X there. Otherwise list the values that the witness needs.
+void refine(const Model &model, const Encoder &encoder, Queries &queries, const Target &target,
+            Finding &finding, int t, const Budget &budget) {
+    if (!finding.unknownReads.empty()) {
+        auto &solver = queries.solver;
+        Known known(model, encoder, solver.ctx());
+        solver.push();
+        solver.add(known.goal(target.p, t, target.mode == SearchMode::Antecedents));
+        for (int i = 0; i <= t; ++i) {
+            solver.add(known.assumptions(i));
+            if (i < t) solver.add(known.transition(i));
+        }
+        auto answer = queries.check();
+        bool found = answer && *answer == z3::sat;
+        if (found) {
+            record(encoder, solver.get_model(), finding, t);
+            simplify(encoder, queries, finding, t);
+            finding.unknownReads.clear();
+        }
+        solver.pop();
+        if (found) return;
+    }
+    simplify(encoder, queries, finding, t);
+    dropIrrelevantReads(model, target, finding, t, budget);
+}
 } // namespace
 
 Result search(const Model &model, int depth, const Budget &budget, SearchMode mode) {
@@ -167,10 +247,8 @@ Result search(const Model &model, int depth, const Budget &budget, SearchMode mo
             solver.add(term);
             auto answer = queries.check();
             if (answer && *answer == z3::sat) {
-                auto solution = solver.get_model();
-                finding.trace = encoder.trace(solution, t);
-                finding.pulses = encoder.pulses(solution, t);
-                simplify(encoder, queries, finding, t);
+                record(encoder, solver.get_model(), finding, t);
+                refine(model, encoder, queries, target, finding, t, budget);
             }
             solver.pop();
             if (answer) {
