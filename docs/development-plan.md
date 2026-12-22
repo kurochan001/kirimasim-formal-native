@@ -100,7 +100,7 @@ On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64
 - [x] Document the GCC 13.3 and CMake 3.28.3 build and the treatment of `unique if` and `priority if` (R13).
 - [x] Document shared test pin updates in the [handoff](../HANDOFF.md#using-the-shared-tests).
 - [x] Verify both jobs on main and record cold cache timings.
-- [ ] Verify both jobs on a PR and compare warm cache timings with the first run.
+- [x] Verify both jobs on a PR and compare warm cache timings with the first run. Build time fell from several minutes to [under 20 seconds](../HANDOFF.md#ci-on-main).
 - [ ] Coordinate registration in kirima-meta (R12). The proposal is to pin both checkers and the shared tests by commit in `manifest.toml`. The tests depend on both checkers and kirimasim. Align each build command with its dependency pins.
 
 ### P1.3 Time budgets, reasons a goal is not reached, signal table (N1)

@@ -4,13 +4,13 @@
 
 ## ここから再開する（2026年12月22日）
 
-**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。以下の `disable iff` 対応は `ed94c7e` から分けた `feature/disable-iff` で開発しました。それより前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
+**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。その後、`ed94c7e` に続く [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) で `disable iff` を追加したので、これを含む `main` を使います。この PR より前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
 
 **次の実装候補は P3 の非同期リセットです。** まず、立ち上がりの間だけのリセットパルスをモデルでどう表すかを小さな例で決めます。[次の作業](#次の作業)に対象ファイルと確認条件を示します。
 
 | 項目 | 実装・検証済み | 残っていること |
 |---|---|---|
-| P1.2・P1.3 | Linux CI、時間予算、`--details`、前件の到達性 | PR での実行、キャッシュ再利用時の計測、kirima-meta 登録、共通仕様 0.3 の合意 |
+| P1.2・P1.3 | Linux CI、時間予算、`--details`、前件の到達性 | kirima-meta 登録、共通仕様 0.3 の合意 |
 | P2 | M0〜M7 の例題。1ビット317件、多ビット100件、階層12件で判定と証拠を照合 | 構文を広げる際も従来の1ビット出力を維持し、追加事例を分けて集計 |
 | P3 | 小規模メモリー、即時検査、固定長シーケンス、サンプル比較、入力による `disable iff`、波形再生 | 非同期リセット、レジスタを参照する `disable iff`、教材38課題のうち有界部分の比較 |
 | P4a・P4・P5 | 候補検査 `--induct`、1周期の履歴を含む `--k-induct` は試験機能 | 複数周期の履歴、遅延を含む仮定、native の IC3/PDR と証明書検査 |
@@ -31,12 +31,16 @@ ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|antecedents|
 
 ### main の CI
 
-[GitHub Actions 初回実行](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891)は Ubuntu 24.04、GCC 14.2 で両ジョブとも成功しました。両方ともキャッシュのヒットは0/149件で、終了時に保存されました。設定・ビルド時間はジョブログの時刻からの概算です。
+[GitHub Actions 初回実行](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891)は Ubuntu 24.04、GCC 14.2 で両ジョブとも成功しました。両方ともキャッシュのヒットは0/149件で、終了時に保存されました。PR #2 では、[キャッシュなしの実行](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970)と[キャッシュを復元した実行](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484)がどちらも成功しました。復元した実行では149件すべてがヒットし、コンパイルは発生していません。`ccache --show-stats` の表示が149/298なのは、前の実行の件数を含むためです。設定・ビルド時間はジョブログの時刻からの概算です。
 
 | ジョブ | 設定・ビルド | CTest |
 |---|---:|---:|
 | [Release](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891/job/154266846636) | 約451秒 | 32/32、84.87秒 |
 | [ASan + UBSan](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891/job/154266847177) | 約376秒 | 32/32、148.21秒 |
+| [Release（PR、キャッシュなし）](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970/job/157742157741) | 約316秒 | 33/33、67.00秒 |
+| [ASan + UBSan（PR、キャッシュなし）](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970/job/157742158452) | 約517秒 | 33/33、208.34秒 |
+| [Release（PR、キャッシュあり）](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484/job/157756455745) | 約16秒 | 33/33、103.34秒 |
+| [ASan + UBSan（PR、キャッシュあり）](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484/job/157756456532) | 約17秒 | 33/33、164.08秒 |
 
 ## 変更前に再現すること
 
@@ -141,6 +145,6 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 
 - [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec.ja.md) の従来の4引数を維持します。[0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) の詳細欄はオプションで、時間予算0は終了値2です。固定版の結果があれば [`--scalar --baseline`](README.ja.md#共通テストを-native-版だけで実行する) で入力と出力317件をバイト単位で照合します。
 - [k 帰納法の試験](tests/k_induction.py)では `guard.sv` の正常版が K=1 で `STEP_SAT`、K=2 で `ALL_UNSAT`、`ESCAPE` 版が K=3 で時点3の `BASE_FAILED` になります。初期状態から再生するのは `BASE_FAILED` だけです。フォークの証明書検査と native の問い合わせ結果を区別し、共通の `PROVEN` は未導入です。
-- 次の PR では [CI 設定](.github/workflows/native.yml) の両ジョブについて、キャッシュ復元の有無、ヒット件数、所要時間を初回と比較します。`CMakeLists.txt` の変更でキャッシュキーが変わります。
+- `CMakeLists.txt` を変えると [CI](.github/workflows/native.yml) のキャッシュキーが変わります。その場合は `restore-keys` により、同じサニタイザー設定の以前のキャッシュを復元します。変更後はログの `Cache restored from key` とヒット件数を確認します。PR の実行で保存したキャッシュは `main` では使えません。
 
 [2026年12月14日の方針](docs/notes/claude-code-handoff-2026-12-14.ja.md)に従い、コミット末尾は `Assisted-by: <ツール>:<モデル>` とし、`Co-Authored-By` は付けません。上流や別リポジトリのソース、非公開の回帰データをこの実装に取り込みません。

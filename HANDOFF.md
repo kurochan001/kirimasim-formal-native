@@ -4,13 +4,13 @@
 
 ## Resume here, 2026-12-22
 
-**Start at [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) on `main`.** All 26 commits since `ccab7a2` are included. The `disable iff` support described below was developed on `feature/disable-iff` from `ed94c7e`. Before it, the last checker change was `28f3524` and the last replay and test changes were `83e1af6`. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps.
+**Start at [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) on `main`.** All 26 commits since `ccab7a2` are included. [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) then added `disable iff` on top of `ed94c7e`, so use a `main` that includes it. Before that PR, the last checker change was `28f3524` and the last replay and test changes were `83e1af6`. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps.
 
 **The recommended next task is asynchronous reset in P3.** First decide how a reset pulse between two rising edges appears in the model. See [next steps](#next-steps) for a small example, code locations and checks.
 
 | Stage | Implemented and checked | Still open |
 |---|---|---|
-| P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | PR run, warm cache measurements, kirima-meta registration and agreement on shared specification 0.3 |
+| P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | kirima-meta registration and agreement on shared specification 0.3 |
 | P2 | M0–M7 examples. Verdicts and witnesses checked on 317 scalar, 100 vector and 12 hierarchical runs | Preserve scalar output as syntax support grows and count new cases separately |
 | P3 | Small memories, immediate checks, fixed sequences, sampled values, `disable iff` on inputs and waveform replay | Asynchronous reset, `disable iff` on registers and comparison on the bounded portion of the 38 handbook exercises |
 | P4a, P4 and P5 | Experimental candidate checking with `--induct` and one sample of history in `--k-induct` | Longer history, delayed assumptions, native IC3/PDR and certificate checking |
@@ -31,12 +31,16 @@ This runs seven tests. Run `ctest --test-dir "$b" --output-on-failure` for all 2
 
 ### CI on main
 
-Both jobs passed on Ubuntu 24.04 with GCC 14.2 in the [first GitHub Actions run](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891). Each had zero cache hits out of 149 compilations and saved its cache. Configure and build times are estimates from log timestamps.
+Both jobs passed on Ubuntu 24.04 with GCC 14.2 in the [first GitHub Actions run](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891). Each had zero cache hits out of 149 compilations and saved its cache. On PR #2, a [run without a cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970) and a [run with a restored cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484) also passed. The restored run compiled nothing, with 149 hits out of 149. `ccache --show-stats` prints 149/298 there because its counts include the earlier run. Configure and build times are estimates from log timestamps.
 
 | Job | Configure and build | CTest |
 |---|---:|---:|
 | [Release](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891/job/154266846636) | ~451 s | 32/32 in 84.87 s |
 | [ASan + UBSan](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891/job/154266847177) | ~376 s | 32/32 in 148.21 s |
+| [Release, PR without cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970/job/157742157741) | ~316 s | 33/33 in 67.00 s |
+| [ASan + UBSan, PR without cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970/job/157742158452) | ~517 s | 33/33 in 208.34 s |
+| [Release, PR with cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484/job/157756455745) | ~16 s | 33/33 in 103.34 s |
+| [ASan + UBSan, PR with cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484/job/157756456532) | ~17 s | 33/33 in 164.08 s |
 
 ## What to reproduce before a change
 
@@ -141,6 +145,6 @@ The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-fo
 
 - Preserve the four positional arguments of [shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec.md). The [0.3 draft](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) detail fields are opt-in. A zero time budget gives exit code 2. With a saved baseline, use [`--scalar --baseline`](README.md#run-the-shared-tests-with-the-native-checker-alone) to compare all 317 inputs and reports byte for byte.
 - In the [k-induction tests](tests/k_induction.py), the `guard.sv` control returns `STEP_SAT` at K=1 and `ALL_UNSAT` at K=2. With `ESCAPE`, K=3 returns `BASE_FAILED` at sample 3. Only `BASE_FAILED` is replayed from an initial state. The fork's external certificate checks are separate from native solver results. The native checker does not issue a shared `PROVEN` verdict.
-- On the next PR, compare cache restoration, hit counts and elapsed times for both [CI jobs](.github/workflows/native.yml) with the first run. Editing `CMakeLists.txt` changes the cache key.
+- Editing `CMakeLists.txt` changes the cache key in [CI](.github/workflows/native.yml). `restore-keys` then falls back to an earlier cache for the same sanitizer setting. After such a change, check `Cache restored from key` and the hit count in the log. A cache saved by a PR run is not available to `main`.
 
 Follow the [2026-12-14 handoff](docs/notes/claude-code-handoff-2026-12-14.md) for commit trailers. Use `Assisted-by: <tool>:<model>` and omit `Co-Authored-By`. Keep upstream code, other repositories' sources and private regression data out of this implementation.

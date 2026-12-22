@@ -25,7 +25,7 @@ Bounded checking supports single-clock circuits with scalar and one-dimensional 
 | --- | --- | --- |
 | P1 | One-bit BMC, two designs, integration with the shared regression runner | Done. The 42 runs, 26 witnesses and 6 replay pairs of the shared tests match the expectations |
 | P1.1 | Closing gaps in input checking, random differential testing | Done ([PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)) |
-| P1.2 | CI, build checks, version output, registration in the series | Both [main CI jobs](HANDOFF.md#ci-on-main) passed. PR verification and series registration remain open |
+| P1.2 | CI, build checks, version output, registration in the series | Both [CI jobs](HANDOFF.md#ci-on-main) passed on main and on a PR. Series registration remains open |
 | P1.3 | Time budgets, reasons and signal types (kirimasim-unr N1) | Opt-in implementation of the shared 0.3 proposal. Existing calls retain 0.2 output |
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
