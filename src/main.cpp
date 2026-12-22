@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "induction.hpp"
 #include "versions.hpp"
+#include <algorithm>
 #include <charconv>
 #include <iostream>
 #include <stdexcept>
@@ -14,7 +15,8 @@ constexpr std::string_view usage =
     "       kirimasim-formal-native --help | --version\n"
     "DEPTH is 2..256 samples. NEW_DIR must not exist.\n"
     "  --induct LABEL        Check a candidate for one assert or cover in induction.json\n"
-    "  --k-induct LABEL      Check an assertion at K=1..255 in k-induction.json\n"
+    "  --k-induct LABEL      Check an assertion at K=1..255 in k-induction.json.\n"
+    "                        Repeat the option to check several assertions together\n"
     "  --invariant EXPR      State predicate for --induct (default: negate the goal)\n"
     "  --antecedents         Also check assertion triggers within the bound\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
@@ -32,7 +34,8 @@ unsigned positive(std::string_view key, std::string_view text) {
 }
 
 struct Command : native::Options {
-    std::optional<std::string> target, invariant, kTarget;
+    std::optional<std::string> target, invariant;
+    std::vector<std::string> kTargets;
     bool antecedents = false;
 };
 
@@ -69,10 +72,14 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (split == arg.npos && ++i == argc)
             throw std::invalid_argument("missing value for " + std::string(key));
         auto value = split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1);
-        if (key == "--induct" || key == "--invariant" || key == "--k-induct") {
-            auto &dest = key == "--induct"     ? options.target
-                         : key == "--k-induct" ? options.kTarget
-                                               : options.invariant;
+        if (key == "--k-induct") {
+            if (value.empty() || std::ranges::contains(options.kTargets, value))
+                throw std::invalid_argument("invalid or repeated label for --k-induct");
+            options.kTargets.emplace_back(value);
+            continue;
+        }
+        if (key == "--induct" || key == "--invariant") {
+            auto &dest = key == "--induct" ? options.target : options.invariant;
             if (dest || value.empty())
                 throw std::invalid_argument("invalid or repeated " + std::string(key));
             dest = value;
@@ -86,7 +93,7 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
             options.budget.totalSeconds = n;
         }
     }
-    if (options.kTarget &&
+    if (!options.kTargets.empty() &&
         (options.target || options.invariant || options.antecedents || args.size() != 4))
         throw std::invalid_argument(
             "expected --k-induct LABEL TOP K SOURCE.sv NEW_DIR (see --help)");
@@ -130,15 +137,15 @@ int main(int argc, char **argv) {
             auto result = native::induct(model, predicate, options.budget);
             return native::reportInduction(model, predicate, result, options.budget, args[2]);
         }
-        if (options.kTarget) {
+        if (!options.kTargets.empty()) {
             auto k = positive("K", args[1]);
             if (k > 255) throw std::invalid_argument("K must be 1..255");
             auto model = native::readDesign(args[0], args[2]);
-            auto target = native::prepareKInduction(model, *options.kTarget);
+            auto plan = native::prepareKInduction(model, options.kTargets);
             if (!std::filesystem::create_directory(args[3]))
                 throw std::invalid_argument("output directory already exists");
-            auto result = native::kInduct(model, target, k, options.budget);
-            return native::reportKInduction(model, target, k, result, options.budget, args[3]);
+            auto result = native::kInduct(model, plan, k, options.budget);
+            return native::reportKInduction(model, plan, k, result, options.budget, args[3]);
         }
         const auto &raw = args[1];
         int depth = 0;

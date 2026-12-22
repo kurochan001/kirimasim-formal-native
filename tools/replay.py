@@ -27,15 +27,20 @@ def select_goal(report, target):
     if report["schema"] == "kirimasim-formal/k-induction/1":
         # Only the initialized base starts at a legal initial state. A SAT
         # step may be unreachable, even if the base also has a witness.
-        base = report["checks"]["base"]
-        require(report["target"] == target and report["status"] == "BASE_FAILED"
-                and base["status"] == "SAT", "expected a failing initialized base for this label")
+        # Several labels checked together have results of their own.
+        checked = [t for t in report.get("targets", [{"id": report.get("target"), **report}])
+                   if t["id"] == target]
+        require(len(checked) == 1 and report["status"] == "BASE_FAILED"
+                and checked[0]["checks"]["base"]["status"] == "SAT",
+                "expected a failing initialized base for this label")
+        base = checked[0]["checks"]["base"]
         first, k = report["first_sample"], report["k"]
         sample, checked = base["sample"], base["checked_samples"]
         require(type(first) is int and first in (0, 1) and type(k) is int and 1 <= k <= 255
                 and type(sample) is int and first <= sample < first + k
                 and type(checked) is int and checked == sample + 1, "invalid base sample")
-        return dict(id=target, kind="assert", sample=sample, trace=base["frames"])
+        return dict(id=target, kind="assert", sample=sample, trace=base["frames"],
+                    unknown_reads=base.get("unknown_reads", []))
 
     require(report["schema"] == "kirimasim-formal/1", "unsupported report schema")
     depth = report["depth"]

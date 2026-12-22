@@ -204,7 +204,7 @@ An unsigned two-bit address can equal 3, outside `mem[0:2]`. A write there chang
 
 The checker prefers a witness that is the same whatever these reads return. If none exists at that sample, the report lists the reads that the witness needs, for example `"unknown_reads":[{"memory":"mem","sample":3}]`. The [replay tool](../tools/replay.py) refuses such a witness because simulation would show X. Assert that the address is in range whenever it is used to find the cause.
 
-`--induct` and `--k-induct` accept only addresses that always select a word. A variable index into a packed vector must still fit for every value of its type. A two-bit unsigned index can select a bit of `logic [3:0] q` or `logic [0:3] q`.
+`--k-induct` also allows any value for such a read. `--induct` accepts only addresses that always select a word. A variable index into a packed vector must still fit for every value of its type. A two-bit unsigned index can select a bit of `logic [3:0] q` or `logic [0:3] q`.
 
 ### Q25. How much depth does `req |-> ##2 ack[*2]` need?
 
@@ -213,6 +213,8 @@ A request at sample 0 requires `ack` at samples 2 and 3. A low `ack` at sample 2
 ### Q26. Why can a `STEP_SAT` path fail to reproduce after reset?
 
 The step starts in an arbitrary state. Even the control in the shared `guard.sv` example admits `10 → 11` at K=1. No path can reach `10` after reset, and K=2 gives `ALL_UNSAT`. With `ESCAPE` defined, K=3 finds a base path through `00 → 01 → 11` and reports `BASE_FAILED` at sample 3.
+
+If the first state of the path is unreachable, either increase K or state why it is unreachable. For the latter, write that fact as an assertion and check both together with a second `--k-induct`. In the FIFO of the handbook, the check of `full` and `empty` (`ap_flags`) gives `STEP_SAT` alone even at K=10. Together with `ap_count`, which ties `count` to the reference model, both pass. Do not use `assume` for it, because an assumption is never checked.
 
 ### Q27. When does `disable iff` cancel a check?
 

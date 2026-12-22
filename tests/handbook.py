@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Run the 38 formal exercises of the verification handbook as bounded checks.
+"""Run the 38 formal exercises of the verification handbook.
+
+Every exercise runs as a bounded check. The eight that ask for a proof also run
+as k-induction over all of their assertions at the depth of the plan.
 
 Give the path of a trusted handbook checkout. Its plans supply the tasks and the
 expected results. Only parameter defaults of a temporary copy are changed.
@@ -73,6 +76,28 @@ def judge(case, code, report):
         check(not failed and covers == {"NOT_REACHED"}, (case, covers))
 
 
+def prove(native, top, k, case, report, folder):
+    """Check all assertions together. A mutant must fail from its initial state."""
+    asserts = {p["id"]: p for p in report["properties"] if p["kind"] == "assert"}
+    result = subprocess.run([native, *(part for name in asserts for part in ("--k-induct", name)),
+                             top, str(k), folder / "design.sv", folder / "proof"],
+                            capture_output=True, text=True, timeout=300)
+    proof = json.loads((folder / "proof/k-induction.json").read_text())
+    checks = {t["id"]: t["checks"] for t in proof["targets"]}
+    check(checks.keys() == asserts.keys(), proof)
+    if case["mode"] == "prove":
+        check(result.returncode == 0 and proof["status"] == "ALL_UNSAT" and
+              all(c[part]["status"] == "UNSAT" for c in checks.values() for part in c),
+              (case, k, proof["status"]))
+        return proof
+    check(result.returncode == 1 and proof["status"] == "BASE_FAILED", (case, k, proof["status"]))
+    for name, goal in asserts.items():
+        # With history the base checks one sample more than the bounded run.
+        sample = checks[name]["base"].get("sample", report["depth"])
+        check(min(sample, report["depth"]) == goal.get("sample", report["depth"]), (case, name))
+    return proof
+
+
 def simulate(sim, source, report, goal, folder):
     """Compare every sample. Print each immediate cover, which kirimasim does not count."""
     states = [name for name, meta in report["signals"].items() if meta["kind"] == "state"]
@@ -132,15 +157,42 @@ def compare(fork, top, depth, source, report, folder):
     return len(theirs)
 
 
+def confirm(prover, top, source, proof, folder):
+    """Compare with the proof shell of the fork, which searches invariants with IC3."""
+    folder.mkdir()
+    (folder / "design.sv").write_text(flatten(source))
+    (folder / "run.tcl").write_text(f"""analyze -sv12 design.sv
+elaborate -top {top} -disable_auto_bbox
+clock clk
+reset -none
+set_engines informal-ic3
+set_prove_cache off
+prove -all -time_limit 20s -total_time_limit 45s
+""")
+    subprocess.run([prover, "shell", "run.tcl", "--report-json", "raw.json", "--workdir", "work"],
+                   cwd=folder, capture_output=True, timeout=60, check=True)
+    theirs = {p["name"].rpartition(".")[2]: p["status"]
+              for p in json.loads((folder / "raw.json").read_text())["properties"]
+              if p["kind"] == "assert"}
+    for target in proof["targets"]:
+        name = target["id"].rpartition(".")[2]
+        expected = "cex" if target["checks"]["base"]["status"] == "SAT" else "proven"
+        # The fork omits a check whose guard is constantly false.
+        check(theirs.pop(name, "proven") == expected, (folder.parent.name, name, expected))
+    check(not theirs, (folder.parent.name, theirs))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
     parser.add_argument("handbook", type=Path)
     parser.add_argument("--sim", type=Path, help="kirimasim executable to replay every witness")
     parser.add_argument("--fork", type=Path, help="kirimasim-formal executable to compare with")
+    parser.add_argument("--prover", type=Path, help="informal executable of the fork's proof shell")
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
-    native, sim, fork = (path and path.resolve() for path in (args.native, args.sim, args.fork))
+    native, sim, fork, prover = (path and path.resolve() for path in
+                                 (args.native, args.sim, args.fork, args.prover))
 
     def run(task):
         name, top, depth, case, source = task
@@ -160,7 +212,11 @@ def main():
         check(not any("unknown_reads" in p for p in witnesses), name)
         counts = Counter(accepted=1, witnesses=len(witnesses),
                          samples=sum(len(p["trace"]) for p in witnesses))
-        counts["proofs, bounded part only"] += case["mode"] == "prove"
+        if case["mode"] == "prove" or case.get("failure"):
+            proof = prove(native, top, case.get("depth", depth), case, report, folder)
+            if prover:
+                confirm(prover, top, source, proof, folder / "prover")
+            counts["proofs" if case["mode"] == "prove" else "mutants not proved"] += 1
         if sim:
             for i, goal in enumerate(witnesses):
                 simulate(sim, source, report, goal, folder / f"out/{i}")

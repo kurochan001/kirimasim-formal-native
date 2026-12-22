@@ -27,6 +27,22 @@ void writeTrace(std::ostream &out, const Trace &trace) {
     out << ']';
 }
 
+void writeUnknownReads(std::ostream &out, const Model &model,
+                       const std::vector<UnknownRead> &unknown) {
+    if (unknown.empty()) return;
+    std::set<std::pair<int, std::string>> reads;
+    for (const auto &read : unknown)
+        reads.emplace(read.sample, model.outsideReads.at(read.read).memory);
+    out << R"(,"unknown_reads":[)";
+    bool first = true;
+    for (const auto &[sample, memory] : reads) {
+        out << (first ? "" : ",") << R"({"memory":")" << memory << R"(","sample":)" << sample
+            << '}';
+        first = false;
+    }
+    out << ']';
+}
+
 // Samples show only the settled level of a reset, so list the pulses separately.
 // Also list the memory reads outside the declared range that the witness needs.
 void writeWitness(std::ostream &out, const Model &model, const Finding &finding) {
@@ -39,19 +55,7 @@ void writeWitness(std::ostream &out, const Model &model, const Finding &finding)
                 << R"(","before_sample":)" << finding.pulses[i].sample << '}';
         out << ']';
     }
-    if (!finding.unknownReads.empty()) {
-        std::set<std::pair<int, std::string>> reads;
-        for (const auto &read : finding.unknownReads)
-            reads.emplace(read.sample, model.outsideReads.at(read.read).memory);
-        out << R"(,"unknown_reads":[)";
-        bool first = true;
-        for (const auto &[sample, memory] : reads) {
-            out << (first ? "" : ",") << R"({"memory":")" << memory << R"(","sample":)" << sample
-                << '}';
-            first = false;
-        }
-        out << ']';
-    }
+    writeUnknownReads(out, model, finding.unknownReads);
 }
 
 void writeAssumptions(std::ostream &out, const Model &model) {
@@ -185,13 +189,14 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     return inconsistent ? 2 : failed ? 1 : undecided ? 4 : 0;
 }
 
-static void writeObligation(std::ostream &out, const Obligation &check) {
+static void writeObligation(std::ostream &out, const Model &model, const Obligation &check) {
     out << R"({"status":")";
     if (check.stop) {
         out << R"(INCONCLUSIVE","reason":")" << nameOf(*check.stop) << '"';
     } else if (!check.frames.empty()) {
         out << R"(SAT","frames":)";
         writeTrace(out, check.frames);
+        writeUnknownReads(out, model, check.unknownReads);
     } else {
         out << "UNSAT\"";
     }
@@ -214,7 +219,7 @@ int reportInduction(const Model &model, const Candidate &candidate, const Induct
         sat |= !check.frames.empty();
         pending |= check.stop.has_value();
         out << '"' << name << R"(":)";
-        writeObligation(out, check);
+        writeObligation(out, model, check);
     };
     write("initiation", result.initiation);
     out << ',';
@@ -230,16 +235,17 @@ int reportInduction(const Model &model, const Candidate &candidate, const Induct
     return sat ? 1 : pending ? 4 : 0;
 }
 
-int reportKInduction(const Model &model, const KTarget &target, int k, const KInduction &result,
+int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduction &result,
                      const Budget &budget, const std::filesystem::path &dir) {
     const auto &base = result.base;
-    const auto &finding = base.findings.at(target.index);
-    const int first = model.properties.at(target.index).firstCheck();
-    const auto &step = result.step;
-    bool failed = !finding.trace.empty();
     bool inconsistent = base.firstIllegal >= 0;
-    bool pending = finding.stop || base.pathStop || step.stop;
-    bool stepSat = !step.frames.empty();
+    bool failed = false, pending = base.pathStop.has_value(), stepSat = false;
+    for (std::size_t i = 0; i < plan.targets.size(); ++i) {
+        const auto &finding = base.findings.at(plan.targets[i].index);
+        failed |= !finding.trace.empty();
+        pending |= finding.stop || result.steps.at(i).stop;
+        stepSat |= !result.steps.at(i).frames.empty();
+    }
     auto status = inconsistent ? "INCONSISTENT"
                   : failed     ? "BASE_FAILED"
                   : pending    ? "INCONCLUSIVE"
@@ -248,25 +254,48 @@ int reportKInduction(const Model &model, const KTarget &target, int k, const KIn
     std::ofstream out;
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out.open(dir / "k-induction.json");
+    // One label keeps the original layout. Several labels have checks of their own.
+    const bool single = plan.targets.size() == 1;
     out << R"({"schema":"kirimasim-formal/k-induction/1","backend":"native","top":")" << model.top
-        << R"(","target":")" << target.step.id << R"(","k":)" << k << R"(,"first_sample":)" << first
+        << '"';
+    if (single) out << R"(,"target":")" << plan.targets.front().step.id << '"';
+    out << R"(,"k":)" << k << R"(,"first_sample":)" << plan.firstSample
         << R"(,"simple_path":true)";
-    if (target.step.firstCheck()) out << R"(,"step_history_samples":)" << target.step.firstCheck();
+    if (plan.history) out << R"(,"step_history_samples":)" << plan.history;
     out << R"(,"assumptions":[)";
     writeAssumptions(out, model);
-    out << R"(],"checks":{"base":{"checked_samples":)" << finding.checkedSamples
-        << R"(,"status":")";
-    if (failed) {
-        out << R"(SAT","sample":)" << finding.trace.size() - 1 << R"(,"frames":)";
-        writeTrace(out, finding.trace);
-    } else if (inconsistent || finding.stop || base.pathStop) {
-        out << R"(INCONCLUSIVE","reason":")" << reason(finding, base, first + k) << '"';
+    out << ']';
+    auto writeChecks = [&](std::size_t i) {
+        const auto &finding = base.findings.at(plan.targets[i].index);
+        out << R"("checks":{"base":{"checked_samples":)" << finding.checkedSamples
+            << R"(,"status":")";
+        if (!finding.trace.empty()) {
+            out << R"(SAT","sample":)" << finding.trace.size() - 1 << R"(,"frames":)";
+            writeTrace(out, finding.trace);
+            writeUnknownReads(out, model, finding.unknownReads);
+        } else if (inconsistent || finding.stop || base.pathStop) {
+            out << R"(INCONCLUSIVE","reason":")" << reason(finding, base, plan.firstSample + k)
+                << '"';
+        } else {
+            out << "UNSAT\"";
+        }
+        out << R"(},"step":)";
+        writeObligation(out, model, result.steps.at(i));
+        out << '}';
+    };
+    if (single) {
+        out << ',';
+        writeChecks(0);
     } else {
-        out << "UNSAT\"";
+        out << R"(,"targets":[)";
+        for (std::size_t i = 0; i < plan.targets.size(); ++i) {
+            out << (i ? "," : "") << R"({"id":")" << plan.targets[i].step.id << R"(",)";
+            writeChecks(i);
+            out << '}';
+        }
+        out << ']';
     }
-    out << R"(},"step":)";
-    writeObligation(out, step);
-    out << R"(},"status":")" << status << '"';
+    out << R"(,"status":")" << status << '"';
     if (inconsistent) out << R"(,"first_illegal":)" << base.firstIllegal;
     if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';
     writeDetails(out, model, budget);

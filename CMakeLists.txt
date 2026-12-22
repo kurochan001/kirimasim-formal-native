@@ -107,6 +107,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-k-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_induction.py"
     $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-k-together COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_together.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-random-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_induction.py"
     $<TARGET_FILE:kirimasim-formal-native> 100 1)
   add_test(NAME native-vectors COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors.py"

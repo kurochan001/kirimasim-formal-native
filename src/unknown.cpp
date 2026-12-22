@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "unknown.hpp"
+#include "queries.hpp"
+#include <algorithm>
 
 namespace native {
 namespace {
@@ -111,5 +113,57 @@ z3::expr Known::goal(const Property &p, int t, bool antecedent) {
         result = result || failed;
     }
     return result;
+}
+
+// Replay the inputs, first state and pulses of the path, and ask whether another
+// value changes a later state, breaks an assumption or loses the event. An
+// inconclusive query keeps the value.
+std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
+                                     const std::vector<Pulse> &pulses,
+                                     std::vector<UnknownRead> reads,
+                                     const std::function<z3::expr(const Encoder &)> &event,
+                                     const Budget &budget) {
+    if (reads.empty()) return reads;
+    z3::context ctx;
+    Encoder encoder(model, ctx);
+    Queries queries(ctx, budget);
+    auto &solver = queries.solver;
+    auto same = event(encoder);
+    for (int t = 0; t < static_cast<int>(trace.size()); ++t) {
+        const auto &frame = trace[static_cast<std::size_t>(t)];
+        solver.add(encoder.matches(frame, t, true, t == 0));
+        if (t) {
+            encoder.transition(solver, t - 1);
+            same = same && encoder.matches(frame, t, false, true);
+        }
+        for (const auto &name : encoder.resetInputs()) {
+            bool pulsed = std::ranges::any_of(pulses, [&](const Pulse &pulse) {
+                return pulse.input == name && pulse.sample == t;
+            });
+            solver.add(pulsed ? encoder.pulse(name, t) : !encoder.pulse(name, t));
+        }
+        for (const auto &p : model.properties)
+            if (p.kind == Property::Assume && t >= p.firstCheck())
+                same = same && encoder.holds(p, t);
+    }
+    solver.add(!same);
+    auto holdsWith = [&](const std::vector<UnknownRead> &fixed) {
+        solver.push();
+        for (const auto &read : fixed)
+            solver.add(encoder.matches(read));
+        auto answer = queries.check();
+        solver.pop();
+        return answer && *answer == z3::unsat;
+    };
+    if (holdsWith({})) return {};
+    for (std::size_t i = 0; i < reads.size();) {
+        auto rest = reads;
+        rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(i));
+        if (holdsWith(rest))
+            reads = std::move(rest);
+        else
+            ++i;
+    }
+    return reads;
 }
 } // namespace native
