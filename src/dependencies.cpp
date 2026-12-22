@@ -66,6 +66,48 @@ void Model::checkDependencies() const {
 bool Model::usesPast(ExprId id) const { return walk(*this, id).past; }
 bool Model::readsState(ExprId id) const { return walk(*this, id).state; }
 
+bool Model::isConstant(ExprId id) const { return walk(*this, id).reads == 0; }
+
+std::optional<std::pair<std::string, bool>> Model::inputLevel(ExprId id) const {
+    const auto &expr = expressions.at(id);
+    auto invert = [&](ExprId operand) {
+        auto result = inputLevel(operand);
+        if (result) result->second = !result->second;
+        return result;
+    };
+    if (auto name = std::get_if<std::string>(&expr.value)) {
+        if (auto it = definitions.find(*name); it != definitions.end())
+            return inputLevel(it->second);
+        if (auto it = inputs.find(*name); it != inputs.end() && it->second.width == 1)
+            return std::pair{*name, true};
+    } else if (auto u = std::get_if<Unary>(&expr.value)) {
+        if (u->op == Unary::Convert) return inputLevel(u->operand);
+        if (u->op == Unary::Not || (u->op == Unary::Invert && expr.type.width == 1))
+            return invert(u->operand);
+    } else if (auto b = std::get_if<Binary>(&expr.value);
+               b && (b->op == Binary::Equal || b->op == Binary::NotEqual)) {
+        // Conversions extend with zeros, so the other operand must be 0 or 1.
+        auto digit = [&](auto &self, ExprId operand) -> std::optional<bool> {
+            const auto &value = expressions.at(operand).value;
+            if (auto bit = std::get_if<bool>(&value)) return *bit;
+            // Sign extension preserves 0 and 1 unless the source is a single bit.
+            if (auto u = std::get_if<Unary>(&value);
+                u && (u->op == Unary::Convert ||
+                      (u->op == Unary::SignExtend && expressions.at(u->operand).type.width > 1)))
+                return self(self, u->operand);
+            if (auto word = std::get_if<Literal>(&value))
+                if (word->decimal == "0" || word->decimal == "1") return word->decimal == "1";
+            return std::nullopt;
+        };
+        auto constant = digit(digit, b->right);
+        auto operand = constant ? b->left : b->right;
+        if (!constant) constant = digit(digit, b->left);
+        if (constant)
+            return *constant == (b->op == Binary::Equal) ? inputLevel(operand) : invert(operand);
+    }
+    return std::nullopt;
+}
+
 std::set<std::string> Model::wiresOf(ExprId id) const { return walk(*this, id).wires; }
 
 bool Model::hasSingleInputTerms(ExprId root) const {

@@ -78,6 +78,14 @@ struct Update {
     std::optional<BitIndex> index = std::nullopt;
 };
 
+// Constant assignments made while an input has its active level, with or without
+// a clock edge.
+struct AsyncReset {
+    std::string input;
+    bool level;
+    std::vector<Update> updates;
+};
+
 struct TimedTest {
     int offset;
     ExprId test;
@@ -89,8 +97,8 @@ struct Property {
     std::string id;
     Sequence lhs, rhs;
     // Current input values cancel an attempt from its first sample through its
-    // last. A change confined to the gap between edges is not modeled: it could
-    // only cancel more attempts, never expose a failure or a cover hit.
+    // last. Between edges only pulses on asynchronous resets are modeled. A pulse
+    // on another input could cancel more attempts, never expose a failure or a hit.
     std::optional<ExprId> disable = std::nullopt;
 
     bool hasAntecedent() const { return kind == Assert && !lhs.empty(); }
@@ -113,12 +121,16 @@ struct Model {
     void checkDependencies() const;
     bool usesPast(ExprId id) const;
     bool readsState(ExprId id) const;
+    bool isConstant(ExprId id) const;
     std::set<std::string> wiresOf(ExprId id) const;
+    // The scalar input an expression copies (true) or inverts (false).
+    std::optional<std::pair<std::string, bool>> inputLevel(ExprId id) const;
     // True for an OR of terms that each follow one input along one path. Such a
     // term takes no value other than its old and new ones while inputs settle.
     bool hasSingleInputTerms(ExprId id) const;
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
+    std::vector<AsyncReset> resets;
     std::vector<Property> properties;
 
     template <typename T> ExprId add(BitType type, T value) {
@@ -150,8 +162,14 @@ struct Model {
 // Binary digits in declaration order. Preserve width and all leading zeros.
 using Frame = std::vector<std::pair<std::string, std::string>>;
 using Trace = std::vector<Frame>;
+// The input leaves its level and returns to it before this sample's clock edge.
+struct Pulse {
+    std::string input;
+    int sample;
+};
 struct Finding {
     Trace trace;
+    std::vector<Pulse> pulses;
     int checkedSamples = 0;
     std::optional<Stop> stop;
 };

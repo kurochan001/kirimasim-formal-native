@@ -80,10 +80,17 @@ def read_witness(path, target, deposits):
             valid = (type(value) is int and value in (0, 1) if width == 1 else
                      isinstance(value, str) and len(value) == width and set(value) <= {"0", "1"})
             require(valid, f"invalid {name} at sample {t}")
+    pulses = goal.setdefault("reset_pulses", [])
+    require(isinstance(pulses, list), "invalid reset pulses")
+    for pulse in pulses:
+        require(isinstance(pulse, dict) and pulse.keys() == {"input", "before_sample"}
+                and type(pulse["before_sample"]) is int and 0 <= pulse["before_sample"] < len(rows)
+                and signals.get(pulse["input"], {}).get("kind") == "input"
+                and signals[pulse["input"]]["width"] == 1, "invalid reset pulse")
     return top, signals, goal
 
 
-def bench(top, signals, rows, deposits):
+def bench(top, signals, rows, deposits, pulses=()):
     inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
     lines = ["`timescale 1ns/1ps", "module kf_tb;", "  logic clock = 0;"]
     ports = [".clk(clock)"]
@@ -99,6 +106,12 @@ def bench(top, signals, rows, deposits):
     for t, row in enumerate(rows):
         for i, name in enumerate(inputs):
             lines.append(f"    drive_{i} = {signals[name]['width']}'b{row[name]};")
+        # A pulse leaves the sampled level and returns to it before the clock edge.
+        flips = [f"drive_{inputs.index(p['input'])}" for p in pulses if p["before_sample"] == t]
+        if flips:
+            flip = " ".join(f"{name} = ~{name};" for name in flips)
+            lines.append(f"    #1; {flip} #1; {flip}")
+        wait = 3 if flips else 5
         if not t and deposits:
             lines.append("    #1;")
             for name in deposits:
@@ -112,9 +125,9 @@ def bench(top, signals, rows, deposits):
                 else:
                     lines += [f"      force dut.{reg} = {value};", f"      release dut.{reg};"]
                 lines.append("    end")
-            lines.append("    #4;")
+            lines.append(f"    #{wait - 1};")
         else:
-            lines.append("    #5;")
+            lines.append(f"    #{wait};")
         lines.append("    clock = 1; #5; clock = 0;")
     lines += ["    #1; $finish;", "  end", "endmodule"]
     return "\n".join(lines) + "\n"
@@ -187,7 +200,8 @@ def main():
             require(sim.is_file(), "missing simulator")
             source = args.source.read_bytes()
         wave = witness_vcd(top, signals, rows)
-        stimulus = bench(top, signals, rows, args.deposit)
+        pulses = goal["reset_pulses"]
+        stimulus = bench(top, signals, rows, args.deposit, pulses)
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
         (root / "stimulus.sv").write_text(stimulus)
@@ -207,7 +221,8 @@ def main():
                 prefix = root / "prefix"
                 prefix.mkdir()
                 (prefix / "design.sv").write_bytes(source)
-                (prefix / "stimulus.sv").write_text(bench(top, signals, rows[:-1], args.deposit))
+                (prefix / "stimulus.sv").write_text(
+                    bench(top, signals, rows[:-1], args.deposit, pulses))
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)

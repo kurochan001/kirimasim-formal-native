@@ -85,6 +85,25 @@ struct Reader {
                 "only @(posedge clk) is supported");
     }
 
+    // Return the reset edge of "posedge clk or posedge rst", or null for the clock alone.
+    const SignalEventControl *resetOf(const TimingControl &tc) const {
+        auto list = tc.as_if<EventListControl>();
+        if (!list) {
+            clockOf(tc);
+            return nullptr;
+        }
+        require(list->events.size() == 2, "expected a clock and one asynchronous reset");
+        auto clock = list->events[0]->as_if<SignalEventControl>();
+        auto reset = list->events[1]->as_if<SignalEventControl>();
+        require(clock && reset, "expected a clock and one asynchronous reset");
+        if (nameOf(clock->expr) != "clk") std::swap(clock, reset);
+        clockOf(*clock);
+        require(!reset->iffCondition &&
+                    (reset->edge == EdgeKind::PosEdge || reset->edge == EdgeKind::NegEdge),
+                "expected posedge or negedge of an asynchronous reset");
+        return reset;
+    }
+
     static BitType typeOf(const Type &type) {
         require(type.isScalar() || type.isPredefinedInteger() || type.isEnum() ||
                     (type.isPackedArray() && type.getArrayElementType()->isScalar()),
@@ -541,6 +560,53 @@ struct Reader {
             throw std::invalid_argument("unsupported sequential statement");
     }
 
+    void lowerClocked(const Statement &body, const SignalEventControl *event, ExprId enabled) {
+        if (event) asyncReset(body, *event, enabled);
+        lower(body, &body, enabled);
+    }
+
+    // The reset branch runs at the reset edge as well as at each clock edge.
+    // Constant values make the result independent of the order of input changes.
+    void asyncReset(const Statement &body, const SignalEventControl &event, ExprId enabled) {
+        auto signal = expression(event.expr);
+        auto source = model.inputLevel(signal);
+        require(source.has_value(), "asynchronous reset must copy or invert one scalar input");
+        require(std::ranges::none_of(model.wiresOf(signal),
+                                     [&](auto &name) { return procedural.contains(name); }),
+                "asynchronous reset cannot come from always_comb logic");
+        bool level = source->second == (event.edge == EdgeKind::PosEdge);
+
+        auto inner = &body;
+        while (true) {
+            if (auto block = inner->as_if<BlockStatement>();
+                block && block->blockKind == StatementBlockKind::Sequential)
+                inner = &block->body;
+            else if (auto list = inner->as_if<StatementList>(); list && list->list.size() == 1)
+                inner = list->list[0];
+            else
+                break;
+        }
+        auto branch = inner->as_if<ConditionalStatement>();
+        require(branch && branch->conditions.size() == 1 && !branch->conditions[0].pattern,
+                "expected one if statement on the asynchronous reset");
+        require(model.inputLevel(expression(*branch->conditions[0].expr)) ==
+                    std::pair{source->first, level},
+                "the first branch must test the active level of the asynchronous reset");
+
+        auto updates = std::move(model.updates);
+        auto properties = model.properties.size();
+        model.updates.clear();
+        lower(branch->ifTrue, &body, enabled);
+        std::swap(updates, model.updates);
+        require(model.properties.size() == properties,
+                "assertions in an asynchronous reset branch are not supported");
+        for (const auto &update : updates)
+            require(model.isConstant(update.guard) && model.isConstant(update.rhs) &&
+                        (!update.index || model.isConstant(update.index->selector)),
+                    "asynchronous reset values must be constant");
+        model.resets.push_back({source->first, level, std::move(updates)});
+    }
+
     std::pair<Property::Kind, string> propertyInfo(const BlockStatement &block, AssertionKind kind,
                                                    const Statement *pass, const Statement *fail) {
         require(block.blockSymbol && (!pass || pass->kind == StatementKind::Empty),
@@ -656,7 +722,8 @@ struct Reader {
     void read(const InstanceBodySymbol &body) {
         top = &body;
         hierarchy.read(body);
-        std::vector<const Statement *> blocks, comb;
+        std::vector<const Statement *> comb;
+        std::vector<std::pair<const Statement *, const SignalEventControl *>> blocks;
         std::vector<const ContinuousAssignSymbol *> assigns;
         std::map<string, const Expression *> nets;
         std::vector<const BlockStatement *> properties;
@@ -753,8 +820,7 @@ struct Reader {
                 require(p->procedureKind == ProceduralBlockKind::AlwaysFF ||
                             p->procedureKind == ProceduralBlockKind::Always,
                         "expected always_ff or always");
-                clockOf(st->timing);
-                blocks.push_back(&st->stmt);
+                blocks.emplace_back(&st->stmt, resetOf(st->timing));
             } else if (auto labelled = b.as_if<BlockStatement>()) {
                 require(p->isFromAssertion, "only module-level concurrent properties");
                 properties.push_back(labelled);
@@ -781,8 +847,8 @@ struct Reader {
         model.checkDependencies();
 
         auto enabled = model.add({1, false}, true);
-        for (auto block : blocks)
-            lower(*block, block, enabled);
+        for (auto [block, reset] : blocks)
+            lowerClocked(*block, reset, enabled);
         for (const auto &[name, drivers] : driver)
             for (auto owner : drivers)
                 require(owner, "undriven state bit: " + name);
