@@ -44,6 +44,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | `$past(q)` | The `q` of the previous sample. Use it only where a previous sample is guaranteed. |
 | `$rose`, `$fell`, `$stable`, `$changed` | Compare with the preceding sample. The first two detect a 0 to 1 or 1 to 0 transition of the least significant bit. The last two test equality or inequality of the whole value. |
 | `disable iff (rst)` | Cancels a check while `rst` is true. A canceled check is neither a violation nor a hit. `default disable iff` applies to every concurrent property in its scope that has no condition of its own. |
+| Asynchronous reset | A reset that acts when its signal changes, without waiting for the clock, as in `always_ff @(posedge clk or posedge rst)`. |
 | Vacuous success | The rule is satisfied without the consequent ever being checked, because the antecedent never holds. Check for it by writing a `cover` of the antecedent. |
 | Overconstraint | Excluding, through assumptions, behavior that should be allowed. It can happen even when legal paths remain. |
 
@@ -89,6 +90,7 @@ For more detail, see [Basic Commands in the Z3 Guide](https://microsoft.github.i
 | `sample`, `trace` | The sample at which a counterexample (CEX) or a witness was found, and the sequence of inputs and states up to it. `trace[0]` is the first observation point; the clock itself is not included. |
 | VCD (Value Change Dump) | A format for recording signal changes over time. `witness.vcd` shows the checker's sampled inputs and states. `replay.vcd` records the values observed during simulation. |
 | `antecedent` | The bounded trigger check requested by `--antecedents`. A witness includes the end of the antecedent at `sample` and the last observation of the consequent at `completion_sample`. |
+| `reset_pulses` | Asynchronous resets that were active only between two samples, which `trace` cannot show. `before_sample` gives the sample that follows. |
 | `first_illegal` | The number of the first sample at which no legal path remains. It appears when the overall result is `INCONSISTENT`. |
 | Top-level `status` | The verdict of the whole check. It can differ from the individual `status` values. |
 

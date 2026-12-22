@@ -77,6 +77,39 @@ bool canFinishBound(const Model &model, const std::vector<Target> &targets, cons
     }
     return false;
 }
+// Prefer a path without reset pulses. Otherwise drop each pulse the goal does
+// not need. The caller has asserted the goal, and any inconclusive query keeps
+// the pulse, so the witness stays valid.
+void simplify(const Encoder &encoder, Queries &queries, Finding &finding, int t) {
+    auto &solver = queries.solver;
+    auto attempt = [&](const std::vector<Pulse> &allowed) {
+        solver.push();
+        for (const auto &name : encoder.resetInputs())
+            for (int i = 0; i <= t; ++i)
+                if (std::ranges::none_of(allowed, [&](const Pulse &pulse) {
+                        return pulse.input == name && pulse.sample == i;
+                    }))
+                    solver.add(!encoder.pulse(name, i));
+        auto answer = queries.check();
+        bool found = answer && *answer == z3::sat;
+        if (found) {
+            auto solution = solver.get_model();
+            finding.trace = encoder.trace(solution, t);
+            finding.pulses = encoder.pulses(solution, t);
+        }
+        solver.pop();
+        return found;
+    };
+    if (finding.pulses.empty() || attempt({})) return;
+    for (const auto &pulse : std::vector(finding.pulses)) {
+        auto rest = finding.pulses;
+        std::erase_if(rest, [&](const Pulse &other) {
+            return other.input == pulse.input && other.sample == pulse.sample;
+        });
+        if (rest.size() < finding.pulses.size()) attempt(rest);
+    }
+}
+
 } // namespace
 
 Result search(const Model &model, int depth, const Budget &budget, SearchMode mode) {
@@ -133,7 +166,12 @@ Result search(const Model &model, int depth, const Budget &budget, SearchMode mo
             solver.push();
             solver.add(term);
             auto answer = queries.check();
-            if (answer && *answer == z3::sat) finding.trace = encoder.trace(solver.get_model(), t);
+            if (answer && *answer == z3::sat) {
+                auto solution = solver.get_model();
+                finding.trace = encoder.trace(solution, t);
+                finding.pulses = encoder.pulses(solution, t);
+                simplify(encoder, queries, finding, t);
+            }
             solver.pop();
             if (answer) {
                 finding.checkedSamples = t + 1;

@@ -152,6 +152,8 @@ First check the exit code and standard error. Common causes are the following.
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
 | `only @(posedge clk) is supported` | Check the clock name, the edge and the event condition. |
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. |
+| `asynchronous reset must copy or invert one scalar input` | The reset comes from a register, a vector bit or a combination of signals. A reset synchronizer is not supported yet. See [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset). |
+| `asynchronous reset values must be constant` | The reset branch reads a signal. Assign literals or parameters there. |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
 | `disable iff condition must depend only on inputs` | The condition reads a register, directly or through a wire. Use the reset input itself. Removing the condition changes the meaning of the check. |
 | `disable iff requires a same-cycle assumption` | An `assume` with a `##N` or `\|=>` cannot be disabled, including by `default disable iff`. Write `disable iff (1'b0)` if the assumption should hold during reset too. |
@@ -160,7 +162,7 @@ First check the exit code and standard error. Common causes are the following.
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Indexed part-selects, hierarchical references in expressions, asynchronous reset and `disable iff` conditions that read registers are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Indexed part-selects, hierarchical references in expressions, register-driven asynchronous resets and `disable iff` conditions that read registers are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -216,8 +218,25 @@ Take `p: assert property (@(posedge clk) disable iff (rst) req |=> ack);` with a
 | High at sample 0, 1 or both | Canceled |
 | High only from sample 2 | `FAILED` at sample 1, because the check has already ended |
 
-SystemVerilog watches the current value of `rst`, not only its value at the edges. A pulse between two edges also cancels the check in simulation. The checker does not add such pulses. Each input keeps its sampled value until the circuit settles after the edge, then changes once before the next edge. For `assert` and `cover`, a pulse could only cancel more checks, so it cannot add a failure or a hit.
+SystemVerilog watches the current value of `rst`, not only its value at the edges. A pulse between two edges also cancels the check in simulation. The checker adds such pulses only to asynchronous resets, as described in [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset), and cancels the check there too. Each other input keeps its sampled value until the circuit settles after the edge, then changes once before the next edge. For `assert` and `cover`, a pulse on such an input could only cancel more checks, so it cannot add a failure or a hit.
 
 An assumption is different. Canceling it releases the inputs, and a pulse could allow a path that the checker never explores. Assumptions with `disable iff` must therefore finish in one sample.
 
 For properties spanning several samples, `rst && en` is rejected. If `rst` falls while `en` rises, the order of the two changes decides whether both are briefly high. A condition such as `rst || flush` has no such dependence.
+
+### Q28. How does the checker treat an asynchronous reset?
+
+Take `always_ff @(posedge clk or posedge rst) if (rst) q <= 0; else q <= d;`. The value of `q` at sample N depends on `rst` at two samples and between them.
+
+| `rst` | `q` at sample N |
+|---|---|
+| High at sample N | 0, because the reset took effect before the edge |
+| High at sample N−1, low at N | 0 |
+| Low at both, with a pulse between the edges | 0 |
+| Low at both, without a pulse | `d` at sample N−1 |
+
+The first value of an input also counts as a change, so a reset that is high at sample 0 has already cleared `q`. The search covers the last two rows as alternatives. A pulse of zero width, where `rst` returns within the same time step, is not modeled.
+
+`trace` holds only sampled values. If a goal cannot be reached this early without a pulse, the report lists the pulses separately, for example `"reset_pulses":[{"input":"rst","before_sample":1}]`. The [replay tool](../tools/replay.py) drives them.
+
+As a result, `assert property (@(posedge clk) n == 2 |=> n == 3);` fails for a counter `n` with this reset, even under `assume property (@(posedge clk) !rst);`. The assumption constrains only the samples. Write `disable iff (rst)` to cancel checks interrupted by a reset, including one seen only between edges.

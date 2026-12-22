@@ -160,30 +160,67 @@ z3::expr Encoder::encode(ExprId id, int t) const {
     return z3::ite(truth(eval(mux.condition, t)), eval(mux.yes, t), eval(mux.no, t));
 }
 
+std::set<std::string> Encoder::resetInputs() const {
+    std::set<std::string> result;
+    for (const auto &reset : model.resets)
+        result.insert(reset.input);
+    return result;
+}
+
+z3::expr Encoder::pulse(const std::string &input, int t) const {
+    return ctx.bool_const((input + "!pulse@" + std::to_string(t)).c_str());
+}
+
+void Encoder::write(States &states, const Update &update, const z3::expr &guard, int t) const {
+    auto &dest = states.at(update.state);
+    auto rhs = eval(update.rhs, t);
+    auto width = model.expressions.at(update.rhs).type.width;
+    auto size = model.states.at(update.state).width;
+    auto updated = [&] {
+        if (!update.index) return replace(dest, rhs, update.offset, width, size);
+        // The index and RHS come from the old frame. Apply the mask to
+        // the accumulated destination, including any earlier writes.
+        auto mask = z3::shl(ctx.bv_val(1, size), bitOffset(*update.index, size, t));
+        return z3::ite(rhs, dest | mask, dest & ~mask);
+    }();
+    dest = z3::ite(guard, updated, dest);
+}
+
+// Inputs change once before sample t. A reset that is active there, or was
+// briefly active in the gap, has already replaced the value from the last edge.
+void Encoder::settle(States &states, int t) const {
+    for (const auto &reset : model.resets) {
+        auto input = value(reset.input, t);
+        auto active = (reset.level ? input : !input) || pulse(reset.input, t);
+        for (const auto &update : reset.updates)
+            write(states, update, active, t);
+    }
+}
+
 void Encoder::initialize(z3::solver &solver) const {
-    for (const auto &[name, init] : model.initial)
-        solver.add(value(name, 0) == eval(init, 0));
+    States first;
+    for (const auto &[name, type] : model.states) {
+        auto init = model.initial.find(name);
+        if (init != model.initial.end()) {
+            first.emplace(name, eval(init->second, 0));
+        } else if (!model.resets.empty()) {
+            auto start = name + "!start";
+            first.emplace(name, type.width == 1 ? ctx.bool_const(start.c_str())
+                                                : ctx.bv_const(start.c_str(), type.width));
+        }
+    }
+    settle(first, 0);
+    for (const auto &[name, expr] : first)
+        solver.add(value(name, 0) == expr);
 }
 
 void Encoder::transition(z3::solver &solver, int t) const {
-    std::map<std::string, z3::expr> next;
+    States next;
     for (const auto &[name, type] : model.states)
         next.emplace(name, value(name, t));
-    for (const auto &write : model.updates) {
-        auto &dest = next.at(write.state);
-        auto guard = eval(write.guard, t);
-        auto rhs = eval(write.rhs, t);
-        auto width = model.expressions.at(write.rhs).type.width;
-        auto size = model.states.at(write.state).width;
-        auto updated = [&] {
-            if (!write.index) return replace(dest, rhs, write.offset, width, size);
-            // The index and RHS come from the old frame. Apply the mask to
-            // the accumulated destination, including any earlier writes.
-            auto mask = z3::shl(ctx.bv_val(1, size), bitOffset(*write.index, size, t));
-            return z3::ite(rhs, dest | mask, dest & ~mask);
-        }();
-        dest = z3::ite(guard, updated, dest);
-    }
+    for (const auto &update : model.updates)
+        write(next, update, eval(update.guard, t), t);
+    settle(next, t + 1);
     for (const auto &[name, expr] : next)
         solver.add(value(name, t + 1) == expr);
 }
@@ -200,8 +237,20 @@ z3::expr Encoder::matches(const Sequence &sequence, int last) const {
 z3::expr Encoder::active(const Property &p, int start, int end) const {
     auto result = ctx.bool_val(true);
     if (!p.disable) return result;
-    for (int t = start; t <= end; ++t)
-        result = result && !truth(eval(*p.disable, t));
+    for (int t = start; t <= end; ++t) {
+        auto condition = truth(eval(*p.disable, t));
+        result = result && !condition;
+        if (t == start) continue;
+        // A reset pulse in the gap also cancels if the condition reads that input.
+        for (const auto &name : resetInputs()) {
+            z3::expr_vector from(ctx), to(ctx);
+            from.push_back(value(name, t));
+            to.push_back(!value(name, t));
+            auto during = condition;
+            during = during.substitute(from, to);
+            if (!z3::eq(during, condition)) result = result && !(pulse(name, t) && during);
+        }
+    }
     return result;
 }
 
@@ -287,5 +336,13 @@ Trace Encoder::trace(const z3::model &solution, int end) const {
         }
     }
     return frames;
+}
+
+std::vector<Pulse> Encoder::pulses(const z3::model &solution, int end) const {
+    std::vector<Pulse> result;
+    for (int t = 0; t <= end; ++t)
+        for (const auto &name : resetInputs())
+            if (solution.eval(pulse(name, t), true).is_true()) result.push_back({name, t});
+    return result;
 }
 } // namespace native

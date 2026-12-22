@@ -56,9 +56,9 @@ def triggered(frames, start, cancel, lhs, rhs):
             and not any(cancel(f) for f in frames[start:]))
 
 
-def sequence(rng, delay):
+def sequence(rng, delay, choices=ATOMS):
     """Return SVA text and offset/atom pairs, with an optional second term."""
-    atoms = [rng.choice(list(ATOMS)) for _ in range(rng.randint(1, 2))]
+    atoms = [rng.choice(list(choices)) for _ in range(rng.randint(1, 2))]
     offsets = [delay]
     text = f"({atoms[0]})"
     if len(atoms) == 2:
@@ -163,14 +163,15 @@ def generated(exe, rng, sim):
     return checked
 
 
-def replay(sim, source, report, key):
+def replay(sim, source, report, key, deposits=()):
     tool = Path(__file__).resolve().parents[1] / "tools/replay.py"
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
         (folder / "design.sv").write_text(source)
         (folder / "report.json").write_text(json.dumps(report))
         r = subprocess.run([sys.executable, "-B", tool, folder / "report.json", key, folder / "out",
-                            "--sim", sim, "--source", folder / "design.sv"],
+                            "--sim", sim, "--source", folder / "design.sv",
+                            *(word for name in deposits for word in ("--deposit", name))],
                            text=True, capture_output=True, timeout=90)
         log = folder / "out/sim.log"
         check(r.returncode == 0, (source, key, r.stderr, log.exists() and log.read_text()))

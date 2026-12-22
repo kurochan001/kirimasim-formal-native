@@ -27,6 +27,18 @@ void writeTrace(std::ostream &out, const Trace &trace) {
     out << ']';
 }
 
+// Samples show only the settled level of a reset, so list the pulses separately.
+void writeWitness(std::ostream &out, const Finding &finding) {
+    out << R"(,"trace":)";
+    writeTrace(out, finding.trace);
+    if (finding.pulses.empty()) return;
+    out << R"(,"reset_pulses":[)";
+    for (std::size_t i = 0; i < finding.pulses.size(); ++i)
+        out << (i ? "," : "") << R"({"input":")" << finding.pulses[i].input
+            << R"(","before_sample":)" << finding.pulses[i].sample << '}';
+    out << ']';
+}
+
 void writeAssumptions(std::ostream &out, const Model &model) {
     bool first = true;
     for (const auto &p : model.properties)
@@ -89,8 +101,8 @@ void writeAntecedent(std::ostream &out, const Property &property, const Result &
     if (!trace.empty()) {
         auto last = trace.size() - 1;
         out << R"(,"sample":)" << last - property.rhs.back().offset << R"(,"completion_sample":)"
-            << last << R"(,"trace":)";
-        writeTrace(out, trace);
+            << last;
+        writeWitness(out, check);
     }
     out << '}';
 }
@@ -131,8 +143,8 @@ int report(const Model &model, int depth, const Result &result, const Options &o
                 << finding.checkedSamples;
         if (antecedents && p.hasAntecedent()) writeAntecedent(out, p, *antecedents, i, depth);
         if (!trace.empty()) {
-            out << ",\"sample\":" << trace.size() - 1 << ",\"trace\":";
-            writeTrace(out, trace);
+            out << ",\"sample\":" << trace.size() - 1;
+            writeWitness(out, finding);
         }
         out << '}';
         first = false;

@@ -122,6 +122,8 @@ Candidate candidate(Model &model, std::string_view label,
     if (model.hasDelayedAssumptions())
         throw std::invalid_argument("induction requires same-cycle assumptions");
     if (model.hasDisable()) throw std::invalid_argument("induction does not support disable iff");
+    if (!model.resets.empty())
+        throw std::invalid_argument("induction does not support asynchronous reset");
     if (target->duration() > 1 || target->lhs.size() > 1 || target->rhs.size() != 1 ||
         (target->duration() && target->lhs.empty()))
         throw std::invalid_argument("induction requires a simple assertion or cover");

@@ -192,6 +192,14 @@ Combinational logic (M3) is in neither the handoff's P2 nor the shared specifica
 
 Tests detected five deliberate errors: ignoring cancellation, omitting the first or the last sample, starting at the trigger instead of the attempt, and ignoring cancellation in `--antecedents`. All 317 scalar reports are byte-identical to those of `ed94c7e`. The 429 shared runs replayed with the same counts as above. Proposed shared cases use `req |=> ack` without a response and reset at the request, at the response and one sample later.
 
+**Asynchronous reset, 2026-12-23.** A reset that is active at a sample has already set the state there, and each gap between edges may contain a pulse. [FAQ Q28](faq.md#q28-how-does-the-checker-treat-an-asynchronous-reset) gives the timing and the `reset_pulses` field. Probes with kirimasim 0.7.1 (`e7a1e0c8ec14`) gave the same values for resets at the start, across an edge and between edges.
+
+[Tests](../tests/async_reset.py) run reset edges, samples, clocked blocks and pending checks one event at a time. The checker matched on 600 designs (seeds 301 to 310, 60 each) with 1,473 witnesses, including two resets of either polarity, registers held during reset, initial values, assumptions, `disable iff` and antecedents. Of these witnesses 120 needed a pulse, and removing any listed pulse broke the witness. A counter search matched on 600 counters at depths 32 to 40, with 148 hit at sample 8 or later. kirimasim reproduced every failure and cover hit of 200 designs (seeds 2 to 5 and 1223, 40 each).
+
+Tests detected six deliberate errors: ignoring pulses, delaying a visible reset by one sample, not resetting at sample 0, not canceling `disable iff` checks during a pulse, canceling a check for a pulse before it starts, and reporting unneeded pulses. All 317 scalar reports are byte-identical to those of `ed94c7e`, and the 429 shared runs replayed with the same counts as above.
+
+The local fork build based on `2e6dd92` treats an asynchronous reset as a synchronous one and reports states at a visible reset that kirimasim does not produce. Verdicts and earliest samples were therefore compared only where those states cannot matter: 300 designs (seeds 51 to 53, 100 each) with one reset for all registers and `disable iff` on it in every property. All matched. A proposed shared case checks `rst |-> !q` and a cover of `!q` after a pulse for one register.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
