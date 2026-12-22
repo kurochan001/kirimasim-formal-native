@@ -74,7 +74,7 @@ else()
   add_library(kf_z3 ALIAS libz3)
 endif()
 add_executable(kirimasim-formal-native
-  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/sequence.cpp src/dependencies.cpp src/encoding.cpp src/search.cpp
+  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/sequence.cpp src/dependencies.cpp src/encoding.cpp src/unknown.cpp src/search.cpp
   src/induction.cpp src/k_induction.cpp src/report.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
   KF_VERSION="${PROJECT_VERSION}" KF_SLANG_REV="${SLANG_REV}")
@@ -130,6 +130,8 @@ if(BUILD_TESTING)
   add_test(NAME native-disable COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/disable.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-async-reset COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/async_reset.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-loops COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/loops.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-memories COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/memories.py"
     $<TARGET_FILE:kirimasim-formal-native>)

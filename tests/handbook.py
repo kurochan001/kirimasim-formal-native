@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Run the 38 formal exercises of the verification handbook as bounded checks.
+
+Give the path of a trusted handbook checkout. Its plans supply the tasks and the
+expected results. Only parameter defaults of a temporary copy are changed.
+"""
+import argparse
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import replay  # noqa: E402
+from native_wave import check_wave  # noqa: E402
+from random_diff import check  # noqa: E402
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location("handbook_" + path.parent.name.replace("-", "_"),
+                                                  path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def configure(source, parameters):
+    for name, value in parameters.items():
+        source, count = re.subn(rf"(parameter (?:integer )?{name}\s*=\s*)\d+", rf"\g<1>{value}",
+                                source, count=1)
+        check(count == 1, f"missing parameter {name}")
+    # The replay tool expects each checked label at the start of a line.
+    return re.sub(r"^(\s*)if (\([^\n]*\)) (\w+: assert)", r"\1if \2\n\1  \3", source, flags=re.M)
+
+
+def tasks(handbook):
+    examples = handbook / "examples"
+    fifo = examples / "local-fifo-formal"
+    rtl = (examples / "local-fifo/rtl/sync_fifo.sv").read_text()
+    harness = (fifo / "fifo_formal.sv").read_text()
+    for depth in (1, 3):
+        for case in load(fifo / "run.py").plan(0):
+            parameters = dict(DEPTH=depth, WIDTH=8, MUTATION=case["mutation"],
+                              CHECK_DATA=case["data"], LOCK_RESET=case["lock"])
+            yield (f"fifo{depth}-{case['id']}", "fifo_formal", 10, case,
+                   rtl + configure(harness, parameters))
+    reset = examples / "local-reset-x-formal"
+    plan = load(reset / "formal.py")
+    rtl, harness = (path.read_text() for path in plan.SOURCES)
+    for name, parameters in plan.CONFIGS.items():
+        for case in plan.plan(plan.BOUND, 0):
+            yield (f"{name}-{case['id']}", plan.TOP, plan.BOUND, case,
+                   rtl + configure(harness, parameters | case["parameters"]))
+
+
+def judge(case, code, report):
+    """Compare with the handbook's expectation inside the bound."""
+    goals = {p["id"].rpartition(".")[2]: p for p in report["properties"]}
+    failed = {name for name, p in goals.items() if p["status"] == "FAILED"}
+    covers = {p["status"] for p in goals.values() if p["kind"] == "cover"}
+    if case["expect"] == "PASS":
+        check(not failed and code in (0, 4), (case, failed))
+        check(case["mode"] != "cover" or covers == {"COVERED"}, (case, covers))
+    elif case.get("failure"):
+        check(code == 1 and case["failure"] in failed, (case, failed))
+    else:
+        check(not failed and covers == {"NOT_REACHED"}, (case, covers))
+
+
+def simulate(sim, source, report, goal, folder):
+    """Compare every sample. Print each immediate cover, which kirimasim does not count."""
+    states = [name for name, meta in report["signals"].items() if meta["kind"] == "state"]
+    path = folder.parent / "report.json"
+    top, signals, target = replay.read_witness(path, goal["id"], states)
+    folder.mkdir()
+    label = goal["id"].rpartition(".")[2]
+    if goal["kind"] == "cover":
+        source, count = re.subn(rf"(\b{label}\s*:\s*cover\s*\([^\n]*\));",
+                                r'\1 $display("reached %0d", $time);', source)
+        check(count == 1, goal["id"])
+    (folder / "design.sv").write_text(source)
+    (folder / "stimulus.sv").write_text(
+        replay.bench(top, signals, target["trace"], states, target["reset_pulses"]))
+    if goal["kind"] == "assert":
+        replay.simulate(sim, folder, target)
+    else:
+        run = subprocess.run([sim, "--timescale=1ns/1ps", "--state=4", "--top=kf_tb",
+                              "--wave=replay.vcd", "design.sv", "stimulus.sv"], cwd=folder,
+                             capture_output=True, text=True, timeout=60)
+        times = re.findall(r"^reached (\d+)$", run.stdout, flags=re.M)
+        check(times == [str(10 * goal["sample"] + 5)], (goal["id"], times, run.stderr))
+    check_wave((folder / "replay.vcd").read_text(), signals, target["trace"], ["kf_tb", "dut"])
+
+
+def flatten(source):
+    """The fork needs labels outside generate blocks, so inline the selected branch."""
+    start = source.find("    generate\n        if (VALUES == 0) begin : g_known\n")
+    if start < 0:
+        return source
+    marker = "    endgenerate\n"
+    end = source.index(marker, start)
+    known, values = source[start:end].split("        end else begin : g_values\n")
+    if re.search(r"parameter VALUES = 0\b", source):
+        body = known.split("begin : g_known\n")[1]
+    else:
+        body = values.rpartition("        end\n")[0]
+    return source[:start] + body + source[end + len(marker):]
+
+
+def compare(fork, top, depth, source, report, folder):
+    folder.mkdir()
+    (folder / "design.sv").write_text(flatten(source))
+    subprocess.run([fork, top, str(depth), folder / "design.sv", folder / "out"],
+                   capture_output=True, timeout=120)
+    other = json.loads((folder / "out/report.json").read_text())
+
+    def goals(data):
+        # The fork calls an unreached cover inconclusive.
+        return {p["id"].rpartition(".")[2]: (p["status"].replace("NOT_REACHED", "INCONCLUSIVE"),
+                                             p.get("sample")) for p in data["properties"]}
+    mine, theirs = goals(report), goals(other)
+    # The fork omits a check whose guard is constantly false.
+    check(all(mine[name][0] == "BOUNDED_SAFE" for name in mine.keys() - theirs.keys()),
+          (mine, theirs))
+    check(all(mine[name] == result for name, result in theirs.items()), (mine, theirs))
+    return len(theirs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("native", type=Path)
+    parser.add_argument("handbook", type=Path)
+    parser.add_argument("--sim", type=Path, help="kirimasim executable to replay every witness")
+    parser.add_argument("--fork", type=Path, help="kirimasim-formal executable to compare with")
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args()
+    native, sim, fork = (path and path.resolve() for path in (args.native, args.sim, args.fork))
+
+    def run(task):
+        name, top, depth, case, source = task
+        folder = work / name
+        folder.mkdir()
+        (folder / "design.sv").write_text(source)
+        result = subprocess.run([native, "--details", top, str(depth), folder / "design.sv",
+                                 folder / "out"], capture_output=True, text=True, timeout=300)
+        if result.returncode == 2:
+            # A mutant whose reset condition depends on X (decision D6 of the plan).
+            check("detect-mutation3" in name and name.startswith("fifo") and
+                  "=== 1'bx" in source, (name, result.stderr))
+            return Counter(rejected=1)
+        report = json.loads((folder / "out/report.json").read_text())
+        judge(case, result.returncode, report)
+        witnesses = [p for p in report["properties"] if "trace" in p]
+        check(not any("unknown_reads" in p for p in witnesses), name)
+        counts = Counter(accepted=1, witnesses=len(witnesses),
+                         samples=sum(len(p["trace"]) for p in witnesses))
+        counts["proofs, bounded part only"] += case["mode"] == "prove"
+        if sim:
+            for i, goal in enumerate(witnesses):
+                simulate(sim, source, report, goal, folder / f"out/{i}")
+            counts["replayed"] += len(witnesses)
+        if fork:
+            counts["goals equal in the fork"] += compare(fork, top, depth, source, report,
+                                                        folder / "fork")
+        return counts
+
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(args.jobs) as pool:
+        work = Path(tmp)
+        total = sum(pool.map(run, tasks(args.handbook.resolve())), Counter())
+    check(total["accepted"] + total["rejected"] == 38 and total["rejected"] == 2, total)
+    print(json.dumps(total))
+
+
+if __name__ == "__main__":
+    main()

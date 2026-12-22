@@ -17,13 +17,13 @@ class Encoder {
     };
     mutable std::array<Cache, 2> cache;
     z3::expr value(const std::string &name, int t) const;
+    z3::expr unknown(std::size_t read, int t) const;
     z3::expr encode(ExprId id, int t) const;
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
     z3::expr matches(const Sequence &sequence, int last) const;
     using States = std::map<std::string, z3::expr>;
     void write(States &states, const Update &update, const z3::expr &guard, int t) const;
     void settle(States &states, int t) const;
-    z3::expr active(const Property &property, int start, int end) const;
 
   public:
     Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}
@@ -37,10 +37,16 @@ class Encoder {
     z3::expr antecedent(const Property &property, int t) const;
     z3::expr holds(const Property &property, int t) const;
     z3::expr goal(const Property &property, int t) const;
+    // No sample or pulse from start through end cancels the attempt.
+    z3::expr active(const Property &property, int start, int end) const;
     std::set<std::string> resetInputs() const;
     // The input visits its other level and returns between samples t - 1 and t.
     z3::expr pulse(const std::string &input, int t) const;
     Trace trace(const z3::model &solution, int end) const;
     std::vector<Pulse> pulses(const z3::model &solution, int end) const;
+    std::vector<UnknownRead> unknownReads(const z3::model &solution, int end) const;
+    z3::expr matches(const UnknownRead &read) const;
+    // The given signals of a sample have the values of a witness.
+    z3::expr matches(const Frame &frame, int t, bool inputs, bool states) const;
 };
 } // namespace native

@@ -28,15 +28,30 @@ void writeTrace(std::ostream &out, const Trace &trace) {
 }
 
 // Samples show only the settled level of a reset, so list the pulses separately.
-void writeWitness(std::ostream &out, const Finding &finding) {
+// Also list the memory reads outside the declared range that the witness needs.
+void writeWitness(std::ostream &out, const Model &model, const Finding &finding) {
     out << R"(,"trace":)";
     writeTrace(out, finding.trace);
-    if (finding.pulses.empty()) return;
-    out << R"(,"reset_pulses":[)";
-    for (std::size_t i = 0; i < finding.pulses.size(); ++i)
-        out << (i ? "," : "") << R"({"input":")" << finding.pulses[i].input
-            << R"(","before_sample":)" << finding.pulses[i].sample << '}';
-    out << ']';
+    if (!finding.pulses.empty()) {
+        out << R"(,"reset_pulses":[)";
+        for (std::size_t i = 0; i < finding.pulses.size(); ++i)
+            out << (i ? "," : "") << R"({"input":")" << finding.pulses[i].input
+                << R"(","before_sample":)" << finding.pulses[i].sample << '}';
+        out << ']';
+    }
+    if (!finding.unknownReads.empty()) {
+        std::set<std::pair<int, std::string>> reads;
+        for (const auto &read : finding.unknownReads)
+            reads.emplace(read.sample, model.outsideReads.at(read.read).memory);
+        out << R"(,"unknown_reads":[)";
+        bool first = true;
+        for (const auto &[sample, memory] : reads) {
+            out << (first ? "" : ",") << R"({"memory":")" << memory << R"(","sample":)" << sample
+                << '}';
+            first = false;
+        }
+        out << ']';
+    }
 }
 
 void writeAssumptions(std::ostream &out, const Model &model) {
@@ -89,8 +104,8 @@ std::string_view reason(const Finding &finding, const Result &result, int depth)
     throw std::logic_error("incomplete goal without a reason");
 }
 
-void writeAntecedent(std::ostream &out, const Property &property, const Result &result,
-                     std::size_t index, int depth) {
+void writeAntecedent(std::ostream &out, const Model &model, const Property &property,
+                     const Result &result, std::size_t index, int depth) {
     const auto &check = result.findings.at(index);
     const auto &trace = check.trace;
     const char *status = !trace.empty()                  ? "REACHED"
@@ -102,7 +117,7 @@ void writeAntecedent(std::ostream &out, const Property &property, const Result &
         auto last = trace.size() - 1;
         out << R"(,"sample":)" << last - property.rhs.back().offset << R"(,"completion_sample":)"
             << last;
-        writeWitness(out, check);
+        writeWitness(out, model, check);
     }
     out << '}';
 }
@@ -141,10 +156,11 @@ int report(const Model &model, int depth, const Result &result, const Options &o
         if (options.details)
             out << R"(,"reason":")" << reason(finding, result, depth) << R"(","checked_samples":)"
                 << finding.checkedSamples;
-        if (antecedents && p.hasAntecedent()) writeAntecedent(out, p, *antecedents, i, depth);
+        if (antecedents && p.hasAntecedent())
+            writeAntecedent(out, model, p, *antecedents, i, depth);
         if (!trace.empty()) {
             out << ",\"sample\":" << trace.size() - 1;
-            writeWitness(out, finding);
+            writeWitness(out, model, finding);
         }
         out << '}';
         first = false;

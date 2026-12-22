@@ -4,15 +4,15 @@
 
 ## ここから再開する（2026年12月22日）
 
-**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。その後、`ed94c7e` に続く [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) で `disable iff` を追加したので、これを含む `main` を使います。続く非同期リセットは `41766dc` から分けた `feature/async-reset` で開発しました。PR #2 より前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
+**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。その後、`ed94c7e` に続く [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) で `disable iff` を追加したので、これを含む `main` を使います。[PR #3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) で非同期リセットを加えました。続くループ、メモリーの範囲外のアドレス、教材の比較は、`e86f831` から分けた `feature/handbook-exercises` で開発しました。PR #2 より前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
 
-**次の候補は、P3 の完了条件である教材38課題の有界部分の比較です。** まず、検査器がどの課題を受理するかを調べます。[次の作業](#次の作業)に対象ファイルと確認条件を示します。
+**教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題には D6 の判断が必要です。その後の候補は、証明を求める8課題を使った P4 です。[次の作業](#次の作業)に手順と判断の材料を示します。
 
 | 項目 | 実装・検証済み | 残っていること |
 |---|---|---|
 | P1.2・P1.3 | Linux CI、時間予算、`--details`、前件の到達性 | kirima-meta 登録、共通仕様 0.3 の合意 |
 | P2 | M0〜M7 の例題。1ビット317件、多ビット100件、階層12件で判定と証拠を照合 | 構文を広げる際も従来の1ビット出力を維持し、追加事例を分けて集計 |
-| P3 | 小規模メモリー、即時検査、固定長シーケンス、サンプル比較、入力による `disable iff`、非同期リセット、波形再生 | レジスタを参照するリセットと `disable iff`、教材38課題のうち有界部分の比較 |
+| P3 | 小規模メモリー、即時検査、固定長シーケンス、サンプル比較、入力による `disable iff`、非同期リセット、`for` ループ、波形再生、教材38課題のうち36課題 | レジスタを参照するリセットと `disable iff`、X と比べる2課題（D6） |
 | P4a・P4・P5 | 候補検査 `--induct`、1周期の履歴を含む `--k-induct` は試験機能 | 複数周期の履歴、遅延を含む仮定、native の IC3/PDR と証明書検査 |
 | P6・P7 | 深い有界検査の探索短縮、共通の参照モデルとフォークとの比較 | 資源制限、配布時のライセンス確認、同じ仮定と観測点での外部ツール比較 |
 
@@ -24,10 +24,10 @@
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|antecedents|k-induction|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|loops|memories|antecedents|k-induction|replay)$' --output-on-failure
 ```
 
-上記は8試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら26本、[共通テスト](#共通テストの使い方)を設定すれば34本です。非同期リセットを加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各34本が通りました。追加前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は10試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら27本、[共通テスト](#共通テストの使い方)を設定すれば35本です。ループを加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各35本が通りました。追加前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -63,7 +63,8 @@ cat "$tmp/run/report.json"
 | --- | --- |
 | `smoke`、`random-diff` | 59項目と乱択300回路の全列挙 |
 | `cli`、`budget`、`build-config` | 版、終了値、検査ごとと全体の時間切れ、依存先の設定エラー |
-| `vectors`、`vector-diff`、`indexing`、`memories` | 算術、符号、添字範囲、部分書き込みと読み出しの衝突 |
+| `vectors`、`vector-diff`、`indexing`、`memories` | 算術、符号、添字範囲、部分書き込みと読み出しの衝突、どのワードも選ばないアドレス |
+| `loops` | ループの展開、`+:` と `-:`、定数の演算、即時の検査の `$past` |
 | `combinational`、`structure`、`instances` | 依存関係、定数、分岐の優先順位、階層ラベル |
 | `long-bound`、`long-random` | 深さ32以上での経路延長と遅い違反 |
 | `temporal`、`random-temporal`、`sampled`、`sequences` | 次周期の仮定、サンプル比較、固定遅延、連続反復 |
@@ -96,7 +97,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 
 `python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` で、2ビットの16通りの遷移を照合します。kirimasim 0.6.2（`00e538d1f030`）と公開版の 0.7.1（`e7a1e0c8ec14`）は `!$rose(x)` などを後件に置くと拒否するため、再生用には各関数を直接後件に置きました。
 
-`python3 -B tests/disable.py build/kirimasim-formal-native --sim "$KIRIMASIM"` は、乱択した設計の証拠を再生します。立ち上がりの間だけのリセットをシミュレーターがどう扱うかも確認します。非同期リセットには、同じオプションの `tests/async_reset.py` を使います。別の設計を調べるには `--count` と `--seed` を使います。
+`python3 -B tests/disable.py build/kirimasim-formal-native --sim "$KIRIMASIM"` は、乱択した設計の証拠を再生します。立ち上がりの間だけのリセットをシミュレーターがどう扱うかも確認します。`tests/async_reset.py` と `tests/loops.py` でも同じオプションを使えます。別の設計を調べるには `--count` と `--seed` を使います。
 
 `native-shared-antecedents` は [前件の検査](tests/antecedents.py) から共通側の `vacuity.py` を読みます。10構成で深さ12までの前件96件（到達52件、未達44件）と到達例の遷移を照合します。
 
@@ -122,10 +123,10 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 |---|---|
 | [main](src/main.cpp) → [readDesign、Reader](src/frontend.cpp) | slang の診断、単一トップ、信号の所属、型、クロック、駆動元、プロパティを出力作成前に確認します。 |
 | [Hierarchy](src/hierarchy.cpp) | slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。 |
-| [Words](src/memory.cpp) | アドレスのビット列ごとにワードを並べ、読み出しは選択回路、書き込みはワードごとの条件付き代入に展開します。 |
+| [Words](src/memory.cpp) | アドレスのビット列ごとにワードを並べ、読み出しは選択回路、書き込みはワードごとの条件付き代入に展開します。どのワードも選ばないアドレスがある場合は、添字を1つずつ比べ、読み出しの最後を不明な値にします。 |
 | [Model](src/model.hpp) | 幅と符号を持つ式、初期値、順序付きの条件付き代入、仮定と目標を保持します。slang と Z3 への参照を持ちません。 |
 | [Encoder](src/encoding.cpp) | 代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。[シーケンスの読み取り](src/sequence.cpp)で各条件の位置を決め、直前の時点が必ずある場合に `$past` を許します。`disable iff` の条件は検査の両端を含めて調べます。非同期リセットは有効になったサンプルの状態に反映し、立ち上がりの間ごとに、リセット入力のパルスを表す自由な1ビットを持ちます。 |
-| [search](src/search.cpp) | 各時点で仮定を先に調べ、目標ごとに最初の証拠を保存します。後で経路が消えても保存済みの証拠は有効です。証拠に不要なリセットパルスは取り除きます。 |
+| [search](src/search.cpp) | 各時点で仮定を先に調べ、目標ごとに最初の証拠を保存します。後で経路が消えても保存済みの証拠は有効です。証拠に不要なリセットパルスは取り除きます。[不明な値](src/unknown.cpp)に左右されない経路を優先します。 |
 | [induct](src/induction.cpp) | 候補は状態だけを参照します。3つの式を別々に解き、初期値は包含の検査だけに課します。 |
 | [kInduct](src/k_induction.cpp) | 基底は初期状態から調べます。帰納段階では状態の重複を禁じ、初期値を課しません。帰納段階だけの反例は終了値4です。 |
 | [report](src/report.cpp) | 個別判定と全体判定を集計し、JSON と終了値を返します。 |
@@ -134,15 +135,18 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 
 ## 次の作業
 
-### 1. 教材の課題を有界部分で比較する
+### 1. 教材の課題を完了する
 
-1. 共通テストが参照する版の[教材](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e)を、このリポジトリの外に取得します。ダウンロードの前に確認を取ります。教材のソースはこの実装に取り込みません。
-2. 38課題で検査器を実行し、終了値と標準エラーの最終行を表にします。非有界証明が必要な課題と、有界で調べられる課題を分けます。
-3. 拒否を理由ごとにまとめ、対応すると受理できる課題の数が多い順に並べます。リセット同期回路のようにレジスタから作る非同期リセットと、`=== 1'bx`（D6）が候補です。
-4. 受理した課題では、判定と最初の時点をフォークと比べます。フォークは非同期リセットを同期リセットとして扱うため、リセット中のサンプルでは結果が食い違うことがあります。その場合は、どちらの検査器でもなく kirimasim での再生で判断します。
-5. 件数と残った拒否を[開発計画](docs/development-plan.ja.md)に記録します。
+共通テストが参照する版の[教材](https://github.com/kurochan001/lsi-verification-handbook/tree/7293e382044ef74973b57f02519b1575e7a05e9e)を、このリポジトリの外に取得し、38課題を実行します。試験は課題と期待結果を教材から読み込み、すべての証拠を再生し、目標ごとの結果をフォークと比べます。教材のソースはこのリポジトリに取り込みません。
 
-レジスタから作るリセットには、立ち上がりの後にレジスタが確定する順序が必要です。拒否の判定は [frontend](src/frontend.cpp) の `asyncReset` にあります。レジスタを参照する `disable iff` には、最後の立ち上がりより後の値が必要です。`--induct` と `--k-induct` で非同期リセットを受理する前に、初期状態と、状態の重複を除く条件を見直します。
+```bash
+python3 -B tests/handbook.py build/kirimasim-formal-native ../lsi-verification-handbook \
+  --sim "$KIRIMASIM" --fork "$INFORMAL"
+```
+
+1. 拒否している2課題について、D6 を決めます。FIFO の `detect-mutation3` は、`count === 0 || (^count) === 1'bx` のときだけリセットします。値が決まっていれば2つ目の比較は偽で、教材の手順もフォークもそう扱います。ただし受理すると、X から始めるシミュレーションで見える電源投入時の動作は検査の対象から外れます。選択肢は、拒否を続けるか、`===` を `==`、X との比較を偽として受理して報告に明記するかです。
+2. 証明を求める8課題で P4 を始めます。今は有界の部分しか検査していません。`--k-induct` はアサーションを1つずつ調べます。K=5 では、`reset_x_formal` の `ap_known_ready` は `ALL_UNSAT` ですが、`ap_known_count` は教材の補助アサーションがないため `STEP_SAT` になります。複数のアサーションをまとめて仮定し、検査する機能が必要です。FIFO は、どのワードも選ばないアドレスがあるため拒否されます。状態の重複を除く条件で不明な値をどう扱うかも決めます。
+3. レジスタから作るリセットには、立ち上がりの後にレジスタが確定する順序が必要です。拒否の判定は [frontend](src/frontend.cpp) の `asyncReset` にあります。レジスタを参照する `disable iff` には、最後の立ち上がりより後の値が必要です。どちらも、この38課題では使われていません。
 
 ### 2. 互換性と連携を確認する
 

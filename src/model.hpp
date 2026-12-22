@@ -3,6 +3,7 @@
 
 #include "budget.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -66,9 +67,13 @@ struct Concat {
 struct Mux {
     ExprId condition, yes, no;
 };
+// Any value at each sample, for the read at this position in Model::outsideReads.
+struct Unknown {
+    std::size_t read;
+};
 struct Expr {
     BitType type;
-    std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux> value;
+    std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux, Unknown> value;
 };
 
 struct Update {
@@ -84,6 +89,14 @@ struct AsyncReset {
     std::string input;
     bool level;
     std::vector<Update> updates;
+};
+
+// A memory read whose address can select no word. Simulation then returns X.
+struct OutsideRead {
+    std::string memory;
+    ExprId value, condition;
+    // 1 if the address contains $past, which has no sample to read at 0.
+    int firstSample;
 };
 
 struct TimedTest {
@@ -122,6 +135,8 @@ struct Model {
     bool usesPast(ExprId id) const;
     bool readsState(ExprId id) const;
     bool isConstant(ExprId id) const;
+    // The value at sample 0 if the initial values alone determine it, up to 64 bits.
+    std::optional<std::uint64_t> valueAtStart(ExprId id) const;
     std::set<std::string> wiresOf(ExprId id) const;
     // The scalar input an expression copies (true) or inverts (false).
     std::optional<std::pair<std::string, bool>> inputLevel(ExprId id) const;
@@ -131,6 +146,7 @@ struct Model {
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<AsyncReset> resets;
+    std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
 
     template <typename T> ExprId add(BitType type, T value) {
@@ -167,9 +183,17 @@ struct Pulse {
     std::string input;
     int sample;
 };
+// An index in Model::outsideReads and the value that the solver chose for it.
+struct UnknownRead {
+    std::size_t read;
+    int sample;
+    std::string digits;
+};
 struct Finding {
     Trace trace;
     std::vector<Pulse> pulses;
+    // The witness needs these values. It holds for any value of the other reads.
+    std::vector<UnknownRead> unknownReads;
     int checkedSamples = 0;
     std::optional<Stop> stop;
 };
