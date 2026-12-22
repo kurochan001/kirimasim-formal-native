@@ -68,7 +68,8 @@ strict = [
      "endcasep"),
     ("logic q; always_ff @(posedge clk) q <= x\n" + prop, "expected ';'"),
     ('`include "missing.svh"\n' + block + prop, "missing.svh"),
-    ("default disable iff (x); c: cover property (@(posedge clk) x);", "default disable iff"),
+    ("logic q = 0; always_ff @(posedge clk) q <= x; default disable iff (q);\n"
+     "c: cover property (@(posedge clk) x);", "disable iff condition must depend only on inputs"),
     ("logic q = 1'bx; always_ff @(posedge clk) q <= x;" + prop, "X/Z"),
     # A third item precedes the module. The outer g is 0 and the local g becomes 1.
     ("logic g; always_ff @(posedge clk) g <= 1'b1;\n"
@@ -80,7 +81,7 @@ strict = [
 ]
 # Unsupported inputs. Each one stays here until a later phase accepts it on purpose.
 unsupported = [
-    block + "p: assert property (@(posedge clk) disable iff (y) x |=> q);",
+    block + "a: assume property (@(posedge clk) disable iff (y) x |=> q);" + prop,
     block + "property pp; @(posedge clk) x |=> q; endproperty p: assert property (pp);",
     block + "c: cover property (@(posedge clk) x |-> q);",
     block + "default clocking cb @(posedge clk); endclocking p: assert property (x |=> q);",

@@ -20,6 +20,7 @@ class Encoder {
     z3::expr encode(ExprId id, int t) const;
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
     z3::expr matches(const Sequence &sequence, int last) const;
+    z3::expr active(const Property &property, int start, int end) const;
 
   public:
     Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}

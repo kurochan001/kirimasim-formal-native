@@ -153,12 +153,14 @@ First check the exit code and standard error. Common causes are the following.
 | `only @(posedge clk) is supported` | Check the clock name, the edge and the event condition. |
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
-| `default disable iff is not supported` | The current version does not handle `disable iff`. Removing the declaration changes the meaning of the check. If you rewrite the disable condition into the antecedent, check that the result means the same as the original. |
+| `disable iff condition must depend only on inputs` | The condition reads a register, directly or through a wire. Use the reset input itself. Removing the condition changes the meaning of the check. |
+| `disable iff requires a same-cycle assumption` | An `assume` with a `##N` or `\|=>` cannot be disabled, including by `default disable iff`. Write `disable iff (1'b0)` if the assumption should hold during reset too. |
+| `disable iff across samples ...` | A property spanning several samples accepts `rst`, `!rst_n` or `rst \|\| flush`, but not `rst && en` or a signal from `always_comb`. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
 | `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Indexed part-selects, hierarchical references in expressions, asynchronous reset and `disable iff` are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Indexed part-selects, hierarchical references in expressions, asynchronous reset and `disable iff` conditions that read registers are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -203,3 +205,19 @@ A request at sample 0 requires `ack` at samples 2 and 3. A low `ack` at sample 2
 ### Q26. Why can a `STEP_SAT` path fail to reproduce after reset?
 
 The step starts in an arbitrary state. Even the control in the shared `guard.sv` example admits `10 → 11` at K=1. No path can reach `10` after reset, and K=2 gives `ALL_UNSAT`. With `ESCAPE` defined, K=3 finds a base path through `00 → 01 → 11` and reports `BASE_FAILED` at sample 3.
+
+### Q27. When does `disable iff` cancel a check?
+
+Take `p: assert property (@(posedge clk) disable iff (rst) req |=> ack);` with a request at sample 0 and no `ack` at sample 1. The first and the last sample both count.
+
+| `rst` | Verdict for this request |
+|---|---|
+| Low at samples 0 and 1 | `FAILED` at sample 1 |
+| High at sample 0, 1 or both | Canceled |
+| High only from sample 2 | `FAILED` at sample 1, because the check has already ended |
+
+SystemVerilog watches the current value of `rst`, not only its value at the edges. A pulse between two edges also cancels the check in simulation. The checker does not add such pulses. Each input keeps its sampled value until the circuit settles after the edge, then changes once before the next edge. For `assert` and `cover`, a pulse could only cancel more checks, so it cannot add a failure or a hit.
+
+An assumption is different. Canceling it releases the inputs, and a pulse could allow a path that the checker never explores. Assumptions with `disable iff` must therefore finish in one sample.
+
+For properties spanning several samples, `rst && en` is rejected. If `rst` falls while `en` rises, the order of the two changes decides whether both are briefly high. A condition such as `rst || flush` has no such dependence.

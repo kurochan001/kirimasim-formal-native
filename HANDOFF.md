@@ -2,17 +2,17 @@
 
 [日本語](HANDOFF.ja.md) · [README](README.md) · [Development plan](docs/development-plan.md)
 
-## Resume here, 2026-12-17
+## Resume here, 2026-12-22
 
-**Start at [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) on `main`.** All 26 commits since `ccab7a2` are included. The last checker change was `28f3524` and the last replay and test changes were `83e1af6`. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps.
+**Start at [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) on `main`.** All 26 commits since `ccab7a2` are included. [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) then added `disable iff` on top of `ed94c7e`, so use a `main` that includes it. Before that PR, the last checker change was `28f3524` and the last replay and test changes were `83e1af6`. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps.
 
-**The recommended next task is P3 reset behavior and `disable iff`.** First decide when a reset cancels an attempt already in progress. See [next steps](#next-steps) for a small example, code locations and checks.
+**The recommended next task is asynchronous reset in P3.** First decide how a reset pulse between two rising edges appears in the model. See [next steps](#next-steps) for a small example, code locations and checks.
 
 | Stage | Implemented and checked | Still open |
 |---|---|---|
-| P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | PR run, warm cache measurements, kirima-meta registration and agreement on shared specification 0.3 |
+| P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | kirima-meta registration and agreement on shared specification 0.3 |
 | P2 | M0–M7 examples. Verdicts and witnesses checked on 317 scalar, 100 vector and 12 hierarchical runs | Preserve scalar output as syntax support grows and count new cases separately |
-| P3 | Small memories, immediate checks, fixed sequences, sampled values and waveform replay | Asynchronous reset, `disable iff` and comparison on the bounded portion of the 38 handbook exercises |
+| P3 | Small memories, immediate checks, fixed sequences, sampled values, `disable iff` on inputs and waveform replay | Asynchronous reset, `disable iff` on registers and comparison on the bounded portion of the 38 handbook exercises |
 | P4a, P4 and P5 | Experimental candidate checking with `--induct` and one sample of history in `--k-induct` | Longer history, delayed assumptions, native IC3/PDR and certificate checking |
 | P6 and P7 | Long-bound optimization, comparisons with the shared models and the fork | Resource limits, distribution license review and external comparisons under matching assumptions and sampling |
 
@@ -24,19 +24,23 @@ From the repository root, use an existing build directory. Set `b=build` on Linu
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|antecedents|k-induction|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|antecedents|k-induction|replay)$' --output-on-failure
 ```
 
-This runs six tests. Run `ctest --test-dir "$b" --output-on-failure` for all 24 local tests or 32 with the [shared tests](#using-the-shared-tests) enabled. All 32 passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. On 2026-12-22 they passed again at `1cecfc1` on macOS, and [every replay test passed with kirimasim 0.7.1](docs/notes/validation-2026-12-17.md#replay-with-kirimasim-071-2026-12-22). The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
+This runs seven tests. Run `ctest --test-dir "$b" --output-on-failure` for all 25 local tests or 33 with the [shared tests](#using-the-shared-tests) enabled. With `disable iff`, all 33 passed in Release and ASan/UBSan builds on macOS arm64. The earlier 32 passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. On 2026-12-22 they passed again at `1cecfc1` on macOS, and [every replay test passed with kirimasim 0.7.1](docs/notes/validation-2026-12-17.md#replay-with-kirimasim-071-2026-12-22). The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
 
 ### CI on main
 
-Both jobs passed on Ubuntu 24.04 with GCC 14.2 in the [first GitHub Actions run](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891). Each had zero cache hits out of 149 compilations and saved its cache. Configure and build times are estimates from log timestamps.
+Both jobs passed on Ubuntu 24.04 with GCC 14.2 in the [first GitHub Actions run](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891). Each had zero cache hits out of 149 compilations and saved its cache. On PR #2, a [run without a cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970) and a [run with a restored cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484) also passed. The restored run compiled nothing, with 149 hits out of 149. `ccache --show-stats` prints 149/298 there because its counts include the earlier run. Configure and build times are estimates from log timestamps.
 
 | Job | Configure and build | CTest |
 |---|---:|---:|
 | [Release](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891/job/154266846636) | ~451 s | 32/32 in 84.87 s |
 | [ASan + UBSan](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/50042159891/job/154266847177) | ~376 s | 32/32 in 148.21 s |
+| [Release, PR without cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970/job/157742157741) | ~316 s | 33/33 in 67.00 s |
+| [ASan + UBSan, PR without cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51085685970/job/157742158452) | ~517 s | 33/33 in 208.34 s |
+| [Release, PR with cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484/job/157756455745) | ~16 s | 33/33 in 103.34 s |
+| [ASan + UBSan, PR with cache](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51089785484/job/157756456532) | ~17 s | 33/33 in 164.08 s |
 
 ## What to reproduce before a change
 
@@ -63,6 +67,7 @@ The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Include t
 | `combinational`, `structure`, `instances` | Dependencies, constants, branch priority and hierarchical names |
 | `long-bound`, `long-random` | Path extension and late failures at depths of 32 or more |
 | `temporal`, `random-temporal`, `sampled`, `sequences` | Next-cycle assumptions, sample comparisons, fixed delays and consecutive repetition |
+| `disable` | Cancellation at each sample of an attempt, scope of the default and unsupported conditions |
 | `immediate`, `antecedents`, `replay` | Execution guards, triggers, waveform sampling and invalid evidence |
 | `induction`, `random-induction`, `k-induction` | Three candidate obligations, the initialized base and the induction step |
 
@@ -90,6 +95,8 @@ By default the script runs nine suites in a temporary directory. Use `--depths 2
 
 `python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` checks all 16 transitions of a two-bit signal. The local kirimasim 0.6.2 build (`00e538d1f030`) and the published 0.7.1 (`e7a1e0c8ec14`) reject negated calls such as `!$rose(x)` in consequents. The replay fixture uses each function directly as the consequent.
 
+`python3 -B tests/disable.py build/kirimasim-formal-native --sim "$KIRIMASIM"` replays the witnesses of its random designs. It also checks how the simulator treats a reset pulse between edges. Use `--count` and `--seed` for other designs.
+
 `native-shared-antecedents` uses the shared `vacuity.py` in the [antecedent tests](tests/antecedents.py). Across ten configurations at depth 12 it checks 96 antecedents (52 hits, 44 misses within the bound) and the transitions in the witnesses.
 
 `--suite hierarchy` checks four configurations of `branches` at depths 2, 3 and 5. It uses the cases from the shared `hierarchy.py` legacy rejection probe and verifies bounded results and witnesses against the reference model.
@@ -116,7 +123,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [Hierarchy](src/hierarchy.cpp) | Resolve scopes and port connections by elaborated symbol identity to distinguish repeated instances. |
 | [Words](src/memory.cpp) | Expand each read to a balanced mux and each write to a per-word update, in address bit-pattern order. |
 | [Model](src/model.hpp) | Own expressions with width and signedness, initial values, ordered guarded assignments, assumptions and targets, independently of slang and Z3. |
-| [Encoder](src/encoding.cpp) | Right-hand sides read the old frame. The last enabled assignment wins. The [sequence reader](src/sequence.cpp) supplies offsets. Require a previous sample for `$past`. |
+| [Encoder](src/encoding.cpp) | Right-hand sides read the old frame. The last enabled assignment wins. The [sequence reader](src/sequence.cpp) supplies offsets. Require a previous sample for `$past`. A disable condition covers both ends of an attempt. |
 | [search](src/search.cpp) | Check assumptions first at each sample. Retain the first witness for each goal even if paths end later. |
 | [induct](src/induction.cpp) | Candidates refer only to state. Check three formulas independently and apply initial values only to initiation. |
 | [kInduct](src/k_induction.cpp) | Initialize only the base. Require distinct states in the step. A step-only witness gives exit code 4. |
@@ -126,17 +133,18 @@ The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-fo
 
 ## Next steps
 
-### 1. Define P3 reset behavior with a small example
+### 1. Define asynchronous reset with a small example
 
-1. Reproduce the [rejections](tests/smoke.py) of explicit `disable iff` and `default disable iff`. Both exit with code 2, end stderr with a reason starting with `invalid or unsupported:` and leave the output directory absent.
-2. For `disable iff (rst) req |=> ack`, issue a request at sample 0 and hold the response low at sample 1. Compare no reset, reset at the response and a reset pulse entirely between rising edges. Sampling only at the edges cannot distinguish the last case from the first. Document observation order and the supported subset before changing acceptance. Keep rejecting behavior the model cannot distinguish and cases requiring four-state values.
-3. Once the subset is defined, follow the [frontend](src/frontend.cpp) and [hierarchy](src/hierarchy.cpp) through the [model](src/model.hpp), [encoding](src/encoding.cpp) and [search](src/search.cpp). Independently enumerate cancellation, overlapping requests and failure at the bound in the [temporal](tests/temporal.py) and [sequence](tests/sequences.py) tests. Revisit the long-bound shortcut and `--antecedents`.
-4. Add positive cases and nearby rejections. Verify the tests detect a deliberate change that ignores cancellation. Record proposed shared cases, random differential results and kirimasim replay in the [plan](docs/development-plan.md).
+1. Reproduce the rejection of `always_ff @(posedge clk or posedge rst)`. It exits with code 2, ends stderr with `invalid or unsupported: only @(posedge clk) is supported` and leaves the output directory absent.
+2. Take a two-bit counter with this reset. Compare no reset, reset held across an edge and a pulse entirely between edges. The pulse changes the next sampled state. Unlike a pulse on [`disable iff`](docs/faq.md#q27-when-does-disable-iff-cancel-a-check), it can expose new failures, so ignoring it would make `BOUNDED_SAFE` wrong. One option is a free Boolean per gap for a reset seen only there. Document the choice and how `trace` and the replay tool show such a pulse before accepting any input.
+3. Follow the [frontend](src/frontend.cpp) through the [model](src/model.hpp), [encoding](src/encoding.cpp) and [search](src/search.cpp). Revisit the long-bound shortcut, `--induct` and `--k-induct`. All three assume that states change only at clock edges.
+4. Keep the limits of `disable iff` until the model can express more. A condition that reads a register needs the value after the last edge. A multi-sample assumption needs pulses between edges. The conditions are in `disableOf` in the [frontend](src/frontend.cpp).
+5. Add positive cases and nearby rejections. Enumerate every reset history independently and verify that the tests detect a deliberate change that ignores the pulse. Record proposed shared cases and kirimasim replay in the [plan](docs/development-plan.md).
 
 ### 2. Check compatibility and integration
 
 - Preserve the four positional arguments of [shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec.md). The [0.3 draft](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md) detail fields are opt-in. A zero time budget gives exit code 2. With a saved baseline, use [`--scalar --baseline`](README.md#run-the-shared-tests-with-the-native-checker-alone) to compare all 317 inputs and reports byte for byte.
 - In the [k-induction tests](tests/k_induction.py), the `guard.sv` control returns `STEP_SAT` at K=1 and `ALL_UNSAT` at K=2. With `ESCAPE`, K=3 returns `BASE_FAILED` at sample 3. Only `BASE_FAILED` is replayed from an initial state. The fork's external certificate checks are separate from native solver results. The native checker does not issue a shared `PROVEN` verdict.
-- On the next PR, compare cache restoration, hit counts and elapsed times for both [CI jobs](.github/workflows/native.yml) with the first run. Editing `CMakeLists.txt` changes the cache key.
+- Editing `CMakeLists.txt` changes the cache key in [CI](.github/workflows/native.yml). `restore-keys` then falls back to an earlier cache for the same sanitizer setting. After such a change, check `Cache restored from key` and the hit count in the log. A cache saved by a PR run is not available to `main`.
 
 Follow the [2026-12-14 handoff](docs/notes/claude-code-handoff-2026-12-14.md) for commit trailers. Use `Assisted-by: <tool>:<model>` and omit `Co-Authored-By`. Keep upstream code, other repositories' sources and private regression data out of this implementation.

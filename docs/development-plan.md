@@ -100,7 +100,7 @@ On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64
 - [x] Document the GCC 13.3 and CMake 3.28.3 build and the treatment of `unique if` and `priority if` (R13).
 - [x] Document shared test pin updates in the [handoff](../HANDOFF.md#using-the-shared-tests).
 - [x] Verify both jobs on main and record cold cache timings.
-- [ ] Verify both jobs on a PR and compare warm cache timings with the first run.
+- [x] Verify both jobs on a PR and compare warm cache timings with the first run. Build time fell from several minutes to [under 20 seconds](../HANDOFF.md#ci-on-main).
 - [ ] Coordinate registration in kirima-meta (R12). The proposal is to pin both checkers and the shared tests by commit in `manifest.toml`. The tests depend on both checkers and kirimasim. Align each build command with its dependency pins.
 
 ### P1.3 Time budgets, reasons a goal is not reached, signal table (N1)
@@ -181,6 +181,16 @@ Combinational logic (M3) is in neither the handoff's P2 nor the shared specifica
 **Immediate assertions, 2026-12-17.** The [tests](../tests/immediate.py) compared branches, assumptions, earliest samples and witnesses over all inputs of 1,500 circuits (seed 491). They detected replacing the conjunction of a branch and a cover condition with a disjunction. A proposed shared test would check labels and samples for immediate and concurrent forms of the same FIFO checks.
 
 **Witness replay, 2026-12-17.** The [replay tool](../tools/replay.py) exports a VCD and compares every input and state before each rising edge in the kirimasim waveform. The [tests](../tests/replay.py) exercised 1,000 generated waveforms and detected a fault omitting a child register path. The 429 shared runs at `43058a8` produced 1,764 witnesses with 7,230 verified samples and 179 mutant/control replay pairs using kirimasim 0.6.2 (`f49ffb9c1485`). A shared case could initialize a child register and check the first observation.
+
+**`disable iff`, 2026-12-22.** Conditions on inputs cancel an attempt at any sample from its first through its last. [FAQ Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) states the assumed input timing and the reasons for the unsupported cases. Probes with kirimasim 0.7.1 (`e7a1e0c8ec14`) set these limits:
+
+- A pulse between edges cancels an attempt although every sample is unchanged. Multi-sample assumptions are therefore rejected.
+- A register in the condition counts with its value after the edge. Such conditions are rejected.
+- With `n = !rst`, the condition `rst && n` cancels while `n` lags behind `rst`. An `always_comb` block that first writes 1 and then 0 does the same. Properties spanning several samples therefore accept only an OR of terms that each follow one input along one path.
+
+[Enumeration](../tests/disable.py) matched on 1,000 designs (seeds 101 to 110, 100 each), including overlapping attempts, the default condition, same-cycle assumptions and antecedents. A frame-pair search matched on 1,000 counters at depths 32 to 48, with 420 designs hit at sample 8 or later. kirimasim reproduced every failure and cover hit of 200 designs (seeds 7 to 10 and 1222, 40 each). Verdicts and earliest samples matched a local build of the fork based on `2e6dd92` on 500 designs with one term on each side of the implication (seeds 41 to 45). For consequents with several terms the fork reports a failure at the end of the sequence even without `disable iff`, so those were left out.
+
+Tests detected five deliberate errors: ignoring cancellation, omitting the first or the last sample, starting at the trigger instead of the attempt, and ignoring cancellation in `--antecedents`. All 317 scalar reports are byte-identical to those of `ed94c7e`. The 429 shared runs replayed with the same counts as above. Proposed shared cases use `req |=> ack` without a response and reset at the request, at the response and one sample later.
 
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).

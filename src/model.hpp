@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -87,6 +88,10 @@ struct Property {
     enum Kind { Assert, Assume, Cover } kind;
     std::string id;
     Sequence lhs, rhs;
+    // Current input values cancel an attempt from its first sample through its
+    // last. A change confined to the gap between edges is not modeled: it could
+    // only cancel more attempts, never expose a failure or a cover hit.
+    std::optional<ExprId> disable = std::nullopt;
 
     bool hasAntecedent() const { return kind == Assert && !lhs.empty(); }
     int triggerOffset() const { return lhs.empty() ? 0 : lhs.back().offset; }
@@ -107,6 +112,11 @@ struct Model {
     std::map<std::string, ExprId> definitions;
     void checkDependencies() const;
     bool usesPast(ExprId id) const;
+    bool readsState(ExprId id) const;
+    std::set<std::string> wiresOf(ExprId id) const;
+    // True for an OR of terms that each follow one input along one path. Such a
+    // term takes no value other than its old and new ones while inputs settle.
+    bool hasSingleInputTerms(ExprId id) const;
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<Property> properties;
@@ -122,6 +132,11 @@ struct Model {
     bool hasDelayedAssumptions() const {
         for (const auto &p : properties)
             if (p.kind == Property::Assume && p.duration() > 0) return true;
+        return false;
+    }
+    bool hasDisable() const {
+        for (const auto &p : properties)
+            if (p.disable) return true;
         return false;
     }
     bool hasVectors() const {

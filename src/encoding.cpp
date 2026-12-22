@@ -196,21 +196,35 @@ z3::expr Encoder::matches(const Sequence &sequence, int last) const {
     return match;
 }
 
+// Both ends count: a reset at the first or the last sample cancels the attempt.
+z3::expr Encoder::active(const Property &p, int start, int end) const {
+    auto result = ctx.bool_val(true);
+    if (!p.disable) return result;
+    for (int t = start; t <= end; ++t)
+        result = result && !truth(eval(*p.disable, t));
+    return result;
+}
+
 z3::expr Encoder::antecedent(const Property &p, int t) const {
-    return matches(p.lhs, t - p.rhs.back().offset);
+    auto match = matches(p.lhs, t - p.rhs.back().offset);
+    return p.disable ? match && active(p, t - p.duration(), t) : match;
 }
 
 z3::expr Encoder::holds(const Property &p, int t) const {
     // A cover needs a complete match. For assert and assume each clause
     // becomes due separately. A later pending clause cannot hide an early
     // failure, and overlapping attempts can have different start samples.
-    if (p.kind == Property::Cover) return matches(p.rhs, t);
+    if (p.kind == Property::Cover) {
+        auto match = matches(p.rhs, t);
+        return p.disable ? match && active(p, t - p.duration(), t) : match;
+    }
     std::optional<z3::expr> result;
     for (const auto &step : p.rhs) {
         int trigger = t - step.offset;
         if (trigger < p.triggerOffset()) break;
         auto term = truth(eval(step.test, t));
         if (!p.lhs.empty()) term = z3::implies(matches(p.lhs, trigger), term);
+        if (p.disable) term = z3::implies(active(p, trigger - p.triggerOffset(), t), term);
         result = result ? *result && term : term;
     }
     return result.value();

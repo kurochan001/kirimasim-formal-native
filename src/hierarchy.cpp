@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "hierarchy.hpp"
-#include <slang/ast/Compilation.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/BlockSymbols.h>
@@ -100,8 +99,6 @@ void Hierarchy::connect(const InstanceSymbol &child) {
 
 void Hierarchy::collect(const Scope &scope, const string &path) {
     require(paths.emplace(&scope, path).second, "repeated elaborated scope");
-    require(scope.getCompilation().getDefaultDisable(scope) == nullptr,
-            "default disable iff is not supported");
     for (const auto &s : scope.members()) {
         if (s.kind == SymbolKind::Port || s.kind == SymbolKind::StatementBlock ||
             s.kind == SymbolKind::Genvar)

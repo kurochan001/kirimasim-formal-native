@@ -43,6 +43,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | `A ##N B`, `A[*M]` | B starts N samples after the end of A. Repetition requires expression A at M successive samples. |
 | `$past(q)` | The `q` of the previous sample. Use it only where a previous sample is guaranteed. |
 | `$rose`, `$fell`, `$stable`, `$changed` | Compare with the preceding sample. The first two detect a 0 to 1 or 1 to 0 transition of the least significant bit. The last two test equality or inequality of the whole value. |
+| `disable iff (rst)` | Cancels a check while `rst` is true. A canceled check is neither a violation nor a hit. `default disable iff` applies to every concurrent property in its scope that has no condition of its own. |
 | Vacuous success | The rule is satisfied without the consequent ever being checked, because the antecedent never holds. Check for it by writing a `cover` of the antecedent. |
 | Overconstraint | Excluding, through assumptions, behavior that should be allowed. It can happen even when legal paths remain. |
 
