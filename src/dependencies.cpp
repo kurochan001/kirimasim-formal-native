@@ -8,8 +8,6 @@ struct Uses {
     bool past = false, state = false;
     std::size_t reads = 0;
     std::set<std::string> inputs, wires;
-    std::set<ExprId> previous;
-    std::set<std::size_t> outside;
 };
 
 Uses walk(const Model &model, std::optional<ExprId> root) {
@@ -34,10 +32,7 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
             else
                 uses.state = true;
         } else if (auto u = std::get_if<Unary>(&value)) {
-            if (u->op == Unary::Past) {
-                uses.past = true;
-                uses.previous.insert(u->operand);
-            }
+            if (u->op == Unary::Past) uses.past = true;
             self(self, u->operand);
         } else if (auto b = std::get_if<Binary>(&value)) {
             self(self, b->left);
@@ -52,8 +47,7 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
             self(self, m->condition);
             self(self, m->yes);
             self(self, m->no);
-        } else if (auto unknown = std::get_if<Unknown>(&value)) {
-            uses.outside.insert(unknown->read);
+        } else if (std::holds_alternative<Unknown>(value)) {
             ++uses.reads;
             uses.state = true;
         }
@@ -74,15 +68,6 @@ void Model::checkDependencies() const {
 
 bool Model::usesPast(ExprId id) const { return walk(*this, id).past; }
 bool Model::readsState(ExprId id) const { return walk(*this, id).state; }
-
-std::set<std::size_t> Model::outsideReadsOf(ExprId id, bool previous) const {
-    auto uses = walk(*this, id);
-    if (!previous) return uses.outside;
-    std::set<std::size_t> result;
-    for (auto operand : uses.previous)
-        result.merge(walk(*this, operand).outside);
-    return result;
-}
 
 bool Model::isConstant(ExprId id) const { return walk(*this, id).reads == 0; }
 

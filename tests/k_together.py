@@ -23,8 +23,7 @@ CODES = {"ALL_UNSAT": 0, "BASE_FAILED": 1, "INCONSISTENT": 2, "STEP_SAT": 4}
 # then one for each assertion. Only x == 0 selects the single word m.
 Frame = namedtuple("Frame", "q m x d u")
 # due: first sample of the check. history: the step needs the preceding frame.
-# earlier: the check uses the memory value that was read one sample earlier.
-Goal = namedtuple("Goal", "text due history reads earlier holds")
+Goal = namedtuple("Goal", "text due history reads holds")
 
 
 def run(exe, text, k, labels, *extra, top="m"):
@@ -57,22 +56,22 @@ def goals(rng, bad):
     ok = f"q != 2'd{b}"
     now = "@(posedge clk) "
     return [
-        Goal(now + ok, 0, 0, 0, 0, lambda p, f, i: f.q != b),
-        Goal(now + ok + " || d", 0, 0, 0, 0, lambda p, f, i: f.q != b or f.d),
-        Goal(now + "1'b1 |=> " + ok, 1, 0, 0, 0, lambda p, f, i: f.q != b),
-        Goal(now + "d |=> " + ok, 1, 1, 0, 0, lambda p, f, i: not p.d or f.q != b),
-        Goal(now + f"q == 2'd{a} |=> {ok} || x", 1, 1, 0, 0,
+        Goal(now + ok, 0, 0, 0, lambda p, f, i: f.q != b),
+        Goal(now + ok + " || d", 0, 0, 0, lambda p, f, i: f.q != b or f.d),
+        Goal(now + "1'b1 |=> " + ok, 1, 0, 0, lambda p, f, i: f.q != b),
+        Goal(now + "d |=> " + ok, 1, 1, 0, lambda p, f, i: not p.d or f.q != b),
+        Goal(now + f"q == 2'd{a} |=> {ok} || x", 1, 1, 0,
              lambda p, f, i: p.q != a or f.q != b or f.x),
-        Goal(now + f"1'b1 |=> !$changed(q) || {ok}", 1, 1, 0, 0,
+        Goal(now + f"1'b1 |=> !$changed(q) || {ok}", 1, 1, 0,
              lambda p, f, i: p.q == f.q or f.q != b),
-        Goal(now + f"x ##1 !x |-> {ok}", 1, 1, 0, 0,
+        Goal(now + f"x ##1 !x |-> {ok}", 1, 1, 0,
              lambda p, f, i: not p.x or f.x or f.q != b),
-        Goal(now + f"mem[x] || {ok}", 0, 0, 1, 0, lambda p, f, i: f.u[i] or f.q != b),
-        Goal(now + f"1'b1 |=> mem[x] || {ok}", 1, 0, 1, 0, lambda p, f, i: f.u[i] or f.q != b),
-        Goal(now + f"1'b1 |=> $past(mem[x]) || {ok}", 1, 1, 1, 1,
+        Goal(now + f"mem[x] || {ok}", 0, 0, 1, lambda p, f, i: f.u[i] or f.q != b),
+        Goal(now + f"1'b1 |=> mem[x] || {ok}", 1, 0, 1, lambda p, f, i: f.u[i] or f.q != b),
+        Goal(now + f"1'b1 |=> $past(mem[x]) || {ok}", 1, 1, 1,
              lambda p, f, i: p.u[i] or f.q != b),
-        Goal(now + f"mem[x] |=> {ok}", 1, 1, 1, 1, lambda p, f, i: not p.u[i] or f.q != b),
-        Goal(now + f"mem[x] ##1 d |-> {ok}", 1, 1, 1, 1,
+        Goal(now + f"mem[x] |=> {ok}", 1, 1, 1, lambda p, f, i: not p.u[i] or f.q != b),
+        Goal(now + f"mem[x] ##1 d |-> {ok}", 1, 1, 1,
              lambda p, f, i: not p.u[i] or not f.d or f.q != b),
     ]
 
@@ -150,31 +149,26 @@ class Machine:
         """Yield (failing assertion, path) for each path of the induction step."""
         history = max(self.goals[i].history for i in chosen)
         end = history + k
-        earlier = [i + 1 for i in chosen if self.goals[i].earlier]
 
         def extend(path, visited):
             t = len(path)
             states = ([self.follow(path[-1])] if path else
                       itertools.product(range(4), range(2)))
             for state in states:
-                if rows and state != rows[t][:2]:
+                # No state repeats up to the first frame that the failing check reads.
+                if rows and state != rows[t][:2] or t <= k and state in visited:
                     continue
                 for f in self.frames(state, rows and rows[t]):
                     previous = path[-1] if path else None
                     if t < history:
-                        yield from extend((f,), visited)
-                        continue
-                    here = state
-                    if history:
-                        here += previous[:4] + tuple(previous.u[i] for i in earlier)
-                    if here in visited:
+                        yield from extend((f,), {state})
                         continue
                     broken = [i for i in chosen if not self.goals[i].holds(previous, f, i + 1)]
                     if t == end:
                         for i in broken:
                             yield i, path + (f,)
                     elif not broken:
-                        yield from extend(path + (f,), visited | {here})
+                        yield from extend(path + (f,), visited | {state})
         return extend((), frozenset())
 
     def step_failures(self, chosen, k):
@@ -291,30 +285,15 @@ def directed(exe):
     r, checks = run(exe, ended, 2, ["pa", "pc"])
     check(r["status"] == "INCONSISTENT" and r["first_illegal"] == 1 and
           all(c["base"]["status"] == "INCONCLUSIVE" for c in checks.values()), r)
-    # From q == 1, two observations before a failure would repeat the preceding x.
-    # The value that only an unselected check reads must not make them distinct.
-    unrelated = """module m(input logic clk, x);
+    # Neither inputs nor values read outside the memory make a state distinct.
+    constant = """module m(input logic clk, x);
       logic mem [0:0]; logic q = 0;
       always_ff @(posedge clk) begin q <= q; mem[x] <= mem[x]; end
       p: assert property (@(posedge clk) 1'b1 |=> !q || !x || !$past(x));
-      other: assert property (@(posedge clk) 1'b1 |=> !q || q == $past(q || mem[x]));
+      r: assert property (@(posedge clk) mem[x] |=> !q || $past(mem[x]));
     endmodule"""
-    check(run(exe, unrelated, 2, ["p"])[0]["status"] == "ALL_UNSAT", unrelated)
-    check(run(exe, unrelated, 2, ["p", "other"])[0]["status"] == "STEP_SAT", unrelated)
-    # An antecedent uses the value that was read one sample earlier. Only that
-    # value separates the observations here, and it has two values.
-    earlier = unrelated.replace("1'b1 |=> !q || !x || !$past(x)", "mem[x] |=> !q").replace(
-        "other: assert property (@(posedge clk) 1'b1 |=> !q || q == $past(q || mem[x]))",
-        "a: assume property (@(posedge clk) x)")
-    for k, status in ((1, "STEP_SAT"), (2, "ALL_UNSAT")):
-        r, checks = run(exe, earlier, k, ["p"])
-        check(r["status"] == status, (earlier, k, r))
-        check(k == 2 or checks["p"]["step"]["unknown_reads"], r)
-    # A read inside the memory has no value of its own. With x low before the
-    # first and the last observation, those two would be the same.
-    inside = unrelated.replace("!q || !x || !$past(x)", "!q || x || $past(x || mem[x])")
-    for k, status in ((2, "STEP_SAT"), (3, "ALL_UNSAT")):
-        check(run(exe, inside, k, ["p"])[0]["status"] == status, (inside, k))
+    for labels in (["p"], ["r"], ["p", "r"]):
+        check(run(exe, constant, 1, labels)[0]["status"] == "ALL_UNSAT", labels)
 
 
 def replayed(exe, sim):
@@ -326,17 +305,18 @@ def replayed(exe, sim):
       ps: assert property (@(posedge clk) 1'b1 |=> n != 4'd2);
       px: assert property (@(posedge clk) x == 2'd3 |=> r == 4'd0);
       pt: assert property (@(posedge clk) n < 4'd9);
+      p0: assert property (@(posedge clk) n != 4'd0);
     endmodule"""
     with tempfile.TemporaryDirectory() as tmp:
         sv, out = Path(tmp) / "dut.sv", Path(tmp) / "proof"
         sv.write_text(text)
-        labels = ("pn", "ps", "px", "pt")
+        labels = ("pn", "ps", "px", "pt", "p0")
         proc = subprocess.run([exe, *(p for name in labels for p in ("--k-induct", name)), "m", "4",
                                sv, out], capture_output=True, text=True, timeout=60)
         r = json.loads((out / "k-induction.json").read_text())
         check(proc.returncode == 1 and [t["id"] for t in r["targets"]] == list(labels), r)
         base = {t["id"]: t["checks"]["base"] for t in r["targets"]}
-        check([base[name].get("sample") for name in labels] == [3, 2, 1, None] and
+        check([base[name].get("sample") for name in labels] == [3, 2, 1, None, 0] and
               base["px"]["unknown_reads"] == [{"memory": "mem", "sample": 0}], base)
         for name in labels:
             command = [sys.executable, "-B", ROOT / "tools/replay.py", out / "k-induction.json",
@@ -345,7 +325,7 @@ def replayed(exe, sim):
                 command += ["--sim", sim, "--source", sv]
                 command += [part for word in range(3) for part in ("--deposit", f"mem[{word}]")]
             proc = subprocess.run(command, capture_output=True, text=True, timeout=75)
-            check(proc.returncode == (0 if name in ("pn", "ps") else 2), (name, proc))
+            check(proc.returncode == (0 if name in ("pn", "ps", "p0") else 2), (name, proc))
             if name == "px":
                 check("needs a value from outside a memory: mem at sample 0" in proc.stderr, proc)
 

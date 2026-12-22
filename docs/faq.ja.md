@@ -248,3 +248,5 @@ SystemVerilog は、エッジでの値だけでなく `rst` の現在の値を�
 `trace` にはサンプルした値だけが入ります。パルスなしではその時点までに到達できない場合、報告に `"reset_pulses":[{"input":"rst","before_sample":1}]` のような形でパルスを記録します。[再生ツール](../tools/replay.py)はこのパルスも再現します。
 
 そのため、このリセットを持つカウンター `n` に対する `assert property (@(posedge clk) n == 2 |=> n == 3);` は、`assume property (@(posedge clk) !rst);` があっても失敗します。仮定が制約するのはサンプル時点だけだからです。`disable iff (rst)` を付けると、立ち上がりの間だけのリセットも含めて、リセットで中断された検査を取り消せます。
+
+`--k-induct` でも時点の数え方は同じです。`n` の初期値が 0 なら、`disable iff (rst)` を付けたアサーションは K=1 で `ALL_UNSAT` になります。付けない場合は、K=3 でサンプル 3 の直前のパルスを伴う `BASE_FAILED` になります。帰納段階は、先頭の時点で見えているリセットと矛盾しない任意の状態から始まります。`frames` と並ぶ `reset_pulses` の `before_sample` は、この先頭の時点を 0 と数えます。
