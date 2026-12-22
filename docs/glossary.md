@@ -69,7 +69,7 @@ The waveform below shows how samples, `|->`, `|=>` and `$past` relate. The value
 | slang and AST (Abstract Syntax Tree) | slang reads SystemVerilog and resolves the types of signals and what names refer to. The checker builds the state transitions and the checked conditions from this tree. |
 | SAT (Boolean Satisfiability) | The problem of whether some assignment of values makes a logical formula true. For example, no input makes `en && !en` true. |
 | SMT (Satisfiability Modulo Theories) | A framework that can also build the rules of integers, bit vectors and the like into logical formulas. |
-| k-induction | The base checks the first k observations from initial states. The step checks whether k successes from an arbitrary state imply one more success. |
+| k-induction | The base checks the first k observations from initial states. The step checks whether k successes from an arbitrary state imply one more success. Several assertions can support each other in one check. |
 | Z3 | An SMT solver. The native checker creates a Boolean for each signal at each sample, and asks whether the conditions placed on them can all hold at once. |
 | Model | In the context of solvers, a concrete assignment of values that satisfies the given conditions. When there are several, the output is one of them. |
 

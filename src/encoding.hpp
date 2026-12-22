@@ -31,7 +31,10 @@ class Encoder {
     void initialize(z3::solver &solver) const;
     void transition(z3::solver &solver, int t) const;
     void assume(z3::solver &solver, int t) const;
-    void simplePath(z3::solver &solver, int history, int end) const;
+    // No two observations from sample history on have the same state. The checks
+    // may use the value that the given memory reads had one sample earlier.
+    void simplePath(z3::solver &solver, int history, int end,
+                    const std::set<std::size_t> &reads) const;
     void repeatInputs(z3::solver &solver, int t) const;
     z3::expr eval(ExprId id, int t) const;
     z3::expr antecedent(const Property &property, int t) const;

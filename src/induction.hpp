@@ -13,6 +13,8 @@ struct Candidate {
 // A satisfying assignment to an obligation can start in an unreachable state.
 struct Obligation {
     Trace frames;
+    // Reads outside a memory whose value the frames need. Only for k-induction.
+    std::vector<UnknownRead> unknownReads;
     std::optional<Stop> stop;
 };
 
@@ -30,13 +32,24 @@ struct KTarget {
     std::size_t index;
     Property step;
 };
+// Assertions that hold together or not at all. Each step assumes every one of
+// them at K observations, so a single UNSAT step shows nothing by itself.
+struct KPlan {
+    std::vector<KTarget> targets;
+    // The first sample at which every target is due, and the samples of history
+    // that the step needs before its first observation.
+    int firstSample = 0, history = 0;
+    // Memory reads whose value of the preceding sample a step uses.
+    std::set<std::size_t> earlierReads;
+};
 struct KInduction {
     Result base;
-    Obligation step;
+    // One step for each target, in the same order.
+    std::vector<Obligation> steps;
 };
 
-KTarget prepareKInduction(Model &model, std::string_view label);
-KInduction kInduct(const Model &model, const KTarget &target, int k, const Budget &budget);
-int reportKInduction(const Model &model, const KTarget &target, int k, const KInduction &result,
+KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels);
+KInduction kInduct(const Model &model, const KPlan &plan, int k, const Budget &budget);
+int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduction &result,
                      const Budget &budget, const std::filesystem::path &dir);
 } // namespace native

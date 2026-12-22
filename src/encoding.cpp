@@ -292,7 +292,8 @@ void Encoder::assume(z3::solver &solver, int t) const {
         if (p.kind == Property::Assume && t >= p.firstCheck()) solver.add(holds(p, t));
 }
 
-void Encoder::simplePath(z3::solver &solver, int history, int end) const {
+void Encoder::simplePath(z3::solver &solver, int history, int end,
+                         const std::set<std::size_t> &reads) const {
     // A shortest path to failure cannot repeat an observation state: the
     // loop could be removed. Include the entire preceding frame when the
     // next observation depends on history. The current input remains free.
@@ -305,6 +306,14 @@ void Encoder::simplePath(z3::solver &solver, int history, int end) const {
             for (const auto *group : {&model.inputs, &model.states})
                 for (const auto &[name, type] : *group)
                     parts.push_back(bits(value(name, prev)));
+        // A read outside a memory is as free as an input. Its earlier value counts
+        // if a check uses it. Registers already hold every value written to them.
+        for (int prev = t - history; prev < t; ++prev)
+            for (auto i : reads) {
+                auto free = bits(unknown(i, prev));
+                parts.push_back(z3::ite(truth(eval(model.outsideReads.at(i).condition, prev)), free,
+                                        ctx.bv_val(0, free.get_sort().bv_size())));
+            }
         if (parts.empty())
             states.push_back(ctx.bool_val(true));
         else

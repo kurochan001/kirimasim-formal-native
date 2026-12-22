@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
+#include "budget.hpp"
 #include "encoding.hpp"
+#include <functional>
 #include <map>
 
 namespace native {
@@ -30,4 +32,12 @@ class Known {
     // The goal is hit at sample t for a known reason.
     z3::expr goal(const Property &property, int t, bool antecedent);
 };
+
+// The reads whose value a path needs. The event is what the path shows in
+// addition to its states and the assumptions.
+std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
+                                     const std::vector<Pulse> &pulses,
+                                     std::vector<UnknownRead> reads,
+                                     const std::function<z3::expr(const Encoder &)> &event,
+                                     const Budget &budget);
 } // namespace native

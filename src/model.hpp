@@ -135,6 +135,8 @@ struct Model {
     bool usesPast(ExprId id) const;
     bool readsState(ExprId id) const;
     bool isConstant(ExprId id) const;
+    // Reads that can leave a memory: all of them, or only those inside $past.
+    std::set<std::size_t> outsideReadsOf(ExprId id, bool previous) const;
     // The value at sample 0 if the initial values alone determine it, up to 64 bits.
     std::optional<std::uint64_t> valueAtStart(ExprId id) const;
     std::set<std::string> wiresOf(ExprId id) const;
