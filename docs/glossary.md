@@ -90,7 +90,7 @@ For more detail, see [Basic Commands in the Z3 Guide](https://microsoft.github.i
 | `sample`, `trace` | The sample at which a counterexample (CEX) or a witness was found, and the sequence of inputs and states up to it. `trace[0]` is the first observation point; the clock itself is not included. |
 | VCD (Value Change Dump) | A format for recording signal changes over time. `witness.vcd` shows the checker's sampled inputs and states. `replay.vcd` records the values observed during simulation. |
 | `antecedent` | The bounded trigger check requested by `--antecedents`. A witness includes the end of the antecedent at `sample` and the last observation of the consequent at `completion_sample`. |
-| `reset_pulses` | Asynchronous resets that were active only between two samples, which `trace` cannot show. `before_sample` gives the sample that follows. |
+| `reset_pulses` | Asynchronous resets that were active only between two samples, which `trace` and `frames` cannot show. `before_sample` gives the sample that follows. |
 | `unknown_reads` | Memory reads outside the declared range whose value the witness needs. Simulation shows X there. `sample` gives the sample of the read. |
 | `first_illegal` | The number of the first sample at which no legal path remains. It appears when the overall result is `INCONSISTENT`. |
 | Top-level `status` | The verdict of the whole check. It can differ from the individual `status` values. |

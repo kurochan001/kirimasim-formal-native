@@ -160,7 +160,7 @@ Induction induct(const Model &model, const Candidate &candidate, const Budget &b
         if (!answer)
             result.stop = answer.error();
         else if (*answer == z3::sat)
-            result.frames = encoder.trace(queries.solver.get_model(), end);
+            result.trace = encoder.trace(queries.solver.get_model(), end);
         return result;
     };
 

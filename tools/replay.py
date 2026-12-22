@@ -35,12 +35,15 @@ def select_goal(report, target):
                 "expected a failing initialized base for this label")
         base = checked[0]["checks"]["base"]
         first, k = report["first_sample"], report["k"]
+        # With several labels first_sample is the latest first check among them.
+        earliest = 0 if "targets" in report else first
         sample, checked = base["sample"], base["checked_samples"]
         require(type(first) is int and first in (0, 1) and type(k) is int and 1 <= k <= 255
-                and type(sample) is int and first <= sample < first + k
+                and type(sample) is int and earliest <= sample < first + k
                 and type(checked) is int and checked == sample + 1, "invalid base sample")
         return dict(id=target, kind="assert", sample=sample, trace=base["frames"],
-                    unknown_reads=base.get("unknown_reads", []))
+                    unknown_reads=base.get("unknown_reads", []),
+                    reset_pulses=base.get("reset_pulses", []))
 
     require(report["schema"] == "kirimasim-formal/1", "unsupported report schema")
     depth = report["depth"]

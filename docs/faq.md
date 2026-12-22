@@ -248,3 +248,5 @@ The first value of an input also counts as a change, so a reset that is high at 
 `trace` holds only sampled values. If a goal cannot be reached this early without a pulse, the report lists the pulses separately, for example `"reset_pulses":[{"input":"rst","before_sample":1}]`. The [replay tool](../tools/replay.py) drives them.
 
 As a result, `assert property (@(posedge clk) n == 2 |=> n == 3);` fails for a counter `n` with this reset, even under `assume property (@(posedge clk) !rst);`. The assumption constrains only the samples. Write `disable iff (rst)` to cancel checks interrupted by a reset, including one seen only between edges.
+
+`--k-induct` uses the same timing. With `n` starting at 0, the assertion with `disable iff (rst)` gives `ALL_UNSAT` at K=1. Without it, K=3 gives `BASE_FAILED` with a pulse before sample 3. The step may start in any state that agrees with the resets visible at its first frame. `reset_pulses` next to its `frames` counts `before_sample` from that frame.

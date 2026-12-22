@@ -71,23 +71,20 @@ def history_step(machine, k):
     """Can K correct edges lead to the flipped row from an arbitrary state?"""
     if machine.flip is None:
         return False
-    # A history state consists of the preceding edge's source and inputs,
-    # plus its destination. The source and inputs uniquely fix the destination.
-    # The failing edge is distinct from every correct edge by construction.
-    incoming = defaultdict(list)
+    # The states before the K + 1 edges differ. Only the last one may repeat.
+    incoming = defaultdict(set)
     for q in range(4):
+        incoming[0, 0] |= {(0, q), (1, q)}
         for sel in (0, 1):
-            for start in (0, 1):
-                incoming[0, 0].append((start, q, 0, sel))
             nxt = machine.next_state(q, sel)
             if nxt == machine.next_state(q, sel, actual=False):
-                incoming[0, nxt].append((0, q, 1, sel))
+                incoming[0, nxt].add((0, q))
 
-    def extend(state, path):
-        return len(path) == k or any(extend(edge[:2], path + (edge,))
-                                    for edge in incoming[state] if edge not in path)
+    def extend(path):
+        return len(path) == k + 1 or any(extend(path + (source,))
+                                         for source in incoming[path[-1]] if source not in path)
 
-    return extend((0, machine.flip // 4), ())
+    return extend(((0, machine.flip // 4),))
 
 
 def verify_history(exe, machine, top, text, k, first, counts, sim):
@@ -112,7 +109,7 @@ def verify_history(exe, machine, top, text, k, first, counts, sim):
         if name == "base":
             check(states[0][0] and result["sample"] == len(edges) == first, data)
         else:
-            check(len(set(edges)) == len(edges) == k + 1, data)
+            check(len(set(states[:-1])) == len(edges) == k + 1, data)
         counts[name + "_witnesses"] += 1
     counts[status] += 1
 

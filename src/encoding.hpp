@@ -29,12 +29,12 @@ class Encoder {
     Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}
 
     void initialize(z3::solver &solver) const;
+    // Sample 0 may have any state in which a visible reset has already acted.
+    void startAnywhere(z3::solver &solver) const;
     void transition(z3::solver &solver, int t) const;
     void assume(z3::solver &solver, int t) const;
-    // No two observations from sample history on have the same state. The checks
-    // may use the value that the given memory reads had one sample earlier.
-    void simplePath(z3::solver &solver, int history, int end,
-                    const std::set<std::size_t> &reads) const;
+    // No two samples from 0 through last have the same state.
+    void simplePath(z3::solver &solver, int last) const;
     void repeatInputs(z3::solver &solver, int t) const;
     z3::expr eval(ExprId id, int t) const;
     z3::expr antecedent(const Property &property, int t) const;

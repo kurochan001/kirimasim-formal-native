@@ -222,6 +222,19 @@ void Encoder::initialize(z3::solver &solver) const {
         solver.add(value(name, 0) == expr);
 }
 
+void Encoder::startAnywhere(z3::solver &solver) const {
+    if (model.resets.empty()) return;
+    // A pulse before sample 0 would only select some of these states.
+    for (const auto &name : resetInputs())
+        solver.add(!pulse(name, 0));
+    States first;
+    for (const auto &[name, type] : model.states)
+        first.emplace(name, value(name, 0));
+    settle(first, 0);
+    for (const auto &[name, expr] : first)
+        solver.add(value(name, 0) == expr);
+}
+
 void Encoder::transition(z3::solver &solver, int t) const {
     States next;
     for (const auto &[name, type] : model.states)
@@ -292,28 +305,16 @@ void Encoder::assume(z3::solver &solver, int t) const {
         if (p.kind == Property::Assume && t >= p.firstCheck()) solver.add(holds(p, t));
 }
 
-void Encoder::simplePath(z3::solver &solver, int history, int end,
-                         const std::set<std::size_t> &reads) const {
-    // A shortest path to failure cannot repeat an observation state: the
-    // loop could be removed. Include the entire preceding frame when the
-    // next observation depends on history. The current input remains free.
+void Encoder::simplePath(z3::solver &solver, int last) const {
+    // On a shortest path to a failure, no state repeats up to the first frame
+    // that the failing check reads: removing the loop gives a shorter failure.
+    // A check that changes at the cut can only fail even earlier. Pulses on
+    // asynchronous resets are free, so one of them restores the state at the cut.
     z3::expr_vector states(ctx);
-    for (int t = history; t <= end; ++t) {
+    for (int t = 0; t <= last; ++t) {
         z3::expr_vector parts(ctx);
         for (const auto &[name, type] : model.states)
             parts.push_back(bits(value(name, t)));
-        for (int prev = t - history; prev < t; ++prev)
-            for (const auto *group : {&model.inputs, &model.states})
-                for (const auto &[name, type] : *group)
-                    parts.push_back(bits(value(name, prev)));
-        // A read outside a memory is as free as an input. Its earlier value counts
-        // if a check uses it. Registers already hold every value written to them.
-        for (int prev = t - history; prev < t; ++prev)
-            for (auto i : reads) {
-                auto free = bits(unknown(i, prev));
-                parts.push_back(z3::ite(truth(eval(model.outsideReads.at(i).condition, prev)), free,
-                                        ctx.bv_val(0, free.get_sort().bv_size())));
-            }
         if (parts.empty())
             states.push_back(ctx.bool_val(true));
         else

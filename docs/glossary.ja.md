@@ -90,7 +90,7 @@
 | `sample`、`trace` | 反例（counterexample、CEX）または到達例（witness）が見つかった時点と、そこまでの入力・状態の列です。`trace[0]` が最初の観測点で、クロック自体は含みません。 |
 | VCD（Value Change Dump） | 信号値の変化を時刻とともに記録する波形形式です。`witness.vcd` は検査器の入力と状態をサンプルごとに示し、`replay.vcd` はシミュレーションで観測した値を示します。 |
 | `antecedent` | `--antecedents` で調べた前件の到達性です。証拠は前件の成立時点 `sample` と、後件の最後の時点 `completion_sample` を含みます。 |
-| `reset_pulses` | 2 つのサンプルの間だけ有効になった非同期リセットです。`trace` には現れません。`before_sample` は直後のサンプル番号です。 |
+| `reset_pulses` | 2 つのサンプルの間だけ有効になった非同期リセットです。`trace` や `frames` には現れません。`before_sample` は直後のサンプル番号です。 |
 | `unknown_reads` | 証拠に値が必要な、メモリーの範囲外の読み出しです。シミュレーションでは X になります。`sample` は読み出したサンプル番号です。 |
 | `first_illegal` | 全ての合法な経路が初めてなくなったサンプル番号です。全体が `INCONSISTENT` のときに出ます。 |
 | 最上位の `status` | 検査全体の判定です。個別の `status` と異なる場合があります。 |

@@ -84,11 +84,11 @@ def generated(exe, rng, history=False):
                 for x in xs:
                     if q == blocked and x:
                         break
-                    if distinct and (rows or not history):
-                        state = (rows[-1], q) if history else q
-                        if state in visited:
+                    # Only the frames before those of the failing check have to differ.
+                    if distinct and len(rows) <= k:
+                        if q in visited:
                             break
-                        visited.add(state)
+                        visited.add(q)
                     rows.append((q, x))
                     q = graph[q][x]
                 else:
@@ -153,24 +153,22 @@ def directed(exe):
     broken = simple.replace("q <= q", "q <= 1'b1")
     check(invoke(exe, broken, 1, "STEP_SAT")["checks"]["base"]["status"] == "UNSAT", broken)
     check(invoke(exe, broken, 2, "BASE_FAILED")["checks"]["base"]["sample"] == 1, broken)
-    # At the two observation points q is 1 both times. Dropping the preceding
-    # register from state identity would give an unsound ALL_UNSAT at K=1.
+    # At the two observation points q is 1 both times. Requiring the last frame
+    # to differ as well would give an unsound ALL_UNSAT at K=1.
     delayed = broken.replace("clk, x", "clk").replace("!q", "q |=> !q")
     r = invoke(exe, delayed, 1, "STEP_SAT")
     check([f["q"] for f in r["checks"]["step"]["frames"]] == [0, 1, 1], r)
     check(invoke(exe, delayed, 2, "BASE_FAILED")["checks"]["base"]["sample"] == 2, delayed)
-    # A stateless circuit still has two possible previous input values.
+    # Without registers every path to a failure has a shortest form in the base.
     inputs = """module m(input logic clk, x);
       p: assert property (@(posedge clk) x |=> !x);
     endmodule"""
-    r = invoke(exe, inputs, 1, "BASE_FAILED")
-    check(r["checks"]["step"]["status"] == "SAT", r)
-    check([f["x"] for f in r["checks"]["step"]["frames"]] == [0, 1, 1], r)
-    r = invoke(exe, inputs, 2, "BASE_FAILED")
-    check(r["checks"]["step"]["status"] == "UNSAT", r)
+    for k in (1, 2):
+        r = invoke(exe, inputs, k, "BASE_FAILED")
+        check(r["checks"]["step"]["status"] == "UNSAT", r)
+    # Changing only the inputs does not make a repeated register state distinct.
     for prop in ("x |=> !q", "1'b1 |=> (!$past(q) || $rose(x))", "x ##1 x |-> !q"):
-        r = invoke(exe, simple.replace("!q", prop), 1, "STEP_SAT")
-        check([f["q"] for f in r["checks"]["step"]["frames"]] == [1, 1, 1], r)
+        invoke(exe, simple.replace("!q", prop), 1, "ALL_UNSAT")
     contradiction = broken.replace("endmodule", """
       gate: assume property (@(posedge clk) !q);
       endmodule""")

@@ -3,6 +3,7 @@
 #include "encoding.hpp"
 #include "queries.hpp"
 #include "unknown.hpp"
+#include "witness.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -15,8 +16,9 @@ Property stepOf(const Model &model, const Property &p) {
         throw std::invalid_argument("expected all assertion clauses due together at sample 0 or 1");
 
     // Keep the smaller, memoryless step for 1'b1 |=> P when P only
-    // reads the current frame. The base still starts at sample 1.
-    if (p.lhs.size() == 1 && p.triggerOffset() == 0 && p.rhs.size() == 1 &&
+    // reads the current frame. The base still starts at sample 1. A disable
+    // condition also looks at the preceding frame.
+    if (!p.disable && p.lhs.size() == 1 && p.triggerOffset() == 0 && p.rhs.size() == 1 &&
         !model.usesPast(p.rhs.front().test)) {
         auto trigger = std::get_if<bool>(&model.expressions.at(p.lhs.front().test).value);
         if (trigger && *trigger) return {Property::Assert, p.id, {}, {{0, p.rhs.front().test}}};
@@ -36,6 +38,7 @@ Obligation checkStep(const Model &model, const KPlan &plan, const Property &goal
     // needs one legal predecessor before its K successful observations.
     const int first = plan.history;
     const int end = first + k;
+    encoder.startAnywhere(solver);
     for (int t = 0; t <= end; ++t) {
         if (budget.expired(Budget::Clock::now())) {
             result.stop = Stop::TotalTimeout;
@@ -50,13 +53,13 @@ Obligation checkStep(const Model &model, const KPlan &plan, const Property &goal
             for (const auto &target : plan.targets)
                 solver.add(!encoder.goal(target.step, t));
     }
-    encoder.simplePath(solver, first, end, plan.earlierReads);
+    encoder.simplePath(solver, end - first);
     auto answer = queries.check();
     if (!answer) {
         result.stop = answer.error();
     } else if (*answer == z3::sat) {
-        auto solution = solver.get_model();
-        result.frames = encoder.trace(solution, end);
+        record(encoder, solver.get_model(), result, end);
+        simplify(encoder, queries, result, end);
         auto path = [&](const Encoder &replayed) {
             auto same = replayed.goal(goal, end);
             for (int t = first; t < end; ++t)
@@ -64,8 +67,8 @@ Obligation checkStep(const Model &model, const KPlan &plan, const Property &goal
                     same = same && !replayed.goal(target.step, t);
             return same;
         };
-        result.unknownReads = neededReads(model, result.frames, {},
-                                          encoder.unknownReads(solution, end), path, budget);
+        result.unknownReads = neededReads(model, result.trace, result.pulses,
+                                          std::move(result.unknownReads), path, budget);
     }
     return result;
 }
@@ -85,20 +88,10 @@ KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels) {
         if (const auto &p = model.properties[i]; p.kind == Property::Assert) {
             plan.targets.push_back({i, stepOf(model, p)});
             plan.firstSample = std::max(plan.firstSample, p.firstCheck());
-            const auto &step = plan.targets.back().step;
-            plan.history = std::max(plan.history, step.firstCheck());
-            // An antecedent can lie one sample before the check, where it needs no $past.
-            for (const auto &part : step.lhs)
-                plan.earlierReads.merge(
-                    model.outsideReadsOf(part.test, part.offset == step.duration()));
-            for (const auto &part : step.rhs)
-                plan.earlierReads.merge(model.outsideReadsOf(part.test, true));
+            plan.history = std::max(plan.history, plan.targets.back().step.firstCheck());
         }
     if (plan.targets.size() != labels.size())
         throw std::invalid_argument("expected an assert label");
-    if (model.hasDisable()) throw std::invalid_argument("k-induction does not support disable iff");
-    if (!model.resets.empty())
-        throw std::invalid_argument("k-induction does not support asynchronous reset");
     return plan;
 }
 

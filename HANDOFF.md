@@ -2,18 +2,18 @@
 
 [日本語](HANDOFF.ja.md) · [README](README.md) · [Development plan](docs/development-plan.md)
 
-## Resume here, 2026-12-22
+## Resume here, 2026-12-23
 
-**Start at [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) on `main`.** All 26 commits since `ccab7a2` are included. [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) then added `disable iff` on top of `ed94c7e`, so use a `main` that includes it. [PR #3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) added asynchronous reset. [PR #4](https://github.com/kurochan001/kirimasim-formal-native/pull/4) added loops, addresses outside a memory and the handbook comparison. Joint k-induction was then developed on `feature/k-induction-together` from `b468c1e`. Before PR #2, the last checker change was `28f3524` and the last replay and test changes were `83e1af6`. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps.
+**Start at [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) on `main`.** All 26 commits since `ccab7a2` are included. [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) then added `disable iff` on top of `ed94c7e`, so use a `main` that includes it. [PR #3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) added asynchronous reset. [PR #4](https://github.com/kurochan001/kirimasim-formal-native/pull/4) added loops, addresses outside a memory and the handbook comparison. [PR #5](https://github.com/kurochan001/kirimasim-formal-native/pull/5) added joint k-induction. k-induction with `disable iff` and asynchronous reset was then developed on `feature/k-induction-resets` from `ff42473`. Before PR #2, the last checker change was `28f3524` and the last replay and test changes were `83e1af6`. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps.
 
-**36 of the 38 handbook exercises now run as bounded checks and match the fork.** The other two need decision D6. The eight exercises that ask for a proof pass with `--k-induct` over all of their assertions. The recommended next task is to extend k-induction to `disable iff` and asynchronous reset. See [next steps](#next-steps).
+**36 of the 38 handbook exercises now run as bounded checks and match the fork.** The other two need decision D6. The eight exercises that ask for a proof pass with `--k-induct` over all of their assertions. `--k-induct` now also accepts `disable iff` and asynchronous reset. The recommended next task is to evaluate how to find invariants automatically, the start of P5. See [next steps](#next-steps).
 
 | Stage | Implemented and checked | Still open |
 |---|---|---|
 | P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | kirima-meta registration and agreement on shared specification 0.3 |
 | P2 | M0–M7 examples. Verdicts and witnesses checked on 317 scalar, 100 vector and 12 hierarchical runs | Preserve scalar output as syntax support grows and count new cases separately |
 | P3 | Small memories, immediate checks, fixed sequences, sampled values, `disable iff` on inputs, asynchronous reset, `for` loops, waveform replay and 36 of the 38 handbook exercises | Resets and `disable iff` conditions that read registers, and two exercises that compare with X (D6) |
-| P4a, P4 and P5 | Experimental candidate checking with `--induct` and `--k-induct` over several assertions with one sample of history, which covers the eight proof exercises of the handbook | `disable iff`, asynchronous reset, longer history, delayed assumptions, native IC3/PDR and certificate checking |
+| P4a, P4 and P5 | Experimental candidate checking with `--induct` and `--k-induct` over several assertions with one sample of history, `disable iff` and asynchronous reset, which covers the eight proof exercises of the handbook | Longer history, delayed assumptions, native IC3/PDR and certificate checking |
 | P6 and P7 | Long-bound optimization, comparisons with the shared models and the fork | Resource limits, distribution license review and external comparisons under matching assumptions and sampling |
 
 ### Quick check
@@ -24,10 +24,10 @@ From the repository root, use an existing build directory. Set `b=build` on Linu
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|loops|memories|antecedents|k-induction|k-together|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|loops|memories|antecedents|k-induction|k-together|k-resets|replay)$' --output-on-failure
 ```
 
-This runs eleven tests. Run `ctest --test-dir "$b" --output-on-failure` for all 28 local tests or 36 with the [shared tests](#using-the-shared-tests) enabled. With joint k-induction, all 36 passed in Release and ASan/UBSan builds on macOS arm64. The earlier 32 passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. On 2026-12-22 they passed again at `1cecfc1` on macOS, and [every replay test passed with kirimasim 0.7.1](docs/notes/validation-2026-12-17.md#replay-with-kirimasim-071-2026-12-22). The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
+This runs twelve tests. Run `ctest --test-dir "$b" --output-on-failure` for all 29 local tests or 37 with the [shared tests](#using-the-shared-tests) enabled. With resets in k-induction, all 37 passed in Release and ASan/UBSan builds on macOS arm64. The earlier 32 passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. On 2026-12-22 they passed again at `1cecfc1` on macOS, and [every replay test passed with kirimasim 0.7.1](docs/notes/validation-2026-12-17.md#replay-with-kirimasim-071-2026-12-22). The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
 
 ### CI on main
 
@@ -73,6 +73,7 @@ The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Include t
 | `immediate`, `antecedents`, `replay` | Execution guards, triggers, waveform sampling and invalid evidence |
 | `induction`, `random-induction`, `k-induction` | Three candidate obligations, the initialized base and the induction step |
 | `k-together` | Assertions assumed together, one step for each, values read outside a memory |
+| `k-resets` | `disable iff` and asynchronous reset in the base and in each step, necessary pulses, all reachable states for `ALL_UNSAT` |
 
 Use a separate build directory when changing dependencies or ABI. A clean Ubuntu 24.04 ARM64 build of `c4e086c` with slang and Z3 built from source took 40 min 17 s including configuration with two build jobs. All 14 tests at that revision passed in 52 s.
 
@@ -98,7 +99,7 @@ By default the script runs nine suites in a temporary directory. Use `--depths 2
 
 `python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` checks all 16 transitions of a two-bit signal. The local kirimasim 0.6.2 build (`00e538d1f030`) and the published 0.7.1 (`e7a1e0c8ec14`) reject negated calls such as `!$rose(x)` in consequents. The replay fixture uses each function directly as the consequent.
 
-`python3 -B tests/disable.py build/kirimasim-formal-native --sim "$KIRIMASIM"` replays the witnesses of its random designs. It also checks how the simulator treats a reset pulse between edges. `tests/async_reset.py` and `tests/loops.py` take the same options. Use `--count` and `--seed` for other designs.
+`python3 -B tests/disable.py build/kirimasim-formal-native --sim "$KIRIMASIM"` replays the witnesses of its random designs. It also checks how the simulator treats a reset pulse between edges. `tests/async_reset.py`, `tests/loops.py` and `tests/k_resets.py` take the same options. Use `--count` and `--seed` for other designs.
 
 `native-shared-antecedents` uses the shared `vacuity.py` in the [antecedent tests](tests/antecedents.py). Across ten configurations at depth 12 it checks 96 antecedents (52 hits, 44 misses within the bound) and the transitions in the witnesses.
 
@@ -127,9 +128,9 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [Words](src/memory.cpp) | Expand each read to a balanced mux and each write to a per-word update, in address bit-pattern order. If some address selects no word, compare each index instead and end the read in an unknown value. |
 | [Model](src/model.hpp) | Own expressions with width and signedness, initial values, ordered guarded assignments, assumptions and targets, independently of slang and Z3. |
 | [Encoder](src/encoding.cpp) | Right-hand sides read the old frame. The last enabled assignment wins. The [sequence reader](src/sequence.cpp) supplies offsets. Require a previous sample for `$past`. A disable condition covers both ends of an attempt. An asynchronous reset acts on the frame in which it is seen, and each gap has a free pulse per reset input. |
-| [search](src/search.cpp) | Check assumptions first at each sample. Retain the first witness for each goal even if paths end later. Drop reset pulses the witness does not need. Prefer a path that [no unknown value](src/unknown.cpp) can change. |
+| [search](src/search.cpp) | Check assumptions first at each sample. Retain the first witness for each goal even if paths end later. Drop [reset pulses](src/witness.cpp) the witness does not need. Prefer a path that [no unknown value](src/unknown.cpp) can change. |
 | [induct](src/induction.cpp) | Candidates refer only to state. Check three formulas independently and apply initial values only to initiation. |
-| [kInduct](src/k_induction.cpp) | Initialize only the base. Each step assumes every selected assertion and requires distinct states. A step-only witness gives exit code 4. |
+| [kInduct](src/k_induction.cpp) | Initialize only the base. Each step assumes every selected assertion, starts in a state that agrees with its visible resets and allows no repeated state before the failing check. A step-only witness gives exit code 4. |
 | [report](src/report.cpp) | Compute individual and overall verdicts, write JSON and return the exit code. |
 
 The check depth is 2 to 256 samples. In `report.json`, `schema` is `kirimasim-formal/1` and `backend` is `native`. `sample` counts from 0, and `trace` holds the inputs and states up to that sample. An unreached cover is `NOT_REACHED` after a complete search and `INCONCLUSIVE` if interrupted. Overall, `INCONSISTENT` and `FAILED` take precedence over an undecided result. The table of exit codes is in the README.
@@ -146,7 +147,7 @@ python3 -B tests/handbook.py build/kirimasim-formal-native ../lsi-verification-h
 ```
 
 1. Decide D6 for the two rejected exercises. `detect-mutation3` of the FIFO resets only if `count === 0 || (^count) === 1'bx`. With known values the second comparison is false, and both the handbook's flow and the fork treat it that way. Accepting it would drop a power-up behavior that simulation from X shows. The options are to keep rejecting, or to accept `===` as `==` and a comparison with X as false, with a note in the report.
-2. Extend `--k-induct` to `disable iff` and asynchronous reset. `prepareKInduction` in the [implementation](src/k_induction.cpp) rejects both. A canceled attempt succeeds, so check that the rule of distinct states still holds when the condition covers the preceding sample. For a reset, the state at a sample already includes a visible reset, and a pulse before the first observation of the step has no recorded predecessor.
+2. Evaluate the [three candidates of P5](docs/development-plan.md#p5-ic3pdr-and-unbounded-verdicts) for finding invariants automatically. Twelve of the 62 assertions in the proof exercises need support from another one, so they are good cases to start with. Decide first how a found invariant is checked independently of the solver that found it.
 3. A register-driven reset needs the order in which registers settle after an edge. The checks that reject it are in `asyncReset` in the [frontend](src/frontend.cpp). A `disable iff` condition on a register needs the value after the last edge. No handbook exercise in this set uses either.
 
 ### 2. Check compatibility and integration

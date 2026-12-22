@@ -295,7 +295,6 @@ def directed(exe):
         rejected(exe, ["m", "4"], head + body + "\ng: assert property (@(posedge clk) x);\nendmodule\n",
                  reason)
     source = head + "p: assert property (@(posedge clk) disable iff (rst) 1'b1 |=> !q);\nendmodule\n"
-    rejected(exe, ["--k-induct", "p", "m", "1"], source, "k-induction does not support disable iff")
     rejected(exe, ["--induct", "p", "--invariant", "1'b1", "m"], source,
              "induction does not support disable iff")
 

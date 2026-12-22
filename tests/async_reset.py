@@ -78,7 +78,7 @@ def step(blocks, frame):
     return state
 
 
-def observe(goals, pending, frame):
+def observe(goals, pending, frame, atoms=ATOMS):
     """Advance every pending check and start new ones. Return events and what remains."""
     events, rest = set(), set()
     for key, age, broken in pending | {(key, 0, False) for key in goals}:
@@ -87,9 +87,9 @@ def observe(goals, pending, frame):
         # A new check starts at this edge, after the gap.
         if any(cancel({**frame, **now}) for now in (frame["seen"] if age else [frame])):
             continue
-        if not all(ATOMS[atom](frame) for offset, atom in lhs if offset == age):
+        if not all(atoms[atom](frame) for offset, atom in lhs if offset == age):
             continue
-        if not broken and not all(ATOMS[a](frame) for offset, a in rhs if trigger + offset == age):
+        if not broken and not all(atoms[a](frame) for offset, a in rhs if trigger + offset == age):
             broken = True
             if kind == "assert":
                 events.add(key)
@@ -306,7 +306,6 @@ def rejections(exe):
         rejected(exe, ["m", "4"], f"{head} {wire}\n always_ff @(posedge clk or posedge k) "
                  f"if (k) q <= 0; else q <= d;{goal}", reason)
     source = f"{head} always_ff @(posedge clk or posedge rst) {good}{goal}"
-    rejected(exe, ["--k-induct", "p", "m", "1"], source, "k-induction does not support asynchronous")
     rejected(exe, ["--induct", "p", "--invariant", "1'b1", "m"], source,
              "induction does not support asynchronous reset")
 

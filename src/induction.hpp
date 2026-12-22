@@ -11,10 +11,7 @@ struct Candidate {
 };
 
 // A satisfying assignment to an obligation can start in an unreachable state.
-struct Obligation {
-    Trace frames;
-    // Reads outside a memory whose value the frames need. Only for k-induction.
-    std::vector<UnknownRead> unknownReads;
+struct Obligation : Witness {
     std::optional<Stop> stop;
 };
 
@@ -39,8 +36,6 @@ struct KPlan {
     // The first sample at which every target is due, and the samples of history
     // that the step needs before its first observation.
     int firstSample = 0, history = 0;
-    // Memory reads whose value of the preceding sample a step uses.
-    std::set<std::size_t> earlierReads;
 };
 struct KInduction {
     Result base;
