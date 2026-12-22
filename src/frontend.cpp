@@ -68,6 +68,7 @@ struct Reader {
     using Locals = std::map<string, std::optional<ExprId>>;
     Locals locals;
     std::map<string, std::vector<const Statement *>> driver;
+    std::set<string> procedural;
 
     string nameOf(const Expression &e, bool writing = false) const {
         auto n = e.as_if<NamedValueExpression>();
@@ -598,6 +599,31 @@ struct Reader {
         return result;
     }
 
+    std::optional<ExprId> disableOf(const Expression &e, Property::Kind kind, int duration) {
+        auto id = expression(e);
+        auto constant = std::get_if<bool>(&model.expressions.at(id).value);
+        if (constant && !*constant) return std::nullopt;
+        // A register read by the condition already holds its updated value when
+        // an attempt is evaluated, so its sampled value would be one edge late.
+        require(!model.readsState(id), "disable iff condition must depend only on inputs");
+        // A pulse between edges releases the environment from a pending
+        // obligation. Without it the search would miss legal input histories.
+        require(kind != Property::Assume || duration == 0,
+                "disable iff requires a same-cycle assumption");
+        // Inputs reach the design one at a time. With rst && x a step from
+        // (0, 1) to (1, 0) may pass through (1, 1) and cancel, depending on the
+        // order. An OR of single-input terms that is false before and after the
+        // step stays false in between.
+        require(duration == 0 || model.hasSingleInputTerms(id),
+                "disable iff across samples requires an OR of single-input terms");
+        // A block may write an intermediate value whenever any of its inputs change.
+        require(duration == 0 || std::ranges::none_of(model.wiresOf(id), [&](auto &name) {
+                    return procedural.contains(name);
+                }),
+                "disable iff across samples cannot read always_comb logic");
+        return id;
+    }
+
     void property(const BlockStatement &block) {
         auto a = block.body.as_if<ConcurrentAssertionStatement>();
         require(a, "expected a labelled assertion");
@@ -605,17 +631,26 @@ struct Reader {
         auto c = a->propertySpec.as_if<ClockingAssertionExpr>();
         require(c != nullptr, "explicit property clock required");
         clockOf(c->clocking);
-        if (auto b = c->expr.as_if<BinaryAssertionExpr>()) {
+        auto body = &c->expr;
+        auto condition = body->as_if<DisableIffAssertionExpr>();
+        if (condition) body = &condition->expr;
+        Property result{kind, id, {}, {}};
+        if (auto b = body->as_if<BinaryAssertionExpr>()) {
             bool next = b->op == BinaryAssertionOperator::NonOverlappedImplication;
             require(kind != Property::Cover &&
                         (next || b->op == BinaryAssertionOperator::OverlappedImplication),
                     "unsupported temporal operator");
-            auto lhs = tests(b->left, 0, 0);
-            auto rhs = tests(b->right, next ? 1 : 0, lhs.back().offset);
-            model.properties.push_back({kind, id, std::move(lhs), std::move(rhs)});
+            result.lhs = tests(b->left, 0, 0);
+            result.rhs = tests(b->right, next ? 1 : 0, result.lhs.back().offset);
         } else {
-            model.properties.push_back({kind, id, {}, tests(c->expr, 0, 0)});
+            result.rhs = tests(*body, 0, 0);
         }
+        // An explicit condition replaces the default of the enclosing scope.
+        auto &scope = *block.blockSymbol->getParentScope();
+        auto disable = condition ? &condition->condition
+                                 : scope.getCompilation().getDefaultDisable(scope);
+        if (disable) result.disable = disableOf(*disable, kind, result.duration());
+        model.properties.push_back(std::move(result));
     }
 
     void read(const InstanceBodySymbol &body) {
@@ -734,8 +769,11 @@ struct Reader {
             if (init) define(name, expression(*init));
         for (auto symbol : assigns)
             continuous(*symbol);
+        auto netlist = model.definitions;
         for (auto block : comb)
             lowerCombinational(*block);
+        for (auto &[name, id] : model.definitions)
+            if (!netlist.contains(name)) procedural.insert(name);
         for (auto &[name, init] : nets)
             require(model.definitions.contains(name), "undriven wire: " + name);
         for (auto &[name, id] : model.definitions)

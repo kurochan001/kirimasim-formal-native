@@ -121,6 +121,7 @@ Candidate candidate(Model &model, std::string_view label,
         throw std::invalid_argument("expected an assert or cover label");
     if (model.hasDelayedAssumptions())
         throw std::invalid_argument("induction requires same-cycle assumptions");
+    if (model.hasDisable()) throw std::invalid_argument("induction does not support disable iff");
     if (target->duration() > 1 || target->lhs.size() > 1 || target->rhs.size() != 1 ||
         (target->duration() && target->lhs.empty()))
         throw std::invalid_argument("induction requires a simple assertion or cover");

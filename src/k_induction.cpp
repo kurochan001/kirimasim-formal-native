@@ -16,6 +16,7 @@ KTarget prepareKInduction(Model &model, std::string_view label) {
     });
     auto it = std::ranges::find(model.properties, Property::Assert, &Property::kind);
     if (it == model.properties.end()) throw std::invalid_argument("expected an assert label");
+    if (model.hasDisable()) throw std::invalid_argument("k-induction does not support disable iff");
     auto index = static_cast<std::size_t>(it - model.properties.begin());
     if (it->duration() == 0) return {index, *it};
 

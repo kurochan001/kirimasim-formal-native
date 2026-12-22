@@ -127,6 +127,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-sequences COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sequences.py"
     $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-disable COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/disable.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-memories COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/memories.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-sampled COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sampled.py"
