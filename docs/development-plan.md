@@ -376,8 +376,10 @@ The new figures are CPU time on macOS arm64, because other work was running on t
 
 `memory_limit` and `interrupted` are new values of `reason`, and `memory_limit_mb` is a new entry of `budget`. The shared 0.3 proposal needs them before it becomes final.
 
-- Measure performance first. Choose benchmark circuits that vary in size and depth, and record time and memory. The current reference figure is 0.08 seconds for the toggle example at depth 256 (Release, a 2-core machine, a single measurement).
-- Unroll only the logic relevant to each goal. Currently all goals share one solver.
+**Benchmarks, 2026-12-23.** The [performance record](notes/performance-2026-12-23.md) measures seven circuits in 31 cases with [tests/bench.py](../tests/bench.py), which also checks every verdict. It compares two versions by instructions, since CPU time varied by up to 43 % under load. The remaining work on speed follows from it.
+
+- Replace the 100 ms limit of the optional checks for long bounds by one that does not depend on the load of the machine. With 48 counters at depth 64, nine of ten runs under load fell back to the ordinary search.
+- Unroll only the logic relevant to each goal. Currently all goals share one solver. With 8 to 64 independent counters, one run took 1.5 to 4 times as many instructions as separate runs together. Circuits with one dominant goal gain little.
 - Building and testing on macOS. The configuration on arm64 with slang from source and Z3 from the wheel was checked on 2026-12-13: build, CTest and the native checker's runs of the shared tests. The standalone build including Z3 from source passed on Ubuntu ARM64 on 2026-12-17. Continuous testing on macOS remains open.
 - License notices for the dependencies included in distributions (slang, fmt, Boost.Regex, toml++, Z3).
 
