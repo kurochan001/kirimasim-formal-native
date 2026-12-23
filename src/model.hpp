@@ -77,6 +77,26 @@ struct Expr {
     std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux, Unknown> value;
 };
 
+// Calls the function with each direct operand.
+template <typename F> void eachOperand(const Expr &expr, F visit) {
+    if (auto u = std::get_if<Unary>(&expr.value)) {
+        visit(u->operand);
+    } else if (auto b = std::get_if<Binary>(&expr.value)) {
+        visit(b->left);
+        visit(b->right);
+    } else if (auto s = std::get_if<Select>(&expr.value)) {
+        visit(s->operand);
+        if (s->index) visit(s->index->selector);
+    } else if (auto c = std::get_if<Concat>(&expr.value)) {
+        for (auto part : c->parts)
+            visit(part);
+    } else if (auto m = std::get_if<Mux>(&expr.value)) {
+        visit(m->condition);
+        visit(m->yes);
+        visit(m->no);
+    }
+}
+
 struct Update {
     std::string state;
     ExprId guard, rhs;

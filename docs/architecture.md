@@ -2,7 +2,7 @@
 
 [日本語](architecture.ja.md) · [README](../README.md) · [Handoff](../HANDOFF.md) · [Development plan](development-plan.md)
 
-[Overview](#overview) · [What happens in one check](#what-happens-in-one-check) · [Source files](#source-files) · [How the verdicts are checked](#how-the-verdicts-are-checked) · [Adding a construct](#adding-a-construct)
+[Overview](#overview) · [What happens in one check](#what-happens-in-one-check) · [Groups of goals](#groups-of-goals) · [Source files](#source-files) · [How the verdicts are checked](#how-the-verdicts-are-checked) · [Adding a construct](#adding-a-construct)
 
 This page is a map for readers who are new to the source. The [reading order in the handoff](../HANDOFF.md#reading-order-of-the-implementation) lists what must hold in each file.
 
@@ -31,6 +31,14 @@ The `Model` is at the center. It contains neither slang trees nor Z3 formulas, s
 
 A stop before step 4 leaves no output directory. A stop during step 5 keeps the results so far. The [figure in the README](../README.md#how-it-works) shows the work for each sample.
 
+## Groups of goals
+
+Most goals read only a part of the design. The bounded search therefore finds out what each goal depends on and gives goals with common logic a solver of their own.
+
+![Four goals of an example. count0 and young0 read signals of queue 0 and take along the assumption env, which reads n0. count1 reads queue 1, and one reads the arbiter. The first two share logic and get solver 1. The others get solvers 2 and 3. A separate solver with all assumptions decides whether a legal path exists. If a solver finds a hit, its path is fixed and the whole design adds the values of all other signals.](diagrams/goal-groups.svg)
+
+A search in a part of the design is exact because the part has every assumption that shares a signal with it. The other assumptions only limit signals outside. The [performance record](notes/performance-2026-12-24.md) lists the rules and what they save. The proofs still use the whole design in each query of their own.
+
 ## Source files
 
 | File | Role |
@@ -45,7 +53,8 @@ A stop before step 4 leaves no output directory. A stop during step 5 keeps the 
 | [dependencies.cpp](../src/dependencies.cpp) | Finds combinational loops, constants and the signals behind a reset |
 | [model.hpp](../src/model.hpp) | Types of the `Model`: expressions, updates, resets, properties, results |
 | [encoding.cpp](../src/encoding.cpp) | Turns the `Model` into Z3 formulas for each sample |
-| [search.cpp](../src/search.cpp) | The bounded check, with its shortcut for depths of 32 or more |
+| [cone.cpp](../src/cone.cpp) | Finds what each goal depends on and divides the goals into groups |
+| [search.cpp](../src/search.cpp) | The bounded check with a solver for each group, and its shortcut for depths of 32 or more |
 | [induction.cpp](../src/induction.cpp) | The three checks of an invariant, and the parser for `--invariant` |
 | [k_induction.cpp](../src/k_induction.cpp) | The step of k-induction. The base uses `search` |
 | [invariant.cpp](../src/invariant.cpp) | The overall flow of the search for an invariant |
@@ -63,7 +72,7 @@ An error in the checker hides errors in the design. Expected results never come 
 
 | Method | Compared with | Reading SV | Formulas | Solver | Main tests |
 |---|---|---|---|---|---|
-| Random differential tests | An enumeration written in Python from the specification | Yes | Yes | Yes | `native-random-diff`, `native-vector-diff`, `native-random-induction` |
+| Random differential tests | An enumeration written in Python from the specification | Yes | Yes | Yes | `native-random-diff`, `native-vector-diff`, `native-cones`, `native-random-induction` |
 | Shared tests | An independent reference model | Yes | Yes | Yes | `native-shared`, `native-machines` |
 | The 38 handbook exercises | The handbook's expectations and the fork (svlang and CaDiCaL) | Yes | Yes | Yes | `tests/handbook.py` |
 | Replay of counterexamples | Four-state simulation in kirimasim | Partly | Yes | Yes | `native-replay`, `--sim` |

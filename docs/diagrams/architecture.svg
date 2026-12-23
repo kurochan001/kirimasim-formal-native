@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="640" viewBox="0 0 960 640">
   <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
   <title id="title">Structure of the implementation</title>
-  <desc id="desc">The layers from top to bottom are reading, the model, four checks, support and the report. frontend.cpp reads SystemVerilog with slang, checks the accepted subset and builds the Model with the help of hierarchy.cpp, sequence.cpp, memory.cpp, bits.cpp, place.cpp and dependencies.cpp. The Model depends on neither slang nor Z3. encoding.cpp turns it into Z3 formulas. Four checks use it: search.cpp, induction.cpp, k_induction.cpp and invariant.cpp. invariant.cpp asks relations.cpp and pdr.cpp for candidates. paths.cpp, witness.cpp and unknown.cpp support the results and report.cpp writes JSON. budget, queries, watchdog and signals hold the limits for all of them.</desc>
+  <desc id="desc">The layers from top to bottom are reading, the model, four checks, support and the report. frontend.cpp reads SystemVerilog with slang, checks the accepted subset and builds the Model with the help of hierarchy.cpp, sequence.cpp, memory.cpp, bits.cpp, place.cpp and dependencies.cpp. The Model depends on neither slang nor Z3. encoding.cpp turns it into Z3 formulas. Four checks use it: search.cpp with cone.cpp, induction.cpp, k_induction.cpp and invariant.cpp. invariant.cpp asks relations.cpp and pdr.cpp for candidates. paths.cpp, witness.cpp and unknown.cpp support the results and report.cpp writes JSON. budget, queries, watchdog and signals hold the limits for all of them.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
       <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
@@ -59,7 +59,7 @@
   <path d="M115 370 V396" class="arrow"/>
   <rect x="32" y="398" width="166" height="62" rx="10" class="tests"/>
   <text x="46" y="422" class="step mono">search.cpp</text>
-  <text x="46" y="443" class="small">Bounded check</text>
+  <text x="46" y="443" class="small">Bounded · cone.cpp</text>
   <path d="M115 460 V486" class="arrow"/>
   <path d="M293 370 V396" class="arrow"/>
   <rect x="210" y="398" width="166" height="62" rx="10" class="tests"/>

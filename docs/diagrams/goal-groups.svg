@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="446" viewBox="0 0 960 446">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">How the goals are divided among solvers</title>
+  <desc id="desc">Four goals of an example. count0 and young0 read signals of queue 0 and take along the assumption env, which reads n0. count1 reads queue 1, and one reads the arbiter. The first two share logic and get solver 1. The others get solvers 2 and 3. A separate solver with all assumptions decides whether a legal path exists. If a solver finds a hit, its path is fixed and the whole design adds the values of all other signals.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="444" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">How the goals are divided among solvers</text>
+  <text x="32" y="74" class="note">An example with two queues, an arbiter and one assumption about the first queue.</text>
+  <text x="32" y="112" class="step">1  Follow what each goal reads</text>
+  <text x="364" y="112" class="step">2  Group what shares logic</text>
+  <text x="680" y="112" class="step">3  Ask and complete</text>
+  <rect x="32" y="130" width="276" height="68" rx="10" class="box"/>
+  <text x="46" y="152" class="step mono">count0</text>
+  <text x="130" y="152" class="code">n0, wr0, rd0, push0, …</text>
+  <text x="46" y="179" class="small">+ the assumption env, which reads n0</text>
+  <rect x="32" y="210" width="276" height="68" rx="10" class="box"/>
+  <text x="46" y="232" class="step mono">young0</text>
+  <text x="130" y="232" class="code">n0, age0, push0, …</text>
+  <text x="46" y="259" class="small">+ the assumption env, which reads n0</text>
+  <rect x="32" y="298" width="276" height="52" rx="10" class="box"/>
+  <text x="46" y="320" class="step mono">count1</text>
+  <text x="130" y="320" class="code">n1, wr1, rd1, push1, …</text>
+  <text x="46" y="340" class="small">Queue 1</text>
+  <rect x="32" y="366" width="276" height="52" rx="10" class="box"/>
+  <text x="46" y="388" class="step mono">one</text>
+  <text x="130" y="388" class="code">grant, mask, req</text>
+  <text x="46" y="408" class="small">Arbiter</text>
+  <rect x="364" y="130" width="248" height="148" rx="10" class="self"/>
+  <text x="378" y="188.0" class="step">Solver 1</text>
+  <text x="378" y="212.0" class="small">Its goals: count0, young0</text>
+  <text x="378" y="232.0" class="small">Queue 0 and env</text>
+  <rect x="364" y="298" width="248" height="52" rx="10" class="self"/>
+  <text x="378" y="319.0" class="step">Solver 2</text>
+  <text x="378" y="339.0" class="small">Its goal: count1</text>
+  <rect x="364" y="366" width="248" height="52" rx="10" class="self"/>
+  <text x="378" y="387.0" class="step">Solver 3</text>
+  <text x="378" y="407.0" class="small">Its goal: one</text>
+  <path d="M308 164 H362" class="arrow"/>
+  <path d="M308 244 H362" class="arrow"/>
+  <path d="M308 324 H362" class="arrow"/>
+  <path d="M308 392 H362" class="arrow"/>
+  <rect x="680" y="130" width="248" height="84" rx="10" class="stop"/>
+  <text x="694" y="154" class="step">Is there a legal path?</text>
+  <text x="694" y="177" class="small">A separate solver with all</text>
+  <text x="694" y="195" class="small">assumptions and what they read</text>
+  <rect x="680" y="298" width="248" height="104" rx="10" class="result"/>
+  <text x="694" y="322" class="step">Complete a witness</text>
+  <text x="694" y="345" class="small">The path of one group is fixed.</text>
+  <text x="694" y="363" class="small">The whole design adds the rest</text>
+  <text x="694" y="381" class="small">and must agree</text>
+  <path d="M612 250 H646 V324 H678" class="arrow"/>
+  <path d="M612 324 H646" class="thin"/>
+  <path d="M612 392 H646 V324" class="thin"/>
+  <text x="620" y="242" class="small">hit</text>
+</svg>

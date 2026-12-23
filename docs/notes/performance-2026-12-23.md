@@ -103,4 +103,4 @@ The memory limit and the handling of signals did not slow the checker down. Comp
 
 - **Memory** is not the limit at these sizes. No case used more than 65 MiB.
 
-The next step for speed is one solver for each group of goals that share logic.
+The next step for speed was one solver for each group of goals that share logic. The [record of 2026-12-24](performance-2026-12-24.md) shows its effect.

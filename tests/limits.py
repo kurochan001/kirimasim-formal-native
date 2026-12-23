@@ -40,14 +40,14 @@ HARD = f"""module m(input logic clk, d, {INPUTS});
   same: assert property (@(posedge clk) d |=> q);
 endmodule
 """
-# Every sample adds a copy of the memories, which none of the checks reads.
+# Every sample adds a copy of the memories, which the slow check reads.
 WORDS = """module m(input logic clk, we, input logic [7:0] w, r, input logic [63:0] d);
   logic [63:0] a [0:255], b [0:255]; logic q = 0, p = 0;
   always_ff @(posedge clk) begin
     if (we) a[w] <= d; if (!we) b[r] <= d; q <= we; p <= we;
   end
   hit: cover property (@(posedge clk) q);
-  slow: assert property (@(posedge clk) q == p);
+  slow: assert property (@(posedge clk) q == p || a[r] == b[w]);
 endmodule
 """
 MODES = {
@@ -136,7 +136,8 @@ def signals(exe):
               findings(report) == {
                   "hit": ("COVERED", "witness", 2), "bad": ("FAILED", "witness", 2),
                   "slow": ("INCONCLUSIVE", "interrupted", 3),
-                  "same": ("INCONCLUSIVE", "interrupted", 3)}, report)
+                  # This one shares little with the slow check and has its own solver.
+                  "same": ("INCONCLUSIVE", "interrupted", 4)}, report)
         check([frame["q"] for frame in report["properties"][1]["trace"]] == [0, 1], report)
 
     # The short report has no other sign that the search did not finish.
@@ -238,7 +239,7 @@ def memory(exe):
 
     # A larger limit keeps the first witness and lets the search get further.
     reached = []
-    for limit in ("80", "110"):
+    for limit in ("130", "200"):
         code, report = Run(exe, WORDS, ["--memory-limit-mb", limit, "--query-timeout-ms", "60000",
                                         "m", "12"]).finish("report.json")
         hit, slow = report["properties"]
@@ -253,7 +254,7 @@ def memory(exe):
     # The limit ends the run, although the antecedents alone would fit into it.
     source = WORDS.replace("(posedge clk) q == p", "(posedge clk) q |-> p")
     antecedents = []
-    for options in (["12", "--memory-limit-mb", "80"], ["2"]):
+    for options in (["12", "--memory-limit-mb", "130"], ["2"]):
         code, report = Run(exe, source, ["--antecedents", "--query-timeout-ms", "60000", "m",
                                          *options]).finish("report.json")
         antecedents.append(report["properties"][1]["antecedent"])

@@ -30,7 +30,7 @@ The checker runs bounded checks on synchronous circuits with one clock. Experime
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
 | P3 | Arrays, reset, SVA and witness replay | Small memories, waveform export, replay checks, immediate assertions, fixed delays, consecutive repetition, sampled values, `disable iff`, asynchronous reset and `for` loops implemented. 36 of the 38 handbook exercises run as bounded checks. More language support planned |
-| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | Experimental k-induction over several assertions and automatic search for invariants, both also with `disable iff` and asynchronous reset, and the P6 search optimization, memory limit and reports after a signal implemented. The eight proof exercises of the handbook pass. Other work planned |
+| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | Experimental k-induction over several assertions and automatic search for invariants, both also with `disable iff` and asynchronous reset, and the P6 search optimization, solvers for groups of related goals, memory limit and reports after a signal implemented. The eight proof exercises of the handbook pass. Other work planned |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
 
@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 36 local tests covering smoke cases, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, combinational logic, assignments to parts of a vector, the place named by a rejection, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export, small benchmark circuits and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 37 local tests covering smoke cases, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, combinational logic, assignments to parts of a vector, the place named by a rejection, designs with several independent parts, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export, small benchmark circuits and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -166,7 +166,7 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
 
 This adds `budget`, `versions`, `signals`, `stop_reason` and, for each goal, `reason` and `checked_samples`. The [reference](docs/reference.md#reportjson) explains them.
 
-At depths of 32 or more, after eight samples the checker tries to discharge the remaining bound at once. It checks that every legal frame can be extended by repeating its inputs and that no outstanding goal can first occur later. If either check is inconclusive or fails, or if an assumption spans several samples or a goal three or more, the search goes sample by sample. `checked_samples` includes samples discharged together. All verdicts remain bounded by the requested depth.
+At depths of 32 or more, after eight samples the checker tries to discharge the remaining bound at once. It checks that every legal frame can be extended by repeating its inputs. Then it checks for each [group of related goals](docs/architecture.md#groups-of-goals) that none of them can first occur later. A group goes on sample by sample if a check is inconclusive or fails, or if an assumption spans several samples or a goal of the group three or more. `checked_samples` includes samples discharged together. All verdicts remain bounded by the requested depth.
 
 ### Check whether an assertion can trigger
 
@@ -327,6 +327,7 @@ Every document of this repository is in English and Japanese. The shared specifi
 | Develop | [Architecture](docs/architecture.md) | The role of each source file and how the verdicts are checked |
 | Develop | [Development handoff](HANDOFF.md) | Starting point, the next work, what to reproduce before a change, the reading order of the implementation |
 | Develop | [Development plan](docs/development-plan.md) | The coming stages, their completion criteria, decisions to make first |
+| Records | [Performance record, 2026-12-24](docs/notes/performance-2026-12-24.md) | Solvers for groups of related goals, before and after |
 | Records | [Performance record, 2026-12-23](docs/notes/performance-2026-12-23.md) | Benchmark circuits, time and memory, what limits the speed |
 | Records | [Validation, 2026-12-17](docs/notes/validation-2026-12-17.md) | Shared pins, witness replay, exhaustive transition tables, build timings and reproduction |
 | Records | [Review record, 2026-12-13](docs/notes/review-2026-12-13.md) | The environments checked, the problems found, what is not confirmed yet |
