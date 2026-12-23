@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-[Development status](#development-status) · [How it works](#how-it-works) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification](docs/getting-started.md) · [Glossary](docs/glossary.md) · [FAQ](docs/faq.md) · [Development plan](docs/development-plan.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+[Development status](#development-status) · [How it works](#how-it-works) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification](docs/getting-started.md) · [Guide to proofs](docs/unbounded-proofs.md) · [Reference](docs/reference.md) · [Supported syntax](docs/supported-syntax.md) · [Glossary](docs/glossary.md) · [FAQ](docs/faq.md) · [Development plan](docs/development-plan.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 
 [![Shared specification: 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 [![P1.1: done](https://img.shields.io/badge/P1.1-done-40556B)](#development-status)
@@ -19,7 +19,7 @@ If formal verification is new to you, start with the [introduction to formal ver
 
 ## Development status
 
-Bounded checking supports single-clock circuits with scalar and one-dimensional packed signals. On 2026-12-17, the original 317 shared reports matched the pre-split output byte for byte. The 100 shared vector cases also matched their reference verdicts and witness checks.
+The checker runs bounded checks on synchronous circuits with one clock. Experimental modes prove assertions without a depth limit. Of the 38 handbook exercises, 36 run as bounded checks and match the fork, and the eight that ask for a proof pass. The [validation record](docs/notes/validation-2026-12-17.md) has the counts of the shared tests and the steps to reproduce them.
 
 | Stage | Scope | Status |
 | --- | --- | --- |
@@ -127,6 +127,21 @@ The arguments are the top name, the number of samples (2–256), a self-containe
 | 4 | INCONCLUSIVE, for example a cover not reached within the bound or an undecided solver result |
 | Ended by a signal | [The run was stopped from outside](#limits-and-detailed-results). The report holds the results up to then |
 
+### Kinds of checks
+
+Look for counterexamples with a bounded check first. Once none is left, use a check that covers every sample.
+
+![The samples that four checks cover. A bounded check covers samples 0 to DEPTH − 1. k-induction covers the first K observations with its base and the rest with its step. The search for an invariant and --induct cover every sample at once.](docs/diagrams/what-each-check-covers.svg)
+
+| Check | Arguments | Range | Status |
+| --- | --- | --- | --- |
+| Bounded check | `TOP DEPTH SOURCE.sv NEW_DIR` | Up to the given depth | Shared specification 0.2 |
+| [k-induction](#k-induction-experimental) | `--k-induct LABEL TOP K SOURCE.sv NEW_DIR` | Every sample | Experimental |
+| [Search for an invariant](#search-for-an-invariant-experimental) | `--find-invariant LABEL TOP SOURCE.sv NEW_DIR` | Every sample | Experimental |
+| [Check of a candidate](#one-bit-induction-experimental) | `--induct LABEL TOP SOURCE.sv NEW_DIR` | Every sample, one-bit signals only | Experimental |
+
+The [guide to proofs](docs/unbounded-proofs.md) helps you choose and has examples to run. The [reference](docs/reference.md) lists all options, exit codes and JSON entries.
+
 ### Multi-bit output
 
 Run `build/kirimasim-formal-native shift 5 examples/shift.sv out-shift` on the [shift register](examples/shift.sv). The `cp_pattern` cover hits at sample 4 with `history` taking the values `"0000" → "0001" → "0010" → "0101" → "1011"`.
@@ -147,11 +162,11 @@ build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
 - The memory limit counts what Z3 has allocated, not the whole process. In measurements on macOS arm64 the process used 1.2 to 1.7 times the limit at its peak, with the higher ratios for limits below 100. Leave room for this in a container. If the system kills the process first, no report is left.
 - SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGXCPU end the search. The checker writes the report with the results so far and then ends by the same signal, so a caller sees the same status as without the report. A second signal of the same kind ends it at once. SIGKILL cannot be caught.
 - A report gets its name only once it is complete. If the output directory has no `report.json`, the run did not get that far. The other JSON reports work the same way.
-- `budget` gives effective limits (`null` for unlimited, `memory_limit_mb` only if set), `versions` gives the checker and dependency versions, and `signals` lists the kind, width, signedness and indices of each input and state except the clock.
-- `properties[].checked_samples` counts the completed prefix. Sample zero counts for next-cycle implications even though no obligation can end there. A witness gives `sample + 1`.
-- `reason` is `witness`, `bound_exhausted`, `query_timeout`, `total_timeout`, `memory_limit`, `interrupted` (by a signal), `unknown` or `inconsistent`. A goal query that times out leaves other goals eligible for checking. If a path query is undecided, or if the total time, the memory limit or a signal ends the run, `stop_reason` records why the search stopped. After a signal it is also in the short report without `--details`. Earlier witnesses remain valid. A witness that was still being simplified can list a reset pulse or an unknown read that it does not need.
+- If one query times out, the other goals are still checked. Witnesses found earlier remain, even if the search stops later.
 
-At depths of 32 or more, after eight samples the checker tries to discharge the remaining bound at once. It checks that every legal frame can be extended by repeating its inputs and that no outstanding goal can first occur later. If either check is inconclusive or fails, ordinary search continues. `checked_samples` includes samples discharged together. All verdicts remain bounded by the requested depth.
+This adds `budget`, `versions`, `signals`, `stop_reason` and, for each goal, `reason` and `checked_samples`. The [reference](docs/reference.md#reportjson) explains them.
+
+At depths of 32 or more, after eight samples the checker tries to discharge the remaining bound at once. It checks that every legal frame can be extended by repeating its inputs and that no outstanding goal can first occur later. If either check is inconclusive or fails, or if an assumption spans several samples or a goal three or more, the search goes sample by sample. `checked_samples` includes samples discharged together. All verdicts remain bounded by the requested depth.
 
 ### Check whether an assertion can trigger
 
@@ -244,6 +259,8 @@ for query in out-inv/*.smt2; do yices-smt2 "$query"; done
 
 ### View and replay a witness
 
+![The steps of a replay. tools/replay.py turns the evidence in report.json into a testbench and two-state waveforms and simulates the original design in kirimasim with four states. It compares the values just before each rising edge with the evidence. The exit code is 0 if they match and 1 if not.](docs/diagrams/replay.svg)
+
 Use `--details` to include the signal table. Give the [replay tool](tools/replay.py) the report, property label and a new directory. Set `KIRIMASIM` to the path of a trusted kirimasim executable. Omit both `--source` and `--sim` to export only the testbench `stimulus.sv` and the two-state witness `witness.vcd`.
 
 ```bash
@@ -271,44 +288,50 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
 
 ## Scope
 
-- One top, ANSI ports and `@(posedge clk)`. Inputs and registers are integral scalars or one-dimensional packed vectors of 1–4096 bits. Values are two-valued, including `logic`. Uninitialized state is free. Declaration initializers must be constant expressions.
-- Addition, subtraction, signed and unsigned comparisons, logical, bitwise and reduction operations, concatenation, replication, the conditional operator, integral casts, `$signed`, `$unsigned` and integral `localparam` constants. Any operator, such as multiplication or a shift, may appear between constants. Widths and signs follow the types and conversions from slang.
-- Reads and writes of bits and fixed ranges, including `+:` and `-:` with a constant base, support ascending, descending and nonzero bounds. A variable bit index must fit the declared range for every value of its type. Every bit needs a driver. Separate processes must drive disjoint bits.
-- Combinational logic supports `assign`, initialized `wire` declarations, `always_comb` and `always @*`. Assign whole signals and use blocking assignments in procedural logic. Cycles and incomplete assignments are rejected.
-- `for` loops in clocked and combinational processes are unrolled if the start, condition and step are constant. The variable may be declared in the loop or in the module. It cannot be read outside its loops and does not appear in `trace`.
-- Integral parameters support defaults and child instance overrides. `$clog2` requires a constant argument. Enumerations and ordinary `case` statements are supported. The first matching item wins. An assertion may have `else $error("message");` with one string literal. This action is never executed.
-- always_ff and always, if/else, sequential blocks and nonblocking assignments. Within one process the last enabled assignment wins, and right-hand sides read the state before the update. Multiple drivers are rejected. The checker treats `unique if` and `priority if` as ordinary `if` statements and does not check violations of those qualifiers.
-- One asynchronous reset per clocked process, as in `always_ff @(posedge clk or negedge rst_n)`. The body must be a single `if` whose first branch tests the active level and assigns constants. The reset may come from scalar inputs and register bits, possibly through ports and continuous assignments. Any one of them must be enough to make it active, as in `rst_n && !clear` for an active-low reset. A register that drives a reset may have a reset of its own, but not one that depends on itself. The search includes reset pulses between clock edges. A witness that needs one lists it in `reset_pulses` next to `trace`. `--k-induct` and `--find-invariant` accept such models and `--induct` rejects them. [Q28](docs/faq.md#q28-how-does-the-checker-treat-an-asynchronous-reset) gives the timing.
-- Named concurrent assert, assume and cover. Both `assert` and `assume` support same-cycle and next-cycle implications. Covers use sequences without implications.
-- Fixed delays `##N` (N ≥ 0) and consecutive repetition `[*M]` of a single expression (M ≥ 1). Each side may contain up to 256 terms after expansion. The entire property spans at most 256 samples. Each condition in an `assert` or `assume` is checked as it comes due. A `cover` requires a complete match. Variable lengths are unsupported.
-- Positions with a guaranteed previous sample accept one-argument `$past`, `$rose`, `$fell`, `$stable` and `$changed` without nesting. An immediate check may use them under a guard such as `if (past_valid)` if initial values make the guard false at sample 0. Rising and falling edges refer to the least significant bit. Stability and change compare the full expression. Search proceeds sample by sample for multi-sample assumptions or goals spanning three or more samples. `--induct` requires same-sample assumptions and simple targets.
-- `disable iff` and `default disable iff` in named concurrent properties. The condition may read inputs and registers. If it is true at any point from just after the edge at the first sample of an attempt through just after the edge at its last, that attempt neither fails nor covers. An explicit condition replaces the default, and immediate assertions ignore it. An `assume` must fit in one sample. For properties spanning several samples, the condition must be an OR of terms that each read one input or one register, without `always_comb` logic, and the register must take its new value in one assignment. `--antecedents` counts only triggers whose attempt is not canceled. `--k-induct` and `--find-invariant` accept models that use it and `--induct` rejects them. [Q27](docs/faq.md#q27-when-does-disable-iff-cancel-a-check) explains the timing.
-- Named immediate `assert`, `assume` and `cover` in `always` and `always_ff` at `@(posedge clk)`. Only statements selected by `if` and `case` are evaluated, using values before nonblocking updates. IDs include enclosing named blocks. Deferred checks and pass actions are rejected.
-- Assumptions are checked first at each sample. If the legal paths end partway, first_illegal and any counterexample found before it are kept. A next-cycle implication that only starts at the last sample is unfinished; check it with a greater depth.
-- Instance and generate scopes give properties paths relative to the top, such as `left.ap_sample` or `lane[1].unit.u.copy`. Connect child `clk` ports directly to the top clock. Connect each output to a whole signal matching width, sign and range. Register outputs appear once under their parent names. Open ports, `inout`, instance arrays and hierarchical references in expressions are unsupported.
-- Internal, one-dimensional, fixed-size unpacked memories of at most 256 words. Each word starts with an independent arbitrary value. Reads and clocked writes accept constant indices and address expressions of any width. An address outside the range writes nothing and reads an unknown value. A witness that needs such a value lists it in `unknown_reads`. [Q24](docs/faq.md#q24-what-does-an-address-outside-a-memory-read) gives details. Right-hand sides see the old contents. Each word appears in `trace` under a name such as `mem[0]`.
-- References to package or $unit signals, array ports, whole-array assignments, multiplication and division of signals, part-selects with a variable base, explicit X/Z except in an operand of `&&` or `||` that a constant left operand makes irrelevant, asynchronous resets that need several signals at once, multiple clocks and general SVA are outside the initial version. Only the experimental induction and invariant modes give results without a bound. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
-- The default Z3 time limit is 3 seconds per query. Inputs must be trusted local files.
+Unsupported syntax is rejected with exit code 2 before solving. It is never ignored. This table is a summary. The [list of supported syntax](docs/supported-syntax.md) gives the conditions for each construct and shows how to rewrite what is rejected.
+
+| Area | Accepted | Main limits |
+| --- | --- | --- |
+| [Types and ports](docs/supported-syntax.md#modules-and-types) | Integral types and one-dimensional packed vectors of 1–4096 bits, `enum`, integral parameters | One top and one `clk`. No structures or multidimensional packed arrays |
+| [Expressions](docs/supported-syntax.md#expressions) | Addition, subtraction, comparisons, logical and bitwise operations, concatenation, fixed ranges, a variable bit inside the range | No multiplication, division or shift of signals, no X or Z |
+| [Combinational logic](docs/supported-syntax.md#combinational-logic) | `assign`, `always_comb`, `if`, `case`, `for` | Assign whole signals. No latches or loops |
+| [Clocked logic](docs/supported-syntax.md#clocked-logic) | Nonblocking assignments at `@(posedge clk)`, partial updates | Every bit needs a driver |
+| [Asynchronous reset](docs/supported-syntax.md#asynchronous-reset) | One per process, from inputs and register bits | None that needs several signals at once |
+| [Memories](docs/supported-syntax.md#memories) | Internal, one dimension, up to 256 words | No initial values or whole-array assignments |
+| [Hierarchy](docs/supported-syntax.md#hierarchy) | Child instances, `generate` | Connect each output to a whole signal |
+| [Assertions](docs/supported-syntax.md#assertions) | `\|->`, `\|=>`, `##N`, `[*M]`, `$past` and similar, `disable iff`, immediate assertions | No sequences of variable length, no assertions without a label |
+
+Keep these points in mind when you read a verdict.
+
+- All values are two-valued, including `logic`. A register without an initial value starts with any value.
+- Assumptions are checked first at each sample. If the legal paths end partway, `first_illegal` and any counterexample found before it are kept.
+- A next-cycle implication that only starts at the last sample is unfinished. Check it with a greater depth.
+- A bounded verdict holds only up to the given depth. Only the experimental induction and invariant modes give results without a bound.
+- Check important input combinations with explicit `cover`s. `--antecedents` shows whether an antecedent can hold, but general automatic vacuity checks are not implemented.
+- Inputs must be trusted local files.
 
 ## Documents
 
 Every document of this repository is in English and Japanese. The shared specification is in Japanese.
 
-| Document | Contents |
-| --- | --- |
-| [Introduction to formal verification](docs/getting-started.md) | Reading a counterexample on a one-bit circuit whose output should toggle but does not. The tables can be followed before building |
-| [Glossary](docs/glossary.md) | SVA symbols, BMC, Z3's answers, the fields of `report.json` |
-| [FAQ](docs/faq.md) | Choosing the depth, narrowing down a cover that was not reached, exit codes and errors |
-| [Development plan](docs/development-plan.md) | The coming stages, their completion criteria, decisions to make first |
-| [Performance record, 2026-12-23](docs/notes/performance-2026-12-23.md) | Benchmark circuits, time and memory, what limits the speed |
-| [Validation, 2026-12-17](docs/notes/validation-2026-12-17.md) | Shared pins, witness replay, exhaustive transition tables, build timings and reproduction |
-| [Review record, 2026-12-13](docs/notes/review-2026-12-13.md) | The environments checked, the problems found, what is not confirmed yet |
-| [Development handoff](HANDOFF.md) | Starting point for Claude Code, the next work, what to reproduce before a change, the reading order of the implementation |
-| [Shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | The input and result contract common to both checkers, exit codes, the development order by stage |
-| [CLI](src/main.cpp), [frontend](src/frontend.cpp), [model](src/model.hpp), [Z3 encoding](src/encoding.cpp), [search](src/search.cpp), [report](src/report.cpp) | Implementation from parsing the input to writing `report.json` |
-| [Smoke test](tests/smoke.py) | Examples of verdicts, counterexample samples, inputs that must stop and unsupported inputs |
-| [Random differential test](tests/random_diff.py) | Compares the verdicts and counterexamples of random designs with an exhaustive enumeration written from the specification |
-| [Example](examples/toggle.sv) | The toggle circuit used in [Running](#running), with two asserts and one cover |
+| Purpose | Document | Contents |
+| --- | --- | --- |
+| Learn | [Introduction to formal verification](docs/getting-started.md) | Reading a counterexample on a one-bit circuit whose output should toggle but does not. The tables can be followed before building |
+| Learn | [Choosing a check, and proofs without a depth limit](docs/unbounded-proofs.md) | When to use each of the four checks, with worked examples of invariants and k-induction |
+| Look up | [Supported syntax](docs/supported-syntax.md) | Conditions for each construct, and how to rewrite what is rejected |
+| Look up | [Reference](docs/reference.md) | Arguments, options, exit codes, every JSON entry, use in CI |
+| Look up | [Glossary](docs/glossary.md) | SVA symbols, BMC, Z3's answers, the fields of the reports |
+| Solve problems | [FAQ](docs/faq.md) | Choosing the depth, narrowing down a cover that was not reached, exit codes and errors |
+| Develop | [Architecture](docs/architecture.md) | The role of each source file and how the verdicts are checked |
+| Develop | [Development handoff](HANDOFF.md) | Starting point, the next work, what to reproduce before a change, the reading order of the implementation |
+| Develop | [Development plan](docs/development-plan.md) | The coming stages, their completion criteria, decisions to make first |
+| Records | [Performance record, 2026-12-23](docs/notes/performance-2026-12-23.md) | Benchmark circuits, time and memory, what limits the speed |
+| Records | [Validation, 2026-12-17](docs/notes/validation-2026-12-17.md) | Shared pins, witness replay, exhaustive transition tables, build timings and reproduction |
+| Records | [Review record, 2026-12-13](docs/notes/review-2026-12-13.md) | The environments checked, the problems found, what is not confirmed yet |
+| Contract | [Shared specification 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md) | The input and result contract common to both checkers, exit codes, the development order by stage |
+| Examples | [Toggle](examples/toggle.sv), [shift register](examples/shift.sv), [memory](examples/ram.sv) | The designs used in [Running](#running) |
+| Examples | [Smoke test](tests/smoke.py) | Verdicts, counterexample samples, inputs that must stop and unsupported inputs |
+| Examples | [Random differential test](tests/random_diff.py) | Compares the verdicts and counterexamples of random designs with an exhaustive enumeration written from the specification |
 
 ## The kirimasim series
 

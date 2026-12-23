@@ -55,7 +55,7 @@
   <rect x="32" y="252" width="520" height="80" rx="10" class="box"/>
   <text x="48" y="278" class="step">3. Check the supported scope</text>
   <text x="538" y="278" class="code end">Reader::read</text>
-  <text x="48" y="300" class="detail">One top, one-bit signals, posedge clk, drivers, labelled</text>
+  <text x="48" y="300" class="detail">One top, signal types, posedge clk, drivers, labelled</text>
   <text x="48" y="318" class="detail">properties. Build transitions and conditions once</text>
   <rect x="32" y="348" width="520" height="42" rx="10" class="box"/>
   <text x="48" y="374" class="step">4. Create the output directory</text>

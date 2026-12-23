@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="572" viewBox="0 0 960 572">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">k 帰納法の 2 つの検査</title>
+  <desc id="desc">2 ビットのカウンター a と b がいつも一緒に進む回路で、a[1] == b[1] を調べる例。基底は、初期状態 a=00、b=00 から始まる最初の K 回の観測に違反がないかを調べる。K = 1 の帰納段階は、任意の状態から始める。a=01、b=00 では検査が成り立つが、次の a=10、b=01 で失敗するので SAT。この開始状態に実際に到達するかは分からない。K = 2 では、失敗の前に 2 回続けて成り立つ必要がある。a=01、b=00 の前の状態は a=00、b=11 で、検査がすでに失敗している。en を 0 にして同じ状態にとどまる経路は除外する。したがって UNSAT。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="570" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">k 帰納法の 2 つの検査</text>
+  <text x="32" y="74" class="note">例：いつも一緒に進む 2 ビットのカウンター a と b で、a[1] == b[1] を調べます。</text>
+  <rect x="32" y="94" width="896" height="142" rx="12" class="group"/>
+  <text x="48" y="124" class="step">基底（K = 2）：初期状態から K 回</text>
+  <text x="48" y="150" class="detail">青い枠が初期状態です。2 回とも成り立つので</text>
+  <text x="48" y="170" class="detail">UNSAT。SAT なら BASE_FAILED で、初期状態から</text>
+  <text x="48" y="190" class="detail">始まる本物の反例です</text>
+  <rect x="610" y="122" width="118" height="52" rx="8" class="self"/>
+  <text x="669" y="144" class="code middle">a = 00</text>
+  <text x="669" y="163" class="code middle">b = 00</text>
+  <text x="669" y="196" class="small middle">成り立つ</text>
+  <rect x="792" y="122" width="118" height="52" rx="8" class="box"/>
+  <text x="851" y="144" class="code middle">a = 01</text>
+  <text x="851" y="163" class="code middle">b = 01</text>
+  <text x="851" y="196" class="small middle">成り立つ</text>
+  <path d="M728 148 h62" class="arrow"/>
+  <text x="758" y="139" class="code middle">en = 1</text>
+  <rect x="32" y="250" width="896" height="142" rx="12" class="group"/>
+  <text x="48" y="280" class="step">帰納段階（K = 1）：任意の状態から</text>
+  <text x="48" y="306" class="detail">1 回成り立った後に失敗する経路があるので SAT。</text>
+  <text x="48" y="326" class="detail">結果は STEP_SAT です。a = 01、b = 00 に実際に</text>
+  <text x="48" y="346" class="detail">到達するかは分かりません</text>
+  <rect x="610" y="278" width="118" height="52" rx="8" class="box"/>
+  <text x="669" y="300" class="code middle">a = 01</text>
+  <text x="669" y="319" class="code middle">b = 00</text>
+  <text x="669" y="352" class="small middle">成り立つ</text>
+  <rect x="792" y="278" width="118" height="52" rx="8" class="stop"/>
+  <text x="851" y="300" class="code middle">a = 10</text>
+  <text x="851" y="319" class="code middle">b = 01</text>
+  <path d="M824 341 L836 353 M836 341 L824 353" fill="none" stroke="#b5483a" stroke-width="3" stroke-linecap="round"/>
+  <text x="844" y="352" class="small">失敗</text>
+  <path d="M728 304 h62" class="arrow"/>
+  <text x="758" y="295" class="code middle">en = 1</text>
+  <rect x="32" y="406" width="896" height="142" rx="12" class="group"/>
+  <text x="48" y="436" class="step">帰納段階（K = 2）：続けて 2 回</text>
+  <text x="48" y="462" class="detail">1 つ前の状態で、すでに失敗しています。en = 0 で</text>
+  <text x="48" y="482" class="detail">同じ状態にとどまる経路は除外します。したがって</text>
+  <text x="48" y="502" class="detail">経路がなく、UNSAT です</text>
+  <rect x="428" y="434" width="118" height="52" rx="8" class="stop"/>
+  <text x="487" y="456" class="code middle">a = 00</text>
+  <text x="487" y="475" class="code middle">b = 11</text>
+  <path d="M460 497 L472 509 M472 497 L460 509" fill="none" stroke="#b5483a" stroke-width="3" stroke-linecap="round"/>
+  <text x="480" y="508" class="small">失敗</text>
+  <rect x="610" y="434" width="118" height="52" rx="8" class="box"/>
+  <text x="669" y="456" class="code middle">a = 01</text>
+  <text x="669" y="475" class="code middle">b = 00</text>
+  <text x="669" y="508" class="small middle">成り立つ</text>
+  <rect x="792" y="434" width="118" height="52" rx="8" class="stop"/>
+  <text x="851" y="456" class="code middle">a = 10</text>
+  <text x="851" y="475" class="code middle">b = 01</text>
+  <path d="M824 497 L836 509 M836 497 L824 509" fill="none" stroke="#b5483a" stroke-width="3" stroke-linecap="round"/>
+  <text x="844" y="508" class="small">失敗</text>
+  <path d="M546 460 h62" class="arrow"/>
+  <text x="576" y="451" class="code middle">en = 1</text>
+  <path d="M728 460 h62" class="arrow"/>
+  <text x="758" y="451" class="code middle">en = 1</text>
+</svg>

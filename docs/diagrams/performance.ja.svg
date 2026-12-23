@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="420" viewBox="0 0 960 420">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">命令数を増やしている 2 つの原因</title>
+  <desc id="desc">左のグラフは fifo 4x8 の有界検査の命令数。深さ 8 で 1.96、10 で 8.67、12 で 30.08（単位は 10 の 9 乗）。右のグラフは、独立したカウンターを N 個持つ lanes をまとめて検査した場合と、1 つずつ検査した合計の比較。8 個で深さ 12 は 5.1 と 3.3、16 個で深さ 12 は 14.1 と 6.4、32 個で深さ 8 は 11.4 と 4.0、64 個で深さ 8 は 34.7 と 8.6。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="418" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">命令数を増やしている 2 つの原因</text>
+  <text x="32" y="74" class="note">棒の長さは命令数（10⁹）で、左右とも同じ目盛りです。</text>
+  <text x="32" y="112" class="step">深さ：2 サンプル深くすると約 4 倍</text>
+  <text x="32" y="134" class="small">fifo 4x8 の有界検査</text>
+  <path d="M110 160 V350" stroke="#7d93a1" stroke-width="1"/>
+  <text x="110" y="368" class="small middle">0</text>
+  <path d="M186 160 V350" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="186" y="368" class="small middle">10</text>
+  <path d="M262 160 V350" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="262" y="368" class="small middle">20</text>
+  <path d="M338 160 V350" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="338" y="368" class="small middle">30</text>
+  <path d="M110 178 H120.9 Q124.9 178 124.9 182 V196 Q124.9 200 120.9 200 H110 Z" fill="#2f5f99"/>
+  <text x="98" y="194" class="code end">@8</text>
+  <text x="132.896" y="194" class="small">2.0</text>
+  <path d="M110 238 H171.9 Q175.9 238 175.9 242 V256 Q175.9 260 171.9 260 H110 Z" fill="#2f5f99"/>
+  <text x="98" y="254" class="code end">@10</text>
+  <text x="183.892" y="254" class="small">8.7</text>
+  <path d="M110 298 H334.6 Q338.6 298 338.6 302 V316 Q338.6 320 334.6 320 H110 Z" fill="#2f5f99"/>
+  <text x="98" y="314" class="code end">@12</text>
+  <text x="346.608" y="314" class="small">30.1</text>
+  <text x="480" y="112" class="step">関係のない目標：数が多いほど、まとめると高くつく</text>
+  <rect x="480" y="124" width="12" height="12" rx="3" fill="#2f5f99"/>
+  <text x="498" y="135" class="small">まとめて検査</text>
+  <rect x="620" y="124" width="12" height="12" rx="3" fill="#c58a2e"/>
+  <text x="638" y="135" class="small">1 つずつ検査した合計</text>
+  <path d="M600 160 V350" stroke="#7d93a1" stroke-width="1"/>
+  <text x="600" y="368" class="small middle">0</text>
+  <path d="M676 160 V350" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="676" y="368" class="small middle">10</text>
+  <path d="M752 160 V350" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="752" y="368" class="small middle">20</text>
+  <path d="M828 160 V350" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="828" y="368" class="small middle">30</text>
+  <path d="M600 168 H634.8 Q638.8 168 638.8 172 V179 Q638.8 183 634.8 183 H600 Z" fill="#2f5f99"/>
+  <path d="M600 185 H621.1 Q625.1 185 625.1 189 V196 Q625.1 200 621.1 200 H600 Z" fill="#c58a2e"/>
+  <text x="588" y="189" class="code end">lanes 8 @12</text>
+  <text x="646.76" y="180" class="small">5.1</text>
+  <text x="633.08" y="197" class="small">3.3</text>
+  <path d="M600 214 H703.2 Q707.2 214 707.2 218 V225 Q707.2 229 703.2 229 H600 Z" fill="#2f5f99"/>
+  <path d="M600 231 H644.6 Q648.6 231 648.6 235 V242 Q648.6 246 644.6 246 H600 Z" fill="#c58a2e"/>
+  <text x="588" y="235" class="code end">lanes 16 @12</text>
+  <text x="715.16" y="226" class="small">14.1</text>
+  <text x="656.64" y="243" class="small">6.4</text>
+  <path d="M600 260 H682.6 Q686.6 260 686.6 264 V271 Q686.6 275 682.6 275 H600 Z" fill="#2f5f99"/>
+  <path d="M600 277 H626.4 Q630.4 277 630.4 281 V288 Q630.4 292 626.4 292 H600 Z" fill="#c58a2e"/>
+  <text x="588" y="281" class="code end">lanes 32 @8</text>
+  <text x="694.64" y="272" class="small">11.4</text>
+  <text x="638.4" y="289" class="small">4.0</text>
+  <path d="M600 306 H859.7 Q863.7 306 863.7 310 V317 Q863.7 321 859.7 321 H600 Z" fill="#2f5f99"/>
+  <path d="M600 323 H661.4 Q665.4 323 665.4 327 V334 Q665.4 338 661.4 338 H600 Z" fill="#c58a2e"/>
+  <text x="588" y="327" class="code end">lanes 64 @8</text>
+  <text x="871.72" y="318" class="small">34.7</text>
+  <text x="673.36" y="335" class="small">8.6</text>
+  <text x="32" y="400" class="small">macOS arm64、Release ビルド、2026年12月23日。値は本文の表と同じです。</text>
+</svg>

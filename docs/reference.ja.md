@@ -1,0 +1,259 @@
+# リファレンス
+
+[English](reference.md) · [README](../README.ja.md) · [対応構文の一覧](supported-syntax.ja.md) · [用語集](glossary.ja.md) · [FAQ](faq.ja.md)
+
+[呼び出し方](#呼び出し方) · [オプション](#オプション) · [終了値](#終了値) · [出力先のファイル](#出力先のファイル) · [report.json](#reportjson) · [induction.json](#inductionjson) · [k-induction.json](#k-inductionjson) · [invariant.json](#invariantjson) · [共通の項目](#共通の項目) · [スクリプトと CI で使う](#スクリプトと-ci-で使う)
+
+コマンドの引数と、出力される JSON の項目をまとめます。使い方の説明は [README](../README.ja.md#実行方法)、どの検査を選ぶかは[証明の手引き](unbounded-proofs.ja.md)にあります。
+
+## 呼び出し方
+
+`kirimasim-formal-native` の後に、次の引数を続けます。
+
+| 引数 | 検査 | 結果のファイル |
+|---|---|---|
+| `TOP DEPTH SOURCE.sv NEW_DIR` | 有界検査 | `report.json` |
+| `--k-induct LABEL TOP K SOURCE.sv NEW_DIR` | k 帰納法 | `k-induction.json` |
+| `--find-invariant LABEL TOP SOURCE.sv NEW_DIR` | 不変条件の探索 | `invariant.json` |
+| `--induct LABEL TOP SOURCE.sv NEW_DIR` | 自分で書いた候補の検査 | `induction.json` |
+| `--help`、`--version` | 使い方、版の表示 | なし |
+
+| 引数の名前 | 値 |
+|---|---|
+| `TOP` | トップモジュールの名前 |
+| `DEPTH` | サンプルの数。2〜256 |
+| `K` | 続けて成り立つと仮定する観測の回数。1〜255 |
+| `SOURCE.sv` | 検査するファイル。1 つだけ |
+| `NEW_DIR` | 出力先。まだないディレクトリを指定する。親ディレクトリは先に作っておく |
+| `LABEL` | プロパティの名前。子の中なら `u.ap_x` のように、トップからの相対名 |
+
+## オプション
+
+| オプション | 値 | 既定 | 使える検査 | 働き |
+|---|---|---|---|---|
+| `--details` | なし | 付けない | 有界検査 | 理由、上限、信号表、版を `report.json` に加える |
+| `--antecedents` | なし | 付けない | 有界検査 | アサーションの前件が成り立つかも調べる。`--details` も有効になる |
+| `--query-timeout-ms` | 1〜2147483647 | 3000 | すべて | ソルバーへの 1 問の上限（ミリ秒） |
+| `--total-timeout-s` | 1〜2147483647 | なし | すべて | 起動からの上限（秒） |
+| `--memory-limit-mb` | 1〜2147483647 | なし | すべて | Z3 が確保する量の上限（MiB） |
+| `--k-induct` | ラベル | – | k 帰納法 | 繰り返すと、複数のアサーションをまとめて検査する |
+| `--find-invariant` | ラベル | – | 不変条件の探索 | 繰り返すと、共通の不変条件を 1 つ探す |
+| `--induct` | ラベル | – | 候補の検査 | `assert` か `cover` を 1 つ選ぶ |
+| `--invariant` | 式 | 目標の否定 | 候補の検査 | レジスタだけを使う候補の式 |
+
+- オプションはどの位置にも書けます。値は `--total-timeout-s 60` でも `--total-timeout-s=60` でも渡せます。
+- `--` より後は、`-` で始まる語も位置の引数として読みます。
+- 上限のオプションは、有界検査では `--details` も有効にします。ほかの検査の JSON には、いつも詳細が入ります。
+- 同じオプションの繰り返しは、`--k-induct` と `--find-invariant` に別のラベルを渡す場合だけ認めます。
+
+## 終了値
+
+| 終了値 | 有界検査 | `--k-induct` | `--find-invariant` | `--induct` |
+|---:|---|---|---|---|
+| 0 | `BOUNDED_SAFE`、`COVERED` | `ALL_UNSAT` | `INVARIANT_FOUND` | `ALL_UNSAT` |
+| 1 | `FAILED` | `BASE_FAILED` | `FAILED` | `CANDIDATE_REJECTED` |
+| 2 | `INCONSISTENT` | `INCONSISTENT` | `INCONSISTENT` | `INCONSISTENT` |
+| 4 | `INCONCLUSIVE` | `STEP_SAT`、`INCONCLUSIVE` | `INCONCLUSIVE` | `INCONCLUSIVE` |
+
+どの検査でも、次の場合は判定がありません。
+
+| 終わり方 | 意味 | 出力先 |
+|---|---|---|
+| 終了値 2 と `invalid or unsupported: …` | 引数、入力ファイル、構文の問題 | 作らない |
+| 終了値 3 と `error: …` | 書き込みの失敗など、実行時の問題 | 残ることがある |
+| シグナル | 外部から止められた。それまでの結果はレポートに残る（[Q31](faq.ja.md#q31-途中で止めたときやメモリーが足りないとき結果は残りますか)） | レポートがある |
+
+判定は標準出力にも 1 行で表示します。
+
+## 出力先のファイル
+
+| ファイル | 作られる場合 | 内容 |
+|---|---|---|
+| `report.json`、`k-induction.json`、`invariant.json`、`induction.json` | 検査ごとに 1 つ | 判定と証拠。すべて書き終えてからこの名前になる |
+| `initiation.smt2`、`closure.smt2`、`exclusion-0.smt2`、… | `--find-invariant` で不変条件を検査したとき | 3 つの検査の問い合わせ。`exclusion` はアサーションごとに 1 つ |
+| `continuation.smt2` | 証明の検査で、どの状態からも合法に進めると示せたとき | 進めない状態を探す問い合わせ |
+| `*.part` | 書いている途中で強制終了されたとき | 書きかけなので使わない |
+
+`.smt2` はどれも、別のソルバーの答えが `unsat` なら一致です。
+
+## report.json
+
+`schema` は `kirimasim-formal/1` です。「詳細」と書いた項目は、`--details`、`--antecedents`、上限のどれかを付けたときだけ出ます。
+
+| 項目 | 出る場合 | 意味 |
+|---|---|---|
+| `schema`、`backend` | いつも | 形式の名前と `native` |
+| `top`、`depth` | いつも | 引数の値 |
+| `assumptions` | いつも | 使った `assume` の名前 |
+| `properties` | いつも | 目標ごとの結果。次の表を参照 |
+| `status` | いつも | 全体の判定 |
+| `first_illegal` | `INCONSISTENT` | 合法な経路がなくなった最初のサンプル |
+| `signals` | 2 ビット以上の信号があるとき、または詳細 | [信号表](#信号表上限版) |
+| `budget`、`versions` | 詳細 | [上限と版](#信号表上限版) |
+| `stop_reason` | 探索が途中で止まったとき（詳細）、またはシグナルのとき | [理由](#理由) |
+
+`properties` の要素：
+
+| 項目 | 出る場合 | 意味 |
+|---|---|---|
+| `id`、`kind` | いつも | 名前と、`assert` か `cover` |
+| `status` | いつも | `assert` は `BOUNDED_SAFE`、`FAILED`、`INCONCLUSIVE`。`cover` は `COVERED`、`NOT_REACHED`、`INCONCLUSIVE` |
+| `sample` | 証拠があるとき | 違反または到達のサンプル |
+| `trace` | 証拠があるとき | サンプル 0 から `sample` までの入力と状態。`reset_pulses` と `unknown_reads` が並ぶことがある |
+| `reason` | 詳細 | [理由](#理由) |
+| `checked_samples` | 詳細 | 先頭から検査し終えたサンプルの数。証拠があれば `sample + 1` |
+| `antecedent` | `--antecedents` で、含意か即時の `assert` のとき | 前件の結果。`status` は `REACHED`、`NOT_REACHED`、`INCONCLUSIVE`。`sample` は前件が成り立ったサンプル、`completion_sample` は後件の最後のサンプル |
+
+全体の `status` は、上から順に最初に当てはまるものです。
+
+| 順 | 条件 | `status` |
+|---:|---|---|
+| 1 | 仮定を満たす経路がなくなった | `INCONSISTENT` |
+| 2 | 違反した `assert` がある | `FAILED` |
+| 3 | 未決着の目標か、到達していない `cover` がある | `INCONCLUSIVE` |
+| 4 | `assert` がある | `BOUNDED_SAFE` |
+| 5 | `cover` だけで、すべて到達した | `COVERED` |
+
+## induction.json
+
+`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
+
+| 項目 | 意味 |
+|---|---|
+| `target` | 選んだ目標の `id` と `kind` |
+| `invariant` | 調べた候補の式 |
+| `checks.initiation` | 候補を満たさない初期状態を探した結果 |
+| `checks.closure` | 候補を満たす状態から、満たさない状態への 1 遷移を探した結果 |
+| `checks.exclusion` | 候補を満たす状態で、目標が成り立つ場合を探した結果 |
+| `legal_paths` | 3 つとも `UNSAT` のときの、[終わりのない経路](#終わりのない経路)の根拠 |
+
+各検査の `status` は `UNSAT`、`SAT`、`INCONCLUSIVE` です。`SAT` なら `frames` に状態の列が、`INCONCLUSIVE` なら `reason` が付きます。
+
+## k-induction.json
+
+`schema` は `kirimasim-formal/k-induction/1` です。
+
+| 項目 | 意味 |
+|---|---|
+| `k` | 引数の K |
+| `first_sample` | 最初に検査するサンプル。0 か 1 |
+| `simple_path` | いつも `true`。同じ状態を 2 回通る経路を除く |
+| `step_history_samples` | 帰納段階が前のサンプルも使うとき 1 |
+| `target`、`checks` | ラベルが 1 つのときの名前と結果 |
+| `targets[].id`、`targets[].checks` | ラベルが複数のときの、アサーションごとの名前と結果 |
+| `checks.base` | 初期状態から始まる検査。`status` と `checked_samples`、`SAT` なら `sample` と `frames` |
+| `checks.step` | 任意の状態から始まる検査。`SAT` なら `frames` |
+| `legal_paths` | 基底と帰納段階がすべて `UNSAT` のときの、[終わりのない経路](#終わりのない経路)の根拠 |
+
+## invariant.json
+
+`schema` は `kirimasim-formal/invariant/1` です。
+
+| 項目 | 意味 |
+|---|---|
+| `depth` | 有界検査で調べたサンプルの数 |
+| `targets[].id` | アサーションの名前 |
+| `targets[].checks.base` | 有界検査の結果。`SAT` なら `sample` と `frames` が本物の反例 |
+| `targets[].checks.exclusion` | 不変条件がこのアサーションの違反を除くか |
+| `search.status` | `INVARIANT`（見つかった）、`PATH`（失敗への経路が見つかった）、`INCONCLUSIVE` |
+| `search.frames`、`search.queries` | 探索した段の数と、問い合わせの数。性能の目安 |
+| `invariant` | 不変条件の節の一覧。すべてを `&&` でつないだものが不変条件。空なら、どの状態でも成り立つ |
+| `checks.initiation`、`checks.closure` | 不変条件が初期状態で成り立ち、遷移で保たれるか |
+| `legal_paths` | すべての検査に通ったときの、[終わりのない経路](#終わりのない経路)の根拠 |
+
+`checks` の中の `formula` は、対応する `.smt2` ファイルの名前です。
+
+## 共通の項目
+
+### 証拠
+
+`trace` と `frames` は同じ形です。1 要素が 1 サンプルで、信号名から値を引けます。
+
+| 項目 | 意味 |
+|---|---|
+| 1 ビットの値 | 数値の `0` か `1` |
+| 2 ビット以上の値 | 幅ちょうどの 2 進の文字列。宣言の左端のビットが先頭 |
+| `reset_pulses[].input`、`.before_sample` | サンプルの間だけ有効になった非同期リセットと、その直後のサンプル |
+| `unknown_reads[].memory`、`.sample` | 証拠に必要な、メモリーの範囲外の読み出し |
+
+### 理由
+
+| `reason` | 意味 | 次にすること |
+|---|---|---|
+| `witness` | 反例か到達例がある | `trace` を読む |
+| `bound_exhausted` | 指定した深さまで調べ終えた | 足りなければ `DEPTH` を増やす |
+| `query_timeout` | 1 問の上限に達した。ほかの目標は続けて調べる | `--query-timeout-ms` を延ばす |
+| `total_timeout` | 全体の上限に達した | `--total-timeout-s` を延ばすか、目標を減らす |
+| `memory_limit` | メモリーの上限に達した | 上限を上げるか、`DEPTH` やメモリーを小さくする |
+| `interrupted` | シグナルで止められた | 止めた側を確かめる |
+| `unknown` | ソルバーが別の理由で答えなかった | 回路を小さくして再現する |
+| `inconsistent` | 合法な経路が途中でなくなった | `first_illegal` と仮定を見直す |
+
+- `stop_reason` は、経路の検査が決まらなかったか、全体の時間、メモリーの上限、シグナルで探索が終わったときに出ます。シグナルの場合は、詳細のない短いレポートにも出ます。
+- `checked_samples` は、観測し終えたサンプルを数えます。次のサンプルで判定する含意でも、サンプル 0 を観測すれば 1 になります。
+- 証拠を簡単にしている途中で止まると、不要なリセットパルスや範囲外の読み出しが残ることがあります。証拠としては正しいままです。
+
+### 終わりのない経路
+
+証明は、合法な経路が届かないサンプルについて何も示しません。そこで検査器は、仮定をずっと満たし続ける経路があることも確かめます。
+
+| `legal_paths` の項目 | 意味 |
+|---|---|
+| `status` | `ENDLESS`（ある）か `INCONCLUSIVE` |
+| `formula` | どの合法なサンプルにも合法な次があることを示した問い合わせ（`continuation.smt2`） |
+| `loop_start`、`sample`、`frames` | 最後のサンプルが `loop_start` と同じ状態と入力に戻る経路 |
+| `reason`、`checked_samples` | 決まらなかった理由と、調べたサンプルの数 |
+
+### 信号表、上限、版
+
+| 項目 | 意味 |
+|---|---|
+| `signals.<名前>.kind` | `input` か `state`。`clk` と組合せ論理の信号は入らない |
+| `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字 |
+| `signals.<名前>.storage` | 子のレジスタを親の信号名で記録したときの、レジスタの階層名（詳細） |
+| `budget.query_timeout_ms`、`.total_timeout_s` | 使った上限。制限なしは `null` |
+| `budget.memory_limit_mb` | メモリーの上限。指定したときだけ出る |
+| `versions.native`、`.slang`、`.slang_revision`、`.z3` | 検査器と依存の版 |
+
+## スクリプトと CI で使う
+
+終了値だけで合否を決められます。**4 を合格に数えないでください。** 時間切れも、到達しなかった `cover` も 4 になります。
+
+```bash
+exe=build/kirimasim-formal-native
+out=$(mktemp -d)
+failed=0
+while read -r top depth file; do
+  rc=0
+  "$exe" --total-timeout-s 60 "$top" "$depth" "$file" "$out/$top" || rc=$?
+  if [ "$rc" -ne 0 ]; then echo "$top: exit $rc, see $out/$top"; failed=1; fi
+done <<'LIST'
+toggle 5 examples/toggle.sv
+shift 6 examples/shift.sv
+LIST
+echo "failed=$failed"
+```
+
+目標ごとの結果は、Python の標準ライブラリーだけで一覧にできます。
+
+```bash
+python3 - "$out/shift/report.json" <<'PY'
+import json, sys
+report = json.load(open(sys.argv[1]))
+print(report["status"])
+for goal in report["properties"]:
+    print(goal["id"], goal["status"], goal["reason"], goal["checked_samples"])
+PY
+```
+
+```text
+BOUNDED_SAFE
+ap_shift BOUNDED_SAFE bound_exhausted 6
+ap_hold BOUNDED_SAFE bound_exhausted 6
+cp_pattern COVERED witness 5
+```
+
+- 失敗したときは、出力先のディレクトリをそのまま CI の成果物として残します。`trace` があれば、手元で[再生](../README.ja.md#反例と到達例を波形で確認する)できます。
+- CI の制限時間より短い `--total-timeout-s` を指定します。先に検査器が止まれば、途中までの結果が残ります。
+- 混んだ機械では、同じ検査でも時間切れになることがあります。時間の制限は、手元でかかった時間より十分に長くします。
+- `trace` の値は、ソルバーが選んだ一例です。回帰試験では `trace` そのものを比べず、`status` と `sample` を比べます。

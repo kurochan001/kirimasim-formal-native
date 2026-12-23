@@ -60,13 +60,9 @@ These are the results of building and checking `09844f7`. The detailed figures a
 | 10 | P7 | Comparison with external tools | Shared specification P7 | P3 |
 | Any time | N3 | Review goal generation and plan independent checks | kirimasim-unr N3 and F8 | D6 prototype and point mappings |
 
-```text
-P1.1 ─┬─► P1.2 ──► P1.3 (N1) ──► P4a (N2) ─┐
-      └─► P2 M0 ──► P2 M1–M7 ──────────────┴─► P4 ──► P5
-                        └─► P3 ──► P7
+![Dependencies between the stages. P1.2 and P2 M0 follow P1.1. P1.3 follows P1.2 and P4a follows P1.3. P2 M1 to M7 follow P2 M0, then P3, then P7. P4 needs P4a and P2 and leads to P5. P6 proceeds at any time and ends after P5. kirimasim-unr uses P1.3 in U1c and P4a in U2b.](diagrams/roadmap.svg)
 
 kirimasim-unr uses P1.3 in U1c and P4a in U2b.
-```
 
 P1.3 and P4a follow the progress of kirimasim-unr. The implementation split (P2 M0) was completed alongside P1.2.
 

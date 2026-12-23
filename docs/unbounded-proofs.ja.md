@@ -1,0 +1,172 @@
+# 検査の選び方と、深さに限りのない証明
+
+[English](unbounded-proofs.md) · [README](../README.ja.md) · [フォーマル検証入門](getting-started.ja.md) · [リファレンス](reference.ja.md) · [FAQ](faq.ja.md)
+
+[どの検査を使うか](#どの検査を使うか) · [1. 有界検査で見えないもの](#1-有界検査で見えないもの) · [2. すべてのサンプルについて調べる](#2-すべてのサンプルについて調べる) · [3. k 帰納法で示す](#3-k-帰納法で示す) · [4. 支えになるアサーションを加える](#4-支えになるアサーションを加える) · [5. 結果を別のソルバーで確かめる](#5-結果を別のソルバーで確かめる) · [うまくいかないとき](#うまくいかないとき)
+
+**深さ 16 で違反がなければ、深さ 17 でも違反はないでしょうか。**
+
+この手引きでは、この問いを小さい回路で確かめ、続けて「どのサンプルでも成り立つ」ことを示します。[フォーマル検証入門](getting-started.ja.md)を読み終えた人に向けた内容です。
+
+## どの検査を使うか
+
+まず有界検査を使います。速く、見つかった反例はいつも本物だからです。違反がなくなってから、残りの検査ですべてのサンプルを調べます。
+
+![4 つの検査が確かめる範囲。有界検査はサンプル 0 から DEPTH − 1 まで。k 帰納法は、最初の K 回を基底で、残りを帰納段階で補う。不変条件の探索と --induct は、すべてのサンプルを一度に示す。](diagrams/what-each-check-covers.ja.svg)
+
+| 知りたいこと | 使う検査 | 用意するもの | 成功したときに言えること |
+|---|---|---|---|
+| 反例はあるか、この動作は起こるか | 有界検査 | 深さ | 指定した深さまで違反がなく、`cover` はすべて起こる |
+| 前件は成り立つことがあるか | 有界検査に `--antecedents` | 深さ | 指定した深さまでに前件が成り立つ |
+| いつまでも成り立つか | `--find-invariant` | 時間の上限 | 仮定のもとで、どのサンプルでも成り立つ |
+| 同上。理由を自分で組み立てたい | `--k-induct` | K と、支えになるアサーション | 同上。ラベルを付けたアサーションがすべて成り立つ |
+| 手元の不変条件は正しいか | `--induct` | 候補の式（1 ビットの信号だけ） | 候補がいつも成り立ち、目標は起こらない |
+
+判定ごとに次にすることを、図にまとめました。
+
+![4 段階の進め方。assert と cover を書き、有界検査を実行する。成功したら --find-invariant ですべてのサンプルを調べ、決着しなければ支えになるアサーションを加えて --k-induct を使う。FAILED なら反例を読み、INCONCLUSIVE なら深さ、仮定、上限を見直す。](diagrams/workflow.ja.svg)
+
+`--k-induct`、`--find-invariant`、`--induct` は試験機能です。共通仕様の判定 `PROVEN` は使いません。
+
+## 1. 有界検査で見えないもの
+
+いつも一緒に進むはずの、4 ビットのカウンターが 2 つあります。わざと誤りを入れ、`b` を 9 で止めました。
+
+```bash
+exe=build/kirimasim-formal-native
+work=$(mktemp -d)
+cat > "$work/late.sv" <<'SV'
+module twins(input logic clk, en);
+  logic [3:0] a = 0, b = 0;
+  always_ff @(posedge clk) if (en) begin
+    a <= a + 1;
+    b <= b == 9 ? b : b + 1;
+  end
+  ap_same: assert property (@(posedge clk) a[3] == b[3]);
+endmodule
+SV
+for depth in 5 16 17; do
+  rc=0
+  "$exe" twins "$depth" "$work/late.sv" "$work/d$depth" || rc=$?
+  echo "depth=$depth exit=$rc"
+done
+```
+
+| 深さ | 調べたサンプル | 判定 |
+|---:|---|---|
+| 5 | 0〜4 | `BOUNDED_SAFE` |
+| 16 | 0〜15 | `BOUNDED_SAFE` |
+| 17 | 0〜16 | `FAILED`（サンプル 16） |
+
+`a` が 15 から 0 に戻るのは、早くてもサンプル 16 です。`b` は 9 のままなので、そこで初めて最上位ビットが食い違います。`BOUNDED_SAFE` は正しい答えでしたが、その先については何も言っていませんでした。
+
+## 2. すべてのサンプルについて調べる
+
+`--find-invariant` に深さは要りません。同じファイルを調べると、サンプル 16 の反例が見つかります。
+
+```bash
+rc=0
+"$exe" --find-invariant ap_same --total-timeout-s 60 twins "$work/late.sv" "$work/late-inv" || rc=$?
+echo "exit=$rc"
+```
+
+次に、誤りを直した回路を調べます。
+
+```bash
+sed 's/b <= b == 9 ? b : b + 1;/b <= b + 1;/' "$work/late.sv" > "$work/twins.sv"
+"$exe" --find-invariant ap_same --total-timeout-s 60 twins "$work/twins.sv" "$work/inv"
+python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["invariant"])' "$work/inv/invariant.json"
+```
+
+```text
+INVARIANT_FOUND
+['a == b']
+```
+
+`a == b` が**不変条件**です。`ap_same` が調べるのは最上位ビットだけですが、検査器は、それがいつも等しい理由を見つけました。不変条件は、次の 3 つの検査に通って初めて理由になります。
+
+![不変条件と 3 つの検査。初期状態はすべて不変条件を満たし、1 遷移で外に出ることはなく、違反は不変条件を満たさない状態でしか起こらない。](diagrams/invariant.ja.svg)
+
+| 検査 | 問い | この例 |
+|---|---|---|
+| `initiation` | 初期状態で成り立つか | `a` も `b` も 0 |
+| `closure` | 成り立つ状態から 1 回進んでも成り立つか | 2 つとも 1 増えるか、2 つとも変わらない |
+| `exclusion` | 成り立つ状態で、違反は起こらないか | `a` と `b` が同じなら、最上位ビットも同じ |
+
+3 つとも、調べるのは 1 遷移だけです。それでも、初期状態から何回進んでも条件は崩れないので、すべてのサンプルについての証明になります。
+
+## 3. k 帰納法で示す
+
+`--k-induct` は、不変条件を探す代わりに「K 回続けて成り立てば、次も成り立つ」ことを調べます。
+
+```bash
+for k in 1 2 7 8; do
+  rc=0
+  "$exe" --k-induct ap_same twins "$k" "$work/twins.sv" "$work/k$k" || rc=$?
+  echo "k=$k exit=$rc"
+done
+```
+
+| K | 判定 | 終了値 |
+|---:|---|---:|
+| 1、2、7 | `STEP_SAT` | 4 |
+| 8 | `ALL_UNSAT` | 0 |
+
+`STEP_SAT` は違反ではありません。帰納段階は、実際には到達しない状態からも始まるからです。K を増やすと、失敗の前に続けて成り立たなければならない回数が増え、そのような経路がなくなります。図は、同じ回路を 2 ビットにした場合です。
+
+![k 帰納法の 2 つの検査。基底は初期状態からの K 回を調べる。帰納段階は、K = 1 なら a = 01、b = 00 から失敗に進めるので SAT。K = 2 なら、その 1 つ前の状態ですでに失敗しているので UNSAT。](diagrams/k-induction.ja.svg)
+
+必要な K は、カウンターの幅とともに大きくなります。2 ビットなら 2、4 ビットなら 8 です。幅が広い設計では、K を増やすより、次の方法が有効です。
+
+## 4. 支えになるアサーションを加える
+
+`STEP_SAT` の `frames` を見ると、帰納段階がどこから始まったかが分かります。
+
+```bash
+python3 -c 'import json, sys
+for frame in json.load(open(sys.argv[1]))["checks"]["step"]["frames"]: print(frame)' "$work/k1/k-induction.json"
+```
+
+出力の最初の行では、`a` と `b` の値が違います。値はソルバーが選んだ一例なので、版によって変わることがあります。設計はこの状態に到達しないはずです。その事実を、アサーションとして書き足します。
+
+```bash
+sed 's/^  ap_same/  ap_equal: assert property (@(posedge clk) a == b);\
+&/' "$work/twins.sv" > "$work/both.sv"
+"$exe" --k-induct ap_same --k-induct ap_equal twins 1 "$work/both.sv" "$work/both"
+```
+
+今度は K = 1 で `ALL_UNSAT` です。2 つのアサーションは互いに支え合います。
+
+> **`assume` で書いてはいけません。** `assume` は確かめずに信じるという指示です。`a == b` が誤っていても、証明は通ってしまいます。`assert` なら、支えの側も検査されます。
+
+## 5. 結果を別のソルバーで確かめる
+
+`--find-invariant` は、3 つの検査の問い合わせを SMT-LIB 2 のファイルに書き出します。[Yices](https://yices.csl.sri.com/) などの別のソルバーで `unsat` になれば、Z3 の誤りではないと確かめられます。
+
+```bash
+for query in "$work"/inv/*.smt2; do echo "$(basename "$query") $(yices-smt2 "$query")"; done
+```
+
+```text
+closure.smt2 unsat
+continuation.smt2 unsat
+exclusion-0.smt2 unsat
+initiation.smt2 unsat
+```
+
+`continuation.smt2` は、証明が空でないことの根拠です。仮定が矛盾していると合法な経路がなくなり、どんなアサーションも「成り立つ」ことになります。検査器はこの場合を `INCONSISTENT` と報告します。
+
+この確認で分かるのはソルバーの正しさまでです。SystemVerilog から式への変換は確かめられません。[実装の構成](architecture.ja.md#判定が正しいことをどう確かめているか)に、変換をどう試験しているかをまとめました。
+
+## うまくいかないとき
+
+| 結果 | よくある原因 | 試すこと |
+|---|---|---|
+| `--find-invariant` が `INCONCLUSIVE`、理由が `total_timeout` | 広いレジスタや大きいメモリーに、別の事実が必要 | パラメーターで幅と深さを小さくする。単純な事実をアサーションにし、オプションを繰り返して一緒に調べる |
+| `INCONCLUSIVE`、`legal_paths` の理由が `bound_exhausted` | 仮定が、終わりのない経路を許すか決まらない | [Q30](faq.ja.md#q30-不変条件があるのに-inconclusive-になるのはなぜですか) |
+| `STEP_SAT` が続く | 到達しない状態から始まっている | `frames` の最初の状態を除くアサーションを加える |
+| `INCONSISTENT` | 仮定が、どこかのサンプルで設計と矛盾する | `first_illegal` のサンプルで、どの仮定が破れるかを調べる |
+| `invalid or unsupported: induction requires same-cycle assumptions` | 仮定に `\|=>` や `##N` がある | 同じサンプルだけの仮定に書き換える。前のサンプルの値はレジスタに保存する |
+| `invalid or unsupported: expected all assertion clauses due together …` | 後件が 2 サンプル以上先か、複数のサンプルに分かれている | 途中の状態を覚えるレジスタを加え、`\|->` か `\|=>` で書く |
+
+読み方の詳しい例は、[Q26](faq.ja.md#q26-step_sat-の経路を再生しても失敗しないのはなぜですか)、[Q29](faq.ja.md#q29---find-invariant-が報告する不変条件はどう読みますか) にあります。すべての項目の意味は[リファレンス](reference.ja.md)を参照してください。

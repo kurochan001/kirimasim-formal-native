@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="470" viewBox="0 0 960 470">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">非同期リセットと trace の読み方</title>
+  <desc id="desc">d がいつも 1 のとき、always_ff @(posedge clk or posedge rst) if (rst) q &lt;= 0; else q &lt;= d; の波形。サンプル 1 と 2 の間に rst のパルスがあり、q はその場で 0 になる。サンプル 2 の観測値は rst が 0、q が 0 で、パルスは trace に現れず、reset_pulses に before_sample 2 と記録される。サンプル 3 の前に rst が上がると、q はその場で 0 になり、サンプル 3 とサンプル 4 で 0 と観測される。観測値は rst が 0、0、0、1、0、q が 1、1、0、0、0。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="468" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">非同期リセットと trace の読み方</text>
+  <text x="32" y="74" class="note">d がいつも 1 の場合です。</text>
+  <text x="928" y="74" class="code end">always_ff @(posedge clk or posedge rst) if (rst) q &lt;= 0; else q &lt;= d;</text>
+  <text x="200" y="118" class="small middle">サンプル 0</text>
+  <path d="M200 128 V392" class="grid"/>
+  <text x="340" y="118" class="small middle">サンプル 1</text>
+  <path d="M340 128 V392" class="grid"/>
+  <text x="480" y="118" class="small middle">サンプル 2</text>
+  <path d="M480 128 V392" class="grid"/>
+  <text x="620" y="118" class="small middle">サンプル 3</text>
+  <path d="M620 128 V392" class="grid"/>
+  <text x="760" y="118" class="small middle">サンプル 4</text>
+  <path d="M760 128 V392" class="grid"/>
+  <rect x="396" y="178" width="38" height="116" rx="6" class="band"/>
+  <text x="110" y="168" class="step end mono">clk</text>
+  <path d="M130 174 H200 V148 H270 V174 H340 V148 H410 V174 H480 V148 H550 V174 H620 V148 H690 V174 H760 V148 H830 V174 H890" class="wave"/>
+  <text x="110" y="224" class="step end mono">rst</text>
+  <path d="M130 230 H406 V204 H424 V230 H564 V204 H704 V230 H890" class="wave"/>
+  <text x="110" y="280" class="step end mono">q</text>
+  <path d="M130 260 H410 V286 H488 V260 H568 V286 H768 V260 H890" class="wave"/>
+  <text x="415" y="312" class="small middle">エッジの間のパルス</text>
+  <text x="634" y="312" class="small middle">rst が上がるとすぐ 0</text>
+  <path d="M32 330 H928" class="grid"/>
+  <text x="110" y="372" class="step end mono">trace</text>
+  <rect x="154" y="342" width="92" height="50" rx="8" class="box"/>
+  <text x="200" y="362" class="code middle">rst = 0</text>
+  <text x="200" y="382" class="code middle">q = 1</text>
+  <rect x="294" y="342" width="92" height="50" rx="8" class="box"/>
+  <text x="340" y="362" class="code middle">rst = 0</text>
+  <text x="340" y="382" class="code middle">q = 1</text>
+  <rect x="434" y="342" width="92" height="50" rx="8" class="box"/>
+  <text x="480" y="362" class="code middle">rst = 0</text>
+  <text x="480" y="382" class="code middle">q = 0</text>
+  <rect x="574" y="342" width="92" height="50" rx="8" class="box"/>
+  <text x="620" y="362" class="code middle">rst = 1</text>
+  <text x="620" y="382" class="code middle">q = 0</text>
+  <rect x="714" y="342" width="92" height="50" rx="8" class="box"/>
+  <text x="760" y="362" class="code middle">rst = 0</text>
+  <text x="760" y="382" class="code middle">q = 0</text>
+  <rect x="200" y="412" width="560" height="38" rx="8" class="self"/>
+  <text x="480" y="436" class="code middle">"reset_pulses":[{"input":"rst","before_sample":2}]</text>
+  <path d="M415 392 V410" class="arrow"/>
+  <text x="776" y="436" class="small">trace と並べて記録</text>
+</svg>

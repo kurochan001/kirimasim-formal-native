@@ -77,6 +77,8 @@ The memory limit and the handling of signals did not slow the checker down. Comp
 
 ## What limits the speed
 
+![The left chart shows instructions for bounded checks of fifo 4x8: 1.96 at depth 8, 8.67 at depth 10 and 30.08 at depth 12, in units of 10 to the 9. The right chart compares lanes, which has N independent counters, checked together and checked one by one: 5.1 and 3.3 for 8 at depth 12, 14.1 and 6.4 for 16 at depth 12, 11.4 and 4.0 for 32 at depth 8, 34.7 and 8.6 for 64 at depth 8.](../diagrams/performance.svg)
+
 - **Depth.** `fifo 4x8` needs about twice as many instructions for each further sample. Checking the stored data and `count` takes nearly all of it. `--find-invariant` settles `count` for every depth in 0.3 s.
 - **Unrelated goals.** All goals share one solver. The table compares `lanes` with the sum of runs that contain only one counter each. For 16 and more lanes the sum is extrapolated from twelve. In `fifo`, `arbiter` and `pipeline` one or two goals dominate, so separate solvers would gain little there.
 
