@@ -38,6 +38,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -128,7 +129,8 @@ struct Reader {
         auto clock = list->events[0]->as_if<SignalEventControl>();
         auto reset = list->events[1]->as_if<SignalEventControl>();
         require(clock && reset, "expected a clock and one asynchronous reset");
-        if (nameOf(clock->expr) != "clk") std::swap(clock, reset);
+        if (!clock->expr.as_if<NamedValueExpression>() || nameOf(clock->expr) != "clk")
+            std::swap(clock, reset);
         clockOf(*clock);
         require(!reset->iffCondition &&
                     (reset->edge == EdgeKind::PosEdge || reset->edge == EdgeKind::NegEdge),
@@ -717,13 +719,14 @@ struct Reader {
     // The reset branch runs at the reset edge as well as at each clock edge.
     // Constant values make the result independent of the order of input changes.
     void asyncReset(const Statement &body, const SignalEventControl &event, ExprId enabled) {
+        const bool high = event.edge == EdgeKind::PosEdge;
         auto signal = expression(event.expr);
-        auto source = model.inputLevel(signal);
-        require(source.has_value(), "asynchronous reset must copy or invert one scalar input");
+        auto sources = model.levels(signal, high);
+        require(sources && !sources->empty() && model.expressions.at(signal).type.width == 1,
+                "asynchronous reset must be an OR of scalar inputs and register bits");
         require(std::ranges::none_of(model.wiresOf(signal),
                                      [&](auto &name) { return procedural.contains(name); }),
                 "asynchronous reset cannot come from always_comb logic");
-        bool level = source->second == (event.edge == EdgeKind::PosEdge);
 
         auto inner = &body;
         while (true) {
@@ -738,8 +741,7 @@ struct Reader {
         auto branch = inner->as_if<ConditionalStatement>();
         require(branch && branch->conditions.size() == 1 && !branch->conditions[0].pattern,
                 "expected one if statement on the asynchronous reset");
-        require(model.inputLevel(expression(*branch->conditions[0].expr)) ==
-                    std::pair{source->first, level},
+        require(model.levels(expression(*branch->conditions[0].expr), true) == sources,
                 "the first branch must test the active level of the asynchronous reset");
 
         auto updates = std::move(model.updates);
@@ -750,10 +752,79 @@ struct Reader {
         require(model.properties.size() == properties,
                 "assertions in an asynchronous reset branch are not supported");
         for (const auto &update : updates)
-            require(model.isConstant(update.guard) && model.isConstant(update.rhs) &&
+            require(model.isConstant(update.guard) && model.valueAtStart(update.guard) &&
+                        model.isConstant(update.rhs) &&
                         (!update.index || model.isConstant(update.index->selector)),
                     "asynchronous reset values must be constant");
-        model.resets.push_back({source->first, level, std::move(updates)});
+        // The branches that a constant condition skips assign nothing.
+        std::erase_if(updates, [&](const Update &update) {
+            return model.valueAtStart(update.guard) == 0;
+        });
+        model.resets.push_back({std::move(*sources), std::move(updates)});
+    }
+
+    // A register that is active from its declaration on makes no edge at time zero.
+    // A wire behind it makes one or none, depending on the simulator. The initial
+    // values of the other registers hide the difference only if no reset changes them.
+    void keepsInitialValues(const AsyncReset &reset) {
+        std::map<string, std::vector<bool>> words;
+        for (const auto &update : reset.updates) {
+            auto initial = model.initial.find(update.state);
+            if (initial == model.initial.end()) continue;
+            auto word = words.try_emplace(update.state,
+                                          model.constantBits(initial->second).value()).first;
+            auto bits = model.constantBits(update.rhs);
+            require(bits && !update.index, "unsupported reset value of " + update.state);
+            std::ranges::copy(*bits, word->second.begin() + update.offset);
+        }
+        for (const auto &[name, word] : words)
+            require(word == model.constantBits(model.initial.at(name)),
+                    "an asynchronous reset that starts active requires equal initial and reset "
+                    "values of " + name);
+    }
+
+    // A register that drives a reset settles after the edge and may be reset itself.
+    void registerResets() {
+        auto isRegister = [&](const BitLevel &source) {
+            return model.states.contains(source.signal);
+        };
+        auto drives = [&](const AsyncReset &reset, const BitLevel &source) {
+            return std::ranges::any_of(reset.updates, [&](const Update &update) {
+                auto width = model.expressions.at(update.rhs).type.width;
+                return update.state == source.signal &&
+                       (update.index || (update.offset <= source.bit &&
+                                         source.bit < update.offset + width));
+            });
+        };
+        for (auto &reset : model.resets)
+            for (const auto &source : reset.sources | std::views::filter(isRegister)) {
+                // The process would run twice after one edge, the second time without a reset.
+                require(model.writtenOnce(source.signal, source),
+                        "two assignments at one edge could pulse the asynchronous reset from " +
+                            source.signal);
+                auto initial = model.initial.find(source.signal);
+                if (initial != model.initial.end() &&
+                    model.constantBits(initial->second).value().at(source.bit) == source.level)
+                    reset.startsActive = true;
+            }
+        for (const auto &reset : model.resets)
+            if (reset.startsActive) keepsInitialValues(reset);
+
+        // Each reset follows those that change its sources.
+        std::vector<AsyncReset> ordered;
+        while (!model.resets.empty()) {
+            auto next = std::ranges::find_if(model.resets, [&](const AsyncReset &reset) {
+                return std::ranges::none_of(model.resets, [&](const AsyncReset &other) {
+                    return std::ranges::any_of(
+                        reset.sources, [&](const auto &source) { return drives(other, source); });
+                });
+            });
+            require(next != model.resets.end(),
+                    "an asynchronous reset cannot depend on a register that it resets");
+            ordered.push_back(std::move(*next));
+            model.resets.erase(next);
+        }
+        model.resets = std::move(ordered);
     }
 
     std::pair<Property::Kind, string> propertyInfo(const BlockStatement &block, AssertionKind kind,
@@ -827,9 +898,10 @@ struct Reader {
         auto id = expression(e);
         auto constant = std::get_if<bool>(&model.expressions.at(id).value);
         if (constant && !*constant) return std::nullopt;
-        // A register read by the condition already holds its updated value when
-        // an attempt is evaluated, so its sampled value would be one edge late.
-        require(!model.readsState(id), "disable iff condition must depend only on inputs");
+        // After an edge the address can differ from its sampled value, but the model
+        // has one unknown value per read and sample.
+        require(!model.readsUnknown(id),
+                "disable iff cannot read a memory with an address that may select no word");
         // A pulse between edges releases the environment from a pending
         // obligation. Without it the search would miss legal input histories.
         require(kind != Property::Assume || duration == 0,
@@ -837,9 +909,10 @@ struct Reader {
         // Inputs reach the design one at a time. With rst && x a step from
         // (0, 1) to (1, 0) may pass through (1, 1) and cancel, depending on the
         // order. An OR of single-input terms that is false before and after the
-        // step stays false in between.
-        require(duration == 0 || model.hasSingleInputTerms(id),
-                "disable iff across samples requires an OR of single-input terms");
+        // step stays false in between. Registers must also not take a third value.
+        require(duration == 0 || model.hasSingleSignalTerms(id),
+                "disable iff across samples requires an OR of terms that each follow one input or "
+                "one register assigned at most once per edge");
         // A block may write an intermediate value whenever any of its inputs change.
         require(duration == 0 || std::ranges::none_of(model.wiresOf(id), [&](auto &name) {
                     return procedural.contains(name);
@@ -874,6 +947,7 @@ struct Reader {
         auto disable = condition ? &condition->condition
                                  : scope.getCompilation().getDefaultDisable(scope);
         if (disable) result.disable = disableOf(*disable, kind, result.duration());
+        result.disableReadsState = result.disable && model.readsState(*result.disable);
         model.properties.push_back(std::move(result));
     }
 
@@ -998,6 +1072,7 @@ struct Reader {
         auto enabled = model.add({1, false}, true);
         for (auto [block, reset] : blocks)
             lowerClocked(*block, reset, enabled);
+        registerResets();
         for (auto guard : sampledGuards)
             require(model.valueAtStart(guard) == 0,
                     "sampled functions require a guard that is false at sample 0");

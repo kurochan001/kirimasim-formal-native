@@ -154,10 +154,12 @@ class Walks {
                 const bool scalar = type != model.inputs.end() && type->second.width == 1;
                 chances[input] = scalar ? std::array{4u, 32u, 60u}[random() % 3] : 32;
             }
-            for (const auto &reset : model.resets) {
-                chances[reset.input] = reset.level ? 1 : 63;
-                chances[reset.input + "!pulse"] = 1;
-            }
+            for (const auto &reset : model.resets)
+                for (const auto &source : reset.sources)
+                    if (model.inputs.contains(source.signal)) {
+                        chances[source.signal] = source.level ? 1 : 63;
+                        chances[source.signal + "!pulse"] = 1;
+                    }
             z3::expr_vector none(ctx);
             if (!choose(initial, none, start, false)) return;
             auto sample = initial.get_model();

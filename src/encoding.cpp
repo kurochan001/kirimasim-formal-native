@@ -66,6 +66,11 @@ z3::expr replace(const z3::expr &prior, const z3::expr &rhs, unsigned offset, un
     if (offset + width < size) result = z3::concat(prior.extract(size - 1, offset + width), result);
     return result;
 }
+
+z3::expr hasLevel(const z3::expr &word, const BitLevel &source) {
+    auto bit = word.is_bool() ? word : truth(word.extract(source.bit, source.bit));
+    return source.level ? bit : !bit;
+}
 } // namespace
 
 z3::expr Encoder::value(const std::string &name, int t) const {
@@ -172,7 +177,8 @@ z3::expr Encoder::encode(ExprId id, int t) const {
 std::set<std::string> Encoder::resetInputs() const {
     std::set<std::string> result;
     for (const auto &reset : model.resets)
-        result.insert(reset.input);
+        for (const auto &source : reset.sources)
+            if (model.inputs.contains(source.signal)) result.insert(source.signal);
     return result;
 }
 
@@ -197,13 +203,58 @@ void Encoder::write(States &states, const Update &update, const z3::expr &guard,
 
 // Inputs change once before sample t. A reset that is active there, or was
 // briefly active in the gap, has already replaced the value from the last edge.
+// The resets are in order, so a register that drives one has its final value.
 void Encoder::settle(States &states, int t) const {
     for (const auto &reset : model.resets) {
-        auto input = value(reset.input, t);
-        auto active = (reset.level ? input : !input) || pulse(reset.input, t);
+        auto active = ctx.bool_val(false);
+        for (const auto &source : reset.sources) {
+            auto state = states.find(source.signal);
+            auto present = state != states.end()
+                               ? hasLevel(state->second, source)
+                               : hasLevel(value(source.signal, t), source) ||
+                                     pulse(source.signal, t);
+            active = active.is_false() ? present : active || present;
+        }
         for (const auto &update : reset.updates)
-            write(states, update, active, t);
+            // Without an edge at time zero the value stays arbitrary. Otherwise it
+            // equals the reset value, as the reader has checked.
+            if (t || !reset.startsActive || model.initial.contains(update.state))
+                write(states, update, active, t);
     }
+}
+
+// Every register takes its new value at once. One that drives a reset then acts
+// before the inputs change, even if its own reset takes the level back.
+Encoder::Edge Encoder::edge(int t) const {
+    Edge result;
+    auto &next = result.settled;
+    for (const auto &[name, type] : model.states)
+        next.emplace(name, value(name, t));
+    for (const auto &update : model.updates)
+        write(next, update, eval(update.guard, t), t);
+    for (const auto &reset : model.resets) {
+        auto active = ctx.bool_val(false);
+        for (const auto &source : reset.sources) {
+            if (!model.states.contains(source.signal)) continue;
+            if (!result.assigned) result.assigned = next;
+            active = active || hasLevel(result.assigned->at(source.signal), source) ||
+                     hasLevel(next.at(source.signal), source);
+        }
+        if (!active.is_false())
+            for (const auto &update : reset.updates)
+                write(next, update, active, t);
+    }
+    return result;
+}
+
+z3::expr Encoder::with(const States &states, const z3::expr &term, int t) const {
+    z3::expr_vector from(ctx), to(ctx);
+    for (const auto &[name, state] : states) {
+        from.push_back(value(name, t));
+        to.push_back(state);
+    }
+    auto result = term;
+    return result.substitute(from, to);
 }
 
 void Encoder::initialize(z3::solver &solver) const {
@@ -237,11 +288,7 @@ void Encoder::startAnywhere(z3::solver &solver) const {
 }
 
 void Encoder::transition(z3::solver &solver, int t) const {
-    States next;
-    for (const auto &[name, type] : model.states)
-        next.emplace(name, value(name, t));
-    for (const auto &update : model.updates)
-        write(next, update, eval(update.guard, t), t);
+    auto next = edge(t).settled;
     settle(next, t + 1);
     for (const auto &[name, expr] : next)
         solver.add(value(name, t + 1) == expr);
@@ -256,12 +303,21 @@ z3::expr Encoder::matches(const Sequence &sequence, int last) const {
 }
 
 // Both ends count: a reset at the first or the last sample cancels the attempt.
+// It starts after the edge at its first sample and ends after that at its last.
+// The registers therefore count with their new values at both.
 z3::expr Encoder::active(const Property &p, int start, int end) const {
     auto result = ctx.bool_val(true);
     if (!p.disable) return result;
     for (int t = start; t <= end; ++t) {
         auto condition = truth(eval(*p.disable, t));
-        result = result && !condition;
+        if (t > start || !p.disableReadsState) result = result && !condition;
+        if (p.disableReadsState) {
+            auto known = edges.find(t);
+            if (known == edges.end()) known = edges.emplace(t, edge(t)).first;
+            const auto &[assigned, settled] = known->second;
+            result = result && !with(settled, condition, t);
+            if (t > start && assigned) result = result && !with(*assigned, condition, t);
+        }
         if (t == start) continue;
         // A reset pulse in the gap also cancels if the condition reads that input.
         for (const auto &name : resetInputs()) {

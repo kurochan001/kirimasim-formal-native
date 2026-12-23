@@ -68,8 +68,8 @@ strict = [
      "endcasep"),
     ("logic q; always_ff @(posedge clk) q <= x\n" + prop, "expected ';'"),
     ('`include "missing.svh"\n' + block + prop, "missing.svh"),
-    ("logic q = 0; always_ff @(posedge clk) q <= x; default disable iff (q);\n"
-     "c: cover property (@(posedge clk) x);", "disable iff condition must depend only on inputs"),
+    ("logic q = 0; always_ff @(posedge clk) q <= x; default disable iff (q && y);\n"
+     "c: cover property (@(posedge clk) x ##1 x);", "disable iff across samples requires"),
     ("logic q = 1'bx; always_ff @(posedge clk) q <= x;" + prop, "X/Z"),
     # A third item precedes the module. The outer g is 0 and the local g becomes 1.
     ("logic g; always_ff @(posedge clk) g <= 1'b1;\n"

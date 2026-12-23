@@ -21,8 +21,18 @@ class Encoder {
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
     z3::expr matches(const Sequence &sequence, int last) const;
     using States = std::map<std::string, z3::expr>;
+    // Register values after the edge at a sample. If registers drive resets, the
+    // assigned values can differ from those once the resets have acted.
+    struct Edge {
+        std::optional<States> assigned;
+        States settled;
+    };
+    mutable std::map<int, Edge> edges;
     void write(States &states, const Update &update, const z3::expr &guard, int t) const;
     void settle(States &states, int t) const;
+    Edge edge(int t) const;
+    // The term for a sample with the registers at other values.
+    z3::expr with(const States &states, const z3::expr &term, int t) const;
 
   public:
     Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}

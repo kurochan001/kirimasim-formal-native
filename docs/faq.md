@@ -154,17 +154,18 @@ First check the exit code and standard error. Common causes are the following.
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
 | `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |
-| `asynchronous reset must copy or invert one scalar input` | The reset comes from a register, a vector bit or a combination of signals. A reset synchronizer is not supported yet. See [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset). |
+| `asynchronous reset must be an OR ...` | The reset must be active as soon as one of its signals is. `rst_n && !clear` works for an active-low reset, but not a combination that needs two signals at once, a bit of a vector input or a comparison such as `state == 2`. See [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset). |
+| `two assignments at one edge could pulse ...` | A register that drives a reset is set active and then inactive in one step, as in `clear <= 1; if (x) clear <= 0;`. The reset process would run twice after one edge. Use `if` and `else`, or assign the inactive value first. |
+| `an asynchronous reset that starts active ...` | The register that drives the reset is active from its declaration on. Give the named register an initial value equal to its reset value, or none. |
 | `asynchronous reset values must be constant` | The reset branch reads a signal. Assign literals or parameters there. |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
-| `disable iff condition must depend only on inputs` | The condition reads a register, directly or through a wire. Use the reset input itself. Removing the condition changes the meaning of the check. |
 | `disable iff requires a same-cycle assumption` | An `assume` with a `##N` or `\|=>` cannot be disabled, including by `default disable iff`. Write `disable iff (1'b0)` if the assumption should hold during reset too. |
-| `disable iff across samples ...` | A property spanning several samples accepts `rst`, `!rst_n` or `rst \|\| flush`, but not `rst && en` or a signal from `always_comb`. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
+| `disable iff across samples ...` | A property spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
 | `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Part-selects with a variable base, hierarchical references in expressions, register-driven asynchronous resets and `disable iff` conditions that read registers are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Part-selects with a variable base, hierarchical references in expressions and asynchronous resets that need two signals at once are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -232,6 +233,16 @@ An assumption is different. Canceling it releases the inputs, and a pulse could 
 
 For properties spanning several samples, `rst && en` is rejected. If `rst` falls while `en` rises, the order of the two changes decides whether both are briefly high. A condition such as `rst || flush` has no such dependence.
 
+The condition may also read registers. An attempt starts after the edge at its first sample, so a register counts there with its new value. From then on every value counts, up to the one after the edge at the last sample. With `disable iff (r)` and a register `r`, the request above gives:
+
+| `r` in the trace | Verdict for this request |
+|---|---|
+| Low at sample 0, high at sample 1 | Canceled. The edge at sample 0 raises `r` |
+| High at sample 0, low at samples 1 and 2 | `FAILED` at sample 1. The edge at sample 0 clears `r` before the attempt starts |
+| Low at samples 0 and 1, high at sample 2 | Canceled. The edge at sample 1 raises `r` |
+
+So `disable iff (!ready)` does not cancel an attempt at the edge that raises `ready`. A register `q` that `ready` holds in reset still has its reset value one sample later, and `disable iff (!ready) d |=> q` fails there. Write `disable iff (!ready) ready && d |=> q`. The standard uses current values in the condition, and kirimasim 0.7.1 agrees in every case above. Verilator 5.054 used the sampled value of `r` in our probes, so its verdicts can differ.
+
 ### Q28. How does the checker treat an asynchronous reset?
 
 Take `always_ff @(posedge clk or posedge rst) if (rst) q <= 0; else q <= d;`. The value of `q` at sample N depends on `rst` at two samples and between them.
@@ -247,7 +258,20 @@ The first value of an input also counts as a change, so a reset that is high at 
 
 `trace` holds only sampled values. If a goal cannot be reached this early without a pulse, the report lists the pulses separately, for example `"reset_pulses":[{"input":"rst","before_sample":1}]`. The [replay tool](../tools/replay.py) drives them.
 
-As a result, `assert property (@(posedge clk) n == 2 |=> n == 3);` fails for a counter `n` with this reset, even under `assume property (@(posedge clk) !rst);`. The assumption constrains only the samples. Write `disable iff (rst)` to cancel checks interrupted by a reset, including one seen only between edges.
+A register can drive the reset as well, as in this synchronizer.
+
+```systemverilog
+logic [1:0] sync;
+always_ff @(posedge clk or negedge rst_n) if (!rst_n) sync <= 0; else sync <= {sync[0], 1'b1};
+wire ready = sync[1];
+always_ff @(posedge clk or negedge ready) if (!ready) q <= 0; else q <= d;
+```
+
+`q` is cleared in the same time step in which `ready` falls, whether after a clock edge or after `rst_n` falls between two edges. The edge that raises `ready` still clears `q`, because the process reads the old value. So `!ready |-> !q` holds at every sample. A register that is active only until another reset takes it back resets `q` too. The reset may combine several scalar inputs and register bits, as in `wire clear_n = rst_n && !clear;`, if any one of them is enough to make it active. A register cannot be part of a reset that changes it.
+
+A declaration such as `logic [1:0] sync = 0;` is not an edge. If only that makes the reset active, simulation leaves `q` at X until the first clock edge, or clears it if a wire lies between and the simulator evaluates it late enough. At sample 0 the checker then tries both values of `q`, and a failure that needs the other value may not replay. Give `q` its reset value as the initial value to rule this out.
+
+As a result of the pulses, `assert property (@(posedge clk) n == 2 |=> n == 3);` fails for a counter `n` with this reset, even under `assume property (@(posedge clk) !rst);`. The assumption constrains only the samples. Write `disable iff (rst)` to cancel checks interrupted by a reset, including one seen only between edges.
 
 `--k-induct` uses the same timing. With `n` starting at 0, the assertion with `disable iff (rst)` gives `ALL_UNSAT` at K=1. Without it, K=3 gives `BASE_FAILED` with a pulse before sample 3. The step may start in any state that agrees with the resets visible at its first frame. `reset_pulses` next to its `frames` counts `before_sample` from that frame.
 
