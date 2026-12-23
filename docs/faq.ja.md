@@ -279,3 +279,22 @@ build/kirimasim-formal-native --find-invariant ap_same twins twins.sv out-twins
 節の順序や選び方は、設計や Z3 の版によって変わることがあります。別の不変条件も同じように正しいので、回帰試験では節を比べず、`status` を比べてください。
 
 `INCONCLUSIVE` からは、アサーションが成り立つかどうかは分かりません。時間を延ばす、パラメーターでカウンターやメモリーを小さくする、より単純な事実をアサーションにしてオプションを繰り返す、といった方法を試してください。
+
+### Q30. 不変条件があるのに `INCONCLUSIVE` になるのはなぜですか？
+
+仮定が、後のサンプルで設計と矛盾することがあります。次のカウンターは止まらないので、`n` が 11 になった後に続く経路がありません。
+
+```systemverilog
+module late(input logic clk);
+  logic [3:0] n = 0;
+  always_ff @(posedge clk) n <= n + 1;
+  as_low: assume property (@(posedge clk) n != 12);
+  ap_low: assert property (@(posedge clk) n < 12);
+endmodule
+```
+
+`ap_low` は合法などの状態でも成り立ちますが、それは仮定が設計の動作を止めているからです。`--find-invariant` は経路が尽きるまで調べ、`first_illegal` が 12 の `INCONSISTENT` を報告します。
+
+`if (en) n <= n + 1;` なら、途中で終わる経路もありますが、`en` を 0 のままにすれば終わりません。終わりのない経路が 1 つあれば、証明は空ではありません。このとき `legal_paths` には、同じ内容のサンプルが 2 つ現れます。
+
+経路を調べるのは 256 サンプルまでです。`INCONCLUSIVE` で `legal_paths` の理由が `bound_exhausted` なら、そこまでに合法な経路がすべて終わることも、同じサンプルに戻ることもなかったという意味です。止まらない幅の広いカウンターを仮定で使う場合や、`data == n` のように幅の広い入力を固定する仮定で起こります。不変条件そのものは検査に通っています。決着をつけるには、パラメーターでカウンターや入力の幅を小さくするか、その入力を駆動するブロックのアサーションとして仮定を証明してください。

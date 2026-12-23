@@ -75,7 +75,7 @@ else()
 endif()
 add_executable(kirimasim-formal-native
   src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/sequence.cpp src/dependencies.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
-  src/induction.cpp src/k_induction.cpp src/pdr.cpp src/invariant.cpp src/report.cpp)
+  src/induction.cpp src/k_induction.cpp src/pdr.cpp src/paths.cpp src/invariant.cpp src/report.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
   KF_VERSION="${PROJECT_VERSION}" KF_SLANG_REV="${SLANG_REV}")
 option(KF_WARNINGS_AS_ERRORS "Treat warnings in the checker as errors" OFF)

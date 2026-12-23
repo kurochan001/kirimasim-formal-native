@@ -2,6 +2,7 @@
 #pragma once
 
 #include "model.hpp"
+#include "paths.hpp"
 #include "pdr.hpp"
 
 namespace native {
@@ -61,6 +62,8 @@ struct FoundInvariant {
     // Conjunction of clauses in RTL syntax. No clause means that any state is safe.
     std::vector<std::string> clauses;
     std::optional<Induction> checks;
+    // Set once all of these checks pass.
+    std::optional<LegalPaths> paths;
 };
 
 KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels);

@@ -201,7 +201,7 @@ Registers and memory words define a state. Inputs, reset pulses and values read 
 | --- | --- | --- |
 | `BASE_FAILED` | 1 | `checks.base.frames` contains a failure from an initial state |
 | `STEP_SAT` | 4 | Only the induction step found a failure. Its starting state may be unreachable |
-| `ALL_UNSAT` | 0 | No query found a counterexample and all returned UNSAT |
+| `ALL_UNSAT` | 0 | No query found a counterexample and all returned UNSAT. Assumptions that contradict each other only after the base are not reported |
 | `INCONSISTENT` | 2 | Legal paths ended during the base. Any earlier failure is retained |
 | `INCONCLUSIVE` | 4 | A query timed out or remained undecided |
 
@@ -226,14 +226,14 @@ for query in out-inv/*.smt2; do yices-smt2 "$query"; done
 
 | Result | Exit code | Meaning |
 | --- | --- | --- |
-| `INVARIANT_FOUND` | 0 | The invariant passed all checks |
+| `INVARIANT_FOUND` | 0 | The invariant passed all checks, and some path satisfies the assumptions forever |
 | `FAILED` | 1 | `checks.base.frames` of a target contains a failure from an initial state, found by the bounded search |
-| `INCONSISTENT` | 2 | The assumptions contradict each other within the first eight samples or before a failure |
-| `INCONCLUSIVE` | 4 | A time limit stopped the search or a check. `reason` gives the limit |
+| `INCONSISTENT` | 2 | The assumptions contradict each other. No legal path reaches sample `first_illegal` |
+| `INCONCLUSIVE` | 4 | A time limit stopped the search or a check, or `legal_paths` is undecided. `reason` gives the cause |
 
 - The search has no depth limit, so set `--total-timeout-s` for larger designs. Wide counters, deep pipelines and large memories can take very long.
 - `depth` is the number of samples that the bounded search covered. It covers eight samples first. A longer path to a failure is searched again up to that failure, so another assertion that fails later can still show `UNSAT`.
-- Assumptions that contradict each other only after the eighth sample are not reported. Run a normal bounded check as well.
+- If the assumptions contradict each other at some sample, no path goes on and a proof says nothing about later samples. The checker therefore looks for paths without an end and records the evidence in `legal_paths`. With `formula`, every legal sample in the invariant has a legal successor. With `frames`, the last sample of a legal path repeats sample `loop_start`. If neither works within 256 samples, the result is `INCONCLUSIVE` even though the invariant passed. [Q30](docs/faq.md#q30-why-is-the-result-inconclusive-although-an-invariant-is-listed) gives examples.
 - This mode does not write `report.json` or issue the shared verdict `PROVEN`.
 
 ### View and replay a witness
