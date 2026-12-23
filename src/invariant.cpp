@@ -74,13 +74,11 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
     }
     const auto predicate = predicateOf(model, *found.search->invariant);
     auto checks = induct(model, targets, predicate, budget);
-    auto any = [&](auto test) {
-        return test(checks.initiation) || test(checks.closure) ||
-               std::ranges::any_of(checks.exclusions, test);
-    };
-    if (any([](const Obligation &check) { return !check.trace.empty(); }))
+    auto fails = [](const Obligation &check) { return !check.trace.empty(); };
+    if (fails(checks.initiation) || fails(checks.closure) ||
+        std::ranges::any_of(checks.exclusions, fails))
         throw std::logic_error("the invariant found does not pass its checks");
-    if (!any([](const Obligation &check) { return check.stop.has_value(); })) {
+    if (checks.allUnsat()) {
         found.paths = legalPaths(model, {{Property::Assert, "", {}, {{0, predicate}}}}, budget);
         if (const int end = found.paths->firstIllegal; end >= 0) {
             // The proof is empty from this sample on. Report only the contradiction.

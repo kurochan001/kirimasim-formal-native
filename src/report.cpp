@@ -246,7 +246,7 @@ static void writeLegalPaths(std::ostream &out, const Model &model, const LegalPa
     out << '}';
 }
 
-int reportInduction(const Model &model, const Candidate &candidate, const Induction &result,
+int reportInduction(const Model &model, const Candidate &candidate, const CheckedCandidate &result,
                     const Budget &budget, const std::filesystem::path &dir) {
     std::ofstream out;
     out.exceptions(std::ios::badbit | std::ios::failbit);
@@ -264,18 +264,27 @@ int reportInduction(const Model &model, const Candidate &candidate, const Induct
         out << '"' << name << R"(":)";
         writeObligation(out, model, check);
     };
-    write("initiation", result.initiation);
+    write("initiation", result.checks.initiation);
     out << ',';
-    write("closure", result.closure);
+    write("closure", result.checks.closure);
     out << ',';
-    write("exclusion", result.exclusions.front());
-    auto status = sat ? "CANDIDATE_REJECTED" : pending ? "INCONCLUSIVE" : "ALL_UNSAT";
-    out << R"(},"status":")" << status << '"';
+    write("exclusion", result.checks.exclusions.front());
+    out << '}';
+    // Without a path that goes on forever, UNSAT says nothing about later samples.
+    const bool inconsistent = result.firstIllegal >= 0;
+    if (!sat) pending |= !result.paths || !result.paths->endless();
+    auto status = inconsistent ? "INCONSISTENT"
+                  : sat        ? "CANDIDATE_REJECTED"
+                  : pending    ? "INCONCLUSIVE"
+                               : "ALL_UNSAT";
+    if (result.paths) writeLegalPaths(out, model, *result.paths, dir);
+    out << R"(,"status":")" << status << '"';
+    if (inconsistent) out << R"(,"first_illegal":)" << result.firstIllegal;
     writeDetails(out, model, budget);
     out << "}\n";
     out.close();
     std::cout << status << '\n';
-    return sat ? 1 : pending ? 4 : 0;
+    return inconsistent ? 2 : sat ? 1 : pending ? 4 : 0;
 }
 
 int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduction &result,

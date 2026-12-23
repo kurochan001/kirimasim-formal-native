@@ -295,7 +295,7 @@ Our PDR needs a similar number of queries to ABC, at 0.1 to 0.2 ms each instead 
 - [x] Accept an invariant only after the three checks in a new context, and write the formulas as SMT-LIB 2 files
 - [x] Test against enumeration, damaged invariants, the handbook assertions one by one and the fork
 - [x] Report assumptions that contradict each other at any later sample
-- [x] Do the same for `ALL_UNSAT` from `--k-induct`
+- [x] Do the same for `ALL_UNSAT` from `--k-induct` and `--induct`
 - [ ] Let another program check the whole result, including the translation from SystemVerilog
 
 **Search for invariants, 2026-12-23.** `--find-invariant` runs the bounded search over eight samples, then [our PDR](../src/pdr.cpp), and writes `invariant.json`. The search only proposes. A failing path counts once the bounded search finds it as well, and an invariant once it passes the [three checks](../src/induction.cpp) of P4a, now for several assertions and with resets. A proposal that fails its check ends the run with exit code 3. [README](../README.md#search-for-an-invariant-experimental) and [FAQ Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports) describe the output.
@@ -320,6 +320,12 @@ Step 1 settled all eight proof exercises of the handbook and the 17 designs of t
 **The same for k-induction, 2026-12-23.** `--k-induct` saw a contradiction only within its base, so it reported `ALL_UNSAT` at K=2 for a design whose paths all end before sample 12. It now looks for a path without an end once the base and all steps are `UNSAT`, and gives `INCONSISTENT` or `INCONCLUSIVE` otherwise. Step 1 may use the assertions, because they then hold at every legal sample. It takes only those that the step checks at a single sample. One such assertion can exclude an unreachable state from which no path goes on.
 
 All eight proof exercises of the handbook and the control in the shared `guard.sv` still give `ALL_UNSAT`. Verdicts and first illegal samples of 2,400 designs matched enumeration in the tests for [several assertions](../tests/k_together.py) and for [resets](../tests/k_resets.py) (seeds 1 to 8, 150 each): 937 `ALL_UNSAT`, 365 `STEP_SAT`, 747 `BASE_FAILED` and 351 `INCONSISTENT`, 94 of them after the base. The walks in the invariant test (seeds 1 to 10, 150 each) added 305 contradictions after the base. Yices answered `unsat` to every query for step 1. The tests detected ten deliberate errors in this part, among them a use of assertions that span two samples and a reason taken from the shorter base. An eleventh changes no verdict: if a time limit stops a step, it still looks for a path without an end.
+
+**The same for `--induct`, 2026-12-23.** `--induct` never looked at the assumptions together and left that to the user. It now looks for a path without an end once its three checks are `UNSAT`. Unlike the other two modes it has no search from the initial state. If no sample is legal at all, step 1 succeeds for no reason, and the first version reported `ALL_UNSAT` for such a design. The random test found this before the change was committed. Step 1 now first requires a legal path to sample 1. The other two modes were not affected, because their base already contains a legal sample.
+
+[The random test](../tests/random_induction.py) now also walks through up to 12 of 16 states, with the visited states as the candidate and an assumption that may stop the walk. Results and first illegal samples of 4,000 cases (seeds 1 to 8, 500 each) matched enumeration: 809 `ALL_UNSAT` and 636 `INCONSISTENT`, 436 of them after sample 2. The tests detected nine of ten deliberate errors in this part. The tenth requires only sample 0 to be legal. That is enough for all current callers, so no verdict changes.
+
+kirimasim-unr reads `induction.json`. Its entries in `checks` keep their form. A copy of revision `eed9ec6` accepted reports with an endless path as before. It treats `INCONSISTENT` and an undecided `legal_paths` as an error of the tool. That does not accept a point as unreachable, but kirimasim-unr needs a change to give the reason.
 
 ### P6 Performance, portability, resource limits, distribution audit
 

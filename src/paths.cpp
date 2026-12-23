@@ -9,6 +9,19 @@ namespace native {
 namespace {
 z3::solver basicSolver(z3::context &ctx) { return z3::solver(ctx, z3::solver::simple()); }
 
+// Does a legal path from an initial state reach sample 1?
+bool starts(const Model &model, const Budget &budget) {
+    z3::context ctx;
+    Encoder encoder(model, ctx);
+    Queries queries(budget, basicSolver(ctx));
+    encoder.initialize(queries.solver);
+    encoder.assume(queries.solver, 0);
+    encoder.transition(queries.solver, 0);
+    encoder.assume(queries.solver, 1);
+    const auto answer = queries.check();
+    return answer && *answer == z3::sat;
+}
+
 // Collect values of the next inputs until one of them continues every legal
 // sample. The final query has no quantifier, so any solver can repeat it.
 std::string continuation(const Model &model, const std::vector<Property> &facts,
@@ -131,7 +144,8 @@ void follow(const Model &model, const Budget &budget, LegalPaths &result) {
 LegalPaths legalPaths(const Model &model, const std::vector<Property> &facts,
                       const Budget &budget) {
     LegalPaths result;
-    result.formula = continuation(model, facts, budget);
+    // If no sample is legal, every one of them has a successor for no reason.
+    if (starts(model, budget)) result.formula = continuation(model, facts, budget);
     if (result.formula.empty()) follow(model, budget, result);
     return result;
 }

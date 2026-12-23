@@ -174,7 +174,7 @@ cat out-flip/induction.json
 | `closure` | `P` を満たす任意の状態から、現在の仮定に従う 1 遷移で `P` が偽になる |
 | `exclusion` | `P` を満たす状態で仮定のもとで目標が成立する。次周期含意では両時点に仮定を課す |
 
-3項目すべてが `UNSAT` なら `ALL_UNSAT`（終了値0）、一つでも `SAT` なら `CANDIDATE_REJECTED`（1）、残りは `INCONCLUSIVE`（4）です。未決着の項目には理由を付けます。`SAT` の `frames` は初期状態から到達できない場合もあります。仮定の整合性は別途確認してください。通常の `report.json` は出力しません。
+3項目すべてが `UNSAT` で、仮定をずっと満たし続ける経路もあれば `ALL_UNSAT`（終了値0）です。一つでも `SAT` なら `CANDIDATE_REJECTED`（1）です。3項目が `UNSAT` でも、サンプル `first_illegal` に到達する合法な経路がなければ `INCONSISTENT`（2）です。残りは `INCONCLUSIVE`（4）です。未決着の項目には理由を付けます。終わりのない経路の根拠は、[`--find-invariant`](#不変条件の探索試験機能) と同じ形で `legal_paths` に記録します。`SAT` の `frames` は初期状態から到達できない場合もあります。通常の `report.json` は出力しません。
 
 ### k 帰納法（試験機能）
 

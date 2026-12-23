@@ -172,7 +172,7 @@ It helps when there are not enough samples for the cover to come true. If an ass
 
 ### Q17. Does `CANDIDATE_REJECTED` from `--induct` mean the design has a bug?
 
-The candidate failed one of three checks. For example, the `frames` for `closure` may start in an unreachable state. Use bounded search to look for a counterexample from an initial state. Even with `ALL_UNSAT`, use bounded checking and covers to detect vacuity, such as assumptions that exclude every input.
+The candidate failed one of three checks. For example, the `frames` for `closure` may start in an unreachable state. Use bounded search to look for a counterexample from an initial state. `ALL_UNSAT` also means that some path satisfies the assumptions forever. The assumptions can still exclude the behavior you care about, so look for it with covers in a bounded check.
 
 ### Q18. How should I drive a combinational signal?
 
@@ -293,7 +293,7 @@ module late(input logic clk);
 endmodule
 ```
 
-`ap_low` holds in every legal state, but only because the assumption stops the design. `--find-invariant` follows the paths until they end and reports `INCONSISTENT` with `first_illegal` 12. `--k-induct` does the same once its base and all steps are `UNSAT`.
+`ap_low` holds in every legal state, but only because the assumption stops the design. `--find-invariant` follows the paths until they end and reports `INCONSISTENT` with `first_illegal` 12. `--k-induct` does the same once its base and all steps are `UNSAT`, and `--induct` once its three checks are.
 
 With `if (en) n <= n + 1;` some paths end and others do not, because `en` can stay low. One endless path is enough for a proof that is not empty. `legal_paths` then shows two equal samples.
 

@@ -4,6 +4,7 @@
 #include "model.hpp"
 #include "paths.hpp"
 #include "pdr.hpp"
+#include <algorithm>
 
 namespace native {
 struct Candidate {
@@ -17,12 +18,26 @@ struct Obligation : Witness {
     std::optional<Stop> stop;
     // The query in SMT-LIB 2, so that another solver can repeat it.
     std::string formula;
+
+    bool unsat() const { return !stop && trace.empty(); }
 };
 
 struct Induction {
     Obligation initiation, closure;
     // One for each target, in the same order.
     std::vector<Obligation> exclusions;
+
+    bool allUnsat() const {
+        return initiation.unsat() && closure.unsat() &&
+               std::ranges::all_of(exclusions, &Obligation::unsat);
+    }
+};
+
+struct CheckedCandidate {
+    Induction checks;
+    // Set once all of these checks pass, unless the assumptions contradict each other.
+    std::optional<LegalPaths> paths;
+    int firstIllegal = -1;
 };
 
 Candidate candidate(Model &model, std::string_view label,
@@ -31,7 +46,9 @@ Candidate candidate(Model &model, std::string_view label,
 // rules out a failure or a hit of each target.
 Induction induct(const Model &model, const std::vector<const Property *> &targets,
                  ExprId predicate, const Budget &budget);
-int reportInduction(const Model &model, const Candidate &candidate, const Induction &result,
+CheckedCandidate checkCandidate(const Model &model, const Candidate &candidate,
+                                const Budget &budget);
+int reportInduction(const Model &model, const Candidate &candidate, const CheckedCandidate &result,
                     const Budget &budget, const std::filesystem::path &dir);
 
 struct KTarget {
