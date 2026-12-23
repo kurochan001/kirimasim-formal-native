@@ -2,7 +2,8 @@
 """Run the 38 formal exercises of the verification handbook.
 
 Every exercise runs as a bounded check. The eight that ask for a proof also run
-as k-induction over all of their assertions at the depth of the plan.
+as k-induction over all of their assertions at the depth of the plan. Then each
+of these assertions gets an invariant of its own.
 
 Give the path of a trusted handbook checkout. Its plans supply the tasks and the
 expected results. Only parameter defaults of a temporary copy are changed.
@@ -98,6 +99,33 @@ def prove(native, top, k, case, report, folder):
     return proof
 
 
+def find(native, top, case, report, folder, smt):
+    """Find an invariant for each assertion alone. A mutant fails as in the bounded run."""
+    names = [p["id"] for p in report["properties"] if p["kind"] == "assert"]
+    invariants = []
+    for i, labels in enumerate([[n] for n in names] if case["mode"] == "prove" else [names]):
+        out = folder / f"invariant{i}"
+        result = subprocess.run(
+            [native, *(part for name in labels for part in ("--find-invariant", name)), top,
+             folder / "design.sv", out], capture_output=True, text=True, timeout=300)
+        found = json.loads((out / "invariant.json").read_text())
+        if case["mode"] != "prove":
+            check(result.returncode == 1 and found["status"] == "FAILED", (case, found["status"]))
+            for target in found["targets"]:
+                goal = next(p for p in report["properties"] if p["id"] == target["id"])
+                shared = min(found["depth"], report["depth"])
+                check(min(target["checks"]["base"].get("sample", shared), shared) ==
+                      min(goal.get("sample", shared), shared), (case, target["id"]))
+            return []
+        check(result.returncode == 0 and found["status"] == "INVARIANT_FOUND", (case, labels))
+        if smt:
+            for path in sorted(out.glob("*.smt2")):
+                answer = subprocess.run([smt, path], capture_output=True, text=True, timeout=60)
+                check(answer.stdout.strip() == "unsat", (case, labels, path.name, answer))
+        invariants.append(found["invariant"])
+    return invariants
+
+
 def simulate(sim, source, report, goal, folder):
     """Compare every sample. Print each immediate cover, which kirimasim does not count."""
     states = [name for name, meta in report["signals"].items() if meta["kind"] == "state"]
@@ -157,9 +185,17 @@ def compare(fork, top, depth, source, report, folder):
     return len(theirs)
 
 
-def confirm(prover, top, source, proof, folder):
-    """Compare with the proof shell of the fork, which searches invariants with IC3."""
+def confirm(prover, top, source, proof, invariants, folder):
+    """Compare with the proof shell of the fork, which searches invariants with IC3.
+
+    It also proves each invariant found here, added as another assertion.
+    """
     folder.mkdir()
+    added = {f"found_{i}": " && ".join(f"({clause})" for clause in clauses)
+             for i, clauses in enumerate(invariants) if clauses}
+    end = source.index("endmodule", re.search(rf"module\s+{top}\b", source).start())
+    source = source[:end] + "".join(f"  {name}: assert property (@(posedge clk) {text});\n"
+                                    for name, text in added.items()) + source[end:]
     (folder / "design.sv").write_text(flatten(source))
     (folder / "run.tcl").write_text(f"""analyze -sv12 design.sv
 elaborate -top {top} -disable_auto_bbox
@@ -174,6 +210,8 @@ prove -all -time_limit 20s -total_time_limit 45s
     theirs = {p["name"].rpartition(".")[2]: p["status"]
               for p in json.loads((folder / "raw.json").read_text())["properties"]
               if p["kind"] == "assert"}
+    for name in added:
+        check(theirs.pop(name, None) == "proven", (folder.parent.name, name, added[name]))
     for target in proof["targets"]:
         name = target["id"].rpartition(".")[2]
         expected = "cex" if target["checks"]["base"]["status"] == "SAT" else "proven"
@@ -189,6 +227,7 @@ def main():
     parser.add_argument("--sim", type=Path, help="kirimasim executable to replay every witness")
     parser.add_argument("--fork", type=Path, help="kirimasim-formal executable to compare with")
     parser.add_argument("--prover", type=Path, help="informal executable of the fork's proof shell")
+    parser.add_argument("--smt", help="SMT-LIB 2 solver that repeats the checks of each invariant")
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     native, sim, fork, prover = (path and path.resolve() for path in
@@ -214,8 +253,11 @@ def main():
                          samples=sum(len(p["trace"]) for p in witnesses))
         if case["mode"] == "prove" or case.get("failure"):
             proof = prove(native, top, case.get("depth", depth), case, report, folder)
+            invariants = find(native, top, case, report, folder, args.smt)
             if prover:
-                confirm(prover, top, source, proof, folder / "prover")
+                confirm(prover, top, source, proof, invariants, folder / "prover")
+            counts["invariants"] += len(invariants)
+            counts["invariants with clauses"] += sum(map(bool, invariants))
             counts["proofs" if case["mode"] == "prove" else "mutants not proved"] += 1
         if sim:
             for i, goal in enumerate(witnesses):

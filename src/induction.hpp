@@ -2,6 +2,7 @@
 #pragma once
 
 #include "model.hpp"
+#include "pdr.hpp"
 
 namespace native {
 struct Candidate {
@@ -13,15 +14,22 @@ struct Candidate {
 // A satisfying assignment to an obligation can start in an unreachable state.
 struct Obligation : Witness {
     std::optional<Stop> stop;
+    // The query in SMT-LIB 2, so that another solver can repeat it.
+    std::string formula;
 };
 
 struct Induction {
-    Obligation initiation, closure, exclusion;
+    Obligation initiation, closure;
+    // One for each target, in the same order.
+    std::vector<Obligation> exclusions;
 };
 
 Candidate candidate(Model &model, std::string_view label,
                     const std::optional<std::string> &invariant);
-Induction induct(const Model &model, const Candidate &candidate, const Budget &budget);
+// Check that a state predicate holds initially, is kept by every legal step and
+// rules out a failure or a hit of each target.
+Induction induct(const Model &model, const std::vector<const Property *> &targets,
+                 ExprId predicate, const Budget &budget);
 int reportInduction(const Model &model, const Candidate &candidate, const Induction &result,
                     const Budget &budget, const std::filesystem::path &dir);
 
@@ -43,8 +51,23 @@ struct KInduction {
     std::vector<Obligation> steps;
 };
 
+struct FoundInvariant {
+    // The bounded search, first over a short prefix. If the invariant search meets
+    // a failing path, this runs again up to that failure, so every reported failure comes from it.
+    int depth = 0;
+    Result base;
+    // Set once the prefix has no failure.
+    std::optional<Reachability> search;
+    // Conjunction of clauses in RTL syntax. No clause means that any state is safe.
+    std::vector<std::string> clauses;
+    std::optional<Induction> checks;
+};
+
 KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels);
 KInduction kInduct(const Model &model, const KPlan &plan, int k, const Budget &budget);
+FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budget);
+int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant &result,
+                    const Budget &budget, const std::filesystem::path &dir);
 int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduction &result,
                      const Budget &budget, const std::filesystem::path &dir);
 } // namespace native

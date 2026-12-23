@@ -203,6 +203,22 @@ static void writeObligation(std::ostream &out, const Model &model, const Obligat
     out << '}';
 }
 
+// The result of the initialized search for one assertion.
+static void writeBase(std::ostream &out, const Model &model, const Result &base, std::size_t index,
+                      int depth) {
+    const auto &finding = base.findings.at(index);
+    out << R"("base":{"checked_samples":)" << finding.checkedSamples << R"(,"status":")";
+    if (!finding.trace.empty()) {
+        out << R"(SAT","sample":)" << finding.trace.size() - 1;
+        writeWitness(out, model, finding, "frames");
+    } else if (base.firstIllegal >= 0 || finding.stop || base.pathStop) {
+        out << R"(INCONCLUSIVE","reason":")" << reason(finding, base, depth) << '"';
+    } else {
+        out << "UNSAT\"";
+    }
+    out << '}';
+}
+
 int reportInduction(const Model &model, const Candidate &candidate, const Induction &result,
                     const Budget &budget, const std::filesystem::path &dir) {
     std::ofstream out;
@@ -225,7 +241,7 @@ int reportInduction(const Model &model, const Candidate &candidate, const Induct
     out << ',';
     write("closure", result.closure);
     out << ',';
-    write("exclusion", result.exclusion);
+    write("exclusion", result.exclusions.front());
     auto status = sat ? "CANDIDATE_REJECTED" : pending ? "INCONCLUSIVE" : "ALL_UNSAT";
     out << R"(},"status":")" << status << '"';
     writeDetails(out, model, budget);
@@ -266,19 +282,9 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
     writeAssumptions(out, model);
     out << ']';
     auto writeChecks = [&](std::size_t i) {
-        const auto &finding = base.findings.at(plan.targets[i].index);
-        out << R"("checks":{"base":{"checked_samples":)" << finding.checkedSamples
-            << R"(,"status":")";
-        if (!finding.trace.empty()) {
-            out << R"(SAT","sample":)" << finding.trace.size() - 1;
-            writeWitness(out, model, finding, "frames");
-        } else if (inconsistent || finding.stop || base.pathStop) {
-            out << R"(INCONCLUSIVE","reason":")" << reason(finding, base, plan.firstSample + k)
-                << '"';
-        } else {
-            out << "UNSAT\"";
-        }
-        out << R"(},"step":)";
+        out << R"("checks":{)";
+        writeBase(out, model, base, plan.targets[i].index, plan.firstSample + k);
+        out << R"(,"step":)";
         writeObligation(out, model, result.steps.at(i));
         out << '}';
     };
@@ -302,5 +308,82 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
     out.close();
     std::cout << status << '\n';
     return inconsistent ? 2 : failed ? 1 : (pending || stepSat) ? 4 : 0;
+}
+
+int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant &result,
+                    const Budget &budget, const std::filesystem::path &dir) {
+    const auto &base = result.base;
+    const bool inconsistent = base.firstIllegal >= 0;
+    bool failed = false, stopped = base.pathStop.has_value();
+    for (const auto &target : plan.targets) {
+        failed |= !base.findings.at(target.index).trace.empty();
+        stopped |= base.findings.at(target.index).stop.has_value();
+    }
+    if (result.checks) {
+        stopped |= result.checks->initiation.stop || result.checks->closure.stop;
+        for (const auto &check : result.checks->exclusions)
+            stopped |= check.stop.has_value();
+    }
+    auto status = inconsistent                ? "INCONSISTENT"
+                  : failed                    ? "FAILED"
+                  : stopped || !result.checks ? "INCONCLUSIVE"
+                                              : "INVARIANT_FOUND";
+    std::ofstream out;
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    // Each query gets a file of its own for a second solver.
+    auto writeCheck = [&](const std::string &name, const Obligation &check) {
+        std::ofstream formula;
+        formula.exceptions(std::ios::badbit | std::ios::failbit);
+        formula.open(dir / (name + ".smt2"));
+        formula << check.formula;
+        formula.close();
+        out << R"({"status":")" << (check.stop ? "INCONCLUSIVE" : "UNSAT") << '"';
+        if (check.stop) out << R"(,"reason":")" << nameOf(*check.stop) << '"';
+        out << R"(,"formula":")" << name << R"(.smt2"})";
+    };
+    out.open(dir / "invariant.json");
+    out << R"({"schema":"kirimasim-formal/invariant/1","backend":"native","top":")" << model.top
+        << R"(","assumptions":[)";
+    writeAssumptions(out, model);
+    out << R"(],"depth":)" << result.depth << R"(,"targets":[)";
+    for (std::size_t i = 0; i < plan.targets.size(); ++i) {
+        const auto index = plan.targets[i].index;
+        out << (i ? "," : "") << R"({"id":")" << model.properties.at(index).id
+            << R"(","checks":{)";
+        writeBase(out, model, base, index, result.depth);
+        if (result.checks) {
+            out << R"(,"exclusion":)";
+            writeCheck("exclusion-" + std::to_string(i), result.checks->exclusions.at(i));
+        }
+        out << "}}";
+    }
+    out << ']';
+    if (const auto &search = result.search) {
+        out << R"(,"search":{"status":")"
+            << (search->stop        ? "INCONCLUSIVE"
+                : search->invariant ? "INVARIANT"
+                                    : "PATH")
+            << '"';
+        if (search->stop) out << R"(,"reason":")" << nameOf(*search->stop) << '"';
+        out << R"(,"frames":)" << search->frames << R"(,"queries":)" << search->queries << '}';
+    }
+    if (result.checks) {
+        out << R"(,"invariant":[)";
+        for (std::size_t i = 0; i < result.clauses.size(); ++i)
+            out << (i ? ",\"" : "\"") << result.clauses[i] << '"';
+        out << R"(],"checks":{"initiation":)";
+        writeCheck("initiation", result.checks->initiation);
+        out << R"(,"closure":)";
+        writeCheck("closure", result.checks->closure);
+        out << '}';
+    }
+    out << R"(,"status":")" << status << '"';
+    if (inconsistent) out << R"(,"first_illegal":)" << base.firstIllegal;
+    if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';
+    writeDetails(out, model, budget);
+    out << "}\n";
+    out.close();
+    std::cout << status << '\n';
+    return inconsistent ? 2 : failed ? 1 : stopped || !result.checks ? 4 : 0;
 }
 } // namespace native

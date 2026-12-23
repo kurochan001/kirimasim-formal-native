@@ -30,7 +30,7 @@ Bounded checking supports single-clock circuits with scalar and one-dimensional 
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
 | P3 | Arrays, reset, SVA and witness replay | Small memories, waveform export, replay checks, immediate assertions, fixed delays, consecutive repetition, sampled values, `disable iff` on inputs, asynchronous reset and `for` loops implemented. 36 of the 38 handbook exercises run as bounded checks. More language support planned |
-| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | Experimental k-induction over several assertions, also with `disable iff` and asynchronous reset, and P6 search optimization implemented. The eight proof exercises of the handbook pass. Other work planned |
+| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | Experimental k-induction over several assertions and automatic search for invariants, both also with `disable iff` and asynchronous reset, and P6 search optimization implemented. The eight proof exercises of the handbook pass. Other work planned |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
 
@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs twenty-nine local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, k-induction with one or several assertions and with resets, vectors, variable bit indices, combinational logic, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, sampled values, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs thirty local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, k-induction with one or several assertions and with resets, the search for invariants, vectors, variable bit indices, combinational logic, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, sampled values, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -207,6 +207,35 @@ Registers and memory words define a state. Inputs, reset pulses and values read 
 
 This experimental mode does not check certificates externally or issue the shared `report.json`.
 
+### Search for an invariant (experimental)
+
+`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` looks for a reason why an assertion holds at every sample. It needs neither K nor supporting assertions and accepts the same assertions as `--k-induct`. For the FIFO above, `ap_flags` alone has a `SAT` step for every K up to 8. The search proves it with an invariant of four clauses.
+
+```bash
+build/kirimasim-formal-native --find-invariant ap_flags fifo_formal fifo.sv out-inv
+cat out-inv/invariant.json
+```
+
+`invariant.json` (`kirimasim-formal/invariant/1`) lists the clauses in `invariant`. Each is an OR of register bits, such as `!count[0] || !past_valid || reference_count[0]`. All clauses together hold in every state that the design can reach under the assumptions, and no such state lets the assertion fail. An empty list means that the assertion holds from any state. Repeat the option to find one invariant for several assertions.
+
+The checker does not trust its own search. It reports an invariant only after the three checks of `--induct` return `UNSAT` in a new solver, with one `exclusion` for each assertion. It also writes each query to an SMT-LIB 2 file named in `formula`, so that another solver can repeat it. The answer should be `unsat`.
+
+```bash
+for query in out-inv/*.smt2; do yices-smt2 "$query"; done
+```
+
+| Result | Exit code | Meaning |
+| --- | --- | --- |
+| `INVARIANT_FOUND` | 0 | The invariant passed all checks |
+| `FAILED` | 1 | `checks.base.frames` of a target contains a failure from an initial state, found by the bounded search |
+| `INCONSISTENT` | 2 | The assumptions contradict each other within the first eight samples or before a failure |
+| `INCONCLUSIVE` | 4 | A time limit stopped the search or a check. `reason` gives the limit |
+
+- The search has no depth limit, so set `--total-timeout-s` for larger designs. Wide counters, deep pipelines and large memories can take very long.
+- `depth` is the number of samples that the bounded search covered. It covers eight samples first. A longer path to a failure is searched again up to that failure, so another assertion that fails later can still show `UNSAT`.
+- Assumptions that contradict each other only after the eighth sample are not reported. Run a normal bounded check as well.
+- This mode does not write `report.json` or issue the shared verdict `PROVEN`.
+
 ### View and replay a witness
 
 Use `--details` to include the signal table. Give the [replay tool](tools/replay.py) the report, property label and a new directory. Set `KIRIMASIM` to the path of a trusted kirimasim executable. Omit both `--source` and `--sim` to export only the testbench `stimulus.sv` and the two-state witness `witness.vcd`.
@@ -218,7 +247,7 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_pattern "$tmp/waves" \
   --source examples/shift.sv --sim "$KIRIMASIM"
 ```
 
-The tool also accepts `k-induction.json` with the assertion label. It replays only `checks.base.frames`, with any `reset_pulses`, from a `BASE_FAILED` report. A `STEP_SAT` trace can start in an unreachable state, so the tool exits with code 2 before creating the output directory.
+The tool also accepts `k-induction.json` or `invariant.json` with the assertion label. It replays only `checks.base.frames`, with any `reset_pulses`, from a `BASE_FAILED` or `FAILED` report. A `STEP_SAT` trace can start in an unreachable state, so the tool exits with code 2 before creating the output directory.
 
 With both options the tool simulates the original self-contained design in four-state mode and compares every input and state in `replay.vcd` just before each rising edge. A concurrent cover must hit on the final sample and have no hits on the shorter prefix. For an assertion, place the label and `assert property` or `assert (...)` together on their own line. Replay checks the source line, instance and time in the default failure diagnostic. An unverified replay, including an unsupported custom diagnostic or missing immediate cover counts, exits with 1 and retains the logs. Successful export or verification exits with 0. Argument and witness format errors exit with 2.
 
@@ -243,16 +272,16 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
 - `for` loops in clocked and combinational processes are unrolled if the start, condition and step are constant. The variable may be declared in the loop or in the module. It cannot be read outside its loops and does not appear in `trace`.
 - Integral parameters support defaults and child instance overrides. `$clog2` requires a constant argument. Enumerations and ordinary `case` statements are supported. The first matching item wins. An assertion may have `else $error("message");` with one string literal. This action is never executed.
 - always_ff and always, if/else, sequential blocks and nonblocking assignments. Within one process the last enabled assignment wins, and right-hand sides read the state before the update. Multiple drivers are rejected. The checker treats `unique if` and `priority if` as ordinary `if` statements and does not check violations of those qualifiers.
-- One asynchronous reset per clocked process, as in `always_ff @(posedge clk or negedge rst_n)`. The body must be a single `if` whose first branch tests the active level and assigns constants. The reset must copy or invert one scalar input, possibly through ports and continuous assignments. The search includes reset pulses between clock edges. A witness that needs one lists it in `reset_pulses` next to `trace`. `--k-induct` accepts such models and `--induct` rejects them. [Q28](docs/faq.md#q28-how-does-the-checker-treat-an-asynchronous-reset) gives the timing.
+- One asynchronous reset per clocked process, as in `always_ff @(posedge clk or negedge rst_n)`. The body must be a single `if` whose first branch tests the active level and assigns constants. The reset must copy or invert one scalar input, possibly through ports and continuous assignments. The search includes reset pulses between clock edges. A witness that needs one lists it in `reset_pulses` next to `trace`. `--k-induct` and `--find-invariant` accept such models and `--induct` rejects them. [Q28](docs/faq.md#q28-how-does-the-checker-treat-an-asynchronous-reset) gives the timing.
 - Named concurrent assert, assume and cover. Both `assert` and `assume` support same-cycle and next-cycle implications. Covers use sequences without implications.
 - Fixed delays `##N` (N ≥ 0) and consecutive repetition `[*M]` of a single expression (M ≥ 1). Each side may contain up to 256 terms after expansion. The entire property spans at most 256 samples. Each condition in an `assert` or `assume` is checked as it comes due. A `cover` requires a complete match. Variable lengths are unsupported.
 - Positions with a guaranteed previous sample accept one-argument `$past`, `$rose`, `$fell`, `$stable` and `$changed` without nesting. An immediate check may use them under a guard such as `if (past_valid)` if initial values make the guard false at sample 0. Rising and falling edges refer to the least significant bit. Stability and change compare the full expression. Search proceeds sample by sample for multi-sample assumptions or goals spanning three or more samples. `--induct` requires same-sample assumptions and simple targets.
-- `disable iff` and `default disable iff` in named concurrent properties. The condition may depend only on inputs. If it is true at any sample from the first through the last of an attempt, that attempt neither fails nor covers. An explicit condition replaces the default, and immediate assertions ignore it. An `assume` must fit in one sample. For properties spanning several samples, the condition must be an OR of terms that each read one input, without `always_comb` logic. `--antecedents` counts only triggers whose attempt is not canceled. `--k-induct` accepts models that use it and `--induct` rejects them. [Q27](docs/faq.md#q27-when-does-disable-iff-cancel-a-check) explains the timing.
+- `disable iff` and `default disable iff` in named concurrent properties. The condition may depend only on inputs. If it is true at any sample from the first through the last of an attempt, that attempt neither fails nor covers. An explicit condition replaces the default, and immediate assertions ignore it. An `assume` must fit in one sample. For properties spanning several samples, the condition must be an OR of terms that each read one input, without `always_comb` logic. `--antecedents` counts only triggers whose attempt is not canceled. `--k-induct` and `--find-invariant` accept models that use it and `--induct` rejects them. [Q27](docs/faq.md#q27-when-does-disable-iff-cancel-a-check) explains the timing.
 - Named immediate `assert`, `assume` and `cover` in `always` and `always_ff` at `@(posedge clk)`. Only statements selected by `if` and `case` are evaluated, using values before nonblocking updates. IDs include enclosing named blocks. Deferred checks and pass actions are rejected.
 - Assumptions are checked first at each sample. If the legal paths end partway, first_illegal and any counterexample found before it are kept. A next-cycle implication that only starts at the last sample is unfinished; check it with a greater depth.
 - Instance and generate scopes give properties paths relative to the top, such as `left.ap_sample` or `lane[1].unit.u.copy`. Connect child `clk` ports directly to the top clock. Connect each output to a whole signal matching width, sign and range. Register outputs appear once under their parent names. Open ports, `inout`, instance arrays and hierarchical references in expressions are unsupported.
 - Internal, one-dimensional, fixed-size unpacked memories of at most 256 words. Each word starts with an independent arbitrary value. Reads and clocked writes accept constant indices and address expressions of any width. An address outside the range writes nothing and reads an unknown value. A witness that needs such a value lists it in `unknown_reads`. [Q24](docs/faq.md#q24-what-does-an-address-outside-a-memory-read) gives details. Right-hand sides see the old contents. Each word appears in `trace` under a name such as `mem[0]`.
-- References to package or $unit signals, array ports, whole-array assignments, multiplication and division of signals, part-selects with a variable base, explicit X/Z except in an operand of `&&` or `||` that a constant left operand makes irrelevant, asynchronous resets driven by registers or several signals, multiple clocks, `disable iff` conditions that read registers, general SVA and unbounded proofs are outside the initial version. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
+- References to package or $unit signals, array ports, whole-array assignments, multiplication and division of signals, part-selects with a variable base, explicit X/Z except in an operand of `&&` or `||` that a constant left operand makes irrelevant, asynchronous resets driven by registers or several signals, multiple clocks, `disable iff` conditions that read registers and general SVA are outside the initial version. Only the experimental induction and invariant modes give results without a bound. Check important input combinations with explicit covers. General automatic vacuity checks are not implemented.
 - The default Z3 time limit is 3 seconds per query. Inputs must be trusted local files.
 
 ## Documents

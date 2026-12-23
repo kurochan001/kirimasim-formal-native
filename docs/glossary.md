@@ -21,8 +21,8 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | Legal path | A sequence of inputs and states that satisfies the initial conditions, the transition and every assumption up to that sample. Paths that violate an `assert` are also searched. |
 | Reachability | The question of whether a state that satisfies some condition can be reached from an initial state. Claiming that it is unreachable needs evidence that it cannot be reached, including beyond the length examined. |
 | BMC (Bounded Model Checking) | A method that unrolls the circuit in time up to a given length and searches for counterexamples and witnesses. The native checker uses it. |
-| Inductive invariant | A state predicate that includes all initial states and is preserved by every transition under the assumptions. `--induct` also checks for overlap with the goal. |
-| Unbounded proof | Shows that a property holds with no upper limit on time. Outside the current version. |
+| Inductive invariant | A state predicate that includes all initial states and is preserved by every transition under the assumptions. `--induct` also checks for overlap with the goal. `--find-invariant` looks for one automatically. |
+| Unbounded proof | Shows that a property holds with no upper limit on time. Only the experimental `--k-induct` and `--find-invariant` modes give such results, without the shared verdict `PROVEN`. |
 | Safety and liveness | "A forbidden state never occurs" is an example of safety; "every request is eventually answered" is an example of liveness. An unbounded "eventually" cannot be confirmed by observing a finite length alone. |
 
 ## Properties and time
@@ -70,6 +70,7 @@ The waveform below shows how samples, `|->`, `|=>` and `$past` relate. The value
 | SAT (Boolean Satisfiability) | The problem of whether some assignment of values makes a logical formula true. For example, no input makes `en && !en` true. |
 | SMT (Satisfiability Modulo Theories) | A framework that can also build the rules of integers, bit vectors and the like into logical formulas. |
 | k-induction | The base checks the first k observations from initial states. The step checks whether k successes from an arbitrary state imply one more success. Several assertions can support each other in one check. |
+| PDR (Property Directed Reachability) or IC3 | Looks for an inductive invariant without unrolling the circuit. It asks which states lead to a failure in one step, shows that they cannot be reached within a growing number of steps, and keeps the reasons as clauses. `--find-invariant` uses it. |
 | Z3 | An SMT solver. The native checker creates a Boolean for each signal at each sample, and asks whether the conditions placed on them can all hold at once. |
 | Model | In the context of solvers, a concrete assignment of values that satisfies the given conditions. When there are several, the output is one of them. |
 

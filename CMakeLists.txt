@@ -75,7 +75,7 @@ else()
 endif()
 add_executable(kirimasim-formal-native
   src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/sequence.cpp src/dependencies.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
-  src/induction.cpp src/k_induction.cpp src/report.cpp)
+  src/induction.cpp src/k_induction.cpp src/pdr.cpp src/invariant.cpp src/report.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
   KF_VERSION="${PROJECT_VERSION}" KF_SLANG_REV="${SLANG_REV}")
 option(KF_WARNINGS_AS_ERRORS "Treat warnings in the checker as errors" OFF)
@@ -106,6 +106,8 @@ if(BUILD_TESTING)
   add_test(NAME native-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/induction.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-k-induction COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_induction.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-invariants COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/invariants.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-k-resets COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_resets.py"
     $<TARGET_FILE:kirimasim-formal-native>)
