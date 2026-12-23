@@ -174,7 +174,7 @@ For a same-sample property over state only, the default candidate `P` negates th
 | `closure` | A transition from any state satisfying `P` under the current assumptions leads outside `P` |
 | `exclusion` | A state satisfying `P` admits the goal under the assumptions. Next-cycle implications use one transition and assumptions at both samples |
 
-Three `UNSAT` results give `ALL_UNSAT` (exit 0). Any `SAT` gives `CANDIDATE_REJECTED` (1). Remaining cases give `INCONCLUSIVE` (4). An undecided check includes a reason. The `frames` of a `SAT` check can start in an unreachable state. Check assumption consistency separately. This mode does not write `report.json`.
+Three `UNSAT` results give `ALL_UNSAT` (exit 0) if some path also satisfies the assumptions forever. Any `SAT` gives `CANDIDATE_REJECTED` (1). If all three are `UNSAT` but no legal path reaches sample `first_illegal`, the result is `INCONSISTENT` (2). Remaining cases give `INCONCLUSIVE` (4). An undecided check includes a reason. `legal_paths` holds the evidence for a path without an end in the same form as for [`--find-invariant`](#search-for-an-invariant-experimental). The `frames` of a `SAT` check can start in an unreachable state. This mode does not write `report.json`.
 
 ### k-induction (experimental)
 

@@ -143,8 +143,7 @@ int main(int argc, char **argv) {
             auto predicate = native::candidate(model, *options.target, options.invariant);
             if (!std::filesystem::create_directory(args[2]))
                 throw std::invalid_argument("output directory already exists");
-            auto result =
-                native::induct(model, {&predicate.target}, predicate.predicate, options.budget);
+            auto result = native::checkCandidate(model, predicate, options.budget);
             return native::reportInduction(model, predicate, result, options.budget, args[2]);
         }
         if (!options.kTargets.empty()) {

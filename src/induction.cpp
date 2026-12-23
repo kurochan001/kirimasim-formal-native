@@ -195,4 +195,32 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
     }
     return result;
 }
+
+CheckedCandidate checkCandidate(const Model &model, const Candidate &candidate,
+                                const Budget &budget) {
+    CheckedCandidate result;
+    result.checks = induct(model, {&candidate.target}, candidate.predicate, budget);
+    if (!result.checks.allUnsat()) return result;
+    result.paths =
+        legalPaths(model, {{Property::Assert, "", {}, {{0, candidate.predicate}}}}, budget);
+    const int end = result.paths->firstIllegal;
+    if (end < 0) return result;
+
+    // The bounded search has to confirm the contradiction. Other goals do not matter.
+    auto bounded = model;
+    std::erase_if(bounded.properties, [&](const Property &p) {
+        return p.kind != Property::Assume && p.id != candidate.target.id;
+    });
+    const auto base = search(bounded, end + 1, budget);
+    if (base.firstIllegal == end) {
+        result.paths.reset();
+        result.firstIllegal = end;
+    } else if (base.pathStop) {
+        result.paths->firstIllegal = -1;
+        result.paths->stop = base.pathStop;
+    } else {
+        throw std::logic_error("the bounded search does not confirm the contradiction");
+    }
+    return result;
+}
 } // namespace native

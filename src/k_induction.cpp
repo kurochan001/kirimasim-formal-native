@@ -103,9 +103,7 @@ KInduction kInduct(const Model &model, const KPlan &plan, int k, const Budget &b
     result.base = search(model, result.depth, budget);
     for (const auto &target : plan.targets)
         result.steps.push_back(checkStep(model, plan, target.step, k, budget));
-    if (!result.base.allUnsat() || std::ranges::any_of(result.steps, [](const Obligation &step) {
-            return step.stop || !step.trace.empty();
-        }))
+    if (!result.base.allUnsat() || !std::ranges::all_of(result.steps, &Obligation::unsat))
         return result;
 
     // The assertions now hold on every legal path. Those that read one sample
