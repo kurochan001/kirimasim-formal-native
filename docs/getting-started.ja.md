@@ -1,6 +1,6 @@
 # フォーマル検証入門 〜 1ビットの反例を読む
 
-[English](getting-started.md) · [README](../README.ja.md) · [用語集](glossary.ja.md) · [よくある質問](faq.ja.md)
+[English](getting-started.md) · [README](../README.ja.md) · [証明の手引き](unbounded-proofs.ja.md) · [用語集](glossary.ja.md) · [よくある質問](faq.ja.md)
 
 **`en` が 1 だったら、次のクロックで見る `q` は必ず反転しているでしょうか。**
 
@@ -142,6 +142,8 @@ python3 -m json.tool "$work/off/report.json"
 | `cp_high` | `COVERED` | `COVERED` | `NOT_REACHED` |
 | 全体 | `BOUNDED_SAFE`（0） | `FAILED`（1） | `INCONCLUSIVE`（4） |
 
+![入門の壊した toggle で、仮定 a_off の有無を比べた図。左は仮定なし。すべての入力と初期値の列を調べるので、ap_flip の違反と cp_high の到達例の両方が見つかり、全体は FAILED。右は en を常に 0 とする仮定 a_off を加えた場合。調べる範囲が狭まり、違反も到達例も範囲の外に出る。ap_flip は BOUNDED_SAFE、cp_high は NOT_REACHED、全体は INCONCLUSIVE。不具合は回路に残っている。](diagrams/assume-assert-cover.ja.svg)
+
 `a_off` があると、`ap_flip` の前提である `en=1` が一度も成立しません。規則を適用する機会がないまま成立することを**空虚な成立**と呼びます。ここでは `cp_high` の未達が、反転を試せていないことに気付く手掛かりです。`en` がずっと 0 の入力列は存在するので、仮定は満たせます。
 
 実際の検証では、仮定ごとに根拠となる外部仕様を確認します。反転のきっかけそのものを調べたいなら、`q` の値も要求する `cp_high` に加え、次のようなカバーをモジュール内に置けます。
@@ -156,4 +158,13 @@ cp_enable: cover property (@(posedge clk) en);
 2. その規則を `assert` に、きっかけの「書き込み許可が 0」を `cover` にします。きっかけが最終サンプルでしか起きない場合は深さを増やします。
 3. 反例が出たら、初期状態と入力列が仕様上許されるか、観測時点が合っているか、RTL の更新式が正しいかを順に確かめます。
 
-[FAQ の深さを変える実験](faq.ja.md#深さの決め方)では、同じ不具合に対して 2 サンプルで成功し、3 サンプルで失敗する例を試せます。記号の読み方は[用語集](glossary.ja.md#プロパティと時間)にあります。
+## 次に読むもの
+
+| 知りたいこと | 資料 |
+|---|---|
+| 深さを 1 つ変えると結果が変わる例 | [FAQ の深さを変える実験](faq.ja.md#深さの決め方) |
+| 深さに限りなく成り立つことを示す方法 | [検査の選び方と、深さに限りのない証明](unbounded-proofs.ja.md) |
+| 自分の設計で使える書き方と、拒否されたときの直し方 | [対応構文の一覧](supported-syntax.ja.md) |
+| 複数のファイルに分かれた設計の検査 | [FAQ の Q32](faq.ja.md#q32-複数のファイルに分かれた設計はどう検査しますか) |
+| `report.json` の項目と CI での使い方 | [リファレンス](reference.ja.md) |
+| 記号の読み方 | [用語集](glossary.ja.md#プロパティと時間) |

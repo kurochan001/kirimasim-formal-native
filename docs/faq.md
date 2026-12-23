@@ -1,8 +1,8 @@
 # FAQ on formal verification
 
-[日本語](faq.ja.md) · [README](../README.md) · [Introduction to formal verification](getting-started.md) · [Glossary](glossary.md)
+[日本語](faq.ja.md) · [README](../README.md) · [Introduction to formal verification](getting-started.md) · [Glossary](glossary.md) · [Reference](reference.md) · [Supported syntax](supported-syntax.md)
 
-[Your first check](#your-first-check) · [Choosing the depth](#choosing-the-depth) · [Reading the verdicts](#reading-the-verdicts) · [Assumptions and the initial state](#assumptions-and-the-initial-state) · [Problems when running](#problems-when-running)
+[Your first check](#your-first-check) · [Choosing the depth](#choosing-the-depth) · [Reading the verdicts](#reading-the-verdicts) · [Assumptions and the initial state](#assumptions-and-the-initial-state) · [Problems when running](#problems-when-running) · [Using it on your own design](#using-it-on-your-own-design)
 
 ## Your first check
 
@@ -164,9 +164,11 @@ First check the exit code and standard error. Common causes are the following.
 | `disable iff across samples ...` | A property spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
 | `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
 
+Look for any other `invalid or unsupported: …` in the [rewrites of the list of supported syntax](supported-syntax.md#rewriting-what-is-rejected).
+
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The current native checker handles the constructs listed in the [supported scope in the README](../README.md#scope). First narrow the design down to a single top, one-bit signals, `@(posedge clk)` and simple named properties. Multi-bit addition, subtraction and constant slices are supported. Part-selects with a variable base, hierarchical references in expressions and asynchronous resets that need two signals at once are outside the current scope. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The checker accepts only constructs that it is known to translate correctly. If it skipped the rest silently, it would report behavior as safe that it never checked. The [list of supported syntax](supported-syntax.md) gives the conditions, with [rewrites](supported-syntax.md#rewriting-what-is-rejected) for common cases. For example, move an `import` outside the module and turn `inside` into an OR of `==`. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -220,6 +222,8 @@ If the first state of the path is unreachable, either increase K or state why it
 
 ### Q27. When does `disable iff` cancel a check?
 
+![A check of req |=> ack where req is 1 at sample 0 and ack is 0 at sample 1. Cancellation counts from just after the edge of sample 0 to just after the edge of sample 1. For an input rst: 1, always 0 gives FAILED. 2, 1 at sample 1 cancels. 3, 1 only from sample 2 gives FAILED. For a register r: 4, rising at the edge of sample 1 and seen as 1 at sample 2 cancels. 5, falling at the edge of sample 0 gives FAILED. Inputs change some time after an edge. Registers change right after it.](diagrams/disable-iff.svg)
+
 Take `p: assert property (@(posedge clk) disable iff (rst) req |=> ack);` with a request at sample 0 and no `ack` at sample 1. The first and the last sample both count.
 
 | `rst` | Verdict for this request |
@@ -256,6 +260,8 @@ Take `always_ff @(posedge clk or posedge rst) if (rst) q <= 0; else q <= d;`. Th
 | Low at both, without a pulse | `d` at sample N−1 |
 
 The first value of an input also counts as a change, so a reset that is high at sample 0 has already cleared `q`. The search covers the last two rows as alternatives. A pulse of zero width, where `rst` returns within the same time step, is not modeled.
+
+![The waveform of always_ff @(posedge clk or posedge rst) if (rst) q <= 0; else q <= d; with d always 1. A pulse of rst between samples 1 and 2 clears q at once. At sample 2 rst is 0 and q is 0. The pulse is not in the trace, so reset_pulses records it with before_sample 2. When rst rises before sample 3, q falls at once and is observed as 0 at samples 3 and 4. The observed values are 0, 0, 0, 1, 0 for rst and 1, 1, 0, 0, 0 for q.](diagrams/async-reset.svg)
 
 `trace` holds only sampled values. If a goal cannot be reached this early without a pulse, the report lists the pulses separately, for example `"reset_pulses":[{"input":"rst","before_sample":1}]`. The [replay tool](../tools/replay.py) drives them.
 
@@ -354,3 +360,59 @@ timeout 120 build/kirimasim-formal-native toggle 256 examples/toggle.sv out-limi
 ```
 
 If a run reaches the memory limit, a smaller `DEPTH`, fewer goals in one run or a smaller memory in the design helps. After a stop the checker usually reacts within a few hundredths of a second. The slowest of 67 stops in the middle of heavy searches took 0.5 s.
+
+## Using it on your own design
+
+### Q32. How do I check a design that is split over several files?
+
+The checker takes one file. Create a new file for the check and read the design into it with `` `include ``. The design files stay unchanged. The assertions can live in the module for the check, separate from the RTL.
+
+```bash
+exe=build/kirimasim-formal-native
+work=$(mktemp -d)
+mkdir "$work/rtl"
+cat > "$work/rtl/counter.sv" <<'SV'
+module counter #(parameter int W = 8) (
+    input logic clk, rst, en, output logic [W-1:0] n);
+  always_ff @(posedge clk) if (rst) n <= 0; else if (en) n <= n + 1;
+endmodule
+SV
+cat > "$work/counter_formal.sv" <<'SV'
+`include "rtl/counter.sv"
+module counter_formal(input logic clk, rst, en);
+  logic [3:0] n;
+  counter #(.W(4)) u(.*);
+  ap_hold: assert property (@(posedge clk) !rst && !en |=> $stable(n));
+  cp_full: cover property (@(posedge clk) n == 4'd15);
+endmodule
+SV
+"$exe" counter_formal 5 "$work/counter_formal.sv" "$work/out"
+```
+
+| Goal | How to write it |
+|---|---|
+| Add files | List more `` `include `` lines. Modules and packages can come in any order. Paths are relative to the file that contains the line. |
+| Define a macro | There is no option like `-D`. Write `` `define FORMAL `` or similar before the `` `include ``. |
+| Reduce widths and depths | Override parameters, as in `#(.W(4))`. The result then applies only to a design of that size. |
+| Check an internal signal | References such as `u.state` are not supported. Put the assertion inside the design or add an output port. |
+| Use only some of the outputs | Connect every output to a signal of the same width. Declare a signal for unused outputs too. |
+
+A file with only the top module stops with `slang rejected source`, because the child modules are missing.
+
+### Q33. What can I change if a check is slow?
+
+First use a report with `--details` to see which goals have a small `checked_samples`.
+
+| Symptom | What to try |
+|---|---|
+| Much slower with each increase in depth | Use only the depth that you need. A FIFO in the benchmarks took about twice the work for each further sample. To cover every sample, [`--find-invariant`](unbounded-proofs.md) can be faster than a greater depth. |
+| Many unrelated goals | Split them over several files for the check and run them separately. With independent counters this reduced the work by a factor of 1.5 to 4. It helps little if one goal dominates. |
+| Wide data or large memories | Check a version made smaller by parameters first. |
+| `reason` is `query_timeout` | Raise `--query-timeout-ms`. The default is 3 s per query. |
+| Very different times from run to run at depths of 32 or more | Use a machine that is less busy. The shortcut for long bounds has a short time limit. The verdict does not change. |
+
+The [performance record](notes/performance-2026-12-23.md) has the measurements and their conditions.
+
+### Q34. How do I use it in CI?
+
+Accept only exit code 0 and set `--total-timeout-s`. Exit code 4 means undecided, so do not count it as a pass. The reference has a script and further advice under [use in scripts and CI](reference.md#use-in-scripts-and-ci).

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="716" viewBox="0 0 960 716">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">How to proceed</title>
+  <desc id="desc">Four stages. 1. Write asserts and covers. 2. Run a bounded check. After FAILED, read the trace, decide whether the RTL, the specification or an assumption is wrong, fix it and run again. After INCONCLUSIVE, increase the depth or review strict assumptions if a cover is not reached, and raise the limit after a timeout. After a success go to 3. 3. Check every sample with --find-invariant. FAILED gives a deeper counterexample. INVARIANT_FOUND finishes the work. INCONCLUSIVE leads to 4. 4. Add supporting assertions and check them together with --k-induct. After STEP_SAT, add an assertion that excludes the first state of the frames and repeat. ALL_UNSAT finishes the work.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="714" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">How to proceed</text>
+  <text x="32" y="74" class="note">Follow the left column from the top. The right side shows what to do after each verdict.</text>
+  <rect x="32" y="98" width="392" height="64" rx="10" class="box"/>
+  <text x="48" y="125" class="step">1. Write asserts and covers</text>
+  <text x="48" y="147" class="detail">One rule to keep and one event to see at a time</text>
+  <path d="M228 162 V194" class="arrow"/>
+  <rect x="32" y="196" width="392" height="150" rx="10" class="self"/>
+  <text x="48" y="223" class="step">2. Run a bounded check</text>
+  <text x="48" y="244" class="code">kirimasim-formal-native TOP DEPTH …</text>
+  <text x="48" y="266" class="detail">Start with a small depth. It is fast and every</text>
+  <text x="48" y="285" class="detail">counterexample starts in an initial state</text>
+  <rect x="536" y="196" width="392" height="86" rx="10" class="stop"/>
+  <text x="552" y="220" class="step mono">FAILED</text>
+  <text x="552" y="241" class="detail">Read the trace backwards from sample.</text>
+  <text x="552" y="260" class="detail">Fix the RTL, the specification or the assumption</text>
+  <rect x="536" y="294" width="392" height="86" rx="10" class="stop"/>
+  <text x="552" y="318" class="step mono">INCONCLUSIVE</text>
+  <text x="552" y="339" class="detail">Cover not reached: go deeper or relax assumptions</text>
+  <text x="552" y="358" class="detail">Timeout: raise the limit or shrink the design</text>
+  <path d="M424 239 H534" class="arrow"/>
+  <path d="M424 337 H534" class="arrow"/>
+  <path d="M228 346 V406" class="arrow"/>
+  <text x="240" y="380" class="code">BOUNDED_SAFE</text>
+  <rect x="32" y="408" width="392" height="112" rx="10" class="self"/>
+  <text x="48" y="435" class="step">3. Check every sample</text>
+  <text x="48" y="456" class="code">--find-invariant LABEL --total-timeout-s 60</text>
+  <text x="48" y="478" class="detail">Needs no K and no supporting assertion</text>
+  <rect x="536" y="398" width="392" height="64" rx="10" class="stop"/>
+  <text x="552" y="422" class="step mono">FAILED</text>
+  <text x="552" y="443" class="detail">A deeper counterexample. Read it as in stage 2</text>
+  <rect x="536" y="474" width="392" height="64" rx="10" class="result"/>
+  <text x="552" y="498" class="step mono">INVARIANT_FOUND</text>
+  <text x="552" y="519" class="detail">Done. invariant.json holds the reason</text>
+  <path d="M424 430 H534" class="arrow"/>
+  <path d="M424 506 H534" class="arrow"/>
+  <path d="M228 520 V566" class="arrow"/>
+  <text x="240" y="548" class="code">INCONCLUSIVE</text>
+  <rect x="32" y="568" width="392" height="112" rx="10" class="self"/>
+  <text x="48" y="595" class="step">4. Add supporting assertions</text>
+  <text x="48" y="616" class="code">--k-induct LABEL --k-induct SUPPORT</text>
+  <text x="48" y="638" class="detail">Checks them together, each supporting the others</text>
+  <rect x="536" y="556" width="392" height="64" rx="10" class="stop"/>
+  <text x="552" y="580" class="step mono">STEP_SAT</text>
+  <text x="552" y="601" class="detail">Exclude the first state of the frames and repeat stage 4</text>
+  <rect x="536" y="632" width="392" height="64" rx="10" class="result"/>
+  <text x="552" y="656" class="step mono">ALL_UNSAT</text>
+  <text x="552" y="677" class="detail">Done. All of these assertions hold</text>
+  <path d="M424 588 H534" class="arrow"/>
+  <path d="M424 664 H534" class="arrow"/>
+</svg>

@@ -1,0 +1,259 @@
+# Reference
+
+[日本語](reference.ja.md) · [README](../README.md) · [Supported syntax](supported-syntax.md) · [Glossary](glossary.md) · [FAQ](faq.md)
+
+[Command forms](#command-forms) · [Options](#options) · [Exit codes](#exit-codes) · [Files in the output directory](#files-in-the-output-directory) · [report.json](#reportjson) · [induction.json](#inductionjson) · [k-induction.json](#k-inductionjson) · [invariant.json](#invariantjson) · [Shared entries](#shared-entries) · [Use in scripts and CI](#use-in-scripts-and-ci)
+
+This page lists the arguments of the command and the entries of its JSON files. The [README](../README.md#running) explains how to use them and the [guide to proofs](unbounded-proofs.md) which check to choose.
+
+## Command forms
+
+Put these arguments after `kirimasim-formal-native`.
+
+| Arguments | Check | Result file |
+|---|---|---|
+| `TOP DEPTH SOURCE.sv NEW_DIR` | Bounded check | `report.json` |
+| `--k-induct LABEL TOP K SOURCE.sv NEW_DIR` | k-induction | `k-induction.json` |
+| `--find-invariant LABEL TOP SOURCE.sv NEW_DIR` | Search for an invariant | `invariant.json` |
+| `--induct LABEL TOP SOURCE.sv NEW_DIR` | Check of your own candidate | `induction.json` |
+| `--help`, `--version` | Usage, versions | None |
+
+| Argument | Value |
+|---|---|
+| `TOP` | The name of the top module |
+| `DEPTH` | The number of samples, 2 to 256 |
+| `K` | The number of successful observations in a row that the step assumes, 1 to 255 |
+| `SOURCE.sv` | The file to check. Exactly one |
+| `NEW_DIR` | The output directory. It must not exist yet, but its parent must |
+| `LABEL` | The name of a property, relative to the top, such as `u.ap_x` inside a child |
+
+## Options
+
+| Option | Value | Default | Checks | Effect |
+|---|---|---|---|---|
+| `--details` | None | Off | Bounded | Adds reasons, limits, the signal table and versions to `report.json` |
+| `--antecedents` | None | Off | Bounded | Also checks whether the antecedent of each assertion can hold. Turns on `--details` |
+| `--query-timeout-ms` | 1 to 2147483647 | 3000 | All | Limit for one solver query in milliseconds |
+| `--total-timeout-s` | 1 to 2147483647 | None | All | Limit from startup in seconds |
+| `--memory-limit-mb` | 1 to 2147483647 | None | All | Limit for what Z3 allocates in MiB |
+| `--k-induct` | Label | – | k-induction | Repeat it to check several assertions together |
+| `--find-invariant` | Label | – | Search for an invariant | Repeat it to find one invariant for several assertions |
+| `--induct` | Label | – | Candidate | Selects one `assert` or `cover` |
+| `--invariant` | Expression | The negated goal | Candidate | A candidate that reads registers only |
+
+- Options can stand anywhere. Both `--total-timeout-s 60` and `--total-timeout-s=60` work.
+- After `--`, words that start with `-` are positional arguments too.
+- In a bounded check each limit also turns on `--details`. The JSON files of the other checks always hold the details.
+- An option can be repeated only to give another label to `--k-induct` or `--find-invariant`.
+
+## Exit codes
+
+| Exit code | Bounded check | `--k-induct` | `--find-invariant` | `--induct` |
+|---:|---|---|---|---|
+| 0 | `BOUNDED_SAFE`, `COVERED` | `ALL_UNSAT` | `INVARIANT_FOUND` | `ALL_UNSAT` |
+| 1 | `FAILED` | `BASE_FAILED` | `FAILED` | `CANDIDATE_REJECTED` |
+| 2 | `INCONSISTENT` | `INCONSISTENT` | `INCONSISTENT` | `INCONSISTENT` |
+| 4 | `INCONCLUSIVE` | `STEP_SAT`, `INCONCLUSIVE` | `INCONCLUSIVE` | `INCONCLUSIVE` |
+
+Every check can also end without a verdict of its own.
+
+| End | Meaning | Output directory |
+|---|---|---|
+| Exit code 2 with `invalid or unsupported: …` | A problem with the arguments, the input file or its syntax | Not created |
+| Exit code 3 with `error: …` | A problem at run time, such as a failed write | May remain |
+| A signal | Stopped from outside. The report keeps the results so far ([Q31](faq.md#q31-what-is-left-if-i-stop-a-run-or-it-runs-out-of-memory)) | Holds a report |
+
+The verdict also goes to standard output as one line.
+
+## Files in the output directory
+
+| File | Written | Contents |
+|---|---|---|
+| `report.json`, `k-induction.json`, `invariant.json`, `induction.json` | One per check | Verdict and evidence. It gets this name once it is complete |
+| `initiation.smt2`, `closure.smt2`, `exclusion-0.smt2`, … | When `--find-invariant` has checked an invariant | The queries of the three checks, with one `exclusion` per assertion |
+| `continuation.smt2` | When a proof showed that every legal state has a legal successor | The query that looks for a state without one |
+| `*.part` | When the process was killed while writing | Incomplete. Do not use it |
+
+Another solver agrees if it answers `unsat` to every `.smt2` file.
+
+## report.json
+
+The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with `--details`, `--antecedents` or a limit.
+
+| Entry | Present | Meaning |
+|---|---|---|
+| `schema`, `backend` | Always | Name of the format and `native` |
+| `top`, `depth` | Always | Values of the arguments |
+| `assumptions` | Always | Names of the `assume`s in use |
+| `properties` | Always | One result per goal, see the next table |
+| `status` | Always | Overall verdict |
+| `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
+| `signals` | If a signal is wider than one bit, or details | [Signal table](#signal-table-limits-and-versions) |
+| `budget`, `versions` | Details | [Limits and versions](#signal-table-limits-and-versions) |
+| `stop_reason` | If the search stopped early (details), or after a signal | [Reason](#reasons) |
+
+Elements of `properties`:
+
+| Entry | Present | Meaning |
+|---|---|---|
+| `id`, `kind` | Always | Name, and `assert` or `cover` |
+| `status` | Always | `BOUNDED_SAFE`, `FAILED` or `INCONCLUSIVE` for an `assert`. `COVERED`, `NOT_REACHED` or `INCONCLUSIVE` for a `cover` |
+| `sample` | With evidence | Sample of the failure or hit |
+| `trace` | With evidence | Inputs and states from sample 0 to `sample`. `reset_pulses` and `unknown_reads` can stand beside it |
+| `reason` | Details | [Reason](#reasons) |
+| `checked_samples` | Details | Number of samples checked from the start. With evidence it is `sample + 1` |
+| `antecedent` | With `--antecedents`, for an implication or an immediate `assert` | Result for the antecedent. `status` is `REACHED`, `NOT_REACHED` or `INCONCLUSIVE`. `sample` is where the antecedent holds and `completion_sample` is the last sample of the consequent |
+
+The overall `status` is the first row that applies.
+
+| Order | Condition | `status` |
+|---:|---|---|
+| 1 | No path satisfies the assumptions any more | `INCONSISTENT` |
+| 2 | An `assert` failed | `FAILED` |
+| 3 | A goal is undecided or a `cover` was not reached | `INCONCLUSIVE` |
+| 4 | There is an `assert` | `BOUNDED_SAFE` |
+| 5 | Only `cover`s, all reached | `COVERED` |
+
+## induction.json
+
+The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
+
+| Entry | Meaning |
+|---|---|
+| `target` | `id` and `kind` of the selected goal |
+| `invariant` | The candidate that was checked |
+| `checks.initiation` | Search for an initial state outside the candidate |
+| `checks.closure` | Search for one step from a state inside the candidate to a state outside |
+| `checks.exclusion` | Search for a state inside the candidate where the goal holds |
+| `legal_paths` | Evidence for a [path without an end](#paths-without-an-end) once all three are `UNSAT` |
+
+The `status` of each check is `UNSAT`, `SAT` or `INCONCLUSIVE`. `SAT` comes with a list of states in `frames` and `INCONCLUSIVE` with a `reason`.
+
+## k-induction.json
+
+The `schema` is `kirimasim-formal/k-induction/1`.
+
+| Entry | Meaning |
+|---|---|
+| `k` | The argument K |
+| `first_sample` | The first sample that is checked, 0 or 1 |
+| `simple_path` | Always `true`. Paths that visit a state twice are excluded |
+| `step_history_samples` | 1 if the step also reads one earlier sample |
+| `target`, `checks` | Name and results for a single label |
+| `targets[].id`, `targets[].checks` | Name and results of each assertion for several labels |
+| `checks.base` | The check from the initial states. `status` and `checked_samples`, with `sample` and `frames` for `SAT` |
+| `checks.step` | The check from any state, with `frames` for `SAT` |
+| `legal_paths` | Evidence for a [path without an end](#paths-without-an-end) once the base and all steps are `UNSAT` |
+
+## invariant.json
+
+The `schema` is `kirimasim-formal/invariant/1`.
+
+| Entry | Meaning |
+|---|---|
+| `depth` | Number of samples that the bounded search covered |
+| `targets[].id` | Name of the assertion |
+| `targets[].checks.base` | Result of the bounded search. With `SAT`, `sample` and `frames` are a real counterexample |
+| `targets[].checks.exclusion` | Whether the invariant rules out a failure of this assertion |
+| `search.status` | `INVARIANT` (found), `PATH` (a path to a failure was found) or `INCONCLUSIVE` |
+| `search.frames`, `search.queries` | Number of levels searched and of queries, as a hint about cost |
+| `invariant` | List of clauses. The invariant is all of them joined by `&&`. An empty list holds in every state |
+| `checks.initiation`, `checks.closure` | Whether the invariant holds initially and every step keeps it |
+| `legal_paths` | Evidence for a [path without an end](#paths-without-an-end) once all checks pass |
+
+A `formula` inside `checks` names the matching `.smt2` file.
+
+## Shared entries
+
+### Evidence
+
+`trace` and `frames` have the same form. Each element is one sample and maps signal names to values.
+
+| Entry | Meaning |
+|---|---|
+| A one-bit value | The number `0` or `1` |
+| A wider value | A binary string of exactly that width, starting with the leftmost declared bit |
+| `reset_pulses[].input`, `.before_sample` | An asynchronous reset that was active only between samples, and the sample after it |
+| `unknown_reads[].memory`, `.sample` | A read outside a memory that the evidence needs |
+
+### Reasons
+
+| `reason` | Meaning | What to do |
+|---|---|---|
+| `witness` | There is a counterexample or a hit | Read `trace` |
+| `bound_exhausted` | Checked to the requested depth | Increase `DEPTH` if that is not enough |
+| `query_timeout` | One query reached its limit. Other goals go on | Raise `--query-timeout-ms` |
+| `total_timeout` | The run reached its limit | Raise `--total-timeout-s` or check fewer goals |
+| `memory_limit` | The memory limit was reached | Raise it, or reduce `DEPTH` or the memories |
+| `interrupted` | A signal stopped the run | Find out what sent it |
+| `unknown` | The solver gave no answer for another reason | Reproduce it with a smaller design |
+| `inconsistent` | The legal paths ended early | Review `first_illegal` and the assumptions |
+
+- `stop_reason` appears if the check for a legal path was undecided, or if the total time, the memory limit or a signal ended the search. After a signal it is also in the short report without details.
+- `checked_samples` counts observed samples. Even for an implication that is due at the next sample, it is 1 once sample 0 has been observed.
+- If the run stops while evidence is being simplified, a reset pulse or an unknown read that is not needed can remain. The evidence is still correct.
+
+### Paths without an end
+
+A proof says nothing about samples that no legal path reaches. The checker therefore also shows that some path satisfies the assumptions forever.
+
+| Entry of `legal_paths` | Meaning |
+|---|---|
+| `status` | `ENDLESS` (there is one) or `INCONCLUSIVE` |
+| `formula` | The query which showed that every legal sample has a legal successor (`continuation.smt2`) |
+| `loop_start`, `sample`, `frames` | A path whose last sample has the same state and inputs as `loop_start` |
+| `reason`, `checked_samples` | Why it is undecided, and the number of samples examined |
+
+### Signal table, limits and versions
+
+| Entry | Meaning |
+|---|---|
+| `signals.<name>.kind` | `input` or `state`. `clk` and combinational signals are left out |
+| `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range |
+| `signals.<name>.storage` | Hierarchical name of a child's register that is recorded under the parent's signal (details) |
+| `budget.query_timeout_ms`, `.total_timeout_s` | Limits in use, `null` for none |
+| `budget.memory_limit_mb` | Memory limit, only if set |
+| `versions.native`, `.slang`, `.slang_revision`, `.z3` | Versions of the checker and its dependencies |
+
+## Use in scripts and CI
+
+The exit code alone decides. **Do not count 4 as a pass.** Both a timeout and a `cover` that was not reached give 4.
+
+```bash
+exe=build/kirimasim-formal-native
+out=$(mktemp -d)
+failed=0
+while read -r top depth file; do
+  rc=0
+  "$exe" --total-timeout-s 60 "$top" "$depth" "$file" "$out/$top" || rc=$?
+  if [ "$rc" -ne 0 ]; then echo "$top: exit $rc, see $out/$top"; failed=1; fi
+done <<'LIST'
+toggle 5 examples/toggle.sv
+shift 6 examples/shift.sv
+LIST
+echo "failed=$failed"
+```
+
+The Python standard library is enough to list the result of each goal.
+
+```bash
+python3 - "$out/shift/report.json" <<'PY'
+import json, sys
+report = json.load(open(sys.argv[1]))
+print(report["status"])
+for goal in report["properties"]:
+    print(goal["id"], goal["status"], goal["reason"], goal["checked_samples"])
+PY
+```
+
+```text
+BOUNDED_SAFE
+ap_shift BOUNDED_SAFE bound_exhausted 6
+ap_hold BOUNDED_SAFE bound_exhausted 6
+cp_pattern COVERED witness 5
+```
+
+- After a failure, keep the whole output directory as a CI artifact. With its `trace` you can [replay](../README.md#view-and-replay-a-witness) the failure on your machine.
+- Set `--total-timeout-s` below the time limit of the CI job. If the checker stops first, its partial results remain.
+- On a busy machine the same check can run out of time. Leave a wide margin above the time you measured.
+- The values in `trace` are one example chosen by the solver. In regression tests compare `status` and `sample`, not the `trace` itself.

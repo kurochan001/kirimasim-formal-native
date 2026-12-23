@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="520" viewBox="0 0 960 520">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">それぞれの検査が確かめる範囲</title>
+  <desc id="desc">横軸をサンプルとして、4 つの検査が確かめる範囲を比べた図。有界検査は、深さ 5 ならサンプル 0 から 4 までを調べ、その先は調べない。k 帰納法は、K = 3 なら基底で最初の 3 回を調べ、帰納段階で「K 回続けて成り立てば次も成り立つ」ことを示して残りすべてを補う。不変条件の探索は、到達できるどの状態でも成り立ち、違反を除く条件を見つけて、すべてのサンプルを一度に示す。--induct は自分で書いた候補について同じことを調べる。成功したときの判定は順に BOUNDED_SAFE、ALL_UNSAT、INVARIANT_FOUND、ALL_UNSAT。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="518" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">それぞれの検査が確かめる範囲</text>
+  <text x="32" y="74" class="note">横軸はサンプルです。色の付いた帯が、成功したときに確かめたと言える範囲です。</text>
+  <text x="316" y="112" class="small middle">0</text>
+  <path d="M316 120 V472" class="grid"/>
+  <text x="372" y="112" class="small middle">1</text>
+  <path d="M372 120 V472" class="grid"/>
+  <text x="428" y="112" class="small middle">2</text>
+  <path d="M428 120 V472" class="grid"/>
+  <text x="484" y="112" class="small middle">3</text>
+  <path d="M484 120 V472" class="grid"/>
+  <text x="540" y="112" class="small middle">4</text>
+  <path d="M540 120 V472" class="grid"/>
+  <text x="629.6" y="112" class="small middle">…</text>
+  <text x="910" y="112" class="small end">∞（終わりなし）</text>
+  <text x="32" y="152" class="step mono">TOP DEPTH</text>
+  <text x="32" y="172" class="detail">有界検査（深さ 5）</text>
+  <text x="32" y="191" class="code">BOUNDED_SAFE</text>
+  <text x="32" y="238" class="step mono">--k-induct</text>
+  <text x="32" y="258" class="detail">k 帰納法（K = 3）</text>
+  <text x="32" y="277" class="code">ALL_UNSAT</text>
+  <path d="M32 210 H928" class="grid"/>
+  <text x="32" y="324" class="step mono">--find-invariant</text>
+  <text x="32" y="344" class="detail">不変条件の探索</text>
+  <text x="32" y="363" class="code">INVARIANT_FOUND</text>
+  <path d="M32 296 H928" class="grid"/>
+  <text x="32" y="410" class="step mono">--induct</text>
+  <text x="32" y="430" class="detail">自分で書いた候補の検査</text>
+  <text x="32" y="449" class="code">ALL_UNSAT</text>
+  <path d="M32 382 H928" class="grid"/>
+  <rect x="302" y="142" width="252" height="44" rx="8" class="self"/>
+  <text x="316" y="169" class="detail">0 〜 DEPTH − 1 を順に調べる</text>
+  <rect x="560" y="142" width="356" height="44" rx="8" class="group"/>
+  <text x="576" y="169" class="detail">調べていない（安全とは言えない）</text>
+  <rect x="302" y="228" width="140" height="44" rx="8" class="self"/>
+  <text x="316" y="255" class="detail">基底：最初の K 回</text>
+  <rect x="448" y="228" width="468" height="44" rx="8" class="result"/>
+  <text x="464" y="255" class="detail">帰納段階：K 回続けて成り立てば、次も成り立つ</text>
+  <rect x="302" y="314" width="614" height="44" rx="8" class="result"/>
+  <text x="316" y="341" class="detail">到達できるどの状態でも成り立つ条件を見つけ、違反がないことを示す</text>
+  <rect x="302" y="400" width="614" height="44" rx="8" class="result"/>
+  <text x="316" y="427" class="detail">候補が初期状態で成り立ち、1 遷移で保たれ、目標と重ならないことを示す</text>
+  <text x="32" y="498" class="small">どの検査も、仮定（assume）を満たす経路だけを対象にします。</text>
+</svg>

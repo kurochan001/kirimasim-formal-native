@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="572" viewBox="0 0 960 572">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">When disable iff cancels a check</title>
+  <desc id="desc">A check of req |=&gt; ack where req is 1 at sample 0 and ack is 0 at sample 1. Cancellation counts from just after the edge of sample 0 to just after the edge of sample 1. For an input rst: 1, always 0 gives FAILED. 2, 1 at sample 1 cancels. 3, 1 only from sample 2 gives FAILED. For a register r: 4, rising at the edge of sample 1 and seen as 1 at sample 2 cancels. 5, falling at the edge of sample 0 gives FAILED. Inputs change some time after an edge. Registers change right after it.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="570" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">When disable iff cancels a check</text>
+  <text x="32" y="74" class="note">The check is req |=&gt; ack, with req at sample 0 and no ack at sample 1.</text>
+  <text x="32" y="94" class="note">The check is cancelled if the condition is 1 anywhere inside the colored band.</text>
+  <rect x="295" y="138" width="141" height="382" rx="4" class="band"/>
+  <text x="290" y="126" class="small middle">Sample 0</text>
+  <path d="M290 138 V520" class="grid"/>
+  <text x="420" y="126" class="small middle">Sample 1</text>
+  <path d="M420 138 V520" class="grid"/>
+  <text x="550" y="126" class="small middle">Sample 2</text>
+  <path d="M550 138 V520" class="grid"/>
+  <text x="680" y="126" class="small middle">Sample 3</text>
+  <path d="M680 138 V520" class="grid"/>
+  <text x="190" y="164" class="step end mono">clk</text>
+  <path d="M225 176 H290 V150 H355 V176 H420 V150 H485 V176 H550 V150 H615 V176 H680 V150 H745 V176 H756" class="wave"/>
+  <text x="190" y="216" class="step end mono">req</text>
+  <path d="M225 200 H355 V226 H756" class="wave"/>
+  <text x="190" y="266" class="step end mono">ack</text>
+  <path d="M225 276 H756" class="wave"/>
+  <path d="M32 296 H928" class="grid"/>
+  <circle cx="44" cy="325" r="10" class="badge"/>
+  <text x="44" y="329.5" class="num">1</text>
+  <text x="190" y="330" class="step end mono">rst</text>
+  <text x="190" y="346" class="small end">input</text>
+  <path d="M225 336 H756" class="wave"/>
+  <rect x="776" y="307" width="152" height="36" rx="8" class="stop"/>
+  <text x="852" y="330" class="small middle">FAILED</text>
+  <circle cx="44" cy="369" r="10" class="badge"/>
+  <text x="44" y="373.5" class="num">2</text>
+  <text x="190" y="374" class="step end mono">rst</text>
+  <text x="190" y="390" class="small end">input</text>
+  <path d="M225 380 H355 V358 H485 V380 H756" class="wave"/>
+  <rect x="776" y="351" width="152" height="36" rx="8" class="result"/>
+  <text x="852" y="374" class="small middle">cancelled</text>
+  <circle cx="44" cy="413" r="10" class="badge"/>
+  <text x="44" y="417.5" class="num">3</text>
+  <text x="190" y="418" class="step end mono">rst</text>
+  <text x="190" y="434" class="small end">input</text>
+  <path d="M225 424 H485 V402 H756" class="wave"/>
+  <rect x="776" y="395" width="152" height="36" rx="8" class="stop"/>
+  <text x="852" y="418" class="small middle">FAILED</text>
+  <circle cx="44" cy="457" r="10" class="badge"/>
+  <text x="44" y="461.5" class="num">4</text>
+  <text x="190" y="462" class="step end mono">r</text>
+  <text x="190" y="478" class="small end">register</text>
+  <path d="M225 468 H430 V446 H756" class="wave"/>
+  <rect x="776" y="439" width="152" height="36" rx="8" class="result"/>
+  <text x="852" y="462" class="small middle">cancelled</text>
+  <circle cx="44" cy="501" r="10" class="badge"/>
+  <text x="44" y="505.5" class="num">5</text>
+  <text x="190" y="506" class="step end mono">r</text>
+  <text x="190" y="522" class="small end">register</text>
+  <path d="M225 490 H293 V512 H756" class="wave"/>
+  <rect x="776" y="483" width="152" height="36" rx="8" class="stop"/>
+  <text x="852" y="506" class="small middle">FAILED</text>
+  <text x="32" y="550" class="small">Inputs change once the design has settled after an edge. Registers change at the edge itself, so case 4 is inside.</text>
+</svg>

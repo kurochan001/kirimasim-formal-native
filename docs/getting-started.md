@@ -1,6 +1,6 @@
 # Introduction to formal verification: reading a one-bit counterexample
 
-[日本語](getting-started.ja.md) · [README](../README.md) · [Glossary](glossary.md) · [FAQ](faq.md)
+[日本語](getting-started.ja.md) · [README](../README.md) · [Guide to proofs](unbounded-proofs.md) · [Glossary](glossary.md) · [FAQ](faq.md)
 
 **If `en` is 1, has `q` always flipped when you look at it on the next clock?**
 
@@ -142,6 +142,8 @@ python3 -m json.tool "$work/off/report.json"
 | `cp_high` | `COVERED` | `COVERED` | `NOT_REACHED` |
 | Overall | `BOUNDED_SAFE` (0) | `FAILED` (1) | `INCONCLUSIVE` (4) |
 
+![The broken toggle from the introduction without and with the assumption a_off. On the left there is no assumption. Every sequence of inputs and initial values is searched, so both the failure of ap_flip and a hit of cp_high are found and the overall verdict is FAILED. On the right a_off requires en to be 0 at all times. The searched region shrinks and both the failure and the hit are outside. ap_flip is BOUNDED_SAFE, cp_high is NOT_REACHED and the overall verdict is INCONCLUSIVE. The bug is still in the design.](diagrams/assume-assert-cover.svg)
+
 With `a_off`, `en=1`, the precondition of `ap_flip`, never holds. A rule that holds without ever getting a chance to apply is called a **vacuous success**. Here the fact that `cp_high` was not reached is the clue that the flip was never exercised. An input sequence in which `en` stays 0 exists, so the assumption can be satisfied.
 
 In real verification, check the external specification that justifies each assumption. To check the trigger of the flip itself, you can put a cover like the one below in the module, in addition to `cp_high`, which also requires a value of `q`.
@@ -156,4 +158,13 @@ cp_enable: cover property (@(posedge clk) en);
 2. Turn that rule into an `assert`, and its trigger, "write enable is 0", into a `cover`. If the trigger can only happen at the last sample, increase the depth.
 3. When a counterexample appears, check in order whether the specification allows its initial state and input sequence, whether the observation timing is right, and whether the update expressions in the RTL are correct.
 
-The [depth experiment in the FAQ](faq.md#choosing-the-depth) lets you try an example in which the same bug passes with 2 samples and fails with 3. How to read the symbols is explained in the [glossary](glossary.md#properties-and-time).
+## What to read next
+
+| Question | Document |
+|---|---|
+| An example where one more sample changes the result | [The depth experiment in the FAQ](faq.md#choosing-the-depth) |
+| How to show that a rule holds without a depth limit | [Choosing a check, and proofs without a depth limit](unbounded-proofs.md) |
+| What you can write in your own design, and how to fix what is rejected | [Supported syntax](supported-syntax.md) |
+| Checking a design that is split over several files | [Q32 in the FAQ](faq.md#q32-how-do-i-check-a-design-that-is-split-over-several-files) |
+| The entries of `report.json`, and use in CI | [Reference](reference.md) |
+| How to read the symbols | [Glossary](glossary.md#properties-and-time) |

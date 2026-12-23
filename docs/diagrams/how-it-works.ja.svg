@@ -55,7 +55,7 @@
   <rect x="32" y="252" width="520" height="80" rx="10" class="box"/>
   <text x="48" y="278" class="step">3. 対応範囲を調べる</text>
   <text x="538" y="278" class="code end">Reader::read</text>
-  <text x="48" y="300" class="detail">トップ 1 個、1 ビットの信号、posedge clk、駆動元、</text>
+  <text x="48" y="300" class="detail">トップ 1 個、信号の型と幅、posedge clk、駆動元、</text>
   <text x="48" y="318" class="detail">ラベル付きのプロパティ。遷移と条件を一度組み立てる</text>
   <rect x="32" y="348" width="520" height="42" rx="10" class="box"/>
   <text x="48" y="374" class="step">4. 出力先を作る</text>

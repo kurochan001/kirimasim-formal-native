@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="640" viewBox="0 0 960 640">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">実装の構成</title>
+  <desc id="desc">上から順に、読み取り、モデル、4 つの検査、裏付け、報告の層を示す図。frontend.cpp は slang で SV を読み、対応範囲を確かめて Model を作る。hierarchy.cpp、sequence.cpp、memory.cpp、dependencies.cpp がこれを助ける。Model は slang にも Z3 にも依存しない。encoding.cpp が Model を Z3 の式に変える。その上に search.cpp、induction.cpp、k_induction.cpp、invariant.cpp の 4 つの検査がある。invariant.cpp は relations.cpp と pdr.cpp に候補を探させる。paths.cpp、witness.cpp、unknown.cpp が結果を裏付け、report.cpp が JSON を書く。budget、queries、watchdog、signals は全体の上限を受け持つ。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="638" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">実装の構成</text>
+  <text x="32" y="74" class="note">名前は src/ のファイルです。矢印はデータの流れを示します。</text>
+  <rect x="32" y="96" width="700" height="86" rx="10" class="box"/>
+  <text x="46" y="120" class="step mono">frontend.cpp</text>
+  <text x="46" y="141" class="small">slang で SV を読み、対応範囲を確かめる。範囲外なら終了値 2 で、ここで止める</text>
+  <text x="46" y="159" class="small">hierarchy.cpp · sequence.cpp · memory.cpp · dependencies.cpp</text>
+  <path d="M382 182 V208" class="arrow"/>
+  <rect x="32" y="210" width="700" height="66" rx="10" class="self"/>
+  <text x="46" y="234" class="step mono">Model（model.hpp）</text>
+  <text x="46" y="255" class="small">式、初期値、代入、リセット、プロパティ。slang にも Z3 にも依存しない</text>
+  <path d="M382 276 V302" class="arrow"/>
+  <rect x="32" y="304" width="700" height="66" rx="10" class="box"/>
+  <text x="46" y="328" class="step mono">encoding.cpp</text>
+  <text x="46" y="349" class="small">モデルを 1 サンプルずつ Z3 の式に変える</text>
+  <path d="M115 370 V396" class="arrow"/>
+  <rect x="32" y="398" width="166" height="62" rx="10" class="tests"/>
+  <text x="46" y="422" class="step mono">search.cpp</text>
+  <text x="46" y="443" class="small">有界検査</text>
+  <path d="M115 460 V486" class="arrow"/>
+  <path d="M293 370 V396" class="arrow"/>
+  <rect x="210" y="398" width="166" height="62" rx="10" class="tests"/>
+  <text x="224" y="422" class="step mono">induction.cpp</text>
+  <text x="224" y="443" class="small">--induct</text>
+  <path d="M293 460 V486" class="arrow"/>
+  <path d="M471 370 V396" class="arrow"/>
+  <rect x="388" y="398" width="166" height="62" rx="10" class="tests"/>
+  <text x="402" y="422" class="step mono">k_induction.cpp</text>
+  <text x="402" y="443" class="small">--k-induct</text>
+  <path d="M471 460 V486" class="arrow"/>
+  <path d="M649 370 V396" class="arrow"/>
+  <rect x="566" y="398" width="166" height="62" rx="10" class="tests"/>
+  <text x="580" y="422" class="step mono">invariant.cpp</text>
+  <text x="580" y="443" class="small">--find-invariant</text>
+  <path d="M649 460 V486" class="arrow"/>
+  <rect x="752" y="398" width="176" height="80" rx="10" class="sister"/>
+  <text x="766" y="422" class="step mono">候補を探す</text>
+  <text x="766" y="443" class="small">relations.cpp</text>
+  <text x="766" y="461" class="small">pdr.cpp</text>
+  <path d="M752 430 H734" class="arrow"/>
+  <rect x="32" y="488" width="700" height="62" rx="10" class="box"/>
+  <text x="46" y="512" class="step mono">paths.cpp · witness.cpp · unknown.cpp</text>
+  <text x="46" y="533" class="small">終わりのない経路があるか、証拠に何が必要かを確かめる</text>
+  <path d="M382 550 V574" class="arrow"/>
+  <rect x="32" y="576" width="700" height="44" rx="10" class="result"/>
+  <text x="46" y="600" class="step mono">report.cpp</text>
+  <text x="200" y="600" class="small">判定を決め、JSON を書き、終了値を返す</text>
+  <rect x="752" y="96" width="176" height="274" rx="10" class="loop"/>
+  <text x="766" y="120" class="step mono">全体の上限</text>
+  <text x="766" y="141" class="small">時間、メモリー、</text>
+  <text x="766" y="159" class="small">シグナル</text>
+  <text x="766" y="195" class="small">budget.cpp</text>
+  <text x="766" y="213" class="small">queries.hpp</text>
+  <text x="766" y="231" class="small">watchdog.hpp</text>
+  <text x="766" y="249" class="small">signals.cpp</text>
+  <text x="766" y="306" class="small">止まったときも、</text>
+  <text x="766" y="324" class="small">それまでの結果を残す</text>
+  <text x="752" y="500" class="small">探索は提案するだけ。</text>
+  <text x="752" y="518" class="small">採用は、別に行う 3 つの</text>
+  <text x="752" y="536" class="small">検査に通ってから</text>
+</svg>

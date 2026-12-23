@@ -1,0 +1,95 @@
+# Architecture
+
+[日本語](architecture.ja.md) · [README](../README.md) · [Handoff](../HANDOFF.md) · [Development plan](development-plan.md)
+
+[Overview](#overview) · [What happens in one check](#what-happens-in-one-check) · [Source files](#source-files) · [How the verdicts are checked](#how-the-verdicts-are-checked) · [Adding a construct](#adding-a-construct)
+
+This page is a map for readers who are new to the source. The [reading order in the handoff](../HANDOFF.md#reading-order-of-the-implementation) lists what must hold in each file.
+
+## Overview
+
+![Structure of the implementation. frontend.cpp reads SystemVerilog with slang and builds the Model. encoding.cpp turns it into Z3 formulas for the four checks search, induction, k_induction and invariant. paths, witness and unknown support the results and report.cpp writes JSON. Limits and signals apply to all of them.](diagrams/architecture.svg)
+
+The `Model` is at the center. It contains neither slang trees nor Z3 formulas, so each side can change without the other.
+
+| Boundary | What passes | What must hold |
+|---|---|---|
+| slang → `Model` | Typed expressions, initial values, updates, resets, properties | Reject here what the model cannot express. Never leave an ignored construct for later stages |
+| `Model` → Z3 | Signals per sample and formulas for the transition, assumptions and goals | Right-hand sides read the old values. The last enabled assignment wins |
+| Check → report | Evidence per goal, samples checked, the reason for a stop | Never write an undecided goal as safe |
+
+## What happens in one check
+
+| Order | Function | What it does | If it stops here |
+|---:|---|---|---|
+| 1 | `main` | Reads the arguments | Exit code 2 |
+| 2 | `readDesign` | Reads the file with slang and prints its diagnostics on errors | Exit code 2 |
+| 3 | `Reader::read` | Checks the accepted subset and builds the `Model` | Exit code 2 |
+| 4 | `createOutput` | Creates the output directory and starts handling signals | Exit code 2 if it exists |
+| 5 | `search` and others | Adds one sample at a time and asks Z3 about the assumptions, then the goals | Reports the results so far |
+| 6 | `report` and others | Decides the verdict and writes JSON | – |
+
+A stop before step 4 leaves no output directory. A stop during step 5 keeps the results so far. The [figure in the README](../README.md#how-it-works) shows the work for each sample.
+
+## Source files
+
+| File | Role |
+|---|---|
+| [main.cpp](../src/main.cpp) | Arguments, order of the work, exit code |
+| [frontend.cpp](../src/frontend.cpp) | Builds the `Model` from the slang tree. Most rejections are decided here |
+| [hierarchy.cpp](../src/hierarchy.cpp) | Instances, port connections, `generate`, names relative to the top |
+| [sequence.cpp](../src/sequence.cpp) | Expands `##N` and `[*M]` into conditions with sample numbers |
+| [memory.cpp](../src/memory.cpp) | Turns memory accesses into a selection and an update of each word |
+| [dependencies.cpp](../src/dependencies.cpp) | Finds combinational loops, constants and the signals behind a reset |
+| [model.hpp](../src/model.hpp) | Types of the `Model`: expressions, updates, resets, properties, results |
+| [encoding.cpp](../src/encoding.cpp) | Turns the `Model` into Z3 formulas for each sample |
+| [search.cpp](../src/search.cpp) | The bounded check, with its shortcut for depths of 32 or more |
+| [induction.cpp](../src/induction.cpp) | The three checks of an invariant, and the parser for `--invariant` |
+| [k_induction.cpp](../src/k_induction.cpp) | The step of k-induction. The base uses `search` |
+| [invariant.cpp](../src/invariant.cpp) | The overall flow of the search for an invariant |
+| [relations.cpp](../src/relations.cpp) | Guesses relations between registers from random paths |
+| [pdr.cpp](../src/pdr.cpp) | Searches for clauses over single bits (PDR) |
+| [paths.cpp](../src/paths.cpp) | Looks for a path that satisfies the assumptions forever |
+| [witness.cpp](../src/witness.cpp), [unknown.cpp](../src/unknown.cpp) | Remove needless reset pulses from the evidence and check whether unknown values affect it |
+| [budget.cpp](../src/budget.cpp), [queries.hpp](../src/queries.hpp), [watchdog.hpp](../src/watchdog.hpp), [signals.cpp](../src/signals.cpp) | Time, memory and signals |
+| [report.cpp](../src/report.cpp) | Decides the verdict and writes JSON and `.smt2` files |
+| [tools/replay.py](../tools/replay.py) | Turns a counterexample into waveforms and replays it in kirimasim |
+
+## How the verdicts are checked
+
+An error in the checker hides errors in the design. Expected results never come from the implementation but from another method.
+
+| Method | Compared with | Reading SV | Formulas | Solver | Main tests |
+|---|---|---|---|---|---|
+| Random differential tests | An enumeration written in Python from the specification | Yes | Yes | Yes | `native-random-diff`, `native-vector-diff`, `native-random-induction` |
+| Shared tests | An independent reference model | Yes | Yes | Yes | `native-shared`, `native-machines` |
+| The 38 handbook exercises | The handbook's expectations and the fork (svlang and CaDiCaL) | Yes | Yes | Yes | `tests/handbook.py` |
+| Replay of counterexamples | Four-state simulation in kirimasim | Partly | Yes | Yes | `native-replay`, `--sim` |
+| Repeating the queries | Another SMT solver | – | – | Yes | `--smt yices-smt2` |
+| Rejection tests | A list of unsupported constructs | Yes | – | – | `native-smoke` and others |
+
+Replay covers the reading only "partly" because kirimasim uses the same slang. It cannot reveal an error in slang itself. Only counterexamples and hits can be replayed, so `BOUNDED_SAFE` relies on the first three rows.
+
+The tests themselves are tried with deliberate errors in the checker. If one goes unnoticed, the test is what needs fixing. The numbers are in the [validation record](notes/validation-2026-12-17.md) and the [development plan](development-plan.md).
+
+`--find-invariant` does not trust its own search either.
+
+| Stage | If it is wrong |
+|---|---|
+| Guessing relations, searching with PDR | A wrong candidate fails the next stage |
+| Three checks in a new solver | Only what passes here is reported |
+| A path to a failure | Reported as `FAILED` only if the bounded search finds it too |
+| Looking for a path without an end | A proof that is empty because the assumptions contradict each other becomes `INCONSISTENT` |
+
+## Adding a construct
+
+| Order | What to do | Why |
+|---:|---|---|
+| 1 | Read the standard and decide which neighboring constructs stay rejected | A wrong verdict for accepted input is the worst kind of bug |
+| 2 | Add the construct to the generator and the enumeration of the random tests | Extend the means of checking before the accepted subset |
+| 3 | Accept it in `frontend.cpp`, and extend the `Model` and `encoding.cpp` if needed | |
+| 4 | Add accepted examples, rejected examples and the replay of a counterexample to the tests | |
+| 5 | Insert deliberate errors and confirm that the tests find them | Reveals tests that check nothing |
+| 6 | Update the [list of supported syntax](supported-syntax.md) in both languages | |
+
+The [handoff](../HANDOFF.md#what-to-reproduce-before-a-change) has the steps for a local check and the [development plan](development-plan.md#1-role-and-principles) the policy.

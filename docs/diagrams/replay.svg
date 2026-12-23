@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="330" viewBox="0 0 960 330">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">From a counterexample to a waveform</title>
+  <desc id="desc">Pass report.json from the checker and one label to tools/replay.py. It writes stimulus.sv, which drives the inputs, and witness.vcd, which shows the values of the checker. With --source and --sim it also simulates the original design with four values in kirimasim and compares the inputs and states in replay.vcd with the trace just before each edge. Exit code 0 means that they agree, 1 that they do not and 2 that the arguments or the evidence are invalid.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="328" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">From a counterexample to a waveform</text>
+  <text x="32" y="74" class="note">A program that is independent of the checker confirms that the counterexample really happens.</text>
+  <rect x="32" y="140" width="176" height="84" rx="10" class="self"/>
+  <text x="46" y="165" class="step mono">report.json</text>
+  <text x="46" y="186" class="small">made with --details</text>
+  <text x="46" y="204" class="small">trace and signals</text>
+  <path d="M208 182 H254" class="arrow"/>
+  <rect x="256" y="140" width="190" height="84" rx="10" class="box"/>
+  <text x="270" y="165" class="step mono">replay.py</text>
+  <text x="270" y="186" class="small">takes one label</text>
+  <text x="270" y="204" class="small">--deposit: start values</text>
+  <path d="M446 164 H464 V131 H484" class="arrow"/>
+  <path d="M446 200 H464 V233 H484" class="arrow"/>
+  <rect x="486" y="98" width="176" height="66" rx="10" class="box"/>
+  <text x="500" y="123" class="step mono">stimulus.sv</text>
+  <text x="500" y="144" class="small">drives the inputs</text>
+  <rect x="486" y="200" width="176" height="66" rx="10" class="result"/>
+  <text x="500" y="225" class="step mono">witness.vcd</text>
+  <text x="500" y="246" class="small">the checker's values</text>
+  <path d="M662 131 H706" class="arrow"/>
+  <rect x="708" y="98" width="220" height="66" rx="10" class="sister"/>
+  <text x="722" y="123" class="step mono">kirimasim</text>
+  <text x="722" y="144" class="small">simulates the original</text>
+  <path d="M818 164 V198" class="arrow"/>
+  <rect x="708" y="200" width="220" height="66" rx="10" class="result"/>
+  <text x="722" y="225" class="step mono">replay.vcd</text>
+  <text x="722" y="246" class="small">compared with the trace</text>
+  <text x="32" y="300" class="small">Exit code 0: they agree. 1: they differ or the simulation failed. 2: invalid arguments or evidence.</text>
+</svg>

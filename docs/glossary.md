@@ -1,6 +1,6 @@
 # Glossary of formal verification
 
-[日本語](glossary.ja.md) · [README](../README.md) · [Introduction to formal verification](getting-started.md) · [FAQ](faq.md)
+[日本語](glossary.ja.md) · [README](../README.md) · [Introduction to formal verification](getting-started.md) · [Reference](reference.md) · [FAQ](faq.md)
 
 [Circuits and the search space](#circuits-and-the-search-space) · [Properties and time](#properties-and-time) · [Checker and solver](#checker-and-solver) · [Report fields](#report-fields) · [Verdict names](#verdict-names)
 
@@ -15,6 +15,9 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | Bit-select | `q[i]` selects a single bit of a packed vector. With `logic [0:3] q` the least significant bit is `q[3]`. |
 | Unpacked array | An array with dimensions after the variable name. For example, `logic [7:0] mem [0:3]` contains four independent eight-bit words. |
 | RTL (Register Transfer Level) | A description of how registers update with the clock, and of the logic that determines their values. |
+| Combinational logic | Logic determined entirely by current inputs and state. Its derived signals are omitted from the state trace. |
+| Enumeration (`enum`) | A type that names values such as control states. The trace uses the underlying bits. |
+| Hierarchical label | A property label prefixed by the names of its enclosing instances and generate blocks, relative to the top. |
 | State and initial state | A state is the set of values the circuit holds. The state at the first observation point is called the initial state. The example has two initial states, `q=0` and `q=1`. |
 | Transition | The relation by which the current state and the inputs determine the next state. With `en=1`, `q=0` moves to `q=1`, and `q=1` moves to `q=0`. |
 | Two-valued model | Each signal is treated as 0 or 1. An uninitialized `q` may start as either. After that its values follow the transition. |
@@ -71,32 +74,42 @@ The waveform below shows how samples, `|->`, `|=>` and `$past` relate. The value
 | SMT (Satisfiability Modulo Theories) | A framework that can also build the rules of integers, bit vectors and the like into logical formulas. |
 | k-induction | The base checks the first k observations from initial states. The step checks whether k successes from an arbitrary state imply one more success. Several assertions can support each other in one check. |
 | PDR (Property Directed Reachability) or IC3 | Looks for an inductive invariant without unrolling the circuit. It asks which states lead to a failure in one step, shows that they cannot be reached within a growing number of steps, and keeps the reasons as clauses. `--find-invariant` uses it. |
-| Z3 | An SMT solver. The native checker creates a Boolean for each signal at each sample, and asks whether the conditions placed on them can all hold at once. |
+| Base and step | The two checks of k-induction. A counterexample in the base starts in an initial state and is real. One in the step can start in a state that the design never reaches. |
+| Clause | Conditions joined by "or", such as `!s[0] \|\| !s[1]`. The invariant from `--find-invariant` is all of its clauses joined by "and". |
+| SMT-LIB 2 | The common input format of SMT solvers. Give the `.smt2` files to another solver to confirm the answers of Z3. |
+| Z3 | An SMT solver. The native checker creates a variable for each signal at each sample, a Boolean for one bit and a bit vector for more. It asks whether the conditions placed on them can all hold at once. |
 | Model | In the context of solvers, a concrete assignment of values that satisfies the given conditions. When there are several, the output is one of them. |
 
 For more detail, see [Basic Commands in the Z3 Guide](https://microsoft.github.io/z3guide/docs/logic/basiccommands/) and [section 5.4 of Programming Z3](https://theory.stanford.edu/~nikolaj/programmingz3.html).
 
 ## Report fields
 
-| Key in `report.json` | Meaning |
+This table explains the most common entries. The [reference](reference.md#reportjson) has all of them, including the JSON files of the other checks.
+
+| Entry | Meaning |
 |---|---|
 | `schema`, `backend` | The result format and the checking engine. Here they are `kirimasim-formal/1` and `native`. |
 | `top`, `depth` | The top module name and the given number of samples. `depth` is the given value even when the check stops partway. |
 | `assumptions` | The labels of the `assume`s that were applied. |
 | `properties` | The individual results of the `assert`s and `cover`s. `id` is the label, `kind` the kind, and `status` the verdict of that entry. |
-| Combinational logic | Logic determined entirely by current inputs and state. Its derived signals are omitted from the state trace. |
-| Enumeration (`enum`) | A type that names values such as control states. The trace uses the underlying bits. |
-| Hierarchical label | A property label prefixed by the names of its enclosing instances and generate blocks, relative to the top. |
 | `signals` | Role, width, signedness and declared bounds for each input and state. Multi-bit values are binary strings with the most significant bit on the left. `"10"` represents −2 when signed and 2 when unsigned. |
 | `sample`, `trace` | The sample at which a counterexample (CEX) or a witness was found, and the sequence of inputs and states up to it. `trace[0]` is the first observation point; the clock itself is not included. |
 | VCD (Value Change Dump) | A format for recording signal changes over time. `witness.vcd` shows the checker's sampled inputs and states. `replay.vcd` records the values observed during simulation. |
+| Replay | Driving the original design with the inputs of the evidence and confirming that kirimasim shows the same values. The [replay tool](../tools/replay.py) does this. |
 | `antecedent` | The bounded trigger check requested by `--antecedents`. A witness includes the end of the antecedent at `sample` and the last observation of the consequent at `completion_sample`. |
 | `reset_pulses` | Asynchronous resets that were active only between two samples, which `trace` and `frames` cannot show. `before_sample` gives the sample that follows. |
 | `unknown_reads` | Memory reads outside the declared range whose value the witness needs. Simulation shows X there. `sample` gives the sample of the read. |
 | `first_illegal` | The number of the first sample at which no legal path remains. It appears when the overall result is `INCONSISTENT`. |
+| `checked_samples` | The number of samples checked from the start. The results for this range stay valid even if the search stops early. |
+| `reason`, `stop_reason` | Why each goal has its result, and why the whole search stopped early. Values include `witness`, `bound_exhausted` and `query_timeout`. |
+| `budget`, `versions` | The limits for time and memory in use, and the versions of the checker, slang and Z3. |
+| `checks` | The parts of a proof. `UNSAT` means that there is no counterexample, `SAT` that there is one. |
+| `legal_paths` | Whether some path satisfies the assumptions forever. With `ENDLESS` the proof is not empty. |
 | Top-level `status` | The verdict of the whole check. It can differ from the individual `status` values. |
 
 ## Verdict names
+
+These are the verdicts of a bounded check.
 
 | Verdict | Where it appears | Meaning |
 |---|---|---|
@@ -106,5 +119,16 @@ For more detail, see [Basic Commands in the Z3 Guide](https://microsoft.github.i
 | `NOT_REACHED` | Individual `cover` | The whole given range was examined and no witness was found. |
 | `INCONCLUSIVE` | Individual, overall | The verdict is undecided. For the overall verdict, a required cover that was not reached is also a reason. |
 | `INCONSISTENT` | Overall | By some sample, the initial conditions, the transition and the assumptions could no longer be satisfied together. |
+
+The experimental proofs also use the verdicts below. `INCONSISTENT` and `INCONCLUSIVE` mean the same as above.
+
+| Verdict | Check | Meaning |
+|---|---|---|
+| `ALL_UNSAT` | `--k-induct`, `--induct` | No check has a counterexample, and some path satisfies the assumptions forever. |
+| `BASE_FAILED` | `--k-induct` | A counterexample from an initial state was found. |
+| `STEP_SAT` | `--k-induct` | Only the step has a counterexample. This need not be a failure of the design. |
+| `CANDIDATE_REJECTED` | `--induct` | The candidate did not pass one of the three checks. |
+| `INVARIANT_FOUND` | `--find-invariant` | An invariant was found and passed every check. |
+| `FAILED` | `--find-invariant` | A counterexample from an initial state was found. |
 
 For what to check next, see [Reading the verdicts in the FAQ](faq.md#reading-the-verdicts).
