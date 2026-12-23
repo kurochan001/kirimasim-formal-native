@@ -89,13 +89,18 @@ The memory limit and the handling of signals did not slow the checker down. Comp
 | `lanes 32 @8` | 11.4 | 4.0 | 2.8 |
 | `lanes 64 @8` | 34.7 | 8.6 | 4.0 |
 
-- **The shortcut for long bounds depends on the load of the machine.** Its optional queries stop after 100 ms of elapsed time. If one does not finish, the ordinary search continues, which takes far longer. The verdicts stay correct. The table counts the runs of `lanes N @64` that were not finished after 12 s, out of ten under load.
+- **The shortcut for long bounds depended on the load of the machine.** Its optional queries stopped after 100 ms of elapsed time. If one did not finish, the ordinary search continued, which takes far longer. The verdicts stayed correct. After this record the limit was changed from time to work. The table counts the runs of `lanes N @64` that did not finish in time, out of 18 on a machine with 18 cores. The limit was 6 s, or 25 s for 48 and more lanes with 18 runs at once.
 
-| Lanes | 8 | 16 | 24 | 32 | 48 |
-|---|---:|---:|---:|---:|---:|
-| Not finished | 0 | 0 | 1 | 2 | 9 |
-| 10⁹ instructions if finished | 1.5 | 3.9 | 6.9 | 11.9 | 22.6 |
+| Version and runs at once | `lanes 32` | `lanes 48` | `lanes 64` |
+|---|---:|---:|---:|
+| Before, 2 at once | 0 | 0 | 18 |
+| Before, 18 at once | 0 | 18 | 18 |
+| After, 2 at once | 0 | 0 | 0 |
+| After, 18 at once | 0 | 0 | 0 |
+| 10⁹ instructions if finished | 11.6 | 22.2 | 36.1 |
+
+  All optional queries together may do as much work as the search did for the first eight samples, or about 0.1 s of work if that is more. For `lanes 48` they needed about a twentieth of the first eight samples. Where the shortcut does not succeed, the instructions rose by 0.4 % at most.
 
 - **Memory** is not the limit at these sizes. No case used more than 65 MiB.
 
-The next steps for speed are therefore a limit for the optional queries that does not depend on the load, and then one solver for each group of goals that share logic.
+The next step for speed is one solver for each group of goals that share logic.

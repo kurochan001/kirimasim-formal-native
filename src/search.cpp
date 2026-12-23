@@ -23,8 +23,11 @@ struct Target {
 // discharge the rest of a long bound without changing the bounded verdicts.
 // These optional checks have no initial constraints. Inconclusive checks always
 // fall back to the original search, whose solver and witnesses stay untouched.
+// Together they may do as much work as the search did for the first samples, or about
+// 0.1 s for a small design, so that a failed attempt stays cheap. A time limit would
+// give up on a busy machine.
 bool canFinishBound(const Model &model, const std::vector<Target> &targets, const Result &prefix,
-                    Budget budget) {
+                    unsigned allowance, const Budget &budget) {
     // The extension shortcut is restricted to assumptions on one frame.
     if (model.hasDelayedAssumptions()) return false;
     std::vector<Target> remaining;
@@ -34,11 +37,16 @@ bool canFinishBound(const Model &model, const std::vector<Target> &targets, cons
         if (finding.trace.empty()) remaining.push_back(target);
     }
 
-    budget.queryMs = std::min(budget.queryMs, 100u);
     z3::context ctx;
     Encoder encoder(model, ctx);
     Queries queries(ctx, budget);
     auto &solver = queries.solver;
+    auto check = [&] {
+        // Zero would mean no limit.
+        const auto used = queries.work();
+        solver.set("rlimit", used < allowance ? allowance - used : 1u);
+        return queries.check();
+    };
     encoder.assume(solver, 0);
     encoder.transition(solver, 0);
 
@@ -50,7 +58,7 @@ bool canFinishBound(const Model &model, const std::vector<Target> &targets, cons
     for (const auto &p : model.properties)
         if (p.kind == Property::Assume) illegal = illegal || !encoder.holds(p, 1);
     solver.add(illegal);
-    auto extension = queries.check();
+    auto extension = check();
     solver.pop();
     if (!extension || *extension != z3::unsat) return false;
     if (remaining.empty()) return true;
@@ -72,7 +80,7 @@ bool canFinishBound(const Model &model, const std::vector<Target> &targets, cons
         encoder.assume(solver, k + 1);
         solver.push();
         solver.add(hit(k + 1));
-        auto result = queries.check();
+        auto result = check();
         solver.pop();
         if (!result) return false;
         if (*result == z3::unsat) return true;
@@ -135,7 +143,8 @@ Result search(const Model &model, int depth, const Budget &budget, SearchMode mo
     for (int t = 0; t < depth; ++t) {
         result.pathStop = budget.stopped();
         if (result.pathStop) break;
-        if (t == 8 && depth >= 32 && canFinishBound(model, targets, result, budget)) {
+        if (t == 8 && depth >= 32 &&
+            canFinishBound(model, targets, result, std::max(queries.work(), 1'000'000u), budget)) {
             for (const auto &target : targets) {
                 auto &finding = result.findings[target.index];
                 if (finding.trace.empty()) finding.checkedSamples = depth;

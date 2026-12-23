@@ -3,6 +3,7 @@
 
 #include "watchdog.hpp"
 #include <expected>
+#include <limits>
 #include <utility>
 
 namespace native {
@@ -19,6 +20,18 @@ class Queries {
         : budget(budget), configuredMs(budget.queryMs), solver(std::move(chosen)) {
         solver.set("timeout", configuredMs);
         watchdog.emplace(solver.ctx(), budget, false);
+    }
+
+    // What Z3 has done in this context so far, in its own units. Unlike time, this does
+    // not depend on the load of the machine. One millisecond is about 8000 units.
+    unsigned work() const {
+        const auto statistics = solver.statistics();
+        for (unsigned i = 0; i < statistics.size(); ++i)
+            if (statistics.key(i) == "rlimit count")
+                // Z3 changes to a floating-point value where 32 bits no longer suffice.
+                return statistics.is_uint(i) ? statistics.uint_value(i)
+                                             : std::numeric_limits<unsigned>::max();
+        return 0;
     }
 
     std::expected<z3::check_result, Stop> check() {
