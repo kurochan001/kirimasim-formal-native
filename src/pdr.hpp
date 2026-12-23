@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
-#include "model.hpp"
+#include "cone.hpp"
 
 namespace native {
 // A value of one bit of a register or memory word. Bit 0 is the least significant.
@@ -27,7 +27,9 @@ struct Reachability {
 };
 
 // Targets last at most two samples and assumptions one. All relations together
-// have to hold initially and after every legal step.
-Reachability reach(const Model &model, const std::vector<const Property *> &targets,
+// have to hold initially and after every legal step. The cone has everything that the
+// targets and relations depend on.
+Reachability reach(const Model &model, const Cone &cone,
+                   const std::vector<const Property *> &targets,
                    const std::vector<ExprId> &relations, const Budget &budget);
 } // namespace native

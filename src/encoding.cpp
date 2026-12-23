@@ -80,10 +80,15 @@ Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone)
         if (const auto &p = model.properties[i];
             p.kind == Property::Assume && (!cone || cone->assumptions.contains(i)))
             assumptions.push_back(&p);
+    if (cone) {
+        auto outside = [&](const auto &item) { return !cone->signals.contains(item.first); };
+        std::erase_if(inputs, outside);
+        std::erase_if(registers, outside);
+    }
+    for (const auto &reset : resets)
+        for (const auto &source : reset.sources)
+            if (inputs.contains(source.signal)) pulsing.insert(source.signal);
     if (!cone) return;
-    auto outside = [&](const auto &item) { return !cone->signals.contains(item.first); };
-    std::erase_if(inputs, outside);
-    std::erase_if(registers, outside);
     auto foreign = [&](const Update &update) { return !registers.contains(update.state); };
     std::erase_if(updates, foreign);
     for (auto &reset : resets)
@@ -190,14 +195,6 @@ z3::expr Encoder::encode(ExprId id, int t) const {
     }
     const auto &mux = std::get<Mux>(expr.value);
     return z3::ite(truth(eval(mux.condition, t)), eval(mux.yes, t), eval(mux.no, t));
-}
-
-std::set<std::string> Encoder::resetInputs() const {
-    std::set<std::string> result;
-    for (const auto &reset : resets)
-        for (const auto &source : reset.sources)
-            if (inputs.contains(source.signal)) result.insert(source.signal);
-    return result;
 }
 
 z3::expr Encoder::pulse(const std::string &input, int t) const {
@@ -380,7 +377,7 @@ void Encoder::assume(z3::solver &solver, int t) const {
         if (t >= p->firstCheck()) solver.add(holds(*p, t));
 }
 
-void Encoder::simplePath(z3::solver &solver, int last) const {
+void Encoder::simplePath(z3::solver &solver, int last, const Cone &state) const {
     // On a shortest path to a failure, no state repeats up to the first frame
     // that the failing check reads: removing the loop gives a shorter failure.
     // A check that changes at the cut can only fail even earlier. Pulses on
@@ -388,8 +385,8 @@ void Encoder::simplePath(z3::solver &solver, int last) const {
     z3::expr_vector states(ctx);
     for (int t = 0; t <= last; ++t) {
         z3::expr_vector parts(ctx);
-        for (const auto &[name, type] : registers)
-            parts.push_back(bits(value(name, t)));
+        for (const auto &name : state.signals)
+            if (registers.contains(name)) parts.push_back(bits(value(name, t)));
         if (parts.empty())
             states.push_back(ctx.bool_val(true));
         else

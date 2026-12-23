@@ -8,6 +8,7 @@ import argparse
 import itertools
 import json
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,15 @@ STATES = ("q", "u", "m")
 SOURCES = {name: NEXT[name] for name in ("x", "!q", "q ^ x", "u", "q && !x", "r", "1'b1")}
 CHECKED = ("q", "!q", "u", "x", "r", "!s", "q == u")
 READ = "mem[x]"
+RENAMED = {"mem[0]": "m"}
+
+
+def names_in(*texts):
+    """The signals that some expressions read. m is the word of the memory."""
+    found = re.findall(r"\b(?:mem|[qursx])\b", " ".join(texts))
+    return {"m" if name == "mem" else name for name in found}
+
+
 # A checked term is an OR of one or two names.
 TERMS = {names: lambda f, names=names: any(n == "1'b1" or ATOMS[n](f) for n in names)
          for n in (1, 2) for names in itertools.product((*CHECKED, "1'b1"), repeat=n)}
@@ -73,6 +83,24 @@ class Design:
                   f"  env: assume property (@(posedge clk) {self.env});", *self.lines]
         return "\n".join(["module m(input logic clk, r, s, x);", *lines, "endmodule", ""])
 
+    def cone(self, goal):
+        """What a goal depends on, with the assumption if it shares a signal."""
+        reads = {"m": names_in(self.enable, self.data, "x")}
+        for block in self.blocks:
+            for name, expr in block.next.items():
+                reads[name] = names_in(expr, block.input or "")
+
+        def support(names):
+            names = set(names)
+            while more := set().union(*(reads.get(name, ()) for name in names)) - names:
+                names |= more
+            return names
+
+        _, clause, lhs, rhs = goal
+        result = support(names_in(clause or "", *(n for _, atom in lhs + rhs for n in atom)))
+        limit = support(names_in(self.env))
+        return result | limit if result & limit else result
+
     def after(self, frame):
         """Every state after the edge, before the inputs change."""
         options = []
@@ -95,6 +123,7 @@ class Explorer:
 
     def __init__(self, design, goals):
         self.design, self.memo = design, {}
+        self.cones = {key: design.cone(goal) for key, goal in goals.items()}
         self.goals = {key: (kind, CANCEL[clause or "1'b0"], lhs, rhs)
                       for key, (kind, clause, lhs, rhs) in goals.items()}
         self.inputs = [dict(zip(INPUTS, map(bool, row)))
@@ -125,19 +154,29 @@ class Explorer:
                          if all(self.design.initial.get(n) in (None, v)
                                 for n, v in zip(STATES, row)))
 
-    def follow(self, values, gaps=None, state=None):
-        moves = [self.move(values, frozenset(), gap) for gap in gaps or self.gaps()]
-        return {row for m in moves if m and state in (None, m[0]) for row in m[2]}
+    def follow(self, values):
+        moves = [self.move(values, frozenset(), gap) for gap in self.gaps()]
+        return {row for m in moves if m for row in m[2]}
 
     def end(self):
         """The first sample that no legal path reaches, or None."""
         return end_of(self.starts(), self.follow)
 
-    def shows(self, rows):
-        """Does some path from an initial state have these states, inputs and pulses?"""
+    def shows(self, result):
+        """Does some path from an initial state have the signals and pulses of a report?"""
         layer = self.starts()
-        for state, gap in rows:
-            layer = {row for values in layer for row in self.follow(values, [gap], state)}
+        pulses = [(p["before_sample"], p["input"]) for p in result.get("reset_pulses", [])]
+        for t, frame in enumerate(result["frames"]):
+            frame = {RENAMED.get(name, name): bool(value) for name, value in frame.items()}
+            here = tuple(sorted(name for at, name in pulses if at == t))
+            following = set()
+            for values, (index, pulsed) in itertools.product(layer, self.gaps()):
+                moved = pulsed == here and self.move(values, frozenset(), (index, pulsed))
+                if moved:
+                    full = {**dict(zip(STATES, moved[0])), **self.inputs[index]}
+                    if frame.items() <= full.items():
+                        following |= set(moved[2])
+            layer = following
         return bool(layer)
 
     def base(self, depth):
@@ -162,7 +201,12 @@ class Explorer:
 
     def step(self, k, history, pulses=True, path=None):
         """Goals that can fail after k successes. path fixes states, inputs and pulses."""
-        end, failed = history + k, set()
+        return {key for key in self.goals if self.can_fail(key, k, history, pulses, path)}
+
+    def can_fail(self, key, k, history, pulses, path):
+        end = history + k
+        # Only registers that the goal depends on make a state distinct.
+        counted = [i for i, name in enumerate(STATES) if name in self.cones[key]]
         layer = {(frozenset(), row, frozenset())
                  for row in itertools.product((False, True), repeat=3)}
         for t in range(end + 1):
@@ -174,14 +218,16 @@ class Explorer:
                     if moved is None or path and moved[0] != path[t][0]:
                         continue
                     state, broken, after, rest = moved
-                    if t <= k and state in visited:
+                    seen = tuple(state[i] for i in counted)
+                    if t <= k and seen in visited:
                         continue
                     if t == end:
-                        failed |= broken
+                        if key in broken:
+                            return True
                     elif t < history or not broken:
-                        following |= {(visited | {state}, row, rest) for row in after}
+                        following |= {(visited | {seen}, row, rest) for row in after}
             layer = following
-        return failed
+        return False
 
 
 def path_of(result):
@@ -273,7 +319,11 @@ def generated(exe, rng, counts, sim, smt):
         counts["unsafe without disable iff"] += bool(Explorer(design, {
             key: (kind, None, lhs, rhs) for key, (kind, _, lhs, rhs) in goals.items()}).base(None))
         if "frames" in r["legal_paths"]:
-            check(whole.shows(path_of(r["legal_paths"])[0]), (text, k, labels, r))
+            # The loop has only the signals that the assumption depends on.
+            limit = design.cone(("assume", None, [], [(0, (design.env,))]))
+            check(whole.shows(r["legal_paths"]) and all(
+                {RENAMED.get(name, name) for name in frame} == limit
+                for frame in r["legal_paths"]["frames"]), (text, k, labels, limit, r))
             counts["loops"] += 1
     counts[status] += 1
     counts["ends after the base"] += status == "INCONSISTENT" and end >= first + k

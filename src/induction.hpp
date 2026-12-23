@@ -79,8 +79,13 @@ struct FoundInvariant {
     // a failing path, this runs again up to that failure, so every reported failure comes from it.
     int depth = 0;
     Result base;
-    // Set once the prefix has no failure.
-    std::optional<Reachability> search;
+    // The search over all groups of targets. Set once the prefix has no failure.
+    struct Search {
+        bool complete = false;
+        std::optional<Stop> stop;
+        unsigned frames = 0, queries = 0;
+    };
+    std::optional<Search> search;
     // Conjunction of clauses in RTL syntax. No clause means that any state is safe.
     std::vector<std::string> clauses;
     std::optional<Induction> checks;

@@ -4,7 +4,7 @@
 
 The bounded search no longer puts all goals into one solver. It also asks its questions in another way. This record compares `877edc7` with the version after the change. The [record of 2026-12-23](performance-2026-12-23.md) explains how to measure and what the circuits are for.
 
-**27 bounded checks took 8 s of CPU time instead of 44 s.** Most of them need 3 to 24 times fewer instructions. `pipeline` and the smallest cases stay about the same. Five of the seven proofs need 3 to 21 % fewer. The two shortest, below 0.5 × 10⁹, need 1 and 5 % more.
+**27 bounded checks took 8 s of CPU time instead of 44 s.** Most of them need 3 to 24 times fewer instructions. `pipeline` and the smallest cases stay about the same. Five of the seven proofs need 3 to 21 % fewer. The two shortest, below 0.5 × 10⁹, need 1 and 5 % more. A [second change](#proofs-over-parts-of-the-design) then made the proofs faster.
 
 ## What changed
 
@@ -86,6 +86,33 @@ Before, each question was added to the solver and removed again, and the solver 
 ## Memory
 
 More solvers need more memory. `lanes 128` went from 67 to 161 MiB. With 256 independent counters at depth 6 it is 294 instead of 107 MiB, with 7 instead of 41 s of CPU time. Without the limit of 32 solvers a prototype used 1,250 MiB there. A solver is released as soon as all its goals are decided.
+
+## Proofs over parts of the design
+
+A second change lets the [questions of the proofs](../architecture.md#groups-of-goals) leave out what does not matter. This table compares `ba37987` with the version after it, measured as above. Five cases are new in [tests/bench.py](../../tests/bench.py). `lanes 64 k=8` proves 64 assertions together, `queues 16 k=2` 32 of them.
+
+| Case | Before, 10⁹ instr. | After | Factor | Before, CPU s | After | Before, MiB | After |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `arbiter 8 k=2` | 0.22 | 0.20 | 1.1 | 0.03 | 0.03 | 47 | 47 |
+| `arbiter 32 k=2` | 0.41 | 0.37 | 1.1 | 0.05 | 0.05 | 48 | 49 |
+| `arbiter 32 k=8` | 1.55 | 1.38 | 1.1 | 0.19 | 0.17 | 60 | 55 |
+| `lanes 64 k=8` | 135.43 | 4.77 | 28.4 | 19.35 | 0.72 | 161 | 128 |
+| `queues 4 k=2` | 1.45 | 0.35 | 4.1 | 0.20 | 0.06 | 53 | 50 |
+| `queues 16 k=2` | 28.32 | 1.15 | 24.6 | 3.66 | 0.17 | 75 | 62 |
+| `fifo 4x8 count` | 3.08 | 1.16 | 2.6 | 0.24 | 0.10 | 40 | 40 |
+| `fifo 16x8 count` | 9.41 | 2.20 | 4.3 | 0.79 | 0.24 | 44 | 41 |
+| `arbiter 16 one` | 3.64 | 3.13 | 1.2 | 0.30 | 0.27 | 42 | 42 |
+| `lanes 32 low3` | 6.03 | 1.58 | 3.8 | 0.48 | 0.13 | 43 | 41 |
+| `queues 16 count3` | 17.53 | 1.81 | 9.7 | 1.55 | 0.16 | 53 | 43 |
+| `queues 16 one` | 21.86 | 3.64 | 6.0 | 2.02 | 0.33 | 74 | 46 |
+
+**12 proofs took 2 s of CPU time instead of 29 s.** Designs with many parts gain most. In `arbiter` all assertions read the same registers, so little changes.
+
+| Choice | Measured alternatives |
+|---|---|
+| The step starts without unrelated assertions | With every assertion that shares an input, `lanes 64 k=8` needs 101 × 10⁹ instructions, because `en` connects all lanes |
+| Random paths for all groups at once | A set of paths for each group took 77 instead of 16 × 10⁹ for 64 assertions of `lanes` |
+| A search for an invariant for each group | One search for eight independent arbiters took 10.4 instead of 8.0 × 10⁹. If the random paths already show the whole invariant, both cost the same |
 
 ## What limits the speed now
 

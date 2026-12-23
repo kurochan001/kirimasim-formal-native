@@ -3,7 +3,8 @@
 
 Each part has its own registers and input. Expressions, resets, disable conditions
 and assumptions can connect it to others. The reference knows nothing about parts.
-It visits all states of the whole design and follows each witness through it.
+It visits all states of the whole design and follows each witness through it. The
+proofs search parts of a design as well, so they get the same kind of designs.
 """
 import argparse
 import itertools
@@ -11,6 +12,8 @@ import random
 from collections import Counter
 from pathlib import Path
 
+import invariants
+import k_together
 from antecedents import run_case
 from disable import replay
 from random_diff import check
@@ -25,7 +28,8 @@ def text_of(name):
 
 
 class Design:
-    def __init__(self, rng, slow):
+    def __init__(self, rng, slow, proofs=False):
+        self.proofs = proofs
         self.rng, self.link = rng, rng.choice([0, 0.1, 0.4])
         # A counter that stops at 15. Conditions can wait for one of its values.
         self.wait = rng.randint(8, 14) if slow else None
@@ -101,7 +105,8 @@ class Design:
 
     def property(self, key, kind, part):
         rng = self.rng
-        form = rng.choice(["", "|->", "|=>"] if kind != "cover" else ["", "##1"])
+        form = rng.choice(["", "##1"] if kind == "cover" else ["", "|->"] if
+                          self.proofs and kind == "assume" else ["", "|->", "|=>"])
         left, p = self.expression(part)
         right, q = self.expression(part) if form else ("1'b0", None)
         clause, cancel = "", None
@@ -166,12 +171,12 @@ class Design:
         return {((*row, 0), frozenset()) for row in rows
                 if all(self.initial[n] in (None, v) for n, v in zip(STATES, row))}
 
-    def explore(self, depth):
+    def explore(self, depth=None):
         """Return the first sample of each event and the first sample without a legal path."""
         choices = [(row, pulse) for row in itertools.product((False, True), repeat=len(INPUTS))
                    for pulse in ((False, True) if self.pulsing and not row[0] else (False,))]
         first, layer, seen = {}, self.starts(), set()
-        for t in range(depth):
+        for t in itertools.count() if depth is None else range(depth):
             following = set()
             for node in layer:
                 if node not in self.nodes:
@@ -191,16 +196,34 @@ class Design:
             layer = following
         return first, None
 
+    def values(self, row):
+        values = {name: bool(int(row[name])) for name in (*"abcd", *INPUTS)}
+        values |= {"v0": row["v"][1] == "1", "v1": row["v"][0] == "1",
+                   "n": int(row.get("n", "0"), 2)}
+        return values | {"late": values["n"] == self.wait}
+
+    def replayed(self, item):
+        """Follow a path from any state. Return the events at each sample."""
+        pulses = {p["before_sample"] for p in item.get("reset_pulses", [])}
+        rows = list(map(self.values, item["frames"]))
+        # The first state shows every reset that is active there.
+        check(all(rows[0][name] == value for name, (source, value) in self.resets.items()
+                  if rows[0][source]) and 0 not in pulses, (self.source, item))
+        node, found = (tuple(rows[0][name] for name in (*STATES, "n")), frozenset()), []
+        for t, values in enumerate(rows):
+            inputs = tuple(values[name] for name in INPUTS)
+            frame, events, node = self.follow(node, inputs, t in pulses)
+            check(frame == values and node, (self.source, t, frame, item))
+            found.append(events)
+        return found
+
     def witness(self, item, event, sample):
         """Follow a trace. It must be legal, and the event must be at its end."""
         pulses = {p["before_sample"] for p in item.get("reset_pulses", [])}
         check(len(item["trace"]) == sample + 1, item)
         node = None
         for t, row in enumerate(item["trace"]):
-            values = {name: bool(int(row[name])) for name in (*"abcd", *INPUTS)}
-            values |= {"v0": row["v"][1] == "1", "v1": row["v"][0] == "1",
-                       "n": int(row.get("n", "0"), 2)}
-            values["late"] = values["n"] == self.wait
+            values = self.values(row)
             inputs = tuple(values[name] for name in INPUTS)
             if node is None:
                 # A reset can hide the initial value of a register from the first sample.
@@ -248,6 +271,165 @@ def generated(exe, rng, sim):
                 design.witness(a, key + " trigger", end_of)
                 counts["triggers"] += 1
     return counts
+
+
+def reachable(design):
+    """The values at every sample of a legal path."""
+    choices = [(row, pulse) for row in itertools.product((False, True), repeat=len(INPUTS))
+               for pulse in ((False, True) if design.pulsing and not row[0] else (False,))]
+    todo, seen, frames = list(design.starts()), set(design.starts()), {}
+    while todo:
+        node = todo.pop()
+        for choice in choices:
+            frame, _, after = design.follow(node, *choice)
+            if after:
+                frames[tuple(frame.values())] = frame
+                if after not in seen:
+                    seen.add(after)
+                    todo.append(after)
+    return frames.values()
+
+
+def proofs(args, rng):
+    """Compare both proofs of one design with a search of all its states."""
+    # Most random designs fail or end early. Draw again to see more of the others.
+    for _ in range(rng.choice((1, 40, 40))):
+        design = Design(rng, False, proofs=True)
+        asserts = sorted(key for key, goal in design.goals.items() if goal[0] == "assert")
+        first, end = design.explore()
+        labels = rng.sample(asserts, min(len(asserts), rng.choice((1, 2, 3))))
+        if labels and end is None and not any(key in first for key in labels):
+            break
+    if not labels:
+        return Counter()
+    first = {key: first[key] for key in labels if key in first}
+    counts = Counter()
+
+    r = invariants.run(args, design.source, labels, replay=False)
+    context = design.source, labels, first, end, r
+    check(r["status"] == invariants.expected(first, end), context)
+    counts[r["status"]] += 1
+    if r["status"] == "INVARIANT_FOUND":
+        for frame in reachable(design):
+            row = {name: frame[name] for name in "abcd"} | invariants.register(
+                "v", 2 * frame["v1"] + frame["v0"], 2)
+            check(invariants.holds(r["invariant"], row), (row, context))
+    else:
+        check(invariants.failures(r) == {key: t for key, t in first.items() if t < r["depth"]},
+              context)
+
+    k = rng.randint(1, 3)
+    r, checks = k_together.run(args.native, design.source, k, labels, smt=args.smt)
+    context = design.source, labels, k, first, end, r
+    depth = r["first_sample"] + k
+    failed = {key: t for key, t in first.items() if t < depth}
+    counts[r["status"]] += 1
+    check({key: c["base"]["sample"] for key, c in checks.items()
+           if c["base"]["status"] == "SAT"} == failed, context)
+    check((r["status"] == "BASE_FAILED") == bool(failed) or r["status"] == "INCONSISTENT",
+          context)
+    check(r["status"] != "ALL_UNSAT" or not first and end is None, context)
+    for key, both in checks.items():
+        if both["step"]["status"] == "SAT":
+            events = design.replayed(both["step"])
+            history = r.get("step_history_samples", 0)
+            check(len(events) == history + k + 1 and key in events[-1] and
+                  not any(events[t] & set(labels) for t in range(history, history + k)),
+                  (key, context))
+            counts["steps"] += 1
+    return counts
+
+
+def supported(args):
+    """Proofs in which another part of the design matters or must not matter."""
+    # The state of p repeats. Another counter must not hide that.
+    text = """module m(input logic clk, x);
+      logic [1:0] q = 0; logic [31:0] n = 0;
+      always_ff @(posedge clk) begin
+        n <= n + 1;
+        case (q) 0: q <= x; 1: q <= 0; 2: q <= x ? 2 : 3; default: q <= 0; endcase
+      end
+      p: assert property (@(posedge clk) q != 3);
+      s: assume property (@(posedge clk) q != 1 || !x);
+    endmodule"""
+    r, _ = k_together.run(args.native, text, 2, ["p"], smt=args.smt)
+    check(r["status"] == "ALL_UNSAT", r)
+    # Only b shows that a cannot come from 4. The proof of p has to look there.
+    text = """module m(input logic clk, x);
+      logic [2:0] a = 0, b = 0;
+      always_ff @(posedge clk) begin
+        case (a) 0: a <= 1; 1: a <= 0; 2: a <= x ? 3 : 4; default: a <= 2; endcase
+        b <= b == 0;
+      end
+      p: assert property (@(posedge clk) a != 3);
+      same: assert property (@(posedge clk) a == b);
+    endmodule"""
+    for labels, status in ((["p"], "STEP_SAT"), (["p", "same"], "ALL_UNSAT")):
+        r, checks = k_together.run(args.native, text, 2, labels, smt=args.smt)
+        check(r["status"] == status, (labels, r))
+    # The path to q = 3 has to satisfy other as well, which reads a register that p does not
+    # depend on. An assertion that reads nothing must not change that.
+    text = """module m(input logic clk, input logic [7:0] x);
+      logic [1:0] q = 0; logic k = 0;
+      always_ff @(posedge clk) begin q <= {q[0], x[0]}; k <= 0; end
+      zero: assert property (@(posedge clk) !k);
+      p: assert property (@(posedge clk) q != 3);
+      other: assert property (@(posedge clk) x[7:1] == 77 || k);
+      none: assert property (@(posedge clk) 1'b1);
+    endmodule"""
+    assumed = text.replace("zero: assert", "zero: assume")
+    for source, labels, first in ((text, ["p", "other"], 1), (text, ["p", "none", "other"], 1),
+                                  # Something that only other depends on limits x as well.
+                                  (text, ["zero", "p", "other"], 0), (assumed, ["p", "other"], 0)):
+        _, checks = k_together.run(args.native, source, 2, labels, smt=args.smt)
+        check(checks["p"]["step"]["status"] == "SAT" and
+              all(f["x"][:7] == f"{77:07b}" for f in checks["p"]["step"]["frames"][first:2]),
+              (labels, checks))
+    # An assumption without signals can leave no path at all, although p depends on the rest.
+    r, checks = k_together.run(args.native, """module m(input logic clk, x);
+      logic [1:0] q = 0;
+      always_ff @(posedge clk) q <= {q[0], x};
+      never: assume property (@(posedge clk) 1'b0);
+      p: assert property (@(posedge clk) q != 3);
+    endmodule""", 2, ["p"])
+    check(r["status"] == "INCONSISTENT" and checks["p"]["step"]["status"] == "UNSAT", r)
+    # The step to a failure of p reads outside the memory. Only word needs that value.
+    _, checks = k_together.run(args.native, """module m(input logic clk, x);
+      logic q = 0; logic mem [0:0];
+      always_ff @(posedge clk) begin q <= x; mem[0] <= 1; end
+      p: assert property (@(posedge clk) !q);
+      word: assert property (@(posedge clk) mem[x]);
+    endmodule""", 1, ["p", "word"])
+    check([read["sample"] for read in checks["p"]["step"].get("unknown_reads", [])] == [0], checks)
+    # Only a pulse on s cancels the check of held before p fails. No register that p
+    # depends on has this reset.
+    text = """module m(input logic clk, s, x);
+      logic q = 1, u = 0;
+      always_ff @(posedge clk) q <= q ^ x;
+      always_ff @(posedge clk or negedge s) if (!s) u <= 0; else u <= x;
+      high: assume property (@(posedge clk) s);
+      p: assert property (@(posedge clk) disable iff (x) 1'b1 |=> q);
+      held: assert property (@(posedge clk) disable iff (!s) 1'b1 |=> q);
+    endmodule"""
+    _, checks = k_together.run(args.native, text, 1, ["p", "held"], smt=args.smt)
+    check(checks["p"]["step"].get("reset_pulses") == [{"input": "s", "before_sample": 1}], checks)
+    # From the unreachable s = 2 no path goes on, so the evidence is a path that repeats a
+    # sample. The counter never does within the limit, but no assumption depends on it.
+    text = """module m(input logic clk, x);
+      logic [1:0] s = 0; logic [31:0] n = 0; logic q = 0;
+      always_ff @(posedge clk) begin
+        n <= n + 1; q <= x;
+        case (s) 0: s <= 1; 1: s <= 0; default: s <= 3; endcase
+      end
+      e: assume property (@(posedge clk) s != 3);
+      p: assert property (@(posedge clk) x |=> q);
+    endmodule"""
+    reports = [k_together.run(args.native, text, 1, ["p"], smt=args.smt)[0],
+               invariants.run(args, text, ["p"], replay=False)]
+    for r in reports:
+        paths = r["legal_paths"]
+        check(paths["status"] == "ENDLESS" and
+              paths["frames"] == [{"s": s} for s in ("00", "01", "00")], r)
 
 
 def links(exe):
@@ -323,6 +505,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
     parser.add_argument("--sim", type=Path, help="replay each witness with kirimasim")
+    parser.add_argument("--smt", help="SMT-LIB 2 solver that repeats each query of a proof")
     parser.add_argument("--count", type=int, default=120)
     parser.add_argument("--seed", type=int, default=1224)
     args = parser.parse_args()
@@ -331,11 +514,18 @@ def main():
     links(exe)
     many(exe)
     long(exe)
+    supported(args)
     rng = random.Random(args.seed)
     counts = sum((generated(exe, rng, sim) for _ in range(args.count)), Counter())
     check(args.count < 120 or all(counts[name] for name in (
         "hits", "late hits", "misses", "triggers", "early ends")), counts)
     print(f"{args.count} designs with several parts checked: " +
+          ", ".join(f"{count} {name}" for name, count in sorted(counts.items())))
+    counts = sum((proofs(args, rng) for _ in range(args.count)), Counter())
+    check(args.count < 120 or all(counts[name] for name in (
+        "INVARIANT_FOUND", "FAILED", "INCONSISTENT", "ALL_UNSAT", "STEP_SAT", "BASE_FAILED")),
+        counts)
+    print("proofs of as many designs: " +
           ", ".join(f"{count} {name}" for name, count in sorted(counts.items())))
 
 

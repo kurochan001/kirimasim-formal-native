@@ -214,7 +214,7 @@ build/kirimasim-formal-native --k-induct ap_flags --k-induct ap_count fifo_forma
 
 With several labels, `targets` holds the `id` and `checks` of each assertion in place of `target` and `checks`. An `UNSAT` step relies on the other assertions, so only `ALL_UNSAT` for the whole report counts. The assertion with a `SAT` step is the one to strengthen or support.
 
-Registers and memory words define a state. Inputs, reset pulses and values read outside a memory do not. For a check that uses history, `step_history_samples` is 1. The step trace then has K+2 frames, starting with one frame of history, and only its last frame may repeat a state. For `1'b1 |=> P` with a current-frame P, the step needs no history unless the assertion has a `disable iff` condition. `reset_pulses` and `unknown_reads` list the pulses and the reads outside a memory that a path needs.
+The registers and memory words that the failing assertion depends on define a state, together with those of every assumption that shares a signal with it. Inputs, reset pulses, values read outside a memory and unrelated registers do not. For a check that uses history, `step_history_samples` is 1. The step trace then has K+2 frames, starting with one frame of history, and only its last frame may repeat a state. For `1'b1 |=> P` with a current-frame P, the step needs no history unless the assertion has a `disable iff` condition. `reset_pulses` and `unknown_reads` list the pulses and the reads outside a memory that a path needs.
 
 | Result | Exit code | Meaning |
 | --- | --- | --- |
@@ -254,7 +254,7 @@ for query in out-inv/*.smt2; do yices-smt2 "$query"; done
 
 - The search has no depth limit, so set `--total-timeout-s` for larger designs. It first guesses equalities, constant sums and differences, upper bounds and the contents of FIFOs from random legal paths. Designs that need other facts about wide registers or large memories can take very long.
 - `depth` is the number of samples that the bounded search covered. It covers eight samples first. If a query there runs out of time, the samples before it count and the search goes on. A longer path to a failure is searched again up to that failure, so another assertion that fails later can still show `UNSAT`.
-- If the assumptions contradict each other at some sample, no path goes on and a proof says nothing about later samples. The checker therefore looks for paths without an end and records the evidence in `legal_paths`. With `formula`, every legal sample in the invariant has a legal successor. With `frames`, the last sample of a legal path repeats sample `loop_start`. If neither works within 256 samples, the result is `INCONCLUSIVE` even though the invariant passed. [Q30](docs/faq.md#q30-why-is-the-result-inconclusive-although-an-invariant-is-listed) gives examples.
+- If the assumptions contradict each other at some sample, no path goes on and a proof says nothing about later samples. The checker therefore looks for paths without an end and records the evidence in `legal_paths`. With `formula`, every legal sample in the invariant has a legal successor. With `frames`, the last sample of a legal path repeats sample `loop_start`. The frames contain only the signals that the assumptions depend on, because nothing else can end a path. If neither works within 256 samples, the result is `INCONCLUSIVE` even though the invariant passed. [Q30](docs/faq.md#q30-why-is-the-result-inconclusive-although-an-invariant-is-listed) gives examples.
 - This mode does not write `report.json` or issue the shared verdict `PROVEN`.
 
 ### View and replay a witness
@@ -327,7 +327,7 @@ Every document of this repository is in English and Japanese. The shared specifi
 | Develop | [Architecture](docs/architecture.md) | The role of each source file and how the verdicts are checked |
 | Develop | [Development handoff](HANDOFF.md) | Starting point, the next work, what to reproduce before a change, the reading order of the implementation |
 | Develop | [Development plan](docs/development-plan.md) | The coming stages, their completion criteria, decisions to make first |
-| Records | [Performance record, 2026-12-24](docs/notes/performance-2026-12-24.md) | Solvers for groups of related goals, before and after |
+| Records | [Performance record, 2026-12-24](docs/notes/performance-2026-12-24.md) | Solvers for groups of related goals and proofs over parts of the design, before and after |
 | Records | [Performance record, 2026-12-23](docs/notes/performance-2026-12-23.md) | Benchmark circuits, time and memory, what limits the speed |
 | Records | [Validation, 2026-12-17](docs/notes/validation-2026-12-17.md) | Shared pins, witness replay, exhaustive transition tables, build timings and reproduction |
 | Records | [Review record, 2026-12-13](docs/notes/review-2026-12-13.md) | The environments checked, the problems found, what is not confirmed yet |

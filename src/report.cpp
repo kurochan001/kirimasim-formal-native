@@ -410,9 +410,9 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
     out << ']';
     if (const auto &search = result.search) {
         out << R"(,"search":{"status":")"
-            << (search->stop        ? "INCONCLUSIVE"
-                : search->invariant ? "INVARIANT"
-                                    : "PATH")
+            << (search->stop       ? "INCONCLUSIVE"
+                : search->complete ? "INVARIANT"
+                                   : "PATH")
             << '"';
         if (search->stop) out << R"(,"reason":")" << nameOf(*search->stop) << '"';
         out << R"(,"frames":)" << search->frames << R"(,"queries":)" << search->queries << '}';

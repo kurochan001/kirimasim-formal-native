@@ -342,12 +342,12 @@ class Search {
     }
 
   public:
-    Search(const Model &model, const std::vector<const Property *> &targets,
+    Search(const Model &model, const Cone &cone, const std::vector<const Property *> &targets,
            const std::vector<ExprId> &known)
-        : encoder(model, ctx), now(ctx), next(ctx), inputs(ctx), legal(ctx), failure(ctx),
+        : encoder(model, ctx, &cone), now(ctx), next(ctx), inputs(ctx), legal(ctx), failure(ctx),
           atFailure(ctx.bool_const("failure!")), atStart(ctx.bool_const("start!")),
           relations(known), initial(solver()), forward(solver()), backward(solver()), frames(2) {
-        for (const auto &[state, type] : model.states)
+        for (const auto &[state, type] : encoder.allRegisters())
             for (unsigned bit = 0; bit < type.width; ++bit) {
                 const auto i = static_cast<unsigned>(bits.size());
                 bits.emplace_back(state, bit);
@@ -394,8 +394,9 @@ class Search {
 };
 } // namespace
 
-Reachability reach(const Model &model, const std::vector<const Property *> &targets,
+Reachability reach(const Model &model, const Cone &cone,
+                   const std::vector<const Property *> &targets,
                    const std::vector<ExprId> &relations, const Budget &budget) {
-    return Search(model, targets, relations).result(budget);
+    return Search(model, cone, targets, relations).result(budget);
 }
 } // namespace native

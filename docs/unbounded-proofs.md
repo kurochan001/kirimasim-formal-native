@@ -112,7 +112,7 @@ done
 | 1, 2, 7 | `STEP_SAT` | 4 |
 | 8 | `ALL_UNSAT` | 0 |
 
-`STEP_SAT` is not a failure. The step can start in a state that the design never reaches. A larger K requires more successes in a row before the failure, until no such path is left. The figure shows the same design with 2-bit counters.
+`STEP_SAT` is not a failure. The step can start in a state that the design never reaches. A larger K requires more successes in a row before the failure, until no such path is left. No state may repeat on that path. Only registers that the assertion depends on count here, so an unrelated counter does not get in the way of a proof. The figure shows the same design with 2-bit counters.
 
 ![The two checks of k-induction. The base covers K observations from the initial state. For K = 1 the step is SAT, because a = 01, b = 00 can lead to a failure. For K = 2 it is UNSAT, because the check already fails one state earlier.](diagrams/k-induction.svg)
 

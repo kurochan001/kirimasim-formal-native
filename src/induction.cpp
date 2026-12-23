@@ -200,8 +200,8 @@ CheckedCandidate checkCandidate(const Model &model, const Candidate &candidate,
     CheckedCandidate result;
     result.checks = induct(model, {&candidate.target}, candidate.predicate, budget);
     if (!result.checks.allUnsat()) return result;
-    result.paths =
-        legalPaths(model, {{Property::Assert, "", {}, {{0, candidate.predicate}}}}, budget);
+    const Property fact{Property::Assert, "", {}, {{0, candidate.predicate}}};
+    result.paths = legalPaths(model, {&fact}, budget);
     const int end = result.paths->firstIllegal;
     if (end < 0) return result;
 

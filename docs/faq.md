@@ -342,7 +342,7 @@ endmodule
 
 With `if (en) n <= n + 1;` some paths end and others do not, because `en` can stay low. One endless path is enough for a proof that is not empty. `legal_paths` then shows two equal samples.
 
-The checker follows paths for at most 256 samples. With `INCONCLUSIVE`, `bound_exhausted` in `legal_paths` means that by then the legal paths had neither all ended nor repeated a sample. This happens with a wide free-running counter in an assumption, or with an assumption such as `data == n` that fixes a wide input. The invariant itself passed its checks. To settle the question, make the counter or the input narrower with a parameter, or prove the assumption as an assertion of the block that drives the input.
+The checker follows paths for at most 256 samples. With `INCONCLUSIVE`, `bound_exhausted` in `legal_paths` means that by then the legal paths had neither all ended nor repeated a sample. Only signals that the assumptions depend on count, so a counter that no assumption reads does no harm. This happens with a wide free-running counter in an assumption, or with an assumption such as `data == n` that fixes a wide input. The invariant itself passed its checks. To settle the question, make the counter or the input narrower with a parameter, or prove the assumption as an assertion of the block that drives the input.
 
 ### Q31. What is left if I stop a run or it runs out of memory?
 

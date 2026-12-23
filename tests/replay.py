@@ -116,7 +116,7 @@ def induction_replay(args, tmp):
   logic q = 0;
   always_ff @(posedge clk) q <= 1'b1;
   immediate_fail: assert property (@(posedge clk) q);
-  repeated: assert property (@(posedge clk) x |=> !x);
+  repeated: assert property (@(posedge clk) x |=> !x || !q);
   later: assert property (@(posedge clk) q |=> !q);
 endmodule
 """)

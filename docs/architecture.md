@@ -37,7 +37,17 @@ Most goals read only a part of the design. The bounded search therefore finds ou
 
 ![Four goals of an example. count0 and young0 read signals of queue 0 and take along the assumption env, which reads n0. count1 reads queue 1, and one reads the arbiter. The first two share logic and get solver 1. The others get solvers 2 and 3. A separate solver with all assumptions decides whether a legal path exists. If a solver finds a hit, its path is fixed and the whole design adds the values of all other signals.](diagrams/goal-groups.svg)
 
-A search in a part of the design is exact because the part has every assumption that shares a signal with it. The other assumptions only limit signals outside. The [performance record](notes/performance-2026-12-24.md) lists the rules and what they save. The proofs still use the whole design in each query of their own.
+A search in a part of the design is exact because the part has every assumption that shares a signal with it. The other assumptions only limit signals outside. The [performance record](notes/performance-2026-12-24.md) lists the rules and what they save.
+
+The proofs ask questions of their own. Most of them need only a part of the design as well.
+
+| Question | What it contains |
+|---|---|
+| Base of `--k-induct` and the short search before `--find-invariant` | The groups above |
+| Step of `--k-induct` | What the assertion depends on. The other assertions come in only if a path to a failure is left without them |
+| Search for an invariant | One search for each group of assertions, over the registers that this group depends on |
+| `initiation`, `closure` and `exclusion` | The whole design, so that an error in the choice of a part cannot confirm itself |
+| Paths without an end | What the assumptions depend on, and the parts of the invariant that share a signal with it |
 
 ## Source files
 

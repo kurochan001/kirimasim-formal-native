@@ -315,14 +315,20 @@ def designs():
       always_ff @(posedge clk) if (en) begin v <= 1; a <= x; b <= x; end
       p: assert property (@(posedge clk) v |-> a == b);
     endmodule""", ["a == b"]
-    # The index can also have a value that selects no word.
-    yield "short", """module m(input logic clk, input logic [1:0] i, input logic [7:0] d);
-      logic [7:0] mem [0:2], want = 0; logic [1:0] at = 0; logic v = 0;
-      always_ff @(posedge clk) begin
-        v <= 1; at <= i; want <= d; if (i != 2'd3) mem[i] <= d;
-      end
-      p: assert property (@(posedge clk) v && at == 2'd1 |-> mem[1] == want);
-    endmodule""", ["!v || at > 2'd2 || mem[at] == want"]
+    # The index can also have a value that selects no word. If the assertion names some of
+    # the words, the search leaves out the others.
+    for name, test, relations in (
+            ("short", "v && at == 2'd1 |-> mem[at] == want",
+             ["!v || at > 2'd2 || mem[at] == want"]),
+            ("words", "(at != 2'd1 || mem[1] == want) && (!v || at != 2'd2 || mem[2] == want)",
+             ["at != 2'd1 || mem[1] == want", "at != 2'd2 || mem[2] == want"])):
+        yield name, f"""module m(input logic clk, input logic [1:0] i, input logic [7:0] d);
+          logic [7:0] mem [0:2], want = 0; logic [1:0] at = 0; logic v = 0;
+          always_ff @(posedge clk) begin
+            v <= 1; at <= i; want <= d; if (i != 2'd3) mem[i] <= d;
+          end
+          p: assert property (@(posedge clk) {test});
+        endmodule""", relations
 
 
 def directed(args):

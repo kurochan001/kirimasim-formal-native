@@ -389,9 +389,16 @@ The new figures are CPU time on macOS arm64, because other work was running on t
 - All 429 shared reports have the same verdicts, reasons and samples as those of `877edc7`, and 238 are byte-identical. The others contain a different witness. All 1,764 witnesses passed replay. The results on the handbook did not change.
 - Tests detected 26 deliberate errors, among them a missing guard, index, disable condition or assumption, and a goal given up too early. Eight more variants change only the speed or the memory, or leave out something that another rule adds anyway.
 
+**Parts of the design in proofs, 2026-12-24.** The [questions of the proofs](architecture.md#groups-of-goals) now leave out what does not matter. On 12 [benchmarks](notes/performance-2026-12-24.md#proofs-over-parts-of-the-design) the proofs took 2 instead of 29 s. The three checks of an invariant and those of `--induct` still use the whole design.
+
+- **State.** In the step of `--k-induct` only registers that the failing assertion depends on make two states distinct, together with those of the assumptions connected to it. The [argument for the shortest path](#p4-k-induction-and-auxiliary-invariants) still holds: the frames between two such states can be removed from this part alone, and the rest of the design keeps the first frames of its own legal path. Another assertion may fail on the new path, but then a failure comes earlier still. A free-running counter that has nothing to do with the assertion no longer turns `ALL_UNSAT` into `STEP_SAT`.
+- **Other assertions.** The step first assumes only the assertions inside that part. If this is `UNSAT`, more assumptions cannot change it. Otherwise it adds those that share a signal, and the whole design completes the path that is reported.
+- **Paths without an end.** `legal_paths` follows only what the assumptions depend on, and `frames` lists only these signals. An unrelated counter no longer leads to `bound_exhausted`.
+- **Relations.** If an assertion names only some words of a memory, the search relates each of them alone, as in `at != 2'd1 || mem[1] == want`.
+- [The tests](../tests/cones.py) prove 1,040 random designs with several parts in both modes and compare verdicts, step paths and invariants with a search of the whole design. [The enumeration of steps](../tests/k_resets.py) computes the dependencies on its own and matched on 920 designs. Tests detected 33 deliberate errors. Two mistakes of the first version showed up on the way: it lost pulses that cancel an assumed assertion, and it compared the number of assumed assertions instead of the assertions.
+
 The remaining work on speed:
 
-- The queries of `--k-induct` and `--find-invariant` still contain the whole design. Only the bounded search that they start with is faster.
 - A single hard goal, such as a sum over data in `pipeline`, gains nothing from groups.
 - Building and testing on macOS. The configuration on arm64 with slang from source and Z3 from the wheel was checked on 2026-12-13: build, CTest and the native checker's runs of the shared tests. The standalone build including Z3 from source passed on Ubuntu ARM64 on 2026-12-17. Continuous testing on macOS remains open.
 - License notices for the dependencies included in distributions (slang, fmt, Boost.Regex, toml++, Z3).
