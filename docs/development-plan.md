@@ -229,6 +229,12 @@ A read outside a memory returns any value in the two-state model and X in simula
 
 Tests detected eleven deliberate errors, among them running a loop step before the body, reading 0 outside a memory, dropping the check of the guard at sample 0, and accepting an X literal that one of two instances evaluates. All 317 scalar reports are byte-identical to those of `ed94c7e`, and the 429 shared runs replayed with the same counts as above.
 
+**Assignments to parts of a vector, 2026-12-24.** Combinational logic can now use `q[0] = a;`, `q[3:0] = b;` and `assign q[0] = a;` ([issue #14](https://github.com/kurochan001/kirimasim-formal-native/issues/14)). The checker tracks the value of each bit. It can therefore reject a bit that has no value on some path, that has two drivers or that is read before its assignment. Parts driven by separate `assign` statements have separate definitions, so a chain from `c[i]` to `c[i + 1]` as in a carry is not a loop. The bits that one block drives count as one signal outside that block.
+
+The [test](../tests/partial.py) compares random designs with an interpreter that shares no code with the checker, for all 32 inputs each. 2,000 designs (seeds 31 to 38, 250 each) also matched simulation with kirimasim 0.7.1 (`e7a1e0c8ec14`). It detected eleven deliberate errors, such as a reversed bit order, a missed bit that only one side of an `if` assigns, a lost sign and a missed second driver. The reports of the 429 shared cases are byte for byte the same as before. A [generated register block](https://github.com/kurochan001/kirimasim-uvm-template/blob/1c39c8a3f1a06a0536f8687148ea11093521e854/tests/reuse/generated/timer_regs.sv) is accepted too, and its verdicts and hit samples at depth 16 match the fork.
+
+A concatenation as the target, as in `{c, s} = …`, and a vector that mixes bits of registers and of combinational logic are still rejected.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

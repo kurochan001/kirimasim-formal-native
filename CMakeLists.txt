@@ -74,7 +74,7 @@ else()
   add_library(kf_z3 ALIAS libz3)
 endif()
 add_executable(kirimasim-formal-native
-  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/sequence.cpp src/dependencies.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
+  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/bits.cpp src/sequence.cpp src/dependencies.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
   src/induction.cpp src/k_induction.cpp src/pdr.cpp src/paths.cpp src/relations.cpp src/invariant.cpp src/report.cpp
   src/budget.cpp src/signals.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
@@ -124,6 +124,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native> 120 1)
   add_test(NAME native-combinational COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/combinational.py"
     $<TARGET_FILE:kirimasim-formal-native> 40 1)
+  add_test(NAME native-partial COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/partial.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-structure COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/structure.py"
     $<TARGET_FILE:kirimasim-formal-native> 50 1)
   add_test(NAME native-instances COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/instances.py"

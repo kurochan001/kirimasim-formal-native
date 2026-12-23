@@ -182,6 +182,8 @@ The candidate failed one of three checks. For example, the `frames` for `closure
 
 Use `assign` or a `wire` initializer for a single expression. In `always_comb` use blocking assignments and define each output on every path. For example, `always_comb begin y = a; if (sel) y = b; end` defines `y` even when `sel` is zero. A read before the first assignment to a signal written by that same block is rejected.
 
+Parts of a vector work too. A register block can start with `rdata = 32'h0;` and then assign `rdata[0] = enable;` under a condition. Every bit needs a value on every path and exactly one driver. The [list of supported syntax](supported-syntax.md#combinational-logic) has the details.
+
 ### Q19. What if several `case` items match?
 
 Ordinary `case` selects the first match and uses `default` only if none match. The checker rejects `casex`, `casez`, `unique case` and `priority case`. In combinational blocks provide a default value with a preceding assignment or a `default` branch.

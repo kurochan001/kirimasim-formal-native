@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="640" viewBox="0 0 960 640">
   <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
   <title id="title">実装の構成</title>
-  <desc id="desc">上から順に、読み取り、モデル、4 つの検査、裏付け、報告の層を示す図。frontend.cpp は slang で SV を読み、対応範囲を確かめて Model を作る。hierarchy.cpp、sequence.cpp、memory.cpp、dependencies.cpp がこれを助ける。Model は slang にも Z3 にも依存しない。encoding.cpp が Model を Z3 の式に変える。その上に search.cpp、induction.cpp、k_induction.cpp、invariant.cpp の 4 つの検査がある。invariant.cpp は relations.cpp と pdr.cpp に候補を探させる。paths.cpp、witness.cpp、unknown.cpp が結果を裏付け、report.cpp が JSON を書く。budget、queries、watchdog、signals は全体の上限を受け持つ。</desc>
+  <desc id="desc">上から順に、読み取り、モデル、4 つの検査、裏付け、報告の層を示す図。frontend.cpp は slang で SV を読み、対応範囲を確かめて Model を作る。hierarchy.cpp、sequence.cpp、memory.cpp、bits.cpp、dependencies.cpp がこれを助ける。Model は slang にも Z3 にも依存しない。encoding.cpp が Model を Z3 の式に変える。その上に search.cpp、induction.cpp、k_induction.cpp、invariant.cpp の 4 つの検査がある。invariant.cpp は relations.cpp と pdr.cpp に候補を探させる。paths.cpp、witness.cpp、unknown.cpp が結果を裏付け、report.cpp が JSON を書く。budget、queries、watchdog、signals は全体の上限を受け持つ。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
       <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
@@ -47,7 +47,7 @@
   <rect x="32" y="96" width="700" height="86" rx="10" class="box"/>
   <text x="46" y="120" class="step mono">frontend.cpp</text>
   <text x="46" y="141" class="small">slang で SV を読み、対応範囲を確かめる。範囲外なら終了値 2 で、ここで止める</text>
-  <text x="46" y="159" class="small">hierarchy.cpp · sequence.cpp · memory.cpp · dependencies.cpp</text>
+  <text x="46" y="159" class="small">hierarchy.cpp · sequence.cpp · memory.cpp · bits.cpp · dependencies.cpp</text>
   <path d="M382 182 V208" class="arrow"/>
   <rect x="32" y="210" width="700" height="66" rx="10" class="self"/>
   <text x="46" y="234" class="step mono">Model（model.hpp）</text>

@@ -88,22 +88,25 @@ ExprId Words::read(Model &model) const {
     return level.front();
 }
 
-ExprId Words::selects(Model &model, unsigned position) const {
-    auto type = model.expressions.at(*address).type;
-    std::int64_t bits = indices.empty() ? position : indices.at(position);
-    ExprId index;
+ExprId selects(Model &model, ExprId address, std::int64_t index) {
+    auto type = model.expressions.at(address).type;
+    ExprId value;
     if (type.width == 1) {
-        index = model.add(type, bits != 0);
+        value = model.add(type, index != 0);
     } else if (type.width <= 32) {
-        if (bits < 0) bits += std::int64_t{1} << type.width;
-        index = model.add(type, Literal{std::to_string(bits)});
+        if (index < 0) index += std::int64_t{1} << type.width;
+        value = model.add(type, Literal{std::to_string(index)});
     } else {
         // Extend the 32-bit pattern. A negative index only reaches signed addresses.
-        auto low = bits < 0 ? bits + (std::int64_t{1} << 32) : bits;
-        index = model.add({32, true}, Literal{std::to_string(low)});
-        index = model.add(type, Unary{Unary::SignExtend, index});
+        auto low = index < 0 ? index + (std::int64_t{1} << 32) : index;
+        value = model.add({32, true}, Literal{std::to_string(low)});
+        value = model.add(type, Unary{Unary::SignExtend, value});
     }
-    return model.add({1, false}, Binary{Binary::Equal, *address, index});
+    return model.add({1, false}, Binary{Binary::Equal, address, value});
+}
+
+ExprId Words::selects(Model &model, unsigned position) const {
+    return frontend::selects(model, *address, indices.empty() ? position : indices.at(position));
 }
 
 ExprId Words::enable(Model &model, ExprId guard, unsigned position) const {
