@@ -293,7 +293,7 @@ module late(input logic clk);
 endmodule
 ```
 
-`ap_low` holds in every legal state, but only because the assumption stops the design. `--find-invariant` follows the paths until they end and reports `INCONSISTENT` with `first_illegal` 12.
+`ap_low` holds in every legal state, but only because the assumption stops the design. `--find-invariant` follows the paths until they end and reports `INCONSISTENT` with `first_illegal` 12. `--k-induct` does the same once its base and all steps are `UNSAT`.
 
 With `if (en) n <= n + 1;` some paths end and others do not, because `en` can stay low. One endless path is enough for a proof that is not empty. `legal_paths` then shows two equal samples.
 

@@ -201,9 +201,11 @@ build/kirimasim-formal-native --k-induct ap_flags --k-induct ap_count fifo_forma
 | --- | --- | --- |
 | `BASE_FAILED` | 1 | 初期状態からの実反例が `checks.base.frames` にある |
 | `STEP_SAT` | 4 | 帰納段階にだけ反例がある。開始状態への到達は未確認 |
-| `ALL_UNSAT` | 0 | どの問いにも反例がない。基底より後で初めて矛盾する仮定は報告しない |
-| `INCONSISTENT` | 2 | 基底で合法経路が途切れた。`first_illegal` より前の反例は保持する |
-| `INCONCLUSIVE` | 4 | 時間切れなどで未決着 |
+| `ALL_UNSAT` | 0 | どの問いにも反例がなく、仮定をずっと満たし続ける経路もある |
+| `INCONSISTENT` | 2 | 基底かその後で合法経路が途切れ、サンプル `first_illegal` に到達しない。それより前の反例は保持する |
+| `INCONCLUSIVE` | 4 | 時間切れなどで未決着か、`legal_paths` が決まらない |
+
+合法な経路が到達しないサンプルについて、証明は何も示しません。そこで、基底と帰納段階がすべて `UNSAT` なら、終わりのない経路があるかも調べます。根拠は [`--find-invariant`](#不変条件の探索試験機能) と同じ形で `legal_paths` に記録します。`formula` では、1サンプルだけを読むアサーションが成り立つことを使う場合があります。
 
 この出力は試験用です。証明書の外部検査は行わず、共通の `report.json` も出力しません。
 

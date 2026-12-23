@@ -17,7 +17,7 @@ from pathlib import Path
 from random_diff import check
 
 ROOT = Path(__file__).resolve().parents[1]
-CODES = {"ALL_UNSAT": 0, "BASE_FAILED": 1, "INCONSISTENT": 2, "STEP_SAT": 4}
+CODES = {"ALL_UNSAT": 0, "BASE_FAILED": 1, "INCONSISTENT": 2, "STEP_SAT": 4, "INCONCLUSIVE": 4}
 
 # u holds the value of each memory read: first the one in the register update,
 # then one for each assertion. Only x == 0 selects the single word m.
@@ -26,7 +26,28 @@ Frame = namedtuple("Frame", "q m x d u")
 Goal = namedtuple("Goal", "text due history reads holds")
 
 
-def run(exe, text, k, labels, *extra, top="m"):
+def end_of(layer, follow):
+    """The first sample that no legal path reaches, or None."""
+    seen = set()
+    for t in itertools.count():
+        if layer in seen:
+            return None
+        seen.add(layer)
+        layer = frozenset(after for state in layer for after in follow(state))
+        if not layer:
+            return t
+
+
+def legal_paths(r):
+    """Return the evidence for a path without an end. A path has to repeat a sample."""
+    paths = r.get("legal_paths", {})
+    if "frames" in paths:
+        check(0 <= paths["loop_start"] < paths["sample"] == len(paths["frames"]) - 1 and
+              paths["frames"][paths["loop_start"]] == paths["frames"][-1], r)
+    return paths
+
+
+def run(exe, text, k, labels, *extra, top="m", smt=None):
     """Return the status and, for each label, its checks."""
     with tempfile.TemporaryDirectory() as tmp:
         sv, out = Path(tmp) / "dut.sv", Path(tmp) / "proof"
@@ -38,7 +59,13 @@ def run(exe, text, k, labels, *extra, top="m"):
             check(not out.exists(), proc)
             return None, proc.stderr.rstrip().splitlines()[-1]
         r = json.loads((out / "k-induction.json").read_text())
+        paths, formula = legal_paths(r), out / "continuation.smt2"
+        check(formula.exists() == ("formula" in paths), (text, r))
+        if smt and formula.exists():
+            answer = subprocess.run([smt, formula], capture_output=True, text=True, timeout=60)
+            check(answer.stdout.strip() == "unsat", (text, answer, r))
     status = r["status"]
+    check(status != "ALL_UNSAT" or paths["status"] == "ENDLESS", (text, r))
     check(proc.stdout.strip() == status and proc.returncode == CODES[status] and r["k"] == k,
           (proc, text))
     if len(labels) == 1:
@@ -89,6 +116,15 @@ class Machine:
         # Without a choice of the address, states repeat after few samples.
         self.outside = rng.random() < 0.3
         bad = [q for q in range(4) if q not in inside] or [rng.randrange(4)]
+        # Without any legal input in the blocked state, all paths may end there. Let
+        # some of these machines walk to it, so that they end after the base.
+        self.stops = rng.random() < 0.3
+        if self.stops and self.blocked != self.init and rng.random() < 0.6:
+            between = [q for q in range(4) if q not in (self.init, self.blocked)]
+            walk = [self.init, *rng.sample(between, rng.randrange(3)), self.blocked]
+            for q, following in zip(walk, walk[1:]):
+                self.table.update({key: following for key in self.table if key[0] == q})
+            bad = [self.blocked]
         self.goals = [rng.choice(goals(rng, bad)) for _ in range(3)]
 
     def source(self):
@@ -105,7 +141,7 @@ class Machine:
         endcase
         if (q == 2'd{self.enable}) mem[x] <= d;
       end
-      a: assume property (@(posedge clk) !d || q != 2'd{self.blocked});
+      a: assume property (@(posedge clk) {"" if self.stops else "!d || "}q != 2'd{self.blocked});
 {"      b: assume property (@(posedge clk) x);" if self.outside else ""}
 {text}
     endmodule"""
@@ -114,7 +150,9 @@ class Machine:
         """Every legal frame in a state, or those that show the given signals."""
         q, m = state
         for x, d in itertools.product(range(2), repeat=2):
-            if d and q == self.blocked or self.outside and not x or row and (x, d) != row[2:]:
+            if (d or self.stops) and q == self.blocked or self.outside and not x:
+                continue
+            if row and (x, d) != row[2:]:
                 continue
             free = [range(2) if x and (i == 0 or self.goals[i-1].reads) else (0 if x else m,)
                     for i in range(4)]
@@ -124,6 +162,11 @@ class Machine:
     def follow(self, f):
         m = f.d if f.q == self.enable and not f.x else f.m
         return self.table[f.q, f.d, f.u[0]], m
+
+    def end(self):
+        """The first sample that no legal path reaches, or None."""
+        return end_of(frozenset((self.init, m) for m in range(2)),
+                      lambda state: map(self.follow, self.frames(state)))
 
     def holds(self, i, previous, f):
         goal = self.goals[i]
@@ -184,15 +227,15 @@ def rows_of(frames):
     return [(int(f["q"], 2), f["mem[0]"], f["x"], f["d"]) for f in frames]
 
 
-def base_shows(machine, i, rows):
-    """Does some value of the outside reads give this path from the initial state?"""
+def shows(machine, rows):
+    """The last two frames of this path from the initial state, for all outside reads."""
     if rows[0][0] != machine.init:
-        return False
+        return set()
     layer = {(None, f) for f in machine.frames(rows[0][:2], rows[0])}
     for row in rows[1:]:
         layer = {(f, g) for _, f in layer if machine.follow(f) == row[:2]
                  for g in machine.frames(row[:2], row)}
-    return any(not machine.holds(i, p, f) for p, f in layer)
+    return layer
 
 
 def needs_unknown(machine, chosen, i, rows, history):
@@ -212,7 +255,14 @@ def needs_unknown(machine, chosen, i, rows, history):
     return False
 
 
-def generated(exe, rng, counts):
+def expected(base, step, end, depth):
+    """The verdict for failures and a contradiction. The base sees the first depth samples."""
+    if end is not None and (end < depth or not base and not step):
+        return "INCONSISTENT"
+    return "BASE_FAILED" if base else "STEP_SAT" if step else "ALL_UNSAT"
+
+
+def generated(exe, rng, counts, smt):
     machine = Machine(rng)
     chosen = sorted(rng.sample(range(3), rng.choice((1, 2, 2, 3))))
     due = max(machine.goals[i].due for i in chosen)
@@ -220,24 +270,30 @@ def generated(exe, rng, counts):
     k = rng.randint(1, 2 if history else 3)
     text = machine.source()
     labels = [f"p{i}" for i in chosen]
-    r, checks = run(exe, text, k, rng.sample(labels, len(labels)), "--query-timeout-ms", "20000")
+    r, checks = run(exe, text, k, rng.sample(labels, len(labels)), "--query-timeout-ms", "20000",
+                    smt=smt)
     base = machine.first_failures(chosen, due + k)
     step = machine.step_failures(chosen, k)
-    status = "BASE_FAILED" if base else "STEP_SAT" if step else "ALL_UNSAT"
-    check(r and r["status"] == status, (text, k, labels, status, r, checks))
+    end = machine.end()
+    status = expected(base, step, end, due + k)
+    check(r and r["status"] == status and
+          r.get("first_illegal") == (end if status == "INCONSISTENT" else None),
+          (text, k, labels, status, end, r, checks))
     check(r["first_sample"] == due and r.get("step_history_samples", 0) == history
           and r["assumptions"] == ["a", "b"][:1 + machine.outside], (text, r))
     for i in chosen:
         got = checks[f"p{i}"]
-        check(got["base"]["status"] == ("SAT" if i in base else "UNSAT") and
+        check(got["base"]["status"] == ("SAT" if i in base else "UNSAT" if status != "INCONSISTENT"
+                                        else "INCONCLUSIVE") and
               got["step"]["status"] == ("SAT" if i in step else "UNSAT"),
               (text, k, labels, i, base, step, got))
         if i in base:
             rows = rows_of(got["base"]["frames"])
             check(got["base"]["sample"] == base[i] == len(rows) - 1 and
-                  base_shows(machine, i, rows), (text, i, got))
+                  any(not machine.holds(i, p, f) for p, f in shows(machine, rows)), (text, i, got))
         else:
-            check(got["base"]["checked_samples"] == due + k, (text, got))
+            check(got["base"]["checked_samples"] == (end if status == "INCONSISTENT" else due + k),
+                  (text, got))
         if i in step:
             rows = rows_of(got["step"]["frames"])
             check(len(rows) == history + k + 1 and
@@ -252,6 +308,10 @@ def generated(exe, rng, counts):
         check(not machine.first_failures(chosen, None), (text, k, labels))
         if len(chosen) > 1 and any(machine.step_failures([i], k) for i in chosen):
             counts["proved only together"] += 1
+        if "frames" in r["legal_paths"]:
+            check(shows(machine, rows_of(r["legal_paths"]["frames"])), (text, k, labels, r))
+            counts["loops"] += 1
+    counts["ends after the base"] += status == "INCONSISTENT" and end >= due + k
     counts[status] += 1
     counts["labels"] += len(chosen)
 
@@ -285,6 +345,43 @@ def directed(exe):
     r, checks = run(exe, ended, 2, ["pa", "pc"])
     check(r["status"] == "INCONSISTENT" and r["first_illegal"] == 1 and
           all(c["base"]["status"] == "INCONCLUSIVE" for c in checks.values()), r)
+    # The assumption ends every path after the base. K=11 looks at samples 0 to 10.
+    late = """module m(input logic clk, x);
+      logic [9:0] n = 0; logic q = 0, u = 0, w = 0;
+      always_ff @(posedge clk) begin n <= n + 1; q <= q && n[0]; u <= q; w <= u; end
+      e: assume property (@(posedge clk) n != 10'd11);
+      p: assert property (@(posedge clk) !q);
+      r: assert property (@(posedge clk) 1'b1 |=> !u || x);
+      s: assert property (@(posedge clk) !w);
+      t: assert property (@(posedge clk) u |=> 1'b0);
+      v: assert property (@(posedge clk) 1'b1 |=> !q);
+    endmodule"""
+    for k in (1, 10, 11, 12):
+        for labels in (["p"], ["p", "r"]):
+            r, checks = run(exe, late, k, labels)
+            check(r["status"] == "INCONSISTENT" and r["first_illegal"] == 11 and
+                  "legal_paths" not in r and all(c["step"]["status"] == "UNSAT" for c in
+                                                 checks.values()), (k, labels, r))
+            check(all(c["base"] == {"checked_samples": 11, "status": "INCONCLUSIVE",
+                                    "reason": "inconsistent"} for c in checks.values()), r)
+    # A step that fails already leaves the question open.
+    r, _ = run(exe, late, 1, ["s"])
+    check(r["status"] == "STEP_SAT" and "legal_paths" not in r, r)
+    # u follows q, so !u stops a path once q is 1. Only an assertion about one sample
+    # excludes that state. Otherwise neither all paths end nor one repeats a sample.
+    # With !q the assumption itself excludes it.
+    for limit, labels, reason in (("!u", ["p"], None), ("!u", ["v"], None),
+                                  ("!u", ["p", "t"], None), ("!u", ["t"], "bound_exhausted"),
+                                  ("!q", ["t"], None),
+                                  ("n != 10'd300", ["p"], "bound_exhausted")):
+        r, _ = run(exe, late.replace("n != 10'd11", limit), 2, labels)
+        check(r["status"] == ("INCONCLUSIVE" if reason else "ALL_UNSAT") and
+              r["legal_paths"].get("reason") == reason and
+              r["legal_paths"].get("checked_samples") == (256 if reason else None),
+              (limit, labels, r))
+    # One path holds the counter and repeats its sample. The others end.
+    r, _ = run(exe, late.replace("n <= n + 1", "if (x) n <= n + 1"), 1, ["p"])
+    check(r["status"] == "ALL_UNSAT" and r["legal_paths"]["sample"] == 1, r)
     # Neither inputs nor values read outside the memory make a state distinct.
     constant = """module m(input logic clk, x);
       logic mem [0:0]; logic q = 0;
@@ -335,13 +432,14 @@ def main():
     parser.add_argument("native", type=Path)
     parser.add_argument("--count", type=int, default=80)
     parser.add_argument("--seed", type=int, default=1223)
+    parser.add_argument("--smt", help="SMT-LIB 2 solver that repeats each query, as yices-smt2")
     parser.add_argument("--sim", type=Path, help="replay the directed base failures with kirimasim")
     args = parser.parse_args()
     directed(args.native)
     replayed(args.native, args.sim and args.sim.resolve())
     rng, counts = random.Random(args.seed), Counter()
     for _ in range(args.count):
-        generated(args.native, rng, counts)
+        generated(args.native, rng, counts, args.smt)
     print(args.count, "joint k-induction designs checked", json.dumps(counts))
 
 

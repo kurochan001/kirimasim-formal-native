@@ -219,6 +219,33 @@ static void writeBase(std::ostream &out, const Model &model, const Result &base,
     out << '}';
 }
 
+// Each query gets a file of its own for a second solver.
+static void writeFormula(std::ostream &out, const std::filesystem::path &dir,
+                         const std::string &name, const std::string &query) {
+    std::ofstream file;
+    file.exceptions(std::ios::badbit | std::ios::failbit);
+    file.open(dir / (name + ".smt2"));
+    file << query;
+    file.close();
+    out << R"(,"formula":")" << name << R"(.smt2")";
+}
+
+static void writeLegalPaths(std::ostream &out, const Model &model, const LegalPaths &paths,
+                            const std::filesystem::path &dir) {
+    out << R"(,"legal_paths":{"status":")" << (paths.endless() ? "ENDLESS" : "INCONCLUSIVE") << '"';
+    if (!paths.formula.empty()) {
+        writeFormula(out, dir, "continuation", paths.formula);
+    } else if (paths.loopStart >= 0) {
+        out << R"(,"loop_start":)" << paths.loopStart << R"(,"sample":)"
+            << paths.loop.trace.size() - 1;
+        writeWitness(out, model, paths.loop, "frames");
+    } else {
+        out << R"(,"reason":")" << (paths.stop ? nameOf(*paths.stop) : "bound_exhausted")
+            << R"(","checked_samples":)" << paths.checkedSamples;
+    }
+    out << '}';
+}
+
 int reportInduction(const Model &model, const Candidate &candidate, const Induction &result,
                     const Budget &budget, const std::filesystem::path &dir) {
     std::ofstream out;
@@ -262,6 +289,8 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
         pending |= finding.stop || result.steps.at(i).stop;
         stepSat |= !result.steps.at(i).trace.empty();
     }
+    // Without a path that goes on forever, UNSAT says nothing about later samples.
+    if (!stepSat) pending |= !result.paths || !result.paths->endless();
     auto status = inconsistent ? "INCONSISTENT"
                   : failed     ? "BASE_FAILED"
                   : pending    ? "INCONCLUSIVE"
@@ -283,7 +312,7 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
     out << ']';
     auto writeChecks = [&](std::size_t i) {
         out << R"("checks":{)";
-        writeBase(out, model, base, plan.targets[i].index, plan.firstSample + k);
+        writeBase(out, model, base, plan.targets[i].index, result.depth);
         out << R"(,"step":)";
         writeObligation(out, model, result.steps.at(i));
         out << '}';
@@ -300,6 +329,7 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
         }
         out << ']';
     }
+    if (result.paths) writeLegalPaths(out, model, *result.paths, dir);
     out << R"(,"status":")" << status << '"';
     if (inconsistent) out << R"(,"first_illegal":)" << base.firstIllegal;
     if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';
@@ -331,19 +361,10 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
                                               : "INVARIANT_FOUND";
     std::ofstream out;
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    // Each query gets a file of its own for a second solver.
-    auto writeFormula = [&](const std::string &name, const std::string &query) {
-        std::ofstream file;
-        file.exceptions(std::ios::badbit | std::ios::failbit);
-        file.open(dir / (name + ".smt2"));
-        file << query;
-        file.close();
-        out << R"(,"formula":")" << name << R"(.smt2")";
-    };
     auto writeCheck = [&](const std::string &name, const Obligation &check) {
         out << R"({"status":")" << (check.stop ? "INCONCLUSIVE" : "UNSAT") << '"';
         if (check.stop) out << R"(,"reason":")" << nameOf(*check.stop) << '"';
-        writeFormula(name, check.formula);
+        writeFormula(out, dir, name, check.formula);
         out << '}';
     };
     out.open(dir / "invariant.json");
@@ -382,21 +403,7 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
         writeCheck("closure", result.checks->closure);
         out << '}';
     }
-    if (const auto &paths = result.paths) {
-        out << R"(,"legal_paths":{"status":")" << (paths->endless() ? "ENDLESS" : "INCONCLUSIVE")
-            << '"';
-        if (!paths->formula.empty()) {
-            writeFormula("continuation", paths->formula);
-        } else if (paths->loopStart >= 0) {
-            out << R"(,"loop_start":)" << paths->loopStart << R"(,"sample":)"
-                << paths->loop.trace.size() - 1;
-            writeWitness(out, model, paths->loop, "frames");
-        } else {
-            out << R"(,"reason":")" << (paths->stop ? nameOf(*paths->stop) : "bound_exhausted")
-                << R"(","checked_samples":)" << paths->checkedSamples;
-        }
-        out << '}';
-    }
+    if (result.paths) writeLegalPaths(out, model, *result.paths, dir);
     out << R"(,"status":")" << status << '"';
     if (inconsistent) out << R"(,"first_illegal":)" << base.firstIllegal;
     if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';

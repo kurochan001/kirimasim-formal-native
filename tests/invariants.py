@@ -23,12 +23,6 @@ from random_diff import check
 
 ROOT = Path(__file__).resolve().parents[1]
 CODES = {"INVARIANT_FOUND": 0, "FAILED": 1, "INCONSISTENT": 2, "INCONCLUSIVE": 4}
-# Assumptions about registers. Some of them end every path.
-LIMITS = {"!q || x": lambda f: not f["q"] or f["x"], "!u || s": lambda f: not f["u"] or f["s"],
-          "q != u || x": lambda f: f["q"] != f["u"] or f["x"],
-          "!(q && u)": lambda f: not (f["q"] and f["u"]), "u == x": lambda f: f["u"] == f["x"],
-          "!q || !r": lambda f: not f["q"] or not f["r"], "!q": lambda f: not f["q"],
-          "u": lambda f: f["u"], "q == u && !x": lambda f: f["q"] == f["u"] and not f["x"]}
 LITERAL = re.compile(r"(!?)([A-Za-z_][\w.]*(?:\[-?\d+\])*)")
 
 
@@ -47,10 +41,7 @@ def run(args, text, labels, *extra, replay=True):
         status = r["status"]
         check(proc.stdout.strip() == status and proc.returncode == CODES[status], (proc, text))
         check([t["id"] for t in r["targets"]] == [n for n in ids(text) if n in labels], r)
-        paths = r.get("legal_paths", {})
-        if "frames" in paths:
-            check(0 <= paths["loop_start"] < paths["sample"] == len(paths["frames"]) - 1 and
-                  paths["frames"][paths["loop_start"]] == paths["frames"][-1], (text, r))
+        paths = k_together.legal_paths(r)
         checks = [*r.get("checks", {}).values(), *([paths] if "formula" in paths else []),
                   *(t["checks"]["exclusion"] for t in r["targets"] if "exclusion" in t["checks"])]
         files = {c["formula"] for c in checks}
@@ -137,25 +128,11 @@ def expected(first, end):
     return "FAILED" if first else "INVARIANT_FOUND"
 
 
-def end_of(layer, follow):
-    """The first sample that no legal path reaches, or None."""
-    seen = set()
-    for t in itertools.count():
-        if layer in seen:
-            return None
-        seen.add(layer)
-        layer = frozenset(after for state in layer for after in follow(state))
-        if not layer:
-            return t
-
-
 def with_resets(args, rng, counts):
     """disable iff, asynchronous reset, history and reads outside a memory."""
     # Most random designs fail or are safe from any state. Draw again for the others.
     for _ in range(rng.choice((1, 60, 60))):
         design = k_resets.Design(rng)
-        if rng.random() < 0.5:
-            design.env = rng.choice(list(LIMITS))
         labels = sorted(rng.sample(sorted(design.goals), rng.choice((1, 1, 2, 3))))
         goals = {key: design.goals[key] for key in labels}
         whole = k_resets.Explorer(design, goals)
@@ -164,15 +141,7 @@ def with_resets(args, rng, counts):
             break
     text = design.source(rng)
     r = run(args, text, labels)
-    starts = frozenset(
-        row for row in itertools.product((False, True), repeat=3)
-        if all(design.initial.get(n) in (None, v) for n, v in zip(k_resets.STATES, row)))
-
-    def follow(values, gaps=whole.gaps(), state=None):
-        moves = [whole.move(values, frozenset(), gap) for gap in gaps]
-        return {row for m in moves if m and state in (None, m[0]) for row in m[2]}
-
-    end = end_of(starts, follow)
+    end = whole.end()
     context = text, labels, first, end, r
     check(r["status"] == expected(first, end) and r.get("first_illegal") in (None, end), context)
     if r["status"] != "INVARIANT_FOUND":
@@ -182,10 +151,7 @@ def with_resets(args, rng, counts):
               (found or r["first_illegal"] == end), context)
     else:
         if "frames" in r["legal_paths"]:
-            layer = starts
-            for state, gap in k_resets.path_of(r["legal_paths"])[0]:
-                layer = {row for values in layer for row in follow(values, [gap], state)}
-            check(layer, context)
+            check(whole.shows(k_resets.path_of(r["legal_paths"])[0]), context)
             counts["loops"] += 1
         wrong = next(violations(design, goals, r["invariant"]), None)
         check(not wrong, (wrong, context))
@@ -222,7 +188,7 @@ def with_chains(args, rng, counts):
     def follow(n):
         return {table[n, x] for x in range(2) if (n, x) not in blocked}
 
-    end = end_of(frozenset(states[:1]), follow)
+    end = k_together.end_of(frozenset(states[:1]), follow)
     first, layer, reached = {}, {states[0]}, set()
     for t in range(end or 100):
         legal = {n for n in layer if follow(n)}
@@ -230,6 +196,22 @@ def with_chains(args, rng, counts):
             first.setdefault("p", t)
         reached |= legal
         layer = {to for n in legal for to in follow(n)}
+
+    def check_loop(r):
+        if "frames" in r["legal_paths"]:
+            rows = [(int(f["n"], 2), f["x"]) for f in r["legal_paths"]["frames"]]
+            check(rows[0][0] == states[0] and not blocked & set(rows) and
+                  all(table[row] == after[0] for row, after in zip(rows, rows[1:])), (text, r))
+            counts["loops"] += 1
+
+    if bad not in states:
+        # No other state leads to the bad one, so each step of k-induction passes.
+        r, _ = k_together.run(args.native, text, rng.randint(1, 6), ["p"], smt=args.smt)
+        check(r["status"] == ("ALL_UNSAT" if end is None else "INCONSISTENT") and
+              r.get("first_illegal") == end, (text, end, r))
+        counts["k-induction ends after the base"] += end is not None and end > r["k"]
+        if end is None:
+            check_loop(r)
     r = run(args, text, ["p"])
     context = text, first, end, r
     check(r["status"] == expected(first, end) and r.get("first_illegal") in (None, end) and
@@ -240,11 +222,7 @@ def with_chains(args, rng, counts):
         return
     check(all(holds(r["invariant"], {f"n[{i}]": n >> i & 1 for i in range(4)}) for n in reached),
           context)
-    if "frames" in r["legal_paths"]:
-        rows = [(int(f["n"], 2), f["x"]) for f in r["legal_paths"]["frames"]]
-        check(rows[0][0] == states[0] and not blocked & set(rows) and
-              all(table[row] == after[0] for row, after in zip(rows, rows[1:])), context)
-        counts["loops"] += 1
+    check_loop(r)
 
 
 def with_vectors(args, rng, counts):
@@ -256,13 +234,18 @@ def with_vectors(args, rng, counts):
     # In simulation a case item with X matches nothing, even if each value has the
     # same effect. kirimasim also has no mem[x] in a sampled operand yet.
     r = run(args, text, [f"p{i}" for i in chosen], replay=False)
-    context = text, chosen, first, r
-    check(r["status"] == ("FAILED" if first else "INVARIANT_FOUND"), context)
+    end = machine.end()
+    context = text, chosen, first, end, r
+    check(r["status"] == expected(first, end) and r.get("first_illegal") in (None, end), context)
     counts[r["status"]] += 1
-    if first:
+    if r["status"] != "INVARIANT_FOUND":
         found = failures(r)
-        check(found == {f"p{i}": t for i, t in first.items() if t < r["depth"]} and found, context)
+        check(found == {f"p{i}": t for i, t in first.items() if t < r["depth"]} and
+              (found or r["first_illegal"] == end), context)
         return
+    if "frames" in r["legal_paths"]:
+        check(k_together.shows(machine, k_together.rows_of(r["legal_paths"]["frames"])), context)
+        counts["loops"] += 1
 
     def safe(state):
         q, m = state
@@ -453,9 +436,6 @@ def arguments(exe):
             proc = subprocess.run([exe, *args], cwd=tmp, capture_output=True, text=True, timeout=10)
             check(proc.returncode == 2 and not proc.stdout and not (Path(tmp) / "out").exists(),
                   (args, proc))
-
-
-k_resets.LEGAL.update(LIMITS)
 
 
 def main():

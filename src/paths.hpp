@@ -7,8 +7,8 @@ namespace native {
 // Whether some path satisfies the assumptions at every sample. If none does, a
 // proof says nothing about the samples after the last legal one.
 struct LegalPaths {
-    // Asks for a legal sample in the invariant that no input continues. Set if
-    // there is none, so every legal path goes on.
+    // Asks for a legal sample that agrees with the facts and that no input
+    // continues. Set if there is none, so every legal path goes on.
     std::string formula;
     // Otherwise a legal path whose last sample repeats this earlier one.
     Witness loop;
@@ -22,6 +22,8 @@ struct LegalPaths {
     bool endless() const { return !formula.empty() || loopStart >= 0; }
 };
 
-// The invariant holds in every state that a legal path reaches.
-LegalPaths legalPaths(const Model &model, ExprId invariant, const Budget &budget);
+// The facts are proven checks of one sample. Some may hold only from sample 1 on,
+// so a legal path must be known to reach that sample.
+LegalPaths legalPaths(const Model &model, const std::vector<Property> &facts,
+                      const Budget &budget);
 } // namespace native

@@ -293,7 +293,7 @@ module late(input logic clk);
 endmodule
 ```
 
-`ap_low` は合法などの状態でも成り立ちますが、それは仮定が設計の動作を止めているからです。`--find-invariant` は経路が尽きるまで調べ、`first_illegal` が 12 の `INCONSISTENT` を報告します。
+`ap_low` は合法などの状態でも成り立ちますが、それは仮定が設計の動作を止めているからです。`--find-invariant` は経路が尽きるまで調べ、`first_illegal` が 12 の `INCONSISTENT` を報告します。`--k-induct` も、基底と帰納段階がすべて `UNSAT` なら同じように調べます。
 
 `if (en) n <= n + 1;` なら、途中で終わる経路もありますが、`en` を 0 のままにすれば終わりません。終わりのない経路が 1 つあれば、証明は空ではありません。このとき `legal_paths` には、同じ内容のサンプルが 2 つ現れます。
 

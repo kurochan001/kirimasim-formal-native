@@ -15,10 +15,17 @@ from collections import Counter
 from pathlib import Path
 
 from async_reset import ATOMS, CANCEL, INPUTS, LEGAL, NEXT, Block, enter, observe
-from k_together import run
+from k_together import end_of, expected, run
 from random_diff import check
 
 ROOT = Path(__file__).resolve().parents[1]
+# Assumptions about registers. Some of them end every path.
+LIMITS = {"!q || x": lambda f: not f["q"] or f["x"], "!u || s": lambda f: not f["u"] or f["s"],
+          "q != u || x": lambda f: f["q"] != f["u"] or f["x"],
+          "!(q && u)": lambda f: not (f["q"] and f["u"]), "u == x": lambda f: f["u"] == f["x"],
+          "!q || !r": lambda f: not f["q"] or not f["r"], "!q": lambda f: not f["q"],
+          "u": lambda f: f["u"], "q == u && !x": lambda f: f["q"] == f["u"] and not f["x"]}
+ENV, LEGAL = LEGAL, {**LEGAL, **LIMITS}
 STATES = ("q", "u", "m")
 SOURCES = {name: NEXT[name] for name in ("x", "!q", "q ^ x", "u", "q && !x", "r", "1'b1")}
 CHECKED = ("q", "!q", "u", "x", "r", "!s", "q == u")
@@ -39,7 +46,7 @@ class Design:
             block.next = {name: rng.choice([*SOURCES, READ]) for name in block.next}
         self.initial = {name: rng.choice([None, 0, 1]) for name in ("q", "u")}
         self.enable, self.data = (rng.choice(list(SOURCES)) for _ in range(2))
-        self.env = rng.choice(["1'b1", *LEGAL])
+        self.env = rng.choice(["1'b1", *(LIMITS if rng.random() < 0.5 else ENV)])
         self.pulsing = sorted({b.input for b in self.blocks if b.input})
         self.goals = {}
         self.lines = []
@@ -113,11 +120,29 @@ class Explorer:
             self.memo[key] = result
         return self.memo[key]
 
+    def starts(self):
+        return frozenset(row for row in itertools.product((False, True), repeat=3)
+                         if all(self.design.initial.get(n) in (None, v)
+                                for n, v in zip(STATES, row)))
+
+    def follow(self, values, gaps=None, state=None):
+        moves = [self.move(values, frozenset(), gap) for gap in gaps or self.gaps()]
+        return {row for m in moves if m and state in (None, m[0]) for row in m[2]}
+
+    def end(self):
+        """The first sample that no legal path reaches, or None."""
+        return end_of(self.starts(), self.follow)
+
+    def shows(self, rows):
+        """Does some path from an initial state have these states, inputs and pulses?"""
+        layer = self.starts()
+        for state, gap in rows:
+            layer = {row for values in layer for row in self.follow(values, [gap], state)}
+        return bool(layer)
+
     def base(self, depth):
         """First failure of each goal. None as depth searches every reachable state."""
-        starts = {row for row in itertools.product((False, True), repeat=3)
-                  if all(self.design.initial.get(n) in (None, v) for n, v in zip(STATES, row))}
-        first, layer, seen = {}, {(row, frozenset()) for row in starts}, set()
+        first, layer, seen = {}, {(row, frozenset()) for row in self.starts()}, set()
         for t in itertools.count():
             if not layer or t == depth:
                 return first
@@ -198,7 +223,7 @@ def duration(goal):
     return (goal[2][-1][0] if goal[2] else 0) + goal[3][-1][0]
 
 
-def generated(exe, rng, counts, sim):
+def generated(exe, rng, counts, sim, smt):
     k = rng.randint(1, 3)
     # Most random designs fail in the base. Draw again to see more of the others.
     for _ in range(rng.choice((1, 6))):
@@ -216,9 +241,12 @@ def generated(exe, rng, counts, sim):
     inductive = Explorer(design, steps)
     step = inductive.step(k, history)
     quiet = inductive.step(k, history, pulses=False)
-    status = "BASE_FAILED" if base else "STEP_SAT" if step else "ALL_UNSAT"
-    r, checks = run(exe, text, k, labels, "--query-timeout-ms", "20000")
-    check(r and r["status"] == status, (text, k, labels, status, base, step, r, checks))
+    end = whole.end()
+    status = expected(base, step, end, first + k)
+    r, checks = run(exe, text, k, labels, "--query-timeout-ms", "20000", smt=smt)
+    check(r and r["status"] == status and
+          r.get("first_illegal") == (end if status == "INCONSISTENT" else None),
+          (text, k, labels, status, end, base, step, r, checks))
     check(r["first_sample"] == first and r.get("step_history_samples", 0) == history, (text, r))
     for key in labels:
         got = checks[key]
@@ -244,8 +272,12 @@ def generated(exe, rng, counts, sim):
         check(not whole.base(None), (text, k, labels))
         counts["unsafe without disable iff"] += bool(Explorer(design, {
             key: (kind, None, lhs, rhs) for key, (kind, _, lhs, rhs) in goals.items()}).base(None))
+        if "frames" in r["legal_paths"]:
+            check(whole.shows(path_of(r["legal_paths"])[0]), (text, k, labels, r))
+            counts["loops"] += 1
     counts[status] += 1
-    if sim and base:
+    counts["ends after the base"] += status == "INCONSISTENT" and end >= first + k
+    if sim and status == "BASE_FAILED":
         counts["replayed"] += replay(exe, sim, text, k, labels, base, checks)
 
 
@@ -332,12 +364,13 @@ def main():
     parser.add_argument("native", type=Path)
     parser.add_argument("--count", type=int, default=60)
     parser.add_argument("--seed", type=int, default=1224)
+    parser.add_argument("--smt", help="SMT-LIB 2 solver that repeats each query, as yices-smt2")
     parser.add_argument("--sim", type=Path, help="replay each base failure with kirimasim")
     args = parser.parse_args()
     directed(args.native)
     rng, counts = random.Random(args.seed), Counter()
     for _ in range(args.count):
-        generated(args.native, rng, counts, args.sim and args.sim.resolve())
+        generated(args.native, rng, counts, args.sim and args.sim.resolve(), args.smt)
     print(args.count, "k-induction designs with resets checked", json.dumps(counts))
 
 

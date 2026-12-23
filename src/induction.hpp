@@ -47,9 +47,14 @@ struct KPlan {
     int firstSample = 0, history = 0;
 };
 struct KInduction {
+    // Usually K samples in which every target is due. More if the assumptions
+    // contradict each other only later.
+    int depth = 0;
     Result base;
     // One step for each target, in the same order.
     std::vector<Obligation> steps;
+    // Set once the base and all steps are UNSAT.
+    std::optional<LegalPaths> paths;
 };
 
 struct FoundInvariant {

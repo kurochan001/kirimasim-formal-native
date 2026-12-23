@@ -11,7 +11,8 @@ z3::solver basicSolver(z3::context &ctx) { return z3::solver(ctx, z3::solver::si
 
 // Collect values of the next inputs until one of them continues every legal
 // sample. The final query has no quantifier, so any solver can repeat it.
-std::string continuation(const Model &model, ExprId invariant, const Budget &budget) {
+std::string continuation(const Model &model, const std::vector<Property> &facts,
+                         const Budget &budget) {
     constexpr int maxChoices = 32;
     z3::context ctx;
     Encoder encoder(model, ctx);
@@ -34,7 +35,8 @@ std::string continuation(const Model &model, ExprId invariant, const Budget &bud
     }
 
     Queries stuck(budget, basicSolver(ctx)), successor(budget, basicSolver(ctx));
-    stuck.solver.add(encoder.eval(invariant, 0));
+    for (const auto &fact : facts)
+        stuck.solver.add(encoder.holds(fact, 0));
     encoder.startAnywhere(stuck.solver);
     encoder.assume(stuck.solver, 0);
     successor.solver.add(step && legal);
@@ -126,9 +128,10 @@ void follow(const Model &model, const Budget &budget, LegalPaths &result) {
 }
 } // namespace
 
-LegalPaths legalPaths(const Model &model, ExprId invariant, const Budget &budget) {
+LegalPaths legalPaths(const Model &model, const std::vector<Property> &facts,
+                      const Budget &budget) {
     LegalPaths result;
-    result.formula = continuation(model, invariant, budget);
+    result.formula = continuation(model, facts, budget);
     if (result.formula.empty()) follow(model, budget, result);
     return result;
 }
