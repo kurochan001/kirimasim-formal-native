@@ -2,7 +2,8 @@
 """Check --find-invariant against enumeration of small designs.
 
 The reference evaluates each reported clause in Python and repeats the three
-checks over every state, input and reset pulse, without a solver.
+checks over every state, input and reset pulse, without a solver. It also follows
+all legal paths together until none is left or their states repeat.
 """
 import argparse
 import itertools
@@ -22,6 +23,12 @@ from random_diff import check
 
 ROOT = Path(__file__).resolve().parents[1]
 CODES = {"INVARIANT_FOUND": 0, "FAILED": 1, "INCONSISTENT": 2, "INCONCLUSIVE": 4}
+# Assumptions about registers. Some of them end every path.
+LIMITS = {"!q || x": lambda f: not f["q"] or f["x"], "!u || s": lambda f: not f["u"] or f["s"],
+          "q != u || x": lambda f: f["q"] != f["u"] or f["x"],
+          "!(q && u)": lambda f: not (f["q"] and f["u"]), "u == x": lambda f: f["u"] == f["x"],
+          "!q || !r": lambda f: not f["q"] or not f["r"], "!q": lambda f: not f["q"],
+          "u": lambda f: f["u"], "q == u && !x": lambda f: f["q"] == f["u"] and not f["x"]}
 LITERAL = re.compile(r"(!?)([A-Za-z_][\w.]*(?:\[-?\d+\])*)")
 
 
@@ -40,18 +47,23 @@ def run(args, text, labels, *extra, replay=True):
         status = r["status"]
         check(proc.stdout.strip() == status and proc.returncode == CODES[status], (proc, text))
         check([t["id"] for t in r["targets"]] == [n for n in ids(text) if n in labels], r)
-        checks = [*r.get("checks", {}).values(),
+        paths = r.get("legal_paths", {})
+        if "frames" in paths:
+            check(0 <= paths["loop_start"] < paths["sample"] == len(paths["frames"]) - 1 and
+                  paths["frames"][paths["loop_start"]] == paths["frames"][-1], (text, r))
+        checks = [*r.get("checks", {}).values(), *([paths] if "formula" in paths else []),
                   *(t["checks"]["exclusion"] for t in r["targets"] if "exclusion" in t["checks"])]
         files = {c["formula"] for c in checks}
         check(len(files) == len(checks) and
               {p.name for p in out.iterdir()} == files | {"invariant.json"}, (files, r))
-        check(status != "INVARIANT_FOUND" or len(checks) == 2 + len(labels) and
-              all(c["status"] == "UNSAT" for c in checks), r)
+        check(status != "INVARIANT_FOUND" or paths["status"] == "ENDLESS" and
+              len(checks) == 2 + len(labels) + ("formula" in paths) and
+              all(c["status"] == "UNSAT" for c in checks if c is not paths), r)
         for name in files if args.smt else ():
             answer = subprocess.run([args.smt, out / name], capture_output=True, text=True,
                                     timeout=60)
             check(answer.stdout.strip() == "unsat", (name, answer, text, r))
-        for target in r["targets"] if args.sim and replay else ():
+        for target in r["targets"] if args.sim and replay and status == "FAILED" else ():
             base = target["checks"]["base"]
             if base["status"] != "SAT":
                 continue
@@ -117,29 +129,122 @@ def violations(design, goals, clauses):
                         yield "exclusion", state, values
 
 
+def expected(first, end):
+    """The verdict for the first failures and the first sample that no path reaches."""
+    # The bounded search looks at eight samples before anything else.
+    if end is not None and (end < 8 or not first):
+        return "INCONSISTENT"
+    return "FAILED" if first else "INVARIANT_FOUND"
+
+
+def end_of(layer, follow):
+    """The first sample that no legal path reaches, or None."""
+    seen = set()
+    for t in itertools.count():
+        if layer in seen:
+            return None
+        seen.add(layer)
+        layer = frozenset(after for state in layer for after in follow(state))
+        if not layer:
+            return t
+
+
 def with_resets(args, rng, counts):
     """disable iff, asynchronous reset, history and reads outside a memory."""
     # Most random designs fail or are safe from any state. Draw again for the others.
     for _ in range(rng.choice((1, 60, 60))):
         design = k_resets.Design(rng)
+        if rng.random() < 0.5:
+            design.env = rng.choice(list(LIMITS))
         labels = sorted(rng.sample(sorted(design.goals), rng.choice((1, 1, 2, 3))))
         goals = {key: design.goals[key] for key in labels}
-        first = k_resets.Explorer(design, goals).base(None)
+        whole = k_resets.Explorer(design, goals)
+        first = whole.base(None)
         if not first and next(violations(design, goals, []), None):
             break
     text = design.source(rng)
     r = run(args, text, labels)
-    context = text, labels, first, r
-    check(r["status"] == ("FAILED" if first else "INVARIANT_FOUND"), context)
-    if first:
+    starts = frozenset(
+        row for row in itertools.product((False, True), repeat=3)
+        if all(design.initial.get(n) in (None, v) for n, v in zip(k_resets.STATES, row)))
+
+    def follow(values, gaps=whole.gaps(), state=None):
+        moves = [whole.move(values, frozenset(), gap) for gap in gaps]
+        return {row for m in moves if m and state in (None, m[0]) for row in m[2]}
+
+    end = end_of(starts, follow)
+    context = text, labels, first, end, r
+    check(r["status"] == expected(first, end) and r.get("first_illegal") in (None, end), context)
+    if r["status"] != "INVARIANT_FOUND":
         # A failure is confirmed over a bound that may end before another label fails.
         found = failures(r)
-        check(found == {k: t for k, t in first.items() if t < r["depth"]} and found, context)
+        check(found == {k: t for k, t in first.items() if t < r["depth"]} and
+              (found or r["first_illegal"] == end), context)
     else:
+        if "frames" in r["legal_paths"]:
+            layer = starts
+            for state, gap in k_resets.path_of(r["legal_paths"])[0]:
+                layer = {row for values in layer for row in follow(values, [gap], state)}
+            check(layer, context)
+            counts["loops"] += 1
         wrong = next(violations(design, goals, r["invariant"]), None)
         check(not wrong, (wrong, context))
         counts["with clauses"] += bool(r["invariant"])
     counts[r["status"]] += 1
+
+
+def with_chains(args, rng, counts):
+    """A walk through up to 16 states that an assumption may stop late."""
+    states = rng.sample(range(16), rng.randrange(6, 17))
+    table = {(n, x): n for n in range(16) for x in range(2)}
+    for n, following in zip(states, [*states[1:], rng.choice(states)]):
+        table[n, 0] = following
+        table[n, 1] = rng.choice(states) if rng.random() < 0.1 else following
+    blocked = {key for key in table if rng.random() < 0.1}
+    if rng.random() < 0.6:
+        blocked |= {(rng.choice(states[1:]), x) for x in range(2)} if rng.random() < 0.3 else \
+            {(states[-1], x) for x in range(2)}
+    bad = rng.choice([n for n in range(16) if n not in states] or [states[-1]])
+    if rng.random() < 0.2:
+        bad = rng.choice(states)
+    arms = "\n".join(f"          5'd{2*n+x}: n <= 4'd{to};" for (n, x), to in table.items())
+    limit = " && ".join(f"{{n, x}} != 5'd{2*n+x}" for n, x in sorted(blocked)) or "1'b1"
+    text = f"""module m(input logic clk, x);
+      logic [3:0] n = 4'd{states[0]};
+      always_ff @(posedge clk)
+        case ({{n, x}})
+{arms}
+        endcase
+      a: assume property (@(posedge clk) {limit});
+      p: assert property (@(posedge clk) n != 4'd{bad});
+    endmodule"""
+
+    def follow(n):
+        return {table[n, x] for x in range(2) if (n, x) not in blocked}
+
+    end = end_of(frozenset(states[:1]), follow)
+    first, layer, reached = {}, {states[0]}, set()
+    for t in range(end or 100):
+        legal = {n for n in layer if follow(n)}
+        if bad in legal:
+            first.setdefault("p", t)
+        reached |= legal
+        layer = {to for n in legal for to in follow(n)}
+    r = run(args, text, ["p"])
+    context = text, first, end, r
+    check(r["status"] == expected(first, end) and r.get("first_illegal") in (None, end) and
+          failures(r) == ({} if r["status"] == "INVARIANT_FOUND" else first), context)
+    counts[r["status"]] += 1
+    counts["ends after sample 8"] += r["status"] == "INCONSISTENT" and end > 8
+    if r["status"] != "INVARIANT_FOUND":
+        return
+    check(all(holds(r["invariant"], {f"n[{i}]": n >> i & 1 for i in range(4)}) for n in reached),
+          context)
+    if "frames" in r["legal_paths"]:
+        rows = [(int(f["n"], 2), f["x"]) for f in r["legal_paths"]["frames"]]
+        check(rows[0][0] == states[0] and not blocked & set(rows) and
+              all(table[row] == after[0] for row, after in zip(rows, rows[1:])), context)
+        counts["loops"] += 1
 
 
 def with_vectors(args, rng, counts):
@@ -260,6 +365,43 @@ def directed(args):
     r = run(args, dead, ["p"])
     check(r["status"] == "INCONSISTENT" and r["first_illegal"] == 3 and "search" not in r, r)
 
+    # The same after the first eight samples. The invariant is then not reported.
+    limited = """module m(input logic clk, en, x);
+      logic [9:0] n = 0; logic q = 0, u = 0; logic mem [0:0];
+      always_ff @(posedge clk) begin n <= n + 1; q <= q && n[0]; u <= q; mem[0] <= 0; end
+      e: assume property (@(posedge clk) LIMIT);
+      p: assert property (@(posedge clk) !q);
+    endmodule"""
+    for limit, changed, end, evidence in (
+            ("n != 10'd200", None, 200, None), ("n != 10'd300", None, None, None),
+            # Holding the counter avoids the limit. Only the invariant excludes q before u.
+            ("n < 10'd300", "if (en) n <= n + 1;", None, "frames"), ("!u", None, None, "formula"),
+            # Three choices of the next inputs, and a value from outside the memory.
+            ("en == n[0] && x == n[1]", None, None, "formula"), ("mem[x]", None, None, "formula")):
+        r = run(args, limited.replace("LIMIT", limit).replace(*(
+            ("n <= n + 1;", changed) if changed else ("", ""))), ["p"])
+        paths = r.get("legal_paths", {})
+        check(r["status"] == ("INCONSISTENT" if end else "INVARIANT_FOUND" if evidence else
+                              "INCONCLUSIVE") and r.get("first_illegal") == end and
+              ("invariant" in r) == (not end) and (evidence is None or evidence in paths),
+              (limit, r))
+        check(end or evidence or (paths["reason"], paths["checked_samples"]) ==
+              ("bound_exhausted", 256), (limit, r))
+
+    # A pulse before each even sample clears q. The two choices give different states,
+    # so together they must not hide the sample from which neither goes on.
+    pulsed = """module m(input logic clk, r);
+      logic [3:0] n = 0; logic q = 0;
+      always_ff @(posedge clk or posedge r) if (r) q <= 0; else q <= 1;
+      always_ff @(posedge clk) n <= n + 1;
+      e: assume property (@(posedge clk) !r && q == n[0]);
+      p: assert property (@(posedge clk) n[0] || !q);
+    endmodule"""
+    r = run(args, pulsed, ["p"])
+    check(r["status"] == "INVARIANT_FOUND" and "formula" in r["legal_paths"], r)
+    r = run(args, pulsed.replace("n[0]);\n      p", "n[0] && n != 4'd12);\n      p"), ["p"])
+    check(r["status"] == "INCONSISTENT" and r["first_illegal"] == 12, r)
+
     # The search stops within its budget and gives no invariant.
     hard = """module m(input logic clk, take, give);
       logic [11:0] free = 1000, used = 0;
@@ -313,6 +455,9 @@ def arguments(exe):
                   (args, proc))
 
 
+k_resets.LEGAL.update(LIMITS)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -324,7 +469,7 @@ def main():
     args.native, args.sim = args.native.resolve(), args.sim and args.sim.resolve()
     arguments(args.native)
     directed(args)
-    for kind in (with_resets, with_vectors):
+    for kind in (with_resets, with_vectors, with_chains):
         rng, counts = random.Random(args.seed), Counter()
         for _ in range(args.count):
             kind(args, rng, counts)

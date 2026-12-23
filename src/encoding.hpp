@@ -27,6 +27,7 @@ class Encoder {
   public:
     Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}
 
+    z3::context &context() const { return ctx; }
     // The variable for an input or a register at a sample.
     z3::expr value(const std::string &name, int t) const;
     void initialize(z3::solver &solver) const;
@@ -53,4 +54,13 @@ class Encoder {
     // The given signals of a sample have the values of a witness.
     z3::expr matches(const Frame &frame, int t, bool inputs, bool states) const;
 };
+
+// The encoder adds its constraints to a solver. Return them as one formula.
+template <typename F> z3::expr formula(z3::context &ctx, F fill) {
+    z3::solver collected(ctx);
+    fill(collected);
+    return z3::mk_and(collected.assertions());
+}
+// The variables of a formula, each once.
+z3::expr_vector constantsOf(const z3::expr &formula);
 } // namespace native

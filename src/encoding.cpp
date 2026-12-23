@@ -2,6 +2,7 @@
 #include "encoding.hpp"
 #include <memory>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace native {
 namespace {
@@ -326,6 +327,20 @@ void Encoder::simplePath(z3::solver &solver, int last) const {
 void Encoder::repeatInputs(z3::solver &solver, int t) const {
     for (const auto &[name, type] : model.inputs)
         solver.add(value(name, t + 1) == value(name, t));
+}
+
+z3::expr_vector constantsOf(const z3::expr &formula) {
+    z3::expr_vector result(formula.ctx());
+    std::unordered_set<unsigned> seen;
+    auto visit = [&](auto &self, const z3::expr &term) -> void {
+        if (!seen.insert(term.id()).second) return;
+        if (term.is_const() && term.decl().decl_kind() == Z3_OP_UNINTERPRETED)
+            result.push_back(term);
+        for (unsigned i = 0; i < term.num_args(); ++i)
+            self(self, term.arg(i));
+    };
+    visit(visit, formula);
+    return result;
 }
 
 z3::expr Encoder::goal(const Property &p, int t) const {

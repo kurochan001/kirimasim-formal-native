@@ -59,13 +59,6 @@ class Search {
     // Bit-blasting to a SAT solver suits many small queries over the same formulas.
     z3::solver solver() { return z3::solver(ctx, "QF_FD"); }
 
-    // The encoder adds its constraints to a solver. Return them as one formula.
-    template <typename F> z3::expr formula(F fill) {
-        z3::solver collected(ctx);
-        fill(collected);
-        return z3::mk_and(collected.assertions());
-    }
-
     void define(z3::solver &solver, const z3::expr_vector &names, int t) {
         for (unsigned i = 0; i < bits.size(); ++i)
             solver.add(names[i] == isSet(encoder.value(bits[i].first, t), bits[i].second));
@@ -77,23 +70,13 @@ class Search {
     }
 
     void collectInputs() {
-        // Keep all terms alive meanwhile, because Z3 reuses the ids of deleted ones.
-        z3::expr_vector registers(ctx);
-        std::unordered_set<unsigned> seen;
+        std::unordered_set<std::string> registers;
         for (const auto &[state, bit] : bits)
-            for (int t : {0, 1}) {
-                registers.push_back(encoder.value(state, t));
-                seen.insert(registers.back().id());
-            }
-        auto visit = [&](auto &self, const z3::expr &term) -> void {
-            if (!seen.insert(term.id()).second) return;
-            if (term.is_const() && term.decl().decl_kind() == Z3_OP_UNINTERPRETED)
-                inputs.push_back(term);
-            for (unsigned i = 0; i < term.num_args(); ++i)
-                self(self, term.arg(i));
-        };
-        auto all = formula([&](auto &s) { encoder.transition(s, 0); }) && legal && failure;
-        visit(visit, all);
+            for (int t : {0, 1})
+                registers.insert(encoder.value(state, t).decl().name().str());
+        auto step = formula(ctx, [&](auto &s) { encoder.transition(s, 0); });
+        for (const auto &term : constantsOf(step && legal && failure))
+            if (!registers.contains(term.decl().name().str())) inputs.push_back(term);
     }
 
     void restart() {
@@ -102,7 +85,7 @@ class Search {
         addStep(forward);
         forward.add(legal);
         forward.add(z3::implies(atFailure, failure));
-        forward.add(z3::implies(atStart, formula([&](auto &s) { encoder.initialize(s); })));
+        forward.add(z3::implies(atStart, formula(ctx, [&](auto &s) { encoder.initialize(s); })));
         for (unsigned i = 1; i < frames.size(); ++i)
             for (const auto &cube : frames[i])
                 forward.add(z3::implies(name("frame", i), !meets(cube, now)));
@@ -316,7 +299,7 @@ class Search {
                 now.push_back(name("now", i));
                 next.push_back(name("next", i));
             }
-        legal = formula([&](auto &s) {
+        legal = formula(ctx, [&](auto &s) {
             encoder.startAnywhere(s);
             encoder.assume(s, 0);
         });
@@ -324,7 +307,7 @@ class Search {
         for (const auto *target : targets) {
             const int end = target->duration();
             auto goal = encoder.goal(*target, end);
-            if (end) goal = goal && formula([&](auto &s) { encoder.assume(s, 1); });
+            if (end) goal = goal && formula(ctx, [&](auto &s) { encoder.assume(s, 1); });
             failures.push_back(goal);
         }
         failure = z3::mk_or(failures);

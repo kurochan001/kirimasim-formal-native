@@ -279,3 +279,22 @@ The names and bit indices are those of the source. You can therefore put each cl
 The order and choice of clauses can change with the design or the version of Z3. Another invariant can be just as valid, so do not compare them in a regression. Compare `status` instead.
 
 A result of `INCONCLUSIVE` says nothing about the assertion. Allow more time, make counters and memories smaller with parameters, or name simpler facts as assertions and repeat the option for each of them.
+
+### Q30. Why is the result `INCONCLUSIVE` although an invariant is listed?
+
+Assumptions can contradict the design at a later sample. This counter runs freely, so no path continues after `n` reaches 11.
+
+```systemverilog
+module late(input logic clk);
+  logic [3:0] n = 0;
+  always_ff @(posedge clk) n <= n + 1;
+  as_low: assume property (@(posedge clk) n != 12);
+  ap_low: assert property (@(posedge clk) n < 12);
+endmodule
+```
+
+`ap_low` holds in every legal state, but only because the assumption stops the design. `--find-invariant` follows the paths until they end and reports `INCONSISTENT` with `first_illegal` 12.
+
+With `if (en) n <= n + 1;` some paths end and others do not, because `en` can stay low. One endless path is enough for a proof that is not empty. `legal_paths` then shows two equal samples.
+
+The checker follows paths for at most 256 samples. With `INCONCLUSIVE`, `bound_exhausted` in `legal_paths` means that by then the legal paths had neither all ended nor repeated a sample. This happens with a wide free-running counter in an assumption, or with an assumption such as `data == n` that fixes a wide input. The invariant itself passed its checks. To settle the question, make the counter or the input narrower with a parameter, or prove the assumption as an assertion of the block that drives the input.

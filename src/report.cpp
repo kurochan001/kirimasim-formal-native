@@ -323,6 +323,7 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
         stopped |= result.checks->initiation.stop || result.checks->closure.stop;
         for (const auto &check : result.checks->exclusions)
             stopped |= check.stop.has_value();
+        stopped |= !result.paths || !result.paths->endless();
     }
     auto status = inconsistent                ? "INCONSISTENT"
                   : failed                    ? "FAILED"
@@ -331,15 +332,19 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
     std::ofstream out;
     out.exceptions(std::ios::badbit | std::ios::failbit);
     // Each query gets a file of its own for a second solver.
+    auto writeFormula = [&](const std::string &name, const std::string &query) {
+        std::ofstream file;
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file.open(dir / (name + ".smt2"));
+        file << query;
+        file.close();
+        out << R"(,"formula":")" << name << R"(.smt2")";
+    };
     auto writeCheck = [&](const std::string &name, const Obligation &check) {
-        std::ofstream formula;
-        formula.exceptions(std::ios::badbit | std::ios::failbit);
-        formula.open(dir / (name + ".smt2"));
-        formula << check.formula;
-        formula.close();
         out << R"({"status":")" << (check.stop ? "INCONCLUSIVE" : "UNSAT") << '"';
         if (check.stop) out << R"(,"reason":")" << nameOf(*check.stop) << '"';
-        out << R"(,"formula":")" << name << R"(.smt2"})";
+        writeFormula(name, check.formula);
+        out << '}';
     };
     out.open(dir / "invariant.json");
     out << R"({"schema":"kirimasim-formal/invariant/1","backend":"native","top":")" << model.top
@@ -375,6 +380,21 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
         writeCheck("initiation", result.checks->initiation);
         out << R"(,"closure":)";
         writeCheck("closure", result.checks->closure);
+        out << '}';
+    }
+    if (const auto &paths = result.paths) {
+        out << R"(,"legal_paths":{"status":")" << (paths->endless() ? "ENDLESS" : "INCONCLUSIVE")
+            << '"';
+        if (!paths->formula.empty()) {
+            writeFormula("continuation", paths->formula);
+        } else if (paths->loopStart >= 0) {
+            out << R"(,"loop_start":)" << paths->loopStart << R"(,"sample":)"
+                << paths->loop.trace.size() - 1;
+            writeWitness(out, model, paths->loop, "frames");
+        } else {
+            out << R"(,"reason":")" << (paths->stop ? nameOf(*paths->stop) : "bound_exhausted")
+                << R"(","checked_samples":)" << paths->checkedSamples;
+        }
         out << '}';
     }
     out << R"(,"status":")" << status << '"';

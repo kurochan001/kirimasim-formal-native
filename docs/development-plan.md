@@ -294,7 +294,8 @@ Our PDR needs a similar number of queries to ABC, at 0.1 to 0.2 ms each instead 
 - [x] Search for an invariant for the assertions that `--k-induct` accepts, and confirm each failure with the bounded search
 - [x] Accept an invariant only after the three checks in a new context, and write the formulas as SMT-LIB 2 files
 - [x] Test against enumeration, damaged invariants, the handbook assertions one by one and the fork
-- [ ] Report assumptions that contradict each other at any later sample
+- [x] Report assumptions that contradict each other at any later sample
+- [ ] Do the same for `ALL_UNSAT` from `--k-induct`
 - [ ] Let another program check the whole result, including the translation from SystemVerilog
 
 **Search for invariants, 2026-12-23.** `--find-invariant` runs the bounded search over eight samples, then [our PDR](../src/pdr.cpp), and writes `invariant.json`. The search only proposes. A failing path counts once the bounded search finds it as well, and an invariant once it passes the [three checks](../src/induction.cpp) of P4a, now for several assertions and with resets. A proposal that fails its check ends the run with exit code 3. [README](../README.md#search-for-an-invariant-experimental) and [FAQ Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports) describe the output.
@@ -306,6 +307,15 @@ Our PDR needs a similar number of queries to ABC, at 0.1 to 0.2 ms each instead 
 Tests detected 19 deliberate errors. Five lost or added a clause, with the checks intact or disabled. The others include ignoring resets or assumptions in the search or in a check, a bounded search that is one sample short, swapped bit indices and a failure missing from the status.
 
 For a single query, the default solver of Z3 5.3.3 chooses a strategy of its own for bit vectors. On one design with three state bits it did not finish within the limit, while the basic solver and Yices answered at once. The three checks now use the basic solver, also for `--induct`.
+
+**Assumptions that contradict each other later, 2026-12-23.** A proof is empty after the last sample that a legal path reaches. Before this change `--find-invariant` noticed that only within the first eight samples. It now looks for [paths without an end](../src/paths.cpp) in two steps, and reports `INVARIANT_FOUND` only if one of them succeeds.
+
+1. Collect values of the next inputs until one of them continues every legal sample in the invariant. Resets, pulses and values from outside a memory belong to these choices. The final query has no quantifier, so another solver can repeat it.
+2. Otherwise extend a path sample by sample until it repeats an earlier sample or no path is left, for at most 256 samples. The bounded search confirms a contradiction.
+
+Step 1 settled all eight proof exercises of the handbook and the 17 designs of the shared tests that the mode accepts with all their assertions.
+
+[The tests](../tests/invariants.py) now also draw assumptions about registers and walks through up to 16 states that an assumption can stop. All verdicts and first illegal samples of 4,500 designs (seeds 1 to 10, 150 of each of three kinds) matched enumeration: 2,510 with an invariant, 1,025 failures and 965 contradictions, of which 172 in the walks came after sample 8. A repeated sample was the evidence for 263 invariants. Yices again answered `unsat` to every query. kirimasim 0.7.1 reproduced the failures of 1,200 designs with resets or walks (seeds 31 to 35 and 1226) that need no value from outside a memory. Tests detected eleven more deliberate errors, among them a dead end taken as a continuation, choices that share one next state although a reset changes it, and a repetition that ignores the inputs.
 
 ### P6 Performance, portability, resource limits, distribution audit
 
