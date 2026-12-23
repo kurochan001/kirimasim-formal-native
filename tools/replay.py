@@ -151,13 +151,16 @@ def bench(top, signals, rows, deposits, pulses=()):
             for name in deposits:
                 value = f"{signals[name]['width']}'b{row[name]}"
                 reg = signals[name].get("storage", name)
+                # The report does not say whether a register is an enumeration, which
+                # accepts no plain vector. A concatenation as the target accepts one.
+                state = f"{{dut.{reg}}}"
                 lines.append(f"    if (dut.{reg} === 'x) begin")
                 if reg.endswith("]"):
                     # force/release cannot target a single unpacked word.
                     # This requires a DUT that permits another procedural writer.
-                    lines.append(f"      dut.{reg} = {value};")
+                    lines.append(f"      {state} = {value};")
                 else:
-                    lines += [f"      force dut.{reg} = {value};", f"      release dut.{reg};"]
+                    lines += [f"      force {state} = {value};", f"      release {state};"]
                 lines.append("    end")
             lines.append(f"    #{wait - 1};")
         else:

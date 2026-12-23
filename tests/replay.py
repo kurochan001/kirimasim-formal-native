@@ -24,6 +24,19 @@ def invoke(*args, code=0):
     return result
 
 
+def compiles(native, source, dest):
+    """Let slang check the design together with its testbench. The checker rejects the
+    testbench later, for its delays."""
+    both = dest / "both.sv"
+    # The testbench comes first because its `timescale has to apply to the design too.
+    both.write_text((dest / "stimulus.sv").read_text() + Path(source).read_text())
+    result = subprocess.run([native, "kf_tb", "2", both, dest / "absent"], timeout=15,
+                            capture_output=True, text=True)
+    both.unlink()
+    check(result.returncode == 2 and "invalid or unsupported: " in result.stderr and
+          "slang rejected source" not in result.stderr, result)
+
+
 def reject_wave(text, signals, rows):
     try:
         check_wave(text, signals, rows, ["m"])
@@ -180,6 +193,61 @@ endmodule
         check(not absent.exists(), absent)
 
 
+def deposit_types(args, tmp):
+    """Deposit into a register of each kind, which starts with any value."""
+    source = tmp / "kinds.sv"
+    source.write_text("""typedef enum logic [2:0] {LOW = 3'd1, HIGH = 3'd6} level_t;
+module part(input logic clk, output level_t level);
+  always_ff @(posedge clk) if (level == 3'd1) level <= level_t'(3'd6);
+endmodule
+module kinds(input logic clk, go);
+  typedef enum logic [1:0] {IDLE, RUN, WAIT} state_t;
+  typedef enum logic {OFF, ON} flag_t;
+  state_t state;
+  flag_t flag;
+  state_t queue [0:1];
+  level_t level;
+  logic signed [4:0] number;
+  logic [2:5] rising;
+  integer count;
+  logic single;
+  // kirimasim cannot sample a word of a memory in an assertion.
+  wire [1:0] first = queue[0], last = queue[1];
+  part u(.clk, .level);
+  for (genvar i = 0; i < 2; i++) begin : lane
+    state_t own;
+    always_ff @(posedge clk) if (go) own <= RUN;
+  end
+  always_ff @(posedge clk) if (go) begin
+    state <= RUN; flag <= ON; number <= number + 1; rising <= {rising[3:5], single};
+    count <= count - 1; single <= !single;
+  end
+  always @(posedge clk) if (go) queue[1] <= queue[0];
+  always @(posedge clk) if (go) queue[0] <= WAIT;
+  seen: cover property (@(posedge clk) go && state == WAIT && flag == OFF && first == RUN &&
+    last == IDLE && level == 3'd1 && number == -5'sd3 && rising == 4'b1010 && count == -7 &&
+    !single ##1 1'b1);
+endmodule
+""")
+    result = subprocess.run([args.native, "--details", "kinds", "3", source, tmp / "kinds"],
+                            text=True, capture_output=True, timeout=15)
+    check(result.returncode == 0, result)
+    report, dest = tmp / "kinds" / "report.json", tmp / "kinds" / "export"
+    signals = json.loads(report.read_text())["signals"]
+    states = [name for name, meta in signals.items() if meta["kind"] == "state"]
+    check(len(states) == 11 and signals["level"]["storage"] == "u.level", signals)
+    deposit = [arg for name in states for arg in ("--deposit", name)]
+    invoke(report, "seen", dest, *deposit)
+    compiles(args.native, source, dest)
+    if args.sim:
+        sim = ["--sim", args.sim, "--source", source]
+        invoke(report, "seen", tmp / "kinds" / "simulation", *sim, *deposit)
+        for name in states:
+            others = [arg for other in states if other != name for arg in ("--deposit", other)]
+            error = invoke(report, "seen", tmp / "kinds" / f"without-{name}", *sim, *others, code=1)
+            check(f"sample 0 {name} " in error.stderr, error)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -191,6 +259,7 @@ def main():
         tmp = Path(work)
         induction_replay(args, tmp)
         invariant_replay(args, tmp)
+        deposit_types(args, tmp)
         child = tmp / "child.sv"
         child.write_text("""module branch(input logic clk, x, output logic q);
   always_ff @(posedge clk) q <= !x;
@@ -233,10 +302,12 @@ endmodule
             wave = (dest / "witness.vcd").read_text()
             check_wave(wave, data["signals"], goal["trace"], [name])
             bench = (dest / "stimulus.sv").read_text()
-            check(("force dut.q" in bench) == (name == "toggle"), bench)
-            check(("force dut.u.q" in bench) == (name == "outer"), bench)
+            check(("force {dut.q} " in bench) == (name == "toggle"), bench)
+            check(("force {dut.u.q} " in bench) == (name == "outer"), bench)
+            compiles(args.native, sv, dest)
             if name == "ram":
-                check(bench.count(" = dut.mem[") == 4 and "force dut.mem" not in bench, bench)
+                check(bench.count(" = dut.mem[") == 4 and bench.count("  {dut.mem[") == 4 and
+                      "force" not in bench, bench)
                 check(goal["sample"] == 1 and goal["trace"][0]["we"] == 1, goal)
             invoke(report, label, dest, code=2)
             check((dest / "stimulus.sv").read_text() == bench, "overwrote existing output")

@@ -274,7 +274,9 @@ The tool also accepts `k-induction.json` or `invariant.json` with the assertion 
 
 With both options the tool simulates the original self-contained design in four-state mode and compares every input and state in `replay.vcd` just before each rising edge. A concurrent cover must hit on the final sample and have no hits on the shorter prefix. For an assertion, place the label and `assert property` or `assert (...)` together on their own line. Replay checks the source line, instance and time in the default failure diagnostic. An unverified replay, including an unsupported custom diagnostic or missing immediate cover counts, exits with 1 and retains the logs. Successful export or verification exits with 0. Argument and witness format errors exit with 2.
 
-For a register with arbitrary initial state use `--deposit q`, once per desired state. The bench sets an all-X register to the witness value before the first edge, then immediately releases it. When a parent signal represents a child register, its `signals` entry in the detailed report gives the register path in `storage`.
+For a register with arbitrary initial state use `--deposit q`, once per desired state. The bench sets an all-X register to the witness value before the first edge, then immediately releases it. When a parent signal represents a child register, its `signals` entry in the detailed report gives the register path in `storage`. Registers with an enumeration type work too.
+
+A design with an enumeration type on an **input port** cannot be replayed yet. The testbench drives plain bits, which the simulator rejects because of the type.
 
 The [memory example](examples/ram.sv) supplies an initial value for each of four words. The testbench exposes each word on a probe wire. An unpacked word cannot be forced individually. Instead the bench makes a single procedural assignment to each requested all-X word. This requires a design that permits a second procedural writer and excludes arrays assigned by `always_ff`.
 
