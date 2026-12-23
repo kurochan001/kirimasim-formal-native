@@ -83,12 +83,22 @@ struct Update {
     std::optional<BitIndex> index = std::nullopt;
 };
 
-// Constant assignments made while an input has its active level, with or without
-// a clock edge.
-struct AsyncReset {
-    std::string input;
+// One bit of an input or a register that has the given value.
+struct BitLevel {
+    std::string signal;
+    unsigned bit;
     bool level;
+    auto operator<=>(const BitLevel &) const = default;
+};
+
+// Constant assignments made while one of the sources has its active level, with
+// or without a clock edge. Input sources are scalar.
+struct AsyncReset {
+    std::vector<BitLevel> sources;
     std::vector<Update> updates;
+    // A register that starts at its active level makes no edge at time zero. The
+    // registers without an initial value then keep an arbitrary one at sample 0.
+    bool startsActive = false;
 };
 
 // A memory read whose address can select no word. Simulation then returns X.
@@ -109,10 +119,12 @@ struct Property {
     enum Kind { Assert, Assume, Cover } kind;
     std::string id;
     Sequence lhs, rhs;
-    // Current input values cancel an attempt from its first sample through its
-    // last. Between edges only pulses on asynchronous resets are modeled. A pulse
-    // on another input could cancel more attempts, never expose a failure or a hit.
+    // Current values cancel an attempt from its first sample through its last.
+    // At the first one, registers already have their values from after the edge.
+    // Between edges only pulses on asynchronous resets are modeled. A pulse on
+    // another input could cancel more attempts, never expose a failure or a hit.
     std::optional<ExprId> disable = std::nullopt;
+    bool disableReadsState = false;
 
     bool hasAntecedent() const { return kind == Assert && !lhs.empty(); }
     int triggerOffset() const { return lhs.empty() ? 0 : lhs.back().offset; }
@@ -134,15 +146,23 @@ struct Model {
     void checkDependencies() const;
     bool usesPast(ExprId id) const;
     bool readsState(ExprId id) const;
+    // True if the value can depend on a memory read that selects no word.
+    bool readsUnknown(ExprId id) const;
     bool isConstant(ExprId id) const;
     // The value at sample 0 if the initial values alone determine it, up to 64 bits.
     std::optional<std::uint64_t> valueAtStart(ExprId id) const;
+    // The bits of a constant, lowest first. Nothing for unusual constant expressions.
+    std::optional<std::vector<bool>> constantBits(ExprId id) const;
     std::set<std::string> wiresOf(ExprId id) const;
-    // The scalar input an expression copies (true) or inverts (false).
-    std::optional<std::pair<std::string, bool>> inputLevel(ExprId id) const;
-    // True for an OR of terms that each follow one input along one path. Such a
-    // term takes no value other than its old and new ones while inputs settle.
-    bool hasSingleInputTerms(ExprId id) const;
+    // The levels of which at least one is present exactly if a one-bit expression
+    // has the given value. Nothing if no such list exists.
+    std::optional<std::vector<BitLevel>> levels(ExprId id, bool value) const;
+    // True for an OR of terms that each follow one signal along one path. Such a
+    // term takes no value other than its old and new ones while signals settle.
+    bool hasSingleSignalTerms(ExprId id) const;
+    // At a clock edge the bit cannot reach the level and leave it again because of
+    // two assignments. Without a level, only one assignment may change the register.
+    bool writtenOnce(const std::string &state, std::optional<BitLevel> level) const;
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<AsyncReset> resets;

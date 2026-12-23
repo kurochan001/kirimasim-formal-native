@@ -265,12 +265,10 @@ def directed(exe):
     head = """module m(input logic clk, rst, x);
       logic q = 0; wire w = q || rst;
       always_ff @(posedge clk) q <= rst;\n"""
-    inputs_only = "disable iff condition must depend only on inputs"
-    one_each = "disable iff across samples requires an OR of single-input terms"
+    one_each = "disable iff across samples requires an OR of terms that each follow one input"
     for body, reason in (
-            ("p: assert property (@(posedge clk) disable iff (q) x);", inputs_only),
-            ("p: assert property (@(posedge clk) disable iff (w) x);", inputs_only),
-            ("default disable iff (q); p: assert property (@(posedge clk) x);", inputs_only),
+            ("p: assert property (@(posedge clk) disable iff (q && rst) x |=> x);", one_each),
+            ("p: assert property (@(posedge clk) disable iff (!w) x |=> x);", one_each),
             ("p: assert property (@(posedge clk) disable iff (rst && x) x |=> x);", one_each),
             ("p: assert property (@(posedge clk) disable iff (!(rst || x)) x |=> x);", one_each),
             ("c: cover property (@(posedge clk) disable iff (rst ^ x) x ##1 x);", one_each),

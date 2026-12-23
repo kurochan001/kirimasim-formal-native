@@ -273,7 +273,7 @@ def rejections(exe):
     head = "module m(input logic clk, rst, en, d, input logic [1:0] two);\n logic q;\n"
     goal = "\n p: assert property (@(posedge clk) q |-> q);\nendmodule\n"
     good = "if (rst) q <= 0; else q <= d;"
-    source_input = "asynchronous reset must copy or invert one scalar input"
+    source_input = "asynchronous reset must be an OR of scalar inputs and register bits"
     level = "the first branch must test the active level of the asynchronous reset"
     single = "expected one if statement on the asynchronous reset"
     constant = "asynchronous reset values must be constant"
@@ -299,8 +299,8 @@ def rejections(exe):
             ("posedge rst or posedge en", good, "only @(posedge clk) is supported"),
             ("negedge clk or posedge rst", good, "only @(posedge clk) is supported")):
         rejected(exe, ["m", "4"], f"{head} always_ff @({events}) {body}{goal}", reason)
-    for wire, reason in (("logic k; always_ff @(posedge clk) k <= rst;", source_input),
-                         ("wire k = rst && en;", source_input), ("wire k = two[0];", source_input),
+    for wire, reason in (("wire k = rst && en;", source_input), ("wire k = two[0];", source_input),
+                         ("wire k = rst ^ en;", source_input),
                          ("logic k; always_comb k = rst;",
                           "asynchronous reset cannot come from always_comb logic")):
         rejected(exe, ["m", "4"], f"{head} {wire}\n always_ff @(posedge clk or posedge k) "

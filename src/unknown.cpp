@@ -87,7 +87,12 @@ z3::expr Known::assumptions(int t) {
             for (const auto &part : p.lhs)
                 clause =
                     clause || holds(part.test, trigger - p.triggerOffset() + part.offset, false);
-            if (p.disable) clause = clause || !encoder.active(p, trigger - p.triggerOffset(), t);
+            if (p.disable) {
+                auto canceled = !encoder.active(p, trigger - p.triggerOffset(), t);
+                // The condition can read a register that takes an unknown value here.
+                if (p.disableReadsState) canceled = canceled && transition(t);
+                clause = clause || canceled;
+            }
             result = result && clause;
         }
     }
@@ -101,9 +106,11 @@ z3::expr Known::goal(const Property &p, int t, bool antecedent) {
             result = result && holds(part.test, start + part.offset, true);
         return result;
     };
-    // A disable condition reads only inputs, and the caller asserts the goal itself.
-    if (antecedent) return matched(p.lhs, t - p.duration());
-    if (p.kind == Property::Cover) return matched(p.rhs, t - p.duration());
+    // The caller asserts the goal itself, so the attempt is not canceled. Registers
+    // in the condition have their values from after the last edge.
+    auto decided = p.disableReadsState ? transition(t) : ctx.bool_val(true);
+    if (antecedent) return decided && matched(p.lhs, t - p.duration());
+    if (p.kind == Property::Cover) return decided && matched(p.rhs, t - p.duration());
     auto result = ctx.bool_val(false);
     for (const auto &step : p.rhs) {
         int start = t - step.offset - p.triggerOffset();
@@ -112,7 +119,7 @@ z3::expr Known::goal(const Property &p, int t, bool antecedent) {
         if (p.disable) failed = failed && encoder.active(p, start, t);
         result = result || failed;
     }
-    return result;
+    return decided && result;
 }
 
 // Replay the inputs, first state and pulses of the path, and ask whether another

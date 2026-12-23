@@ -185,7 +185,7 @@ Combinational logic (M3) is in neither the handoff's P2 nor the shared specifica
 **`disable iff`, 2026-12-22.** Conditions on inputs cancel an attempt at any sample from its first through its last. [FAQ Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) states the assumed input timing and the reasons for the unsupported cases. Probes with kirimasim 0.7.1 (`e7a1e0c8ec14`) set these limits:
 
 - A pulse between edges cancels an attempt although every sample is unchanged. Multi-sample assumptions are therefore rejected.
-- A register in the condition counts with its value after the edge. Such conditions are rejected.
+- A register in the condition counts with its value after the edge. Such conditions were rejected at first. The entry on registers below adds them.
 - With `n = !rst`, the condition `rst && n` cancels while `n` lags behind `rst`. An `always_comb` block that first writes 1 and then 0 does the same. Properties spanning several samples therefore accept only an OR of terms that each follow one input along one path.
 
 [Enumeration](../tests/disable.py) matched on 1,000 designs (seeds 101 to 110, 100 each), including overlapping attempts, the default condition, same-cycle assumptions and antecedents. A frame-pair search matched on 1,000 counters at depths 32 to 48, with 420 designs hit at sample 8 or later. kirimasim reproduced every failure and cover hit of 200 designs (seeds 7 to 10 and 1222, 40 each). Verdicts and earliest samples matched a local build of the fork based on `2e6dd92` on 500 designs with one term on each side of the implication (seeds 41 to 45). For consequents with several terms the fork reports a failure at the end of the sequence even without `disable iff`, so those were left out.
@@ -199,6 +199,22 @@ Tests detected five deliberate errors: ignoring cancellation, omitting the first
 Tests detected six deliberate errors: ignoring pulses, delaying a visible reset by one sample, not resetting at sample 0, not canceling `disable iff` checks during a pulse, canceling a check for a pulse before it starts, and reporting unneeded pulses. All 317 scalar reports are byte-identical to those of `ed94c7e`, and the 429 shared runs replayed with the same counts as above.
 
 The local fork build based on `2e6dd92` treats an asynchronous reset as a synchronous one and reports states at a visible reset that kirimasim does not produce. Verdicts and earliest samples were therefore compared only where those states cannot matter: 300 designs (seeds 51 to 53, 100 each) with one reset for all registers and `disable iff` on it in every property. All matched. A proposed shared case checks `rst |-> !q` and a cover of `!q` after a pulse for one register.
+
+**Resets and `disable iff` on registers, 2026-12-23.** A register or one of its bits can now drive an asynchronous reset, alone or together with inputs, and a `disable iff` condition can read registers. [FAQ Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) and [Q28](faq.md#q28-how-does-the-checker-treat-an-asynchronous-reset) give the timing. Probes with kirimasim 0.7.1 and Icarus Verilog gave the same order of events, except for the last point:
+
+- All registers take their new values at the edge. A register that thereby activates a reset then acts in the same time step, also through a chain of registers, and even if another reset takes it back at once. A register is therefore encoded with two values per edge, the assigned one and the settled one.
+- `clear <= 1; if (x) clear <= 0;` runs the reset process twice, and the second run repeats its other branch. Such registers are rejected. The opposite order is harmless.
+- A reset that a declaration makes active has no edge. If a wire lies between, kirimasim still clears the register at time zero and Icarus Verilog does not. The checker therefore requires equal initial and reset values, or leaves a register without an initial value arbitrary at sample 0.
+
+`disable iff` counts the value after the edge at the first and at the last sample and every value in between, including one that lasts for no time. Verilator 5.054 used the sampled value instead. Conditions over several samples must stay an OR of terms on one signal each, because a term such as `a != b` could pulse while the registers change.
+
+[The tests](../tests/register_resets.py) run edges, resets, pulses and pending checks one event at a time. The checker matched on 1,500 designs with 3,126 witnesses, 144 of which needed a pulse, and on 1,500 counters at depths 32 to 40, 328 of them with a hit at sample 8 or later (seeds 21 to 30, 150 of each kind). On 4,500 assertions of 1,500 more designs both unbounded modes agreed with a search of all states: 1,915 `INVARIANT_FOUND` and 2,513 `FAILED`, and 1,865 `ALL_UNSAT`, 2,307 `BASE_FAILED` and 259 `STEP_SAT`. The other results were `INCONSISTENT`. For `STEP_SAT` the test only checks that the base has no failure, not that a larger K is needed. Yices answered `unsat` to all 7,584 queries. kirimasim reproduced 1,918 failures and cover hits. Another 230 were not replayed because they may depend on the values at time zero, or because the tool cannot start a register of which a reset sets only some bits.
+
+Tests detected 23 deliberate errors. Two of them, ignoring a value that lasts for no time and ignoring the settled value at the edge, were found only after a chain of three registers was added. All 429 shared reports and 300 random designs with resets or `disable iff` on inputs gave the same bytes as `ca0eeac`, and the handbook gave the same verdicts.
+
+The work also found an error in the earlier support for asynchronous reset. In a reset branch such as `if (SET) q <= 1; else q <= 0;` with a parameter `SET` of 1, the assignment in the skipped branch won. The checker then used 0 as the reset value and could report a wrong failure or miss one. Every version since PR #3 is affected. Skipped branches are now left out, with a test for `if` and `case`.
+
+A proposed shared case has a two-stage reset synchronizer and checks `!ready |-> !q`, together with `disable iff (!ready) d |=> q`, which fails after the edge that raises `ready`.
 
 **Handbook exercises, 2026-12-23.** The 38 exercises are 16 for the FIFO and 22 for the reset at handbook `7293e38`. At first the checker rejected all of them. These additions were needed:
 
