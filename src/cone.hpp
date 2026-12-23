@@ -4,7 +4,7 @@
 #include "model.hpp"
 
 namespace native {
-// The part of a model that can influence some goals. It is closed in two ways. It has
+// The part of a model that can influence some properties. It is closed in two ways. It has
 // everything that the next value of one of its registers reads. It also has every
 // assumption that shares a signal with it, with all that this assumption depends on.
 // The other assumptions therefore only limit signals outside. A legal path inside and
@@ -13,7 +13,18 @@ struct Cone {
     std::set<std::string> signals;
     // Indices in Model::properties, like the goals below.
     std::set<std::size_t> assumptions;
+    // Positions in the list of facts that was given.
+    std::set<std::size_t> facts;
+
+    bool isWhole(const Model &model) const;
 };
+
+// What one property depends on. Facts are further properties to assume. Like assumptions,
+// they come along if they share a signal.
+Cone coneOf(const Model &model, const Property &property,
+            const std::vector<const Property *> &facts = {});
+// All assumptions with what they depend on. This decides whether a path is legal.
+Cone legalityOf(const Model &model, const std::vector<const Property *> &facts = {});
 
 // Goals that depend on much of the same logic and are searched together.
 struct GoalGroup {
@@ -23,7 +34,6 @@ struct GoalGroup {
 
 struct Partition {
     std::vector<GoalGroup> groups;
-    // All assumptions with what they depend on. This decides whether a path is legal.
     Cone legality;
 };
 

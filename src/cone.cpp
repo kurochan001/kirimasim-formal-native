@@ -62,6 +62,32 @@ class Dependencies {
     std::vector<std::vector<std::size_t>> sources;
     std::vector<std::pair<std::size_t, Part>> assumed;
 
+  public:
+    explicit Dependencies(const Model &model) : model(model) {
+        for (const auto *group : {&model.inputs, &model.states})
+            for (const auto &[name, type] : *group) {
+                numbers.emplace(name, names.size());
+                names.push_back(name);
+            }
+        reads.resize(names.size());
+        sources.resize(names.size());
+        auto read = [&](const Update &update) {
+            const auto state = numbers.at(update.state);
+            reads[state].insert(reads[state].end(), {update.guard, update.rhs});
+            if (update.index) reads[state].push_back(update.index->selector);
+            return state;
+        };
+        for (const auto &update : model.updates)
+            read(update);
+        for (const auto &reset : model.resets)
+            for (const auto &update : reset.updates)
+                for (auto state = read(update); const auto &source : reset.sources)
+                    sources[state].push_back(numbers.at(source.signal));
+        for (std::size_t i = 0; i < model.properties.size(); ++i)
+            if (model.properties[i].kind == Property::Assume)
+                assumed.emplace_back(i, support(model.properties[i]));
+    }
+
     Part none() const {
         // Values read outside a memory count as signals after the named ones.
         return {Members(model.expressions.size()),
@@ -104,35 +130,8 @@ class Dependencies {
         return part;
     }
 
-  public:
-    explicit Dependencies(const Model &model) : model(model) {
-        for (const auto *group : {&model.inputs, &model.states})
-            for (const auto &[name, type] : *group) {
-                numbers.emplace(name, names.size());
-                names.push_back(name);
-            }
-        reads.resize(names.size());
-        sources.resize(names.size());
-        auto read = [&](const Update &update) {
-            const auto state = numbers.at(update.state);
-            reads[state].insert(reads[state].end(), {update.guard, update.rhs});
-            if (update.index) reads[state].push_back(update.index->selector);
-            return state;
-        };
-        for (const auto &update : model.updates)
-            read(update);
-        for (const auto &reset : model.resets)
-            for (const auto &update : reset.updates)
-                for (auto state = read(update); const auto &source : reset.sources)
-                    sources[state].push_back(numbers.at(source.signal));
-        for (std::size_t i = 0; i < model.properties.size(); ++i)
-            if (model.properties[i].kind == Property::Assume)
-                assumed.emplace_back(i, support(model.properties[i]));
-    }
-
-    Part of(const Property &goal) const {
-        auto part = support(goal);
-        // A new assumption can bring signals that connect further ones.
+    // Add the assumptions that share a signal. Each can bring signals that connect others.
+    void close(Part &part) const {
         for (bool grown = true; std::exchange(grown, false);)
             for (const auto &[index, other] : assumed)
                 if (!part.assumptions.contains(index) && part.signals.shared(other.signals)) {
@@ -140,7 +139,26 @@ class Dependencies {
                     part.assumptions.insert(index);
                     grown = true;
                 }
-        return part;
+    }
+
+    // The same with facts in addition.
+    Cone close(Part part, const std::vector<const Property *> &facts) const {
+        std::vector<Part> others;
+        for (const auto *fact : facts)
+            others.push_back(support(*fact));
+        std::set<std::size_t> used;
+        for (bool grown = true; std::exchange(grown, false);) {
+            close(part);
+            for (std::size_t i = 0; i < others.size(); ++i)
+                if (!used.contains(i) && part.signals.shared(others[i].signals)) {
+                    part.add(others[i]);
+                    used.insert(i);
+                    grown = true;
+                }
+        }
+        auto result = cone(part);
+        result.facts = std::move(used);
+        return result;
     }
 
     Part ofAssumptions() const {
@@ -163,6 +181,23 @@ class Dependencies {
 };
 } // namespace
 
+bool Cone::isWhole(const Model &model) const {
+    const auto all = std::ranges::count(model.properties, Property::Assume, &Property::kind);
+    return signals.size() == model.inputs.size() + model.states.size() &&
+           std::cmp_equal(assumptions.size(), all);
+}
+
+Cone coneOf(const Model &model, const Property &property,
+            const std::vector<const Property *> &facts) {
+    const Dependencies dependencies(model);
+    return dependencies.close(dependencies.support(property), facts);
+}
+
+Cone legalityOf(const Model &model, const std::vector<const Property *> &facts) {
+    const Dependencies dependencies(model);
+    return dependencies.close(dependencies.ofAssumptions(), facts);
+}
+
 Partition partition(const Model &model, const std::vector<std::size_t> &goals) {
     const Dependencies dependencies(model);
     struct Candidate {
@@ -174,7 +209,8 @@ Partition partition(const Model &model, const std::vector<std::size_t> &goals) {
     // most of their logic anyway.
     std::vector<Candidate> parts, groups;
     for (auto goal : goals) {
-        auto part = dependencies.of(model.properties.at(goal));
+        auto part = dependencies.support(model.properties.at(goal));
+        dependencies.close(part);
         const auto size = part.logic.count();
         parts.push_back({std::move(part), size, {goal}});
     }

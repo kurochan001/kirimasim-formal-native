@@ -10,9 +10,9 @@ namespace {
 z3::solver basicSolver(z3::context &ctx) { return z3::solver(ctx, z3::solver::simple()); }
 
 // Does a legal path from an initial state reach sample 1?
-bool starts(const Model &model, const Budget &budget) {
+bool starts(const Model &model, const Cone &legality, const Budget &budget) {
     z3::context ctx;
-    Encoder encoder(model, ctx);
+    Encoder encoder(model, ctx, &legality);
     Queries queries(budget, basicSolver(ctx));
     encoder.initialize(queries.solver);
     encoder.assume(queries.solver, 0);
@@ -24,18 +24,20 @@ bool starts(const Model &model, const Budget &budget) {
 
 // Collect values of the next inputs until one of them continues every legal
 // sample. The final query has no quantifier, so any solver can repeat it.
-std::string continuation(const Model &model, const std::vector<Property> &facts,
+std::string continuation(const Model &model, const std::vector<const Property *> &facts,
                          const Budget &budget) {
     constexpr int maxChoices = 32;
+    // A fact about signals that no assumption depends on would not help.
+    const auto cone = legalityOf(model, facts);
     z3::context ctx;
-    Encoder encoder(model, ctx);
+    Encoder encoder(model, ctx, &cone);
     const auto step = formula(ctx, [&](auto &s) { encoder.transition(s, 0); });
     const auto legal = formula(ctx, [&](auto &s) { encoder.assume(s, 1); });
 
     // The next sample also chooses pulses and values from outside a memory.
     z3::expr_vector before(ctx), states(ctx), choices(ctx);
     std::unordered_set<std::string> registers;
-    for (const auto &[name, type] : model.states) {
+    for (const auto &[name, type] : encoder.allRegisters()) {
         states.push_back(encoder.value(name, 1));
         registers.insert(states.back().decl().name().str());
     }
@@ -48,8 +50,8 @@ std::string continuation(const Model &model, const std::vector<Property> &facts,
     }
 
     Queries stuck(budget, basicSolver(ctx)), successor(budget, basicSolver(ctx));
-    for (const auto &fact : facts)
-        stuck.solver.add(encoder.holds(fact, 0));
+    for (auto i : cone.facts)
+        stuck.solver.add(encoder.holds(*facts[i], 0));
     encoder.startAnywhere(stuck.solver);
     encoder.assume(stuck.solver, 0);
     successor.solver.add(step && legal);
@@ -73,32 +75,32 @@ std::string continuation(const Model &model, const std::vector<Property> &facts,
             to.push_back(next.eval(term, true));
         }
         // A reset at the next sample changes the state there, so each choice has its own.
-        if (!model.resets.empty())
+        if (encoder.hasResets())
             for (const auto &term : states) {
                 from.push_back(term);
                 auto name = term.decl().name().str() + "#" + std::to_string(i);
                 to.push_back(ctx.constant(name.c_str(), term.get_sort()));
             }
         auto taken = step, allowed = legal;
-        if (i == 0 || !model.resets.empty()) stuck.solver.add(taken.substitute(from, to));
+        if (i == 0 || encoder.hasResets()) stuck.solver.add(taken.substitute(from, to));
         stuck.solver.add(!allowed.substitute(from, to));
     }
     return {};
 }
 
-z3::expr sameSample(const Model &model, const Encoder &encoder, int a, int b) {
+// Only what the assumptions depend on counts. The rest of the design always goes on.
+z3::expr sameSample(const Cone &legality, const Encoder &encoder, int a, int b) {
     z3::expr_vector parts(encoder.context());
-    for (const auto *group : {&model.inputs, &model.states})
-        for (const auto &[name, type] : *group)
-            parts.push_back(encoder.value(name, a) == encoder.value(name, b));
+    for (const auto &name : legality.signals)
+        parts.push_back(encoder.value(name, a) == encoder.value(name, b));
     return z3::mk_and(parts);
 }
 
 // Extend a path until it repeats a sample or no path is left.
-void follow(const Model &model, const Budget &budget, LegalPaths &result) {
+void follow(const Model &model, const Cone &legality, const Budget &budget, LegalPaths &result) {
     constexpr int maxSamples = 256;
     z3::context ctx;
-    Encoder encoder(model, ctx);
+    Encoder encoder(model, ctx, &legality);
     Queries queries(ctx, budget);
     auto &solver = queries.solver;
     encoder.initialize(solver);
@@ -115,7 +117,7 @@ void follow(const Model &model, const Budget &budget, LegalPaths &result) {
             solver.push();
             z3::expr_vector repeats(ctx);
             for (int i = 0; i < t; ++i)
-                repeats.push_back(sameSample(model, encoder, i, t));
+                repeats.push_back(sameSample(legality, encoder, i, t));
             solver.add(z3::mk_or(repeats));
             answer = queries.check();
         }
@@ -130,7 +132,7 @@ void follow(const Model &model, const Budget &budget, LegalPaths &result) {
             const auto first = std::ranges::find(loop.trace, loop.trace.back());
             result.loopStart = static_cast<int>(first - loop.trace.begin());
             auto event = [&](const Encoder &replayed) {
-                return sameSample(model, replayed, result.loopStart, t);
+                return sameSample(legality, replayed, result.loopStart, t);
             };
             loop.unknownReads = neededReads(model, loop.trace, loop.pulses,
                                             std::move(loop.unknownReads), event, budget);
@@ -141,12 +143,13 @@ void follow(const Model &model, const Budget &budget, LegalPaths &result) {
 }
 } // namespace
 
-LegalPaths legalPaths(const Model &model, const std::vector<Property> &facts,
+LegalPaths legalPaths(const Model &model, const std::vector<const Property *> &facts,
                       const Budget &budget) {
     LegalPaths result;
+    const auto legality = legalityOf(model);
     // If no sample is legal, every one of them has a successor for no reason.
-    if (starts(model, budget)) result.formula = continuation(model, facts, budget);
-    if (result.formula.empty()) follow(model, budget, result);
+    if (starts(model, legality, budget)) result.formula = continuation(model, facts, budget);
+    if (result.formula.empty()) follow(model, legality, budget, result);
     return result;
 }
 } // namespace native

@@ -10,7 +10,8 @@ struct LegalPaths {
     // Asks for a legal sample that agrees with the facts and that no input
     // continues. Set if there is none, so every legal path goes on.
     std::string formula;
-    // Otherwise a legal path whose last sample repeats this earlier one.
+    // Otherwise a legal path whose last sample repeats this earlier one. It has only the
+    // signals that the assumptions depend on.
     Witness loop;
     int loopStart = -1;
     // Otherwise the first sample that no legal path reaches.
@@ -23,6 +24,6 @@ struct LegalPaths {
 };
 
 // The facts are proven checks of one sample. Some may hold only from sample 1 on.
-LegalPaths legalPaths(const Model &model, const std::vector<Property> &facts,
+LegalPaths legalPaths(const Model &model, const std::vector<const Property *> &facts,
                       const Budget &budget);
 } // namespace native

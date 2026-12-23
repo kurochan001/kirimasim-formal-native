@@ -21,19 +21,15 @@ ExprId join(Model &model, Binary::Op op, std::vector<ExprId> terms) {
     return terms.front();
 }
 
-ExprId predicateOf(Model &model, const std::vector<Clause> &clauses) {
-    std::vector<ExprId> all;
-    for (const auto &clause : clauses) {
-        std::vector<ExprId> any;
-        for (const auto &[state, offset, value] : clause) {
-            const auto type = model.states.at(state);
-            auto term = model.add(type, state);
-            if (type.width > 1) term = model.add(bit, Select{term, offset});
-            any.push_back(value ? term : model.add(bit, Unary{Unary::Not, term}));
-        }
-        all.push_back(join(model, Binary::Or, any));
+ExprId predicateOf(Model &model, const Clause &clause) {
+    std::vector<ExprId> any;
+    for (const auto &[state, offset, value] : clause) {
+        const auto type = model.states.at(state);
+        auto term = model.add(type, state);
+        if (type.width > 1) term = model.add(bit, Select{term, offset});
+        any.push_back(value ? term : model.add(bit, Unary{Unary::Not, term}));
     }
-    return join(model, Binary::And, all);
+    return join(model, Binary::Or, any);
 }
 
 // Use the declared index of each bit, so that the text can go into an assertion.
@@ -89,24 +85,52 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
         found.depth = depth;
     }
 
+    // Search each group of related targets alone. The checks below use the whole design, so
+    // they do not rely on the groups.
     std::vector<const Property *> targets;
-    for (const auto &target : plan.targets)
+    std::vector<std::size_t> goals;
+    for (const auto &target : plan.targets) {
         targets.push_back(&model.properties[target.index]);
-    const auto relations = findRelations(model, budget);
-    std::vector<ExprId> known;
-    for (const auto &relation : relations)
-        known.push_back(relation.test);
-    found.search = reach(model, targets, known, budget);
-    if (found.search->stop) return found;
-    if (!found.search->invariant) {
-        if (examine(found.search->steps + plan.firstSample + 1))
-            throw std::logic_error("the bounded search does not confirm the failing path");
-        return found;
+        goals.push_back(target.index);
     }
+    std::vector<Property> facts;
+    std::vector<std::string> clauses;
+    auto add = [&](std::string text, ExprId test) {
+        if (std::ranges::contains(clauses, text)) return;
+        clauses.push_back(std::move(text));
+        facts.push_back({Property::Assert, "", {}, {{0, test}}});
+    };
+    found.search.emplace();
+    const auto groups = partition(model, goals).groups;
+    const auto allRelations = findRelations(model, groups, budget);
+    for (std::size_t n = 0; n < groups.size(); ++n) {
+        const auto &group = groups[n];
+        const auto &relations = allRelations[n];
+        std::vector<const Property *> members;
+        for (auto i : group.goals)
+            members.push_back(&model.properties[i]);
+        std::vector<ExprId> known;
+        for (const auto &relation : relations)
+            known.push_back(relation.test);
+        const auto part = reach(model, group.cone, members, known, budget);
+        found.search->frames = std::max(found.search->frames, part.frames);
+        found.search->queries += part.queries;
+        found.search->stop = part.stop;
+        if (part.stop) return found;
+        if (!part.invariant) {
+            if (examine(part.steps + plan.firstSample + 1))
+                throw std::logic_error("the bounded search does not confirm the failing path");
+            return found;
+        }
+        for (auto i : part.relations)
+            add(relations[i].text, relations[i].test);
+        for (const auto &clause : *part.invariant)
+            add(render(model, clause), predicateOf(model, clause));
+    }
+    found.search->complete = true;
     std::vector<ExprId> parts;
-    for (auto i : found.search->relations)
-        parts.push_back(relations[i].test);
-    parts.push_back(predicateOf(model, *found.search->invariant));
+    for (const auto &fact : facts)
+        parts.push_back(fact.rhs.front().test);
     const auto predicate = join(model, Binary::And, parts);
     auto checks = induct(model, targets, predicate, budget);
     auto fails = [](const Obligation &check) { return !check.trace.empty(); };
@@ -114,7 +138,10 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
         std::ranges::any_of(checks.exclusions, fails))
         throw std::logic_error("the invariant found does not pass its checks");
     if (checks.allUnsat()) {
-        found.paths = legalPaths(model, {{Property::Assert, "", {}, {{0, predicate}}}}, budget);
+        std::vector<const Property *> known;
+        for (const auto &fact : facts)
+            known.push_back(&fact);
+        found.paths = legalPaths(model, known, budget);
         if (const int end = found.paths->firstIllegal; end >= 0) {
             // The proof is empty from this sample on. Report only the contradiction.
             found.paths.reset();
@@ -124,10 +151,7 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
         }
     }
     found.checks = std::move(checks);
-    for (auto i : found.search->relations)
-        found.clauses.push_back(relations[i].text);
-    for (const auto &clause : *found.search->invariant)
-        found.clauses.push_back(render(model, clause));
+    found.clauses = std::move(clauses);
     return found;
 }
 } // namespace native

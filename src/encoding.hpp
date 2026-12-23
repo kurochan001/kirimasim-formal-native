@@ -16,6 +16,9 @@ class Encoder {
     std::vector<Update> updates;
     std::vector<AsyncReset> resets;
     std::vector<const Property *> assumptions;
+    // Inputs that reset a register anywhere. Their pulses also cancel checks in a cone
+    // without such a register.
+    std::set<std::string> pulsing;
 
     struct Cache {
         int sample = -1;
@@ -45,6 +48,9 @@ class Encoder {
     Encoder(const Model &model, z3::context &ctx, const Cone *cone = nullptr);
 
     z3::context &context() const { return ctx; }
+    // The registers that the constraints cover.
+    const std::map<std::string, BitType> &allRegisters() const { return registers; }
+    bool hasResets() const { return !resets.empty(); }
     // The variable for an input or a register at a sample.
     z3::expr value(const std::string &name, int t) const;
     void initialize(z3::solver &solver) const;
@@ -52,8 +58,8 @@ class Encoder {
     void startAnywhere(z3::solver &solver) const;
     void transition(z3::solver &solver, int t) const;
     void assume(z3::solver &solver, int t) const;
-    // No two samples from 0 through last have the same state.
-    void simplePath(z3::solver &solver, int last) const;
+    // No two samples from 0 through last have the same values in the registers of a cone.
+    void simplePath(z3::solver &solver, int last, const Cone &state) const;
     void repeatInputs(z3::solver &solver, int t) const;
     z3::expr eval(ExprId id, int t) const;
     z3::expr antecedent(const Property &property, int t) const;
@@ -61,7 +67,7 @@ class Encoder {
     z3::expr goal(const Property &property, int t) const;
     // No sample or pulse from start through end cancels the attempt.
     z3::expr active(const Property &property, int start, int end) const;
-    std::set<std::string> resetInputs() const;
+    const std::set<std::string> &resetInputs() const { return pulsing; }
     // The input visits its other level and returns between samples t - 1 and t.
     z3::expr pulse(const std::string &input, int t) const;
     Trace trace(const z3::model &solution, int end) const;

@@ -201,7 +201,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 |---|---|
 | `status` | `ENDLESS` (there is one) or `INCONCLUSIVE` |
 | `formula` | The query which showed that every legal sample has a legal successor (`continuation.smt2`) |
-| `loop_start`, `sample`, `frames` | A path whose last sample has the same state and inputs as `loop_start` |
+| `loop_start`, `sample`, `frames` | A path whose last sample has the same values as `loop_start`. It contains only the signals that the assumptions depend on |
 | `reason`, `checked_samples` | Why it is undecided, and the number of samples examined |
 
 ### Signal table, limits and versions

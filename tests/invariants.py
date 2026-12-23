@@ -48,6 +48,7 @@ def run(args, text, labels, *extra, replay=True):
         check(len(files) == len(checks) and
               {p.name for p in out.iterdir()} == files | {"invariant.json"}, (files, r))
         check(status != "INVARIANT_FOUND" or paths["status"] == "ENDLESS" and
+              r["search"]["status"] == "INVARIANT" and
               len(checks) == 2 + len(labels) + ("formula" in paths) and
               all(c["status"] == "UNSAT" for c in checks if c is not paths), r)
         for name in files if args.smt else ():
@@ -200,7 +201,7 @@ def with_resets(args, rng, counts):
               (found or r["first_illegal"] == end), context)
     else:
         if "frames" in r["legal_paths"]:
-            check(whole.shows(k_resets.path_of(r["legal_paths"])[0]), context)
+            check(whole.shows(r["legal_paths"]), context)
             counts["loops"] += 1
         wrong = next(violations(design, goals, r["invariant"]), None)
         check(not wrong, (wrong, context))

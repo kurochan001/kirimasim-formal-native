@@ -24,10 +24,14 @@ struct Column {
 
     bool isWord() const { return name.ends_with(']'); }
 };
-// The words of a memory by index, as positions in the list of columns.
+// Words of a memory by index, as positions in the list of columns.
+using Words = std::map<std::uint64_t, std::size_t>;
 struct Memory {
     std::string name;
-    std::map<std::uint64_t, std::size_t> words;
+    Words words;
+
+    // Only then the text can select a word by a register.
+    bool isWhole() const { return words.size() > 1 && words.rbegin()->first == words.size() - 1; }
 };
 
 std::uint64_t maskOf(unsigned width) { return width == 64 ? ~0ull : (1ull << width) - 1; }
@@ -39,7 +43,8 @@ class Steps {
     Watchdog watchdog;
 
   public:
-    Steps(const Model &model, const Budget &budget) : encoder(model, ctx), watchdog(ctx, budget) {}
+    Steps(const Model &model, const Cone &cone, const Budget &budget)
+        : encoder(model, ctx, &cone), watchdog(ctx, budget) {}
     z3::context &context() { return ctx; }
     const Encoder &encode() const { return encoder; }
     z3::solver solver() { return z3::solver(ctx, "QF_FD"); }
@@ -131,7 +136,7 @@ class Walks {
         step.add(legal);
         std::unordered_set<std::string> registers;
         z3::expr_vector start(ctx);
-        for (const auto &[name, type] : model.states) {
+        for (const auto &[name, type] : encoder.allRegisters()) {
             split(step, encoder.value(name, 0), now);
             split(step, encoder.value(name, 1), next);
             split(initial, encoder.value(name, 0), start);
@@ -369,33 +374,43 @@ class Guesses {
             for (const auto &index : columns)
                 for (const auto &value : columns) {
                     const auto &word = columns[memory.words.begin()->second];
-                    const auto last = memory.words.rbegin()->first;
                     // The text reads a negative index as an address outside the memory.
                     if (value.type.width != word.type.width || index.type.isSigned ||
-                        maskOf(index.type.width) < last || value.isWord() || index.isWord() ||
-                        &index == &value)
+                        value.isWord() || index.isWord() || &index == &value)
                         continue;
-                    for (const auto &guard : guards) {
-                        if (found.size() >= most) return;
-                        if (!std::ranges::all_of(guard.samples, [&](auto s) {
-                                auto it = memory.words.find(index.values[s]);
-                                return it == memory.words.end() ||
-                                       columns[it->second].values[s] == value.values[s];
-                            }))
-                            continue;
-                        add(guard, selected(memory, index, value),
-                            std::string(memory.words.size() - 1 < maskOf(index.type.width)
-                                            ? index.name + " > " + text(index.type.width, last) +
-                                                  " || "
-                                            : "") +
-                                memory.name + "[" + index.name + "] == " + value.name);
+                    const auto top = maskOf(index.type.width);
+                    if (memory.isWhole()) {
+                        const auto last = memory.words.rbegin()->first;
+                        if (top < last) continue;
+                        const auto outside =
+                            last < top ? index.name + " > " + text(index.type.width, last) + " || "
+                                       : "";
+                        contents(guards, memory.words, index, value,
+                                 outside + memory.name + "[" + index.name + "] == " + value.name);
+                        continue;
                     }
+                    // The search covers only some words. Relate each of them alone.
+                    for (const auto &[i, column] : memory.words)
+                        if (i <= top && std::ranges::contains(index.values, i))
+                            contents(guards, {{i, column}}, index, value,
+                                     index.name + " != " + text(index.type.width, i) + " || " +
+                                         columns[column].name + " == " + value.name);
                 }
     }
 
-    ExprId selected(const Memory &memory, const Column &index, const Column &value) {
+    void contents(const std::vector<Guard> &guards, const Words &words, const Column &index,
+                  const Column &value, const std::string &statement) {
+        for (const auto &guard : guards)
+            if (found.size() < most && std::ranges::all_of(guard.samples, [&](auto s) {
+                    auto it = words.find(index.values[s]);
+                    return it == words.end() || columns[it->second].values[s] == value.values[s];
+                }))
+                add(guard, selected(words, index, value), statement);
+    }
+
+    ExprId selected(const Words &words, const Column &index, const Column &value) {
         auto all = model.add(boolean, true);
-        for (const auto &[i, column] : memory.words) {
+        for (const auto &[i, column] : words) {
             auto other = binary(Binary::NotEqual, reference(index), number(index.type.width, i));
             auto same = binary(Binary::Equal, reference(columns[column]), reference(value));
             all = binary(Binary::And, all, binary(Binary::Or, other, same));
@@ -403,7 +418,8 @@ class Guesses {
         return all;
     }
 
-    // Unpacked arrays from index 0. Other names that end in an index are not memories.
+    // Names that end in an index. Not all of them are memories, but a relation about one
+    // of them is then still valid.
     void findMemories() {
         std::map<std::string, Memory> byName;
         for (std::size_t i = 0; i < columns.size(); ++i) {
@@ -416,8 +432,7 @@ class Guesses {
             memory.words.emplace(std::stoull(name.substr(open + 1)), i);
         }
         for (auto &[name, memory] : byName)
-            if (memory.words.size() > 1 && memory.words.rbegin()->first == memory.words.size() - 1)
-                memories.push_back(std::move(memory));
+            memories.push_back(std::move(memory));
     }
 
   public:
@@ -542,11 +557,18 @@ std::vector<Relation> inductive(Steps &steps, Guesses &guesses) {
 }
 } // namespace
 
-std::vector<Relation> findRelations(Model &model, const Budget &budget) {
+std::vector<std::vector<Relation>> findRelations(Model &model, const std::vector<GoalGroup> &groups,
+                                                 const Budget &budget) {
+    std::vector<std::vector<Relation>> found(groups.size());
+    Cone all;
+    for (const auto &group : groups) {
+        all.signals.insert(group.cone.signals.begin(), group.cone.signals.end());
+        all.assumptions.insert(group.cone.assumptions.begin(), group.cone.assumptions.end());
+    }
     std::vector<Column> columns;
     for (const auto &[name, type] : model.states)
-        if (type.width <= 64) columns.push_back({name, type, {}});
-    if (columns.empty()) return {};
+        if (type.width <= 64 && all.signals.contains(name)) columns.push_back({name, type, {}});
+    if (columns.empty()) return found;
     Budget share = budget;
     share.started = Budget::Clock::now();
     share.totalSeconds = 10;
@@ -556,17 +578,33 @@ std::vector<Relation> findRelations(Model &model, const Budget &budget) {
         const double quarter = (*budget.totalSeconds - used.count()) / 4;
         share.totalSeconds = static_cast<unsigned>(std::clamp(quarter, 1.0, 10.0));
     }
-    Steps steps(model, share);
-    try {
-        Walks walks(model, steps, columns);
-        if (walks.first.empty()) return {};
-        Guesses guesses(model, columns, walks.first);
-        return inductive(steps, guesses);
-    } catch (const Interrupted &) {
-        return {};
-    } catch (const z3::exception &) {
-        if (!steps.stopped()) throw;
-        return {};
+    // Paths through all groups cost little more than those through one of them.
+    std::vector<bool> first;
+    auto attempt = [&](const Cone &cone, auto work) {
+        Steps steps(model, cone, share);
+        try {
+            work(steps);
+        } catch (const Interrupted &) {
+            return false;
+        } catch (const z3::exception &) {
+            if (!steps.stopped()) throw;
+            return false;
+        }
+        return true;
+    };
+    if (!attempt(all, [&](Steps &steps) { first = Walks(model, steps, columns).first; }) ||
+        first.empty())
+        return found;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        std::vector<Column> inside;
+        for (const auto &column : columns)
+            if (groups[i].cone.signals.contains(column.name)) inside.push_back(column);
+        if (!inside.empty() && !attempt(groups[i].cone, [&](Steps &steps) {
+                Guesses guesses(model, inside, first);
+                found[i] = inductive(steps, guesses);
+            }))
+            break;
     }
+    return found;
 }
 } // namespace native

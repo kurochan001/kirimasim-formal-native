@@ -201,7 +201,7 @@
 |---|---|
 | `status` | `ENDLESS`（ある）か `INCONCLUSIVE` |
 | `formula` | どの合法なサンプルにも合法な次があることを示した問い合わせ（`continuation.smt2`） |
-| `loop_start`、`sample`、`frames` | 最後のサンプルが `loop_start` と同じ状態と入力に戻る経路 |
+| `loop_start`、`sample`、`frames` | 最後のサンプルが `loop_start` と同じ値に戻る経路。仮定が依存する信号だけを含む |
 | `reason`、`checked_samples` | 決まらなかった理由と、調べたサンプルの数 |
 
 ### 信号表、上限、版

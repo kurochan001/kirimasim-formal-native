@@ -255,10 +255,17 @@ def cases():
                       {f"full{i}": 4 for i in range(n)})
     for n, k in ((8, 2), (32, 2), (32, 8)):
         yield k_induct(f"arbiter {n}", arbiter(n), "arbiter", k, ["one", "asked", "busy"], n == 8)
+    # Many assertions that hold together, each about a small part of the design.
+    yield k_induct("lanes 64", lanes(64), "lanes", 8, [f"low{i}" for i in range(64)])
+    for n in (4, 16):
+        yield k_induct(f"queues {n}", queues(n), "queues", 2,
+                       [f"{goal}{i}" for i in range(n) for goal in ("count", "limit")], n == 4)
     for words, width in ((4, 8), (16, 8)):
         yield invariant(f"fifo {words}x{width}", fifo(words, width), "fifo", "count", words == 4)
     yield invariant("arbiter 16", arbiter(16), "arbiter", "one")
     yield invariant("lanes 32", lanes(32), "lanes", "low3")
+    for goal in ("count3", "one"):
+        yield invariant("queues 16", queues(16), "queues", goal)
 
 
 def instructions(pid):
