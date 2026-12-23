@@ -51,14 +51,18 @@ Widths and signs follow the types and conversions that slang determines.
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `assign y = …;`, `wire y = …;` | Yes | Whole signals only. No delay or strength |
-| `always_comb`, `always @*` | Yes | Blocking assignments to whole signals |
+| `assign y = …;`, `wire y = …;` | Yes | No delay or strength |
+| `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value |
 | `if`, `case`, `for` | Yes | A `case` takes the first matching item |
-| `y[0] = a;`, `assign y[0] = a;` | No | Assign the whole signal with a concatenation |
+| `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector |
+| `y[i] = a;` with a variable `i` | Yes | In `always_comb` only. Every value of `i` must be an index of `y`. No other process may drive `y`, also if `i` is a loop variable |
+| `{c, s} = …;` as a target | No | Assign each signal on its own |
 | A path that leaves a value open (a latch), `always_latch` | No | Assign a default first |
 | Reading an output of a block before assigning it there | No | |
-| Combinational loops | No | |
+| Combinational loops | No | `y[1]` may depend on `y[0]` if separate `assign` statements drive them, or within one block. A path that leaves a block and returns to another bit of the same vector counts as a loop |
 | Variables declared in a block, `y += a;` | No | |
+
+The checker uses the values after all signals have settled. A simulator can fail to settle where two blocks read each other's outputs and first assign a default. Each run then wakes the other block, although the values stay the same in the end.
 
 ## Clocked logic
 
@@ -166,8 +170,8 @@ The checker accepts every form in the right column.
 
 | Rejected | Message | Write instead |
 |---|---|---|
-| `y = 0; y[0] = a;` | `expected a signal` | Assign the whole signal, as in `y = {3'b0, a};` |
-| `assign y[1] = a; assign y[0] = b;` | `expected a signal` | `assign y = {a, b};` |
+| `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
+| `assign {c, s} = 5'(a) + 5'(b);` | `expected a signal` | `assign t = 5'(a) + 5'(b);`, `assign c = t[4];`, `assign s = t[3:0];` |
 | `.q({h, l})`, `.q(bus[1:0])` | `child output requires a matching whole signal` | Connect a signal of the same width and split it with `assign` |
 | `.full()` | `unconnected port: full` | Declare `logic unused;` and connect it |
 | `import p::*;` inside a module | `unsupported module member` | Move it before the module |

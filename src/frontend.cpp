@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 // Single-clock BMC. All unsupported AST shapes must stop before solving.
 #include "model.hpp"
+#include "bits.hpp"
 #include "hierarchy.hpp"
 #include "memory.hpp"
 #include "sequence.hpp"
@@ -88,8 +89,15 @@ struct Reader {
     frontend::Hierarchy hierarchy;
     const Scope *top = nullptr;
     std::set<string> labels;
-    using Locals = std::map<string, std::optional<ExprId>>;
+    // The bits of each signal that one assignment or one block drives.
+    using Drives = std::map<string, std::vector<bool>>;
+    Drives drives;
+    // The values of these bits at the current position in an always_comb block.
+    using Locals = std::map<string, frontend::Bits>;
     Locals locals;
+    // Signals without a single driver for all of their bits. Each part has its own
+    // definition, so that y[1] can depend on y[0].
+    std::map<string, frontend::Bits> parts;
     std::map<string, std::vector<const Statement *>> driver;
     std::set<string> procedural;
     // Right operands of && and || that a constant left operand decides, or not.
@@ -381,6 +389,23 @@ struct Reader {
         return model.add(result, Binary{Binary::And, wasLow, high});
     }
 
+    // Bits of a signal that the current block assigns or that has several drivers.
+    std::optional<ExprId> combinationalBits(const string &name, BitType type, unsigned offset) {
+        if (auto local = locals.find(name); local != locals.end()) {
+            const auto first = drives.at(name).begin() + offset;
+            const auto own = std::count(first, first + type.width, true);
+            if (own) {
+                require(own == type.width, "read of bits inside and outside this block: " + name);
+                require(local->second.known(offset, type.width),
+                        "read before blocking assignment: " + name);
+                return local->second.read(model, type, offset);
+            }
+        }
+        auto it = parts.find(name);
+        if (it == parts.end()) return std::nullopt;
+        return it->second.read(model, type, offset);
+    }
+
     ExprId expression(const Expression &e, bool past = false) {
         auto type = typeOf(*e.type);
         if (auto n = e.as_if<IntegerLiteral>()) return literal(type, n->getValue());
@@ -401,10 +426,7 @@ struct Reader {
                 return literal(type, p->getValue().integer());
             require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
                     "unknown signal or clock used as data: " + name);
-            if (auto local = locals.find(name); local != locals.end()) {
-                require(local->second.has_value(), "read before blocking assignment: " + name);
-                return *local->second;
-            }
+            if (auto value = combinationalBits(name, type, 0)) return *value;
             return model.add(type, name);
         }
         if (auto c = e.as_if<ConversionExpression>()) {
@@ -443,6 +465,12 @@ struct Reader {
             return memory(*sel, past).read(model);
         if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>()) {
             auto part = slice(e, past);
+            // Only the selected bits need a value, and only their drivers are read.
+            if (auto ref = part.base.as_if<NamedValueExpression>(); ref && !part.bit)
+                if (ref->symbol.kind == SymbolKind::Variable || ref->symbol.kind == SymbolKind::Net)
+                    if (!bindings || !bindings->findLocal(&ref->symbol))
+                        if (auto value = combinationalBits(nameOf(*ref), type, part.offset))
+                            return *value;
             return model.add(type, Select{expression(part.base, past), part.offset, part.bit});
         }
         if (auto call = e.as_if<CallExpression>()) {
@@ -469,13 +497,93 @@ struct Reader {
                 "multiple combinational drivers for " + name);
     }
 
-    void continuous(const ContinuousAssignSymbol &symbol) {
+    void continuous(const ContinuousAssignSymbol &symbol, const Drives &driven) {
         auto a = symbol.getAssignment().as_if<AssignmentExpression>();
         require(a && !symbol.getDelay() && !a->timingControl && !a->isCompound() &&
                     !a->isNonBlocking() && !symbol.getDriveStrength().first &&
                     !symbol.getDriveStrength().second,
                 "expected a continuous assignment without delay or strength");
-        define(nameOf(a->left(), true), expression(a->right()));
+        const auto &[name, bits] = *driven.begin();
+        frontend::Bits value(static_cast<unsigned>(bits.size()));
+        auto dest = slice(a->left());
+        auto rhs = expression(a->right());
+        require(!dest.bit && model.expressions.at(rhs).type.width == dest.width,
+                "combinational assignment width mismatch");
+        value.assign(dest.offset, dest.width, rhs);
+        defineBits(name, bits, value);
+    }
+
+    // Record the bits that a combinational assignment can write. A selection that is not
+    // constant, also in a loop, counts as the whole signal. The standard uses the same rule
+    // for the variables that no other process may write.
+    void claim(const Expression &target) {
+        auto base = &target;
+        bool fixed = true;
+        if (auto sel = target.as_if<ElementSelectExpression>()) {
+            base = &sel->value();
+            fixed = constant(sel->selector()).isInteger();
+        } else if (auto range = target.as_if<RangeSelectExpression>()) {
+            base = &range->value();
+            fixed = constant(range->left()).isInteger() && constant(range->right()).isInteger();
+        }
+        auto name = nameOf(*base, true);
+        require(model.states.contains(name), "invalid combinational assignment target");
+        const auto width = model.states.at(name).width;
+        auto &bits = drives.try_emplace(name, width).first->second;
+        const auto part = fixed ? slice(target) : Slice{*base, 0, width};
+        std::fill_n(bits.begin() + part.offset, part.width, true);
+    }
+
+    // Call the function with the offset and the width of each group of adjacent set bits.
+    template <typename Body> static void runs(const std::vector<bool> &bits, Body body) {
+        for (auto first = std::ranges::find(bits, true); first != bits.end();) {
+            auto last = std::find(first, bits.end(), false);
+            body(static_cast<unsigned>(first - bits.begin()), static_cast<unsigned>(last - first));
+            first = std::find(last, bits.end(), true);
+        }
+    }
+
+    static string partName(const string &name, unsigned offset, unsigned width) {
+        return name + "[" + std::to_string(offset + width - 1) + ":" + std::to_string(offset) + "]";
+    }
+
+    // Find the signals with several drivers before reading any expression.
+    void split(const std::vector<Drives> &all) {
+        std::map<string, std::vector<const std::vector<bool> *>> drivers;
+        for (const auto &one : all)
+            for (const auto &[name, bits] : one)
+                drivers[name].push_back(&bits);
+        for (const auto &[name, list] : drivers) {
+            auto isSet = [](bool bit) { return bit; };
+            if (list.size() == 1 && std::ranges::all_of(*list.front(), isSet)) continue;
+            const auto type = model.states.at(name);
+            std::vector<bool> driven(type.width);
+            frontend::Bits value(type.width);
+            for (auto bits : list)
+                runs(*bits, [&](unsigned offset, unsigned width) {
+                    for (auto i = offset; i < offset + width; ++i) {
+                        require(!driven[i], "multiple combinational drivers for " + name);
+                        driven[i] = true;
+                    }
+                    auto part = partName(name, offset, width);
+                    BitType partType{width, false, static_cast<int>(width) - 1, 0};
+                    model.states.emplace(part, partType);
+                    value.assign(offset, width, model.add(partType, part));
+                });
+            require(std::ranges::all_of(driven, isSet),
+                    "combinational logic must drive every bit or none of " + name);
+            define(name, value.read(model, type, 0));
+            parts.emplace(name, std::move(value));
+        }
+    }
+
+    void defineBits(const string &name, const std::vector<bool> &bits,
+                    const frontend::Bits &value) {
+        if (!parts.contains(name)) return define(name, value.read(model, model.states.at(name), 0));
+        runs(bits, [&](unsigned offset, unsigned width) {
+            auto part = partName(name, offset, width);
+            define(part, value.read(model, model.states.at(part), offset));
+        });
     }
 
     // Item tests are evaluated in the incoming environment. The first match
@@ -504,13 +612,8 @@ struct Reader {
     }
 
     void merge(ExprId cond, const Locals &yes) {
-        for (auto &[name, no] : locals) {
-            auto other = yes.at(name);
-            if (!no || !other)
-                no.reset();
-            else if (*no != *other)
-                no = model.add(model.states.at(name), Mux{cond, *other, *no});
-        }
+        for (auto &[name, no] : locals)
+            no.merge(model, model.states.at(name), cond, yes.at(name));
     }
 
     // Run the body once for each value of the loop variables. slang evaluates the
@@ -565,77 +668,88 @@ struct Reader {
         bindings = enclosing;
     }
 
-    // Pass one records every output of a block. In pass two, reads of those outputs
-    // must see a preceding blocking assignment on every path to the read.
-    void combinational(const Statement &s, bool collect) {
+    // Record every output of a block first. A read of such an output must then see a
+    // preceding blocking assignment on every path to the read.
+    void outputs(const Statement &s) {
+        if (auto block = s.as_if<BlockStatement>()) {
+            outputs(block->body);
+        } else if (auto list = s.as_if<StatementList>()) {
+            for (auto child : list->list)
+                outputs(*child);
+        } else if (auto branch = s.as_if<ConditionalStatement>()) {
+            outputs(branch->ifTrue);
+            if (branch->ifFalse) outputs(*branch->ifFalse);
+        } else if (auto cs = s.as_if<CaseStatement>()) {
+            for (const auto &item : cs->items)
+                outputs(*item.stmt);
+            if (cs->defaultCase) outputs(*cs->defaultCase);
+        } else if (auto loop = s.as_if<ForLoopStatement>()) {
+            outputs(loop->body);
+        } else if (auto st = s.as_if<ExpressionStatement>()) {
+            if (auto a = st->expr.as_if<AssignmentExpression>()) claim(a->left());
+        }
+    }
+
+    void combinational(const Statement &s) {
         if (auto block = s.as_if<BlockStatement>()) {
             require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
-            combinational(block->body, collect);
+            combinational(block->body);
         } else if (auto list = s.as_if<StatementList>()) {
-            if (auto loop = declaredLoop(*list)) return combinational(*loop, collect);
+            if (auto loop = declaredLoop(*list)) return combinational(*loop);
             for (auto child : list->list)
-                combinational(*child, collect);
+                combinational(*child);
         } else if (auto branch = s.as_if<ConditionalStatement>()) {
             require(branch->conditions.size() == 1 && !branch->conditions[0].pattern,
                     "unsupported conditional");
-            if (collect) {
-                combinational(branch->ifTrue, true);
-                if (branch->ifFalse) combinational(*branch->ifFalse, true);
-                return;
-            }
             auto cond = expression(*branch->conditions[0].expr);
             auto before = locals;
-            combinational(branch->ifTrue, false);
+            combinational(branch->ifTrue);
             auto yes = std::exchange(locals, std::move(before));
-            if (branch->ifFalse) combinational(*branch->ifFalse, false);
+            if (branch->ifFalse) combinational(*branch->ifFalse);
             merge(cond, yes);
         } else if (auto cs = s.as_if<CaseStatement>()) {
-            if (collect) {
-                for (const auto &item : cs->items)
-                    combinational(*item.stmt, true);
-                if (cs->defaultCase) combinational(*cs->defaultCase, true);
-                return;
-            }
             auto before = locals;
             auto arms = cases(*cs);
-            if (cs->defaultCase) combinational(*cs->defaultCase, false);
+            if (cs->defaultCase) combinational(*cs->defaultCase);
             for (auto it = arms.rbegin(); it != arms.rend(); ++it) {
                 auto fallback = std::exchange(locals, before);
-                combinational(*it->second, false);
+                combinational(*it->second);
                 auto yes = std::exchange(locals, std::move(fallback));
                 merge(it->first, yes);
             }
         } else if (auto loop = s.as_if<ForLoopStatement>()) {
-            if (collect)
-                combinational(loop->body, true);
-            else
-                unroll(*loop, [&](const Statement &body) { combinational(body, false); });
+            unroll(*loop, [&](const Statement &body) { combinational(body); });
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             auto a = st->expr.as_if<AssignmentExpression>();
             require(a && !a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected a blocking assignment without delay");
-            auto name = nameOf(a->left(), true);
-            require(model.states.contains(name) && !loopVariables.contains(name),
+            auto dest = slice(a->left());
+            auto name = nameOf(dest.base, true);
+            require(locals.contains(name) && !loopVariables.contains(name),
                     "invalid combinational assignment target");
-            if (collect) {
-                locals.try_emplace(name);
-                return;
-            }
             auto rhs = expression(a->right());
-            auto type = model.states.at(name);
-            require(type.width == model.expressions.at(rhs).type.width,
+            require(model.expressions.at(rhs).type.width == (dest.bit ? 1u : dest.width),
                     "blocking assignment width mismatch");
-            locals.at(name) = model.add(type, Unary{Unary::Convert, rhs});
+            auto &value = locals.at(name);
+            if (dest.bit) return value.assign(model, dest.offset, dest.width, *dest.bit, rhs);
+            if (&dest.base == &a->left())
+                rhs = model.add(model.states.at(name), Unary{Unary::Convert, rhs});
+            value.assign(dest.offset, dest.width, rhs);
         } else
             throw std::invalid_argument("unsupported combinational statement");
     }
 
-    void lowerCombinational(const Statement &block) {
-        combinational(block, true);
-        combinational(block, false);
+    void lowerCombinational(const Statement &block, const Drives &driven) {
+        drives = driven;
+        for (const auto &[name, bits] : drives)
+            locals.emplace(name, bits.size());
+        combinational(block);
         for (const auto &[name, value] : locals) {
-            require(value.has_value(), "incomplete combinational assignment to " + name);
-            define(name, *value);
+            runs(drives.at(name), [&](unsigned offset, unsigned width) {
+                require(value.known(offset, width),
+                        "incomplete combinational assignment to " + name);
+            });
+            defineBits(name, drives.at(name), value);
         }
         locals.clear();
     }
@@ -1052,15 +1166,32 @@ struct Reader {
         }
 
         // Resolve every expression after collecting declarations, even on unreachable paths.
+        std::vector<Drives> driven;
+        auto record = [&](auto claims) {
+            drives.clear();
+            claims();
+            driven.push_back(std::move(drives));
+        };
+        for (auto symbol : assigns)
+            record([&] {
+                auto a = symbol->getAssignment().as_if<AssignmentExpression>();
+                require(a, "expected a continuous assignment");
+                claim(a->left());
+            });
+        for (auto block : comb)
+            record([&] { outputs(*block); });
+        for (auto &[name, init] : nets)
+            if (init) driven.push_back({{name, std::vector(model.states.at(name).width, true)}});
+        split(driven);
         for (auto &[symbol, rhs] : hierarchy.childInputs)
             define(hierarchy.name(*symbol), expression(*rhs));
         for (auto &[name, init] : nets)
             if (init) define(name, expression(*init));
-        for (auto symbol : assigns)
-            continuous(*symbol);
+        for (std::size_t i = 0; i < assigns.size(); ++i)
+            continuous(*assigns[i], driven[i]);
         auto netlist = model.definitions;
-        for (auto block : comb)
-            lowerCombinational(*block);
+        for (std::size_t i = 0; i < comb.size(); ++i)
+            lowerCombinational(*comb[i], driven[assigns.size() + i]);
         for (auto &[name, id] : model.definitions)
             if (!netlist.contains(name)) procedural.insert(name);
         for (auto &[name, init] : nets)

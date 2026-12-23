@@ -9,6 +9,9 @@ namespace native::frontend {
 // A packed bit select must fit its declaration for every value.
 std::pair<int, int> indexRange(BitType type, int lower, int upper);
 
+// True exactly if the address has this value, which its type must be able to represent.
+ExprId selects(Model &model, ExprId address, std::int64_t index);
+
 // A constant selection contains a single word. Dynamic selections are indexed
 // by the raw address bits, including the sign bit for signed addresses.
 struct Words {

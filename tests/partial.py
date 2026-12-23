@@ -1,0 +1,473 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Assign parts of combinational vectors and compare every input with an interpreter.
+
+The interpreter runs the statements on lists of bits, where None is a bit without a
+value. It shares no code with the checker. With --sim the same designs also run in
+kirimasim, with the inputs in random order.
+"""
+import argparse
+import random
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from combinational import test
+from random_diff import check
+from vector_diff import Word
+
+OPS = {"^": lambda a, b: a ^ b, "&": lambda a, b: a & b, "|": lambda a, b: a | b,
+       "+": lambda a, b: a + b, "-": lambda a, b: a - b}
+
+
+def bits(number, width):
+    return [number >> i & 1 for i in range(width)]
+
+
+def number(word):
+    check(None not in word, "the interpreter read a bit without a value")
+    return sum(bit << i for i, bit in enumerate(word))
+
+
+class Design:
+    def __init__(self, rng):
+        self.rng = rng
+        self.words = {name: Word(width, False, rng.randint(-2, 2), rng.choice([-1, 1]))
+                      for name, width in [("x", 3), ("y", 2)]}
+        self.words |= {f"t{n}": Word(rng.randint(2, 7), False, rng.choice([0, 0, -2, 1]),
+                                     rng.choice([-1, 1])) for n in range(rng.randint(2, 4))}
+        self.targets = [name for name in self.words if name[0] == "t"]
+        # Bits that a process may read: those of the inputs and of all earlier processes.
+        self.ready = {name: set(range(word.width)) if name in "xy" else set()
+                      for name, word in self.words.items()}
+        self.own = {}
+        self.processes = []
+        self.continuous = set(self.targets)
+        self.drive()
+
+    def drive(self):
+        """Give each group of bits to one process, in a random order."""
+        rng, jobs = self.rng, []
+        blocks = [{} for _ in range(rng.randint(1, 2))]
+        for name in self.targets:
+            width = self.words[name].width
+            cuts = sorted(rng.sample(range(1, width), rng.randint(0, min(3, width - 1))))
+            groups = list(zip([0, *cuts], [*cuts, width]))
+            in_block = rng.choice(blocks)
+            whole = rng.random() < 0.4
+            for low, high in groups:
+                if whole or rng.random() < 0.4:
+                    in_block.setdefault(name, set()).update(range(low, high))
+                    self.continuous.discard(name)
+                else:
+                    jobs.append((name, low, high))
+        blocks = [block for block in blocks if block]
+        self.single = len(blocks) == 1
+        jobs += blocks
+        rng.shuffle(jobs)
+        for job in jobs:
+            if isinstance(job, dict):
+                self.block(job)
+                for name, owned in job.items():
+                    self.ready[name] |= owned
+            else:
+                name, low, high = job
+                self.processes.append(self.assign(name, low, high, "assign "))
+                self.ready[name] |= set(range(low, high))
+
+    def part(self, name, low, high):
+        word = self.words[name]
+        if low == 0 and high == word.width:
+            return name
+        if high - low == 1:
+            return f"{name}[{word.index(low)}]"
+        if self.rng.random() < 0.3:
+            # The base is the smallest index for +: and the largest for -:.
+            ends = sorted((word.index(low), word.index(high - 1)))
+            return self.rng.choice([f"{name}[{ends[0]} +: {high - low}]",
+                                    f"{name}[{ends[1]} -: {high - low}]"])
+        return f"{name}[{word.index(high - 1)}:{word.index(low)}]"
+
+    def readable(self, name):
+        """Groups that one expression may read: the bits of this block or the others."""
+        own = self.own.get(name, set())
+        return own & self.ready[name], self.ready[name] - own
+
+    def leaf(self, width):
+        rng = self.rng
+        choices = [(name, low) for name, word in self.words.items() for group in self.readable(name)
+                   for low in range(word.width - width + 1)
+                   if set(range(low, low + width)) <= group]
+        if not choices or rng.random() < 0.1:
+            value = rng.getrandbits(width)
+            return f"{width}'d{value}", lambda env: value
+        name, low = rng.choice(choices)
+        return self.part(name, low, low + width), lambda env: number(env[name][low:low + width])
+
+    def index(self, name):
+        """A selector for which every value is an index of the vector."""
+        word = self.words[name]
+        ends = sorted((word.index(0), word.index(word.width - 1)))
+        widths = [w for w in (1, 2) if ends[0] <= 0 and ends[1] >= (1 << w) - 1]
+        if not widths:
+            return None
+        text, fn = self.leaf(self.rng.choice(widths))
+        return text, lambda env: (fn(env) - word.right) * word.direction
+
+    def expr(self, width, depth=2):
+        rng, r = self.rng, self.rng.random()
+        if width == 1 and r < 0.25:
+            full = [name for name, word in self.words.items()
+                    if set(range(word.width)) in self.readable(name)]
+            name = rng.choice(full)
+            if selector := self.index(name):
+                text, fn = selector
+                return f"{name}[{text}]", lambda env: number([env[name][fn(env)]])
+        if depth == 0 or r < 0.3:
+            return self.leaf(width)
+        if width > 1 and r < 0.45:
+            low = rng.randint(1, width - 1)
+            (a, f), (b, g) = self.expr(width - low, depth - 1), self.expr(low, depth - 1)
+            return f"{{{a}, {b}}}", lambda env: f(env) << low | g(env)
+        (a, f), (b, g) = self.expr(width, depth - 1), self.expr(width, depth - 1)
+        if r < 0.55:
+            c, h = self.expr(1, 0)
+            return f"({c} ? {a} : {b})", lambda env: f(env) if h(env) else g(env)
+        op = rng.choice(list(OPS))
+        return f"({a} {op} {b})", lambda env: OPS[op](f(env), g(env)) % (1 << width)
+
+    def assign(self, name, low, high, prefix=""):
+        text, fn = self.expr(high - low)
+
+        def run(env):
+            env[name][low:high] = bits(fn(env), high - low)
+        return f"{prefix}{self.part(name, low, high)} = {text};", run
+
+    def block(self, owned):
+        rng = self.rng
+        self.own = owned
+        self.block_targets = [name for name, group in owned.items() for _ in group]
+        first = self.fill()
+        for name, group in owned.items():
+            self.ready[name] |= group
+        body = [first] + [self.statement(2) for _ in range(rng.randint(1, 4))]
+        text = "\n    ".join(t for t, _ in body)
+        # always @* runs only after a change, so it needs a signal that changes. A simulator
+        # may also run it when another bit of a vector changes. Two such blocks can wake each
+        # other forever with values that they assign and then replace.
+        star = self.single and rng.random() < 0.5 and re.search(r"\b[xy]\b", text)
+        kind = "always @*" if star else "always_comb"
+        self.processes.append((f"{kind} begin\n    {text}\n  end", self.sequence(body)))
+        for name, group in owned.items():
+            self.ready[name] -= group
+        self.own = {}
+
+    @staticmethod
+    def sequence(body):
+        def run(env):
+            for _, fn in body:
+                fn(env)
+        return run
+
+    def join(self, body):
+        return "begin " + " ".join(t for t, _ in body) + " end", self.sequence(body)
+
+    def fill(self, branch=True):
+        """Assign every bit of the block once, in random pieces or on both paths."""
+        rng = self.rng
+        if branch and rng.random() < 0.3:
+            c, f = self.expr(1, 1)
+            (a, yes), (b, no) = self.fill(False), self.fill(False)
+            return f"if ({c}) {a} else {b}", lambda env: (yes if f(env) else no)(env)
+        pieces = []
+        for name, group in self.own.items():
+            run = []
+            for bit in sorted(group):
+                if run and (bit != run[-1] + 1 or rng.random() < 0.3):
+                    pieces.append((name, run[0], run[-1] + 1))
+                    run = []
+                run.append(bit)
+            pieces.append((name, run[0], run[-1] + 1))
+        rng.shuffle(pieces)
+        before = {name: set(self.ready[name]) for name in self.own}
+        body = []
+        for name, low, high in pieces:
+            body.append(self.assign(name, low, high))
+            # Later pieces may read the bits that already have a value.
+            self.ready[name] |= set(range(low, high))
+        self.ready |= before
+        return self.join(body)
+
+    def statement(self, depth):
+        rng, r = self.rng, self.rng.random()
+        if depth and r < 0.3:
+            c, f = self.expr(1, 1)
+            yes = self.join([self.statement(depth - 1) for _ in range(rng.randint(1, 2))])
+            if rng.random() < 0.5:
+                return f"if ({c}) {yes[0]}", lambda env: yes[1](env) if f(env) else None
+            no = self.statement(depth - 1)
+            return f"if ({c}) {yes[0]} else {no[0]}", lambda env: (yes if f(env) else no)[1](env)
+        if depth and r < 0.45:
+            c, f = self.expr(2, 1)
+            items = [(rng.sample(range(4), rng.randint(1, 2)), self.statement(depth - 1))
+                     for _ in range(rng.randint(1, 3))]
+            default = self.statement(depth - 1) if rng.random() < 0.5 else ("", lambda env: None)
+            text = " ".join(f"{', '.join(f'''2'd{v}''' for v in values)}: {s}"
+                            for values, (s, _) in items)
+            if default[0]:
+                text += f" default: {default[0]}"
+
+            def run(env):
+                value = f(env)
+                next((fn for values, (_, fn) in items if value in values), default[1])(env)
+            return f"case ({c}) {text} endcase", run
+        name = rng.choice(self.block_targets)
+        word = self.words[name]
+        if len(self.own[name]) == word.width:
+            if r < 0.65 and (selector := self.index(name)):
+                (where, at), (text, fn) = selector, self.expr(1, 1)
+
+                def write(env):
+                    value, position = fn(env), at(env)
+                    env[name][position] = value
+                return f"{name}[{where}] = {text};", write
+            if r < 0.8:
+                return self.loop(name)
+        low = rng.choice(sorted(self.own[name]))
+        high = low + 1
+        while high in self.own[name] and rng.random() < 0.5:
+            high += 1
+        return self.assign(name, low, high)
+
+    def loop(self, name):
+        """Pass a value from bit to bit, up or down."""
+        rng, word = self.rng, self.words[name]
+        ends = sorted((word.index(0), word.index(word.width - 1)))
+        up = rng.random() < 0.5
+        text, fn = self.expr(1, 1)
+        op = rng.choice("^&|")
+        indices = range(ends[0] + 1, ends[1] + 1) if up else range(ends[1] - 1, ends[0] - 1, -1)
+        head = (f"for (int i = {indices[0]}; i <= {ends[1]}; i++)" if up else
+                f"for (int i = {indices[0]}; i >= {ends[0]}; i--)")
+
+        def run(env):
+            for i in indices:
+                near = i - 1 if up else i + 1
+                before, at = ((j - word.right) * word.direction for j in (near, i))
+                env[name][at] = OPS[op](env[name][before], fn(env))
+        return f"{head} {name}[i] = {name}[i {'-' if up else '+'} 1] {op} {text};", run
+
+    def evaluate(self, x, y):
+        env = {name: [None] * word.width for name, word in self.words.items()}
+        env["x"], env["y"] = bits(x, 3), bits(y, 2)
+        for _, run in self.processes:
+            run(env)
+        return number([bit for name in reversed(self.targets) for bit in env[name]])
+
+    def source(self, processes=None):
+        width = sum(self.words[name].width for name in self.targets)
+        lines = [f"module m(input logic clk, input {self.words['x'].declaration()} x,",
+                 f"         input {self.words['y'].declaration()} y,",
+                 f"         output logic [{width - 1}:0] all);"]
+        for name in self.targets:
+            kind = self.rng.choice(["logic", "wire"]) if name in self.continuous else "logic"
+            lines.append(f"  {self.words[name].declaration().replace('logic', kind)} {name};")
+        texts = [text for text, _ in self.processes] if processes is None else processes
+        texts = texts + [f"assign all = {{{', '.join(self.targets)}}};"]
+        self.rng.shuffle(texts)
+        return "\n".join(lines + ["  " + text for text in texts]), width
+
+
+def generated(exe, rng, sim):
+    design = Design(rng)
+    source, width = design.source()
+    table = {(x, y): design.evaluate(x, y) for x in range(8) for y in range(4)}
+    checks = [f"  p{x}_{y}: assert property (@(posedge clk) x == 3'd{x} && y == 2'd{y} "
+              f"|-> all == {width}'d{value});" for (x, y), value in table.items()]
+    (x, y), value = rng.choice(list(table.items()))
+    wrong = value ^ 1 << rng.randrange(width)
+    checks.append(f"  bad: assert property (@(posedge clk) x == 3'd{x} && y == 2'd{y} "
+                  f"|-> all == {width}'d{wrong});")
+    report = test(exe, "\n".join([source, *checks, "endmodule"]), 1)
+    status = {p["id"]: p["status"] for p in report["properties"]}
+    check(status.pop("bad") == "FAILED" and len(status) == 32 and
+          set(status.values()) == {"BOUNDED_SAFE"}, (source, status, table))
+    check(set(report["signals"]) == {"x", "y"}, report["signals"])
+    # Leave a process out, or drive one bit twice.
+    texts = [text for text, _ in design.processes]
+    gone = rng.randrange(len(texts))
+    name = rng.choice(design.targets)
+    word = design.words[name]
+    extra = f"assign {name}[{word.index(rng.randrange(word.width))}] = 1'b0;"
+    for broken in (texts[:gone] + texts[gone + 1:], texts + [extra]):
+        test(exe, design.source(broken)[0] + "\n  p: assert property (@(posedge clk) all == all);"
+                                             "\nendmodule", 2)
+    if sim:
+        simulate(sim, rng, source, width, table)
+    return len(design.processes)
+
+
+def simulate(sim, rng, source, width, table):
+    rows = rng.sample(list(table), len(table))
+    steps = "\n".join(f"    x = 3'd{x}; y = 2'd{y}; #1 $display(\"ROW %b\", all);" for x, y in rows)
+    bench = f"""
+module tb;
+  logic clk = 0;
+  logic [2:0] x;
+  logic [1:0] y;
+  logic [{width - 1}:0] all;
+  m dut(.clk(clk), .x(x), .y(y), .all(all));
+  initial begin
+{steps}
+    $finish;
+  end
+endmodule
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "tb.sv").write_text(source + "\nendmodule\n" + bench)
+        r = subprocess.run([sim, "--timescale=1ns/1ps", "--state=4", "--top=tb", "tb.sv"],
+                           cwd=tmp, capture_output=True, text=True, timeout=60)
+        got = re.findall(r"ROW ([01xz]+)", r.stdout)
+        check(r.returncode == 0 and got == [format(table[row], f"0{width}b") for row in rows],
+              (source, r, got))
+
+
+ADDER = """module m(input logic clk, input logic [3:0] a, b, input logic ci);
+  wire [4:0] c;
+  logic [3:0] s;
+  assign c[0] = ci;
+  for (genvar i = 0; i < 4; i++) begin : g
+    assign s[i] = a[i] ^ b[i] ^ c[i];
+    assign c[i + 1] = a[i] & b[i] | c[i] & (a[i] | b[i]);
+  end
+  p: assert property (@(posedge clk) {c[4], s} == 5'(a) + 5'(b) + 5'(ci));
+endmodule"""
+CHILD = """module child(input logic [1:0] d, output logic [3:0] q);
+  assign q[1:0] = d;
+  always_comb begin q[3:2] = 2'b00; q[2] = d[0]; end
+endmodule
+module m(input logic clk, input logic [1:0] x);
+  wire [3:0] w, v;
+  wire [1:0] n;
+  assign n[1] = w[0];
+  assign n[0] = w[1];
+  child one(.d(x), .q(w));
+  child two(.d(n), .q(v));
+  p: assert property (@(posedge clk) w == {1'b0, x[0], x} && v == {1'b0, x[1], x[0], x[1]});
+endmodule"""
+
+
+def accepted(exe):
+    def safe(body, claim, ports="input logic a, b"):
+        test(exe, f"module m(input logic clk, {ports}); {body} "
+                  f"p: assert property (@(posedge clk) {claim}); endmodule")
+
+    # The forms from issue 14.
+    vector = "logic [7:0] q; "
+    safe(vector + "always_comb begin q = 8'h00; q[0] = a; end", "q == {7'd0, a}")
+    safe(vector + "always_comb begin q = 8'h00; q[3:0] = {4{a}}; end", "q == {4'd0, {4{a}}}")
+    safe(vector + "always_comb begin q = 8'h00; if (a) q[0] = 1'b1; end", "q == {7'd0, a}")
+    safe(vector + "assign q[7:1] = 7'h00; assign q[0] = a;", "q == {7'd0, a}")
+    test(exe, ADDER)
+    test(exe, CHILD)
+    # No assignment to the whole vector is needed if every path assigns each bit.
+    safe("logic [1:0] q; always_comb begin if (a) q[0] = b; else q[0] = 1'b1; q[1] = q[0]; end",
+         "q == {2{b || !a}}")
+    # One block reads a bit of the same vector that another process drives.
+    safe("logic [1:0] q; assign q[0] = a; always_comb q[1] = q[0] ^ b;", "q == {a ^ b, a}")
+    # The parts have no sign, the vector has one.
+    safe("logic signed [2:0] q; logic signed [4:0] r; assign q[2] = a; assign q[1:0] = {b, b}; "
+         "assign r = q;", "(q < 0) == a && r == {{3{a}}, b, b}")
+    safe("logic signed [2:0] q; logic signed [4:0] r; "
+         "always_comb begin q[2:0] = {a, b, b}; r = q; end", "(q < 0) == a && r == {{3{a}}, b, b}")
+    safe("logic signed [2:0] q; logic n; always_comb begin q[2:0] = {a, b, b}; n = q < 3'sd0; end",
+         "n == a")
+    # A reset and a disable condition behind one bit of a vector with several drivers.
+    register = ("wire [1:0] r; assign r[1] = b; assign r[0] = a; logic [1:0] n = 0; "
+                "always_ff @(posedge clk or posedge {0}) if ({0}) n <= 0; else n <= n + 1; ")
+    safe(register.format("r[0]"), "!a || n == 0")
+    safe(register.format("r[0]") + "d: assert property (@(posedge clk) disable iff (r[0]) "
+         "1'b1 |=> n == $past(n) + 2'd1);", "1'b1")
+    # Many bits, each assigned in a loop after a default.
+    safe("logic [1023:0] q; always_comb begin q = '0; for (int i = 1; i < 1024; i++) "
+         "q[i] = q[i - 1] ^ a; end", "q[1] == a && !q[1022] && q[1023] == a")
+
+
+def rejected(exe):
+    def fails(body, message, ports="input logic a, input logic [1:0] x"):
+        source = (f"module m(input logic clk, {ports}); {body} "
+                  "p: assert property (@(posedge clk) a == a); endmodule")
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "m.sv").write_text(source)
+            r = subprocess.run([exe, "m", "3", "m.sv", "out"], cwd=tmp, capture_output=True,
+                               text=True, timeout=20)
+            check(r.returncode == 2 and not (Path(tmp) / "out").exists() and message in r.stderr,
+                  (source, message, r))
+
+    vector = "logic [3:0] q; "
+    every = "must drive every bit or none of q"
+    several = "multiple combinational drivers for q"
+    early = "read before blocking assignment: q"
+    incomplete = "incomplete combinational assignment to q"
+    fails(vector + "assign q[0] = a;", every)
+    fails("wire [3:0] q; assign q[3:1] = 3'd0;", every)
+    fails(vector + "always_comb q[2:0] = 3'd0;", every)
+    fails(vector + "assign q[0] = a; always_ff @(posedge clk) q[3:1] <= 3'd0;", every)
+    fails("logic [3:0] q = 4'd0; assign q[3:1] = 3'd0; assign q[0] = a;", "uninitialized")
+    fails("wire [3:0] q = 4'd0; assign q[0] = a;", several)
+    fails("wire [3:0] q; assign q[3:1] = 3'd0; assign q[1:0] = x;", several)
+    # An index that is not constant can write every bit.
+    fails(vector + "always_comb begin q[2:0] = 3'd0; q[x] = a; end", incomplete)
+    fails(vector + "assign q[0] = a; always_comb begin q[3:1] = 3'd0; q[x] = a; end",
+          "invalid or unsupported")
+    fails(vector + "assign q[0] = a; always_comb for (int i = 1; i < 4; i++) q[i] = a;", several)
+    fails(vector + "always_comb begin q[3:1] = 3'd0; if (a) q[0] = a; end", incomplete)
+    fails(vector + "always_comb begin q[3:1] = 3'd0; if (x[0]) q[1] = a; else q[0] = a; end",
+          incomplete)
+    fails(vector + "always_comb begin q[3:1] = 3'd0; case (x) 2'd0: q[0] = a; 2'd1: q[0] = !a; "
+          "endcase end", incomplete)
+    fails(vector + "always_comb begin q[3:1] = {3{q[0]}}; q[0] = a; end", early)
+    fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] = ^q; end", early)
+    fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] = q[x]; end", early)
+    fails(vector + "assign q[0] = a; always_comb begin q[2:1] = x; q[3] = ^q[2:0]; end",
+          "read of bits inside and outside this block: q")
+    # A real loop, and a loop between the bits of one block, which counts as one signal.
+    fails("wire [1:0] q; assign q[0] = q[1]; assign q[1] = q[0];", "combinational cycle")
+    fails("logic [1:0] q; wire w = q[0]; always_comb begin q[0] = a; q[1] = w; end",
+          "combinational cycle")
+    fails("wire [1:0] q; assign q[0] = a; assign q[1] = q[a];", "combinational cycle")
+    fails(vector + "logic c; assign {c, q} = 5'd0;", "expected a signal")
+    fails("logic [1:0] w [0:1]; always_comb w[0] = x;",
+          "invalid combinational assignment target")
+    fails("logic [2:0] q; always_comb begin q = 3'd0; q[x] = a; end",
+          "subscript may be out of range")
+    # A block can give its bits values in between, so they must not cancel or reset anything.
+    mixed = "logic [1:0] r; assign r[1] = 1'b0; always_comb r[0] = a; logic n = 0; "
+    fails(mixed + "always_ff @(posedge clk) n <= !n; d: assert property (@(posedge clk) "
+          "disable iff (r[0]) n |=> !n);", "cannot read always_comb logic")
+    fails(mixed + "always_ff @(posedge clk or posedge r[0]) if (r[0]) n <= 0; else n <= !n;",
+          "cannot come from always_comb logic")
+    fails(vector + "always_comb begin q = 4'd0; q[x +: 2] = x; end", "expected a constant index")
+    fails(vector + "always_comb begin q = 4'd0; q[1] ^= a; end", "expected a blocking assignment")
+    fails(vector + "integer i; always_comb begin q = 4'd0; for (i = 0; i < 2; i = i + 1) "
+          "i[0] = 1'b1; end", "must drive every bit or none of i")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("native", type=Path)
+    parser.add_argument("--count", type=int, default=40)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--sim", type=Path, help="kirimasim executable to run the same designs")
+    args = parser.parse_args()
+    exe, rng = args.native.resolve(), random.Random(args.seed)
+    sim = args.sim.resolve(strict=True) if args.sim else None
+    accepted(exe)
+    rejected(exe)
+    processes = sum(generated(exe, rng, sim) for _ in range(args.count))
+    print(f"{args.count} designs with {processes} drivers of parts, all 32 inputs each, checked"
+          + (" and simulated" if sim else ""))
+
+
+if __name__ == "__main__":
+    main()
