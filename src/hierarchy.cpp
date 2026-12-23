@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "hierarchy.hpp"
+#include "place.hpp"
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/BlockSymbols.h>
@@ -50,6 +51,7 @@ string Hierarchy::label(const Symbol &symbol) const {
 }
 
 static void checkPort(const PortSymbol &p) {
+    Place place(p.location);
     require(p.isAnsiPort && !p.hasInitializer() && !p.getType().isUnpackedArray() &&
                 p.internalSymbol && p.internalSymbol->name == p.name &&
                 (p.direction == ArgumentDirection::In || p.direction == ArgumentDirection::Out),
@@ -58,6 +60,7 @@ static void checkPort(const PortSymbol &p) {
 }
 
 void Hierarchy::connect(const InstanceSymbol &child) {
+    Place place(child.location);
     require(child.isModule() && !child.body.flags.has(InstanceFlags::FromBind),
             "expected a module instance");
     for (auto symbol : child.body.getPortList()) {
@@ -67,6 +70,7 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         auto connection = child.getPortConnection(*p);
         auto e = connection ? connection->getExpression() : nullptr;
         require(e, "unconnected port: " + string(p->name));
+        Place connected(e->sourceRange);
         if (p->direction == ArgumentDirection::In) {
             if (p->name == "clk") {
                 auto n = e->as_if<NamedValueExpression>();

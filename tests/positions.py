@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Check that a rejection names the place in the source that causes it.
+
+The comment /*^*/ stands right before the expected place. It is part of the design that
+the checker reads.
+"""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from random_diff import check
+
+MARK = "/*^*/"
+HEAD = "module m(input logic clk, input logic a, b, input logic [1:0] x);\n"
+TAIL = "\n  p: assert property (@(posedge clk) a == a);\nendmodule\n"
+
+
+def place(text):
+    check(text.count(MARK) == 1, text)
+    before = text[:text.index(MARK) + len(MARK)]
+    return before.count("\n") + 1, len(before) - before.rfind("\n")
+
+
+def rejection(exe, files, *args, main="m.sv"):
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in files.items():
+            (Path(tmp) / name).write_text(text)
+        r = subprocess.run([exe, *(args or ("m", "3", main, "out"))], cwd=tmp,
+                           capture_output=True, text=True, timeout=20)
+        check(r.returncode == 2 and not r.stdout and not (Path(tmp) / "out").exists(), (files, r))
+        return r.stderr
+
+
+def design(exe, body, message, tail=TAIL):
+    text = HEAD + body + tail
+    line, column = place(text)
+    expected = f"invalid or unsupported: {message} (m.sv:{line}:{column})\n"
+    # Other tools expect exactly one line that starts with these words.
+    got = rejection(exe, {"m.sv": text})
+    check(got == expected, (text, expected, got))
+
+
+def main():
+    exe = Path(sys.argv[1]).resolve()
+    vector = "  logic [3:0] q;\n"
+    for body, message in (
+            # While an expression or a statement is read, the smallest part counts.
+            ("  wire w = a & (b\n    ^ (/*^*/x * x) != 0);", "unsupported binary operation"),
+            ("  wire w = a\n    && /*^*/$rose(b);", "sampled functions require a previous sample"),
+            (vector + "  always_comb begin\n    q = 0;\n    for (int i = 0; i < 2; i++)\n"
+             "      if (a) q[/*^*/x +: 2] = x;\n  end", "expected a constant index"),
+            (vector + "  assign /*^*/{q[3:1], q[0]} = 4'd0;", "expected a signal"),
+            (vector + "  always_comb begin\n    q[3:1] = 0;\n    q[0] = ^/*^*/q;\n  end",
+             "read before blocking assignment: q"),
+            (vector + "  always_ff @(posedge clk) begin\n    q <= 0;\n    /*^*/q += 1;\n  end",
+             "expected nonblocking assignment without delay"),
+            ("  logic q;\n  always_ff @(/*^*/negedge clk) q <= a;",
+             "only @(posedge clk) is supported"),
+            ("  logic q;\n  always_ff @(posedge clk)\n    /*^*/casez (x)\n      default: q <= a;\n"
+             "    endcase", "expected a plain case statement"),
+            ("  logic q;\n  always_ff @(posedge clk) q <= /*^*/1'bx;", "X/Z bits in a constant"),
+            ("  localparam logic [1:0] P = 1 ? 2'b01 : 2'b /*^*/0z;", "explicit X/Z literal"),
+            ("  localparam logic [1:0] /*^*/P = 2'b0z;", "expected a known integral parameter"),
+            ("  p1: assert property (@(posedge clk) a ##1 b |-> /*^*/a [->2]);",
+             "expected a consecutive repetition"),
+            ("  logic r = 0;\n  always_ff @(posedge clk) r <= !r;\n"
+             "  p1: assert property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
+             "disable iff across samples requires an OR of terms that each follow one input or "
+             "one register assigned at most once per edge"),
+            ("  logic q;\n  always_ff @(posedge /*^*/x[0]) q <= a;", "expected a signal"),
+            ("  p1: assert property (@(/*^*/negedge clk) a);", "only @(posedge clk) is supported"),
+            ("  /*^*/p1: assert property (@(posedge clk) a) $display(b);",
+             "expected a labelled assertion without a pass action"),
+            (vector + "  assign q[3:1] = 0;\n  assign #1 /*^*/q[0] = a;",
+             "expected a continuous assignment without delay or strength"),
+            (vector + "  assign q[3:1] = 0;\n  assign /*^*/q[4] = a;",
+             "selection outside declared range"),
+            (vector + "  always_comb begin\n    q = 0;\n    for (int i = /*^*/x; i < 4; i++) "
+             "q[i] = a;\n  end", "expected a constant loop start"),
+            (vector + "  always_comb begin\n    q = 0;\n    /*^*/for (int i = 0; i < x; i++) "
+             "q[i] = a;\n  end", "expected a constant loop condition"),
+            (vector + "  always_comb begin\n    q = 0;\n    if (a)\n      /*^*/q[0] <= b;\n  end",
+             "expected a blocking assignment without delay"),
+            (vector + "  always_comb begin\n    q = 0;\n    /*^*/casez (x)\n      0: q = 1;\n"
+             "      default: q = 2;\n    endcase\n  end", "expected a plain case statement"),
+            ("  logic r = 0;\n  always_ff @(posedge clk) begin\n    r <= a;\n"
+             "    if (!r) /*^*/i: assert ($past(a) == a);\n  end",
+             "sampled functions require a guard that is false at sample 0"),
+            # Asynchronous resets.
+            ("  logic q;\n  always_ff @/*^*/(posedge clk or posedge a or posedge b) q <= 0;",
+             "expected a clock and one asynchronous reset"),
+            ("  logic q;\n  always_ff @(posedge clk or /*^*/posedge (a && b)) if (a && b) q <= 0; "
+             "else q <= 1;", "asynchronous reset must be an OR of scalar inputs and register bits"),
+            ("  logic q;\n  always_ff @(posedge clk or posedge a) begin\n    /*^*/q <= b;\n  end",
+             "expected one if statement on the asynchronous reset"),
+            ("  logic q, r;\n  always_ff @(posedge clk or posedge a)\n    if (a) begin\n"
+             "      q <= 0;\n      /*^*/r <= b;\n    end else begin q <= b; r <= q; end",
+             "asynchronous reset values must be constant"),
+            ("  logic q;\n  always_ff @(posedge clk or posedge a)\n    if (a) begin\n"
+             "      q <= 0;\n      /*^*/i: assert (b);\n    end else q <= b;",
+             "assertions in an asynchronous reset branch are not supported"),
+            ("  logic r = 1, /*^*/q = 1;\n  always_ff @(posedge clk) r <= a;\n"
+             "  always_ff @(posedge clk or posedge r) if (r) q <= 0; else q <= b;",
+             "an asynchronous reset that starts active requires equal initial and reset values "
+             "of q"),
+            # A declaration or another member of the module.
+            ("  logic [1:0][1:0] /*^*/q;", "expected a scalar or one packed dimension"),
+            ("  /*^*/initial $display(\"hello\");", "clocked RTL or labelled SVA required"),
+            ("  int /*^*/i;\n" + vector + "  always_comb begin\n    q = 0;\n"
+             "    for (i = 0; i < 4; i++) q[i] = a;\n  end\n"
+             "  always_ff @(posedge clk) i <= 0;", "assignment to a loop variable: i"),
+            ("  int /*^*/i;\n" + vector + "  always_comb begin\n    q = 0;\n"
+             "    for (i = 0; i < 4; i++) q[i] = a;\n  end\n"
+             "  wire w = i == 4;", "loop variable read outside: i"),
+            # Problems that only show after everything has been read.
+            ("  wire /*^*/w;", "undriven wire: w"),
+            ("  logic [1:0] /*^*/q;\n  always_ff @(posedge clk) q[1] <= a;",
+             "undriven state bit: q"),
+            ("  logic [1:0] /*^*/q [0:1];\n  always_ff @(posedge clk) q[1] <= x;",
+             "undriven state bit: q[0]"),
+            ("  logic [1:0] /*^*/q;\n  assign q[1] = a;",
+             "combinational logic must drive every bit or none of q"),
+            ("  logic [1:0] q;\n  assign q = x;\n  assign /*^*/q[0] = a;",
+             "multiple combinational drivers for q"),
+            ("  logic q;\n  always_ff @(posedge clk) q <= a;\n"
+             "  always_ff @(posedge clk)\n    if (b) /*^*/q <= b;", "multiple drivers for q"),
+            ("  logic q;\n  always_comb /*^*/if (a) q = b;",
+             "incomplete combinational assignment to q"),
+            ("  wire v = a;\n  wire /*^*/w = !w;", "combinational cycle"),
+            ("  wire [2:0] c;\n  assign c[0] = a;\n  assign /*^*/c[1] = c[2];\n"
+             "  assign c[2] = c[1] ^ c[0];", "combinational cycle"),
+            # The address of this memory shows the cycle while the read is still handled.
+            ("  logic [1:0] mem [0:2];\n  wire [1:0] /*^*/i, j, q;\n  assign i = j;\n"
+             "  assign j = i;\n  assign q = mem[i];\n  always_ff @(posedge clk) begin\n"
+             "    mem[0] <= q; mem[1] <= q; mem[2] <= q;\n  end", "combinational cycle"),
+            ("  logic /*^*/r, q;\n  wire reset = r;\n  always_ff @(posedge clk) begin r <= a; "
+             "r <= b; end\n  always_ff @(posedge clk or posedge reset) if (reset) q <= 0; "
+             "else q <= a;",
+             "two assignments at one edge could pulse the asynchronous reset from r"),
+            ("  logic /*^*/r;\n  always_ff @(posedge clk or posedge r) if (r) r <= 0; "
+             "else r <= a;",
+             "an asynchronous reset cannot depend on a register that it resets")):
+        design(exe, body, message)
+    text = "module m(input logic clk, a, output logic /*^*/q [2]);" + TAIL
+    line, column = place(text)
+    got = rejection(exe, {"m.sv": text})
+    check(got == f"invalid or unsupported: only simple ANSI ports (m.sv:{line}:{column})\n", got)
+    # The design as a whole counts at the name of the module.
+    text = "module /*^*/m(input logic clk, a);\nendmodule\n"
+    check(rejection(exe, {"m.sv": text}) ==
+          "invalid or unsupported: no assertions or cover goals (m.sv:1:13)\n", text)
+
+    # Included text, macros and `line name the place that slang names in its own messages.
+    body = "  logic q;\n  always_comb /*^*/q <= a;\n"
+    line, column = place(body)
+    message = "invalid or unsupported: expected a blocking assignment without delay"
+    got = rejection(exe, {"m.sv": HEAD + '`include "part.svh"\n' + TAIL, "part.svh": body})
+    check(got == f"{message} (part.svh:{line}:{column})\n", got)
+    text = "`define SET(t) t <= a;\n" + HEAD + "  logic q;\n  always_comb /*^*/`SET(q)" + TAIL
+    line, column = place(text)
+    got = rejection(exe, {"m.sv": text})
+    check(got == f"{message} (m.sv:{line}:{column})\n", got)
+    text = HEAD + '`line 100 "real.sv" 0\n  logic q;\n  always_comb /*^*/q <= a;' + TAIL
+    got = rejection(exe, {"m.sv": text})
+    check(got == f"{message} (real.sv:101:{place(text)[1]})\n", got)
+    # The main file keeps the name from the command line.
+    got = rejection(exe, {"m.sv": HEAD + "  wire w;" + TAIL}, main="./m.sv")
+    check(got == "invalid or unsupported: undriven wire: w (./m.sv:2:8)\n", got)
+    text = HEAD + "  wire w;" + TAIL
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp).resolve() / "deep.sv"
+        path.write_text(text)
+        got = rejection(exe, {}, "m", "3", path, "out")
+        check(got == f"invalid or unsupported: undriven wire: w ({path}:2:8)\n", got)
+
+    # A child instance counts where its module is written, a port where it is connected.
+    child = "module c(input logic clk, d, output logic q);\n  assign q = {body};\nendmodule\n"
+    use = "module m(input logic clk, a);\n  wire w;\n  c u(.clk, .d({d}), .q({q}));" + TAIL
+    for text, message in (
+            (child.format(body="/*^*/d ** 2") + use.format(d="a", q="w"),
+             "unsupported binary operand widths"),
+            (child.format(body="d") + use.format(d="a", q="/*^*/{w}"),
+             "child output requires a matching whole signal"),
+            (child.format(body="d") + use.format(d="a", q="").replace("c u", "c /*^*/u"),
+             "unconnected port: q")):
+        line, column = place(text)
+        got = rejection(exe, {"m.sv": text})
+        check(got == f"invalid or unsupported: {message} (m.sv:{line}:{column})\n", (text, got))
+
+    # The proofs reject properties that a bounded check accepts.
+    late = HEAD + "  p: assert property (@(posedge clk) a |-> b);\n  {0}\nendmodule\n"
+    same = "induction requires same-cycle assumptions"
+    delayed = "/*^*/n: assume property (@(posedge clk) a |=> b);"
+    sampled = ("logic r = 0; always_ff @(posedge clk) begin r <= 1; "
+               "if (r) /*^*/i: cover ($past(a) == a); end")
+    cancelled = "/*^*/c: cover property (@(posedge clk) disable iff (a) b);"
+    far = "/*^*/f: assert property (@(posedge clk) a |-> ##2 b);"
+    for args, body, message in (
+            (("--induct", "p", "m", "m.sv", "out"), delayed, same),
+            (("--induct", "p", "m", "m.sv", "out"), cancelled,
+             "induction does not support disable iff"),
+            (("--induct", "f", "m", "m.sv", "out"), far,
+             "induction requires a simple assertion or cover"),
+            (("--induct", "i", "m", "m.sv", "out"), sampled,
+             "induction requires a simple assertion or cover"),
+            (("--k-induct", "p", "m", "2", "m.sv", "out"), delayed, same),
+            (("--k-induct", "f", "m", "2", "m.sv", "out"), far,
+             "expected all assertion clauses due together at sample 0 or 1"),
+            (("--find-invariant", "p", "m", "m.sv", "out"), delayed, same)):
+        text = late.format(body)
+        line, column = place(text)
+        got = rejection(exe, {"m.sv": text}, *args)
+        check(got == f"invalid or unsupported: {message} (m.sv:{line}:{column})\n", (args, got))
+    # A wrong argument has no place in the source.
+    for args, message in ((("--induct", "q", "m", "m.sv", "out"),
+                           "expected an assert or cover label"),
+                          (("n", "3", "m.sv", "out"), "expected exactly one matching top")):
+        got = rejection(exe, {"m.sv": HEAD + TAIL}, *args)
+        check(got == f"invalid or unsupported: {message}\n", got)
+    print("places of rejections in expressions, statements, declarations, properties, "
+          "instances, included files and macros passed")
+
+
+if __name__ == "__main__":
+    main()

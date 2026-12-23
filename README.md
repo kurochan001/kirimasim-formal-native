@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 35 local tests covering smoke cases, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, combinational logic, assignments to parts of a vector, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export, small benchmark circuits and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 36 local tests covering smoke cases, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, combinational logic, assignments to parts of a vector, the place named by a rejection, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export, small benchmark circuits and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -290,7 +290,7 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
 
 ## Scope
 
-Unsupported syntax is rejected with exit code 2 before solving. It is never ignored. This table is a summary. The [list of supported syntax](docs/supported-syntax.md) gives the conditions for each construct and shows how to rewrite what is rejected.
+Unsupported syntax is rejected with exit code 2 before solving. It is never ignored. The message ends with the file, line and column. This table is a summary. The [list of supported syntax](docs/supported-syntax.md) gives the conditions for each construct and shows how to rewrite what is rejected.
 
 | Area | Accepted | Main limits |
 | --- | --- | --- |

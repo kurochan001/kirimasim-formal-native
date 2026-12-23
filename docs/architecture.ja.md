@@ -40,7 +40,8 @@
 | [hierarchy.cpp](../src/hierarchy.cpp) | インスタンス、ポートの接続、`generate`、トップからの相対名 |
 | [sequence.cpp](../src/sequence.cpp) | `##N` と `[*M]` を、サンプルの番号付きの条件に展開する |
 | [memory.cpp](../src/memory.cpp) | メモリーの読み書きを、ワードごとの選択と更新に変える |
-| [bits.cpp](../src/bits.cpp) | 組合せ論理の代入を読む間、信号の値を1ビットずつ保持する |
+| [bits.cpp](../src/bits.cpp) | 組合せ論理の代入を読む間、信号の値を 1 ビットずつ保持する |
+| [place.cpp](../src/place.cpp) | 読んでいるソースの位置を覚え、拒否のメッセージに付ける |
 | [dependencies.cpp](../src/dependencies.cpp) | 組合せループ、定数、リセットの元になる信号を調べる |
 | [model.hpp](../src/model.hpp) | `Model` の型。式、代入、リセット、プロパティ、結果 |
 | [encoding.cpp](../src/encoding.cpp) | `Model` をサンプルごとの Z3 の式に変える |

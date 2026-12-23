@@ -29,7 +29,7 @@ struct Target {
 bool canFinishBound(const Model &model, const std::vector<Target> &targets, const Result &prefix,
                     unsigned allowance, const Budget &budget) {
     // The extension shortcut is restricted to assumptions on one frame.
-    if (model.hasDelayedAssumptions()) return false;
+    if (model.delayedAssumption()) return false;
     std::vector<Target> remaining;
     for (const auto &target : targets) {
         const auto &finding = prefix.findings[target.index];

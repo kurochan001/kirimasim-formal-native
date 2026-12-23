@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <variant>
@@ -125,6 +126,12 @@ struct Property {
     // another input could cancel more attempts, never expose a failure or a hit.
     std::optional<ExprId> disable = std::nullopt;
     bool disableReadsState = false;
+    // "file:line:column" of the label, for messages.
+    std::string position = {};
+
+    [[noreturn]] void reject(const std::string &message) const {
+        throw std::invalid_argument(message + " (" + position + ")");
+    }
 
     bool hasAntecedent() const { return kind == Assert && !lhs.empty(); }
     int triggerOffset() const { return lhs.empty() ? 0 : lhs.back().offset; }
@@ -132,6 +139,13 @@ struct Property {
     int firstCheck() const {
         return kind == Cover ? duration() : triggerOffset() + rhs.front().offset;
     }
+};
+
+// A signal depends on itself without a register in between.
+struct CombinationalCycle : std::invalid_argument {
+    std::string signal;
+    explicit CombinationalCycle(std::string signal)
+        : std::invalid_argument("combinational cycle"), signal(std::move(signal)) {}
 };
 
 struct Model {
@@ -177,15 +191,16 @@ struct Model {
         auto it = inputs.find(name);
         return it == inputs.end() ? states.at(name) : it->second;
     }
-    bool hasDelayedAssumptions() const {
+    // The first property of each kind, or null.
+    const Property *delayedAssumption() const {
         for (const auto &p : properties)
-            if (p.kind == Property::Assume && p.duration() > 0) return true;
-        return false;
+            if (p.kind == Property::Assume && p.duration() > 0) return &p;
+        return nullptr;
     }
-    bool hasDisable() const {
+    const Property *disabled() const {
         for (const auto &p : properties)
-            if (p.disable) return true;
-        return false;
+            if (p.disable) return &p;
+        return nullptr;
     }
     bool hasVectors() const {
         for (const auto *group : {&inputs, &states})

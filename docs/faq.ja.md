@@ -76,7 +76,7 @@ done
 | 0 | `BOUNDED_SAFE` / `COVERED` | `properties` に意図した検査が全てあるか、深さが足りるかを確認します。 |
 | 1 | `FAILED` | 該当する `id`、`sample`、`trace` を読みます。 |
 | 2 | `INCONSISTENT` | `first_illegal` と `assumptions` を確認します。 |
-| 2 | 入力不正、未対応、検査対象なし | 標準エラーの `invalid or unsupported:` に続く理由を読みます。今回のレポートは生成されません。 |
+| 2 | 入力不正、未対応、検査対象なし | 標準エラーの `invalid or unsupported:` に続く理由と、末尾にあるソースの位置を読みます。今回のレポートは生成されません。 |
 | 3 | 実行エラー | 標準エラーの `error:` に続く理由、出力先の親ディレクトリや書き込み権限を確認します。 |
 | 4 | `INCONCLUSIVE` | 個別の `NOT_REACHED` と `INCONCLUSIVE` を探し、カバー未達と判定の中断を区別します。 |
 | シグナル（シェルでは 128 + 番号） | 外部から止められた | `stop_reason` と、それまでの結果を読みます。[Q31](#q31-途中で止めたときやメモリーが足りないとき結果は残りますか) を参照してください。 |

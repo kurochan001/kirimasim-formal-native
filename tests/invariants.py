@@ -467,7 +467,10 @@ def directed(args):
              "induction requires same-cycle assumptions"),
             (counter.replace("|=> n != 6'd21", "|-> ##2 n != 6'd21"), ["late"],
              "expected all assertion clauses due together at sample 0 or 1")):
-        check(run(args, text, labels) == f"invalid or unsupported: {message}", (text, labels))
+        last = run(args, text, labels)
+        # A problem of the design also has a position, one of the labels has none.
+        check(re.fullmatch(re.escape(f"invalid or unsupported: {message}") + r"( \(.*:\d+:\d+\))?",
+                           last), (text, labels, last))
 
 
 def arguments(exe):

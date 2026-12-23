@@ -4,6 +4,7 @@
 #include "bits.hpp"
 #include "hierarchy.hpp"
 #include "memory.hpp"
+#include "place.hpp"
 #include "sequence.hpp"
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
@@ -36,6 +37,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -50,6 +52,7 @@ using namespace slang::ast;
 using std::string;
 
 using frontend::ident;
+using frontend::Place;
 using frontend::require;
 
 using SyntaxNodes = std::set<const slang::syntax::SyntaxNode *>;
@@ -64,6 +67,7 @@ void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unu
         if (auto child = node.childNode(i)) {
             checkLiterals(*child, unused);
         } else if (auto token = node.childToken(i)) {
+            Place place(token.location());
             if (token.kind == TokenKind::IntegerLiteral)
                 require(!token.intValue().hasUnknown(), "explicit X/Z literal");
             if (token.kind == TokenKind::UnbasedUnsizedLiteral)
@@ -89,6 +93,10 @@ struct Reader {
     frontend::Hierarchy hierarchy;
     const Scope *top = nullptr;
     std::set<string> labels;
+    // Turns a location into text for messages.
+    std::function<string(slang::SourceLocation)> position;
+    // The declaration of each signal and memory word, for problems found after reading.
+    std::map<string, slang::SourceLocation> declared;
     // The bits of each signal that one assignment or one block drives.
     using Drives = std::map<string, std::vector<bool>>;
     Drives drives;
@@ -107,11 +115,12 @@ struct Reader {
     std::set<string> loopVariables;
     unsigned iterations = 0;
     // $past reads no sample before 0 if these guards are false there.
-    std::vector<ExprId> sampledGuards;
+    std::vector<std::pair<ExprId, slang::SourceLocation>> sampledGuards;
     unsigned sampledCalls = 0;
-    bool sampledBranch = false, resetBlock = false;
+    bool sampledBranch = false, resetBlock = false, resetBranch = false;
 
     string nameOf(const Expression &e, bool writing = false) const {
+        Place place(e.sourceRange);
         auto n = e.as_if<NamedValueExpression>();
         require(n != nullptr, "expected a signal");
         if (writing)
@@ -121,6 +130,7 @@ struct Reader {
         return hierarchy.name(n->symbol);
     }
     void clockOf(const TimingControl &tc) const {
+        Place place(tc.sourceRange);
         auto c = tc.as_if<SignalEventControl>();
         require(c && !c->iffCondition && c->edge == EdgeKind::PosEdge && nameOf(c->expr) == "clk",
                 "only @(posedge clk) is supported");
@@ -128,6 +138,7 @@ struct Reader {
 
     // Return the reset edge of "posedge clk or posedge rst", or null for the clock alone.
     const SignalEventControl *resetOf(const TimingControl &tc) const {
+        Place place(tc.sourceRange);
         auto list = tc.as_if<EventListControl>();
         if (!list) {
             clockOf(tc);
@@ -179,6 +190,7 @@ struct Reader {
     }
 
     int index(const Expression &expr) const {
+        Place place(expr.sourceRange);
         auto value = constant(expr);
         auto n = value.isInteger() ? value.integer().as<int>() : std::nullopt;
         require(n.has_value(), "expected a constant index");
@@ -250,6 +262,7 @@ struct Reader {
         for (int i = array.range.lower();; ++i) {
             auto name = frontend::Words::name(base, i);
             require(model.states.emplace(name, type).second, "duplicate memory word: " + name);
+            declared.emplace(name, v.location);
             driver[name].resize(type.width);
             if (i == array.range.upper()) break;
         }
@@ -407,6 +420,7 @@ struct Reader {
     }
 
     ExprId expression(const Expression &e, bool past = false) {
+        Place place(e.sourceRange);
         auto type = typeOf(*e.type);
         if (auto n = e.as_if<IntegerLiteral>()) return literal(type, n->getValue());
         if (auto n = e.as_if<UnbasedUnsizedIntegerLiteral>()) return literal(type, n->getValue());
@@ -498,6 +512,7 @@ struct Reader {
     }
 
     void continuous(const ContinuousAssignSymbol &symbol, const Drives &driven) {
+        Place place(symbol.getAssignment().sourceRange);
         auto a = symbol.getAssignment().as_if<AssignmentExpression>();
         require(a && !symbol.getDelay() && !a->timingControl && !a->isCompound() &&
                     !a->isNonBlocking() && !symbol.getDriveStrength().first &&
@@ -517,6 +532,7 @@ struct Reader {
     // constant, also in a loop, counts as the whole signal. The standard uses the same rule
     // for the variables that no other process may write.
     void claim(const Expression &target) {
+        Place place(target.sourceRange);
         auto base = &target;
         bool fixed = true;
         if (auto sel = target.as_if<ElementSelectExpression>()) {
@@ -547,20 +563,28 @@ struct Reader {
         return name + "[" + std::to_string(offset + width - 1) + ":" + std::to_string(offset) + "]";
     }
 
+    struct Driver {
+        Drives drives;
+        slang::SourceLocation location;
+    };
+
     // Find the signals with several drivers before reading any expression.
-    void split(const std::vector<Drives> &all) {
-        std::map<string, std::vector<const std::vector<bool> *>> drivers;
+    void split(const std::vector<Driver> &all) {
+        std::map<string, std::vector<const Driver *>> drivers;
         for (const auto &one : all)
-            for (const auto &[name, bits] : one)
-                drivers[name].push_back(&bits);
+            for (const auto &[name, bits] : one.drives)
+                drivers[name].push_back(&one);
         for (const auto &[name, list] : drivers) {
+            Place declaration(declared.at(name));
             auto isSet = [](bool bit) { return bit; };
-            if (list.size() == 1 && std::ranges::all_of(*list.front(), isSet)) continue;
+            if (list.size() == 1 && std::ranges::all_of(list.front()->drives.at(name), isSet))
+                continue;
             const auto type = model.states.at(name);
             std::vector<bool> driven(type.width);
             frontend::Bits value(type.width);
-            for (auto bits : list)
-                runs(*bits, [&](unsigned offset, unsigned width) {
+            for (auto one : list) {
+                Place process(one->location);
+                runs(one->drives.at(name), [&](unsigned offset, unsigned width) {
                     for (auto i = offset; i < offset + width; ++i) {
                         require(!driven[i], "multiple combinational drivers for " + name);
                         driven[i] = true;
@@ -568,8 +592,10 @@ struct Reader {
                     auto part = partName(name, offset, width);
                     BitType partType{width, false, static_cast<int>(width) - 1, 0};
                     model.states.emplace(part, partType);
+                    declared.emplace(part, one->location);
                     value.assign(offset, width, model.add(partType, part));
                 });
+            }
             require(std::ranges::all_of(driven, isSet),
                     "combinational logic must drive every bit or none of " + name);
             define(name, value.read(model, type, 0));
@@ -621,6 +647,7 @@ struct Reader {
     template <typename Body> void unroll(const ForLoopStatement &loop, Body body) {
         std::vector<std::pair<const ValueSymbol *, slang::ConstantValue>> variables;
         auto start = [&](const ValueSymbol &symbol, const Expression &expr) {
+            Place place(expr.sourceRange);
             typeOf(symbol.getType());
             auto value = constant(expr);
             require(value.isInteger() && !value.integer().hasUnknown(),
@@ -691,6 +718,7 @@ struct Reader {
     }
 
     void combinational(const Statement &s) {
+        Place place(s.sourceRange);
         if (auto block = s.as_if<BlockStatement>()) {
             require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
             combinational(block->body);
@@ -740,6 +768,7 @@ struct Reader {
     }
 
     void lowerCombinational(const Statement &block, const Drives &driven) {
+        Place place(block.sourceRange);
         drives = driven;
         for (const auto &[name, bits] : drives)
             locals.emplace(name, bits.size());
@@ -768,6 +797,7 @@ struct Reader {
 
     // Every RHS sees the pre-edge frame. Later NBAs override only under their guard.
     void lower(const Statement &s, const Statement *process, ExprId guard) {
+        Place place(s.sourceRange);
         if (auto block = s.as_if<BlockStatement>()) {
             require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
             if (auto a = block->body.as_if<ImmediateAssertionStatement>())
@@ -811,6 +841,7 @@ struct Reader {
             auto rhs = expression(a->right());
             require(model.expressions.at(rhs).type.width == (dest.bit ? 1u : dest.width),
                     "assignment width mismatch");
+            const auto first = model.updates.size();
             if (auto sel = dest.base.as_if<ElementSelectExpression>();
                 sel && sel->value().type->isUnpackedArray()) {
                 auto words = memory(*sel, false);
@@ -819,6 +850,12 @@ struct Reader {
             } else {
                 write(nameOf(dest.base, true), dest, process, guard, rhs);
             }
+            if (resetBranch)
+                for (const auto &update : model.updates | std::views::drop(first))
+                    require(model.isConstant(update.guard) && model.valueAtStart(update.guard) &&
+                                model.isConstant(update.rhs) &&
+                                (!update.index || model.isConstant(update.index->selector)),
+                            "asynchronous reset values must be constant");
         } else
             throw std::invalid_argument("unsupported sequential statement");
     }
@@ -833,6 +870,7 @@ struct Reader {
     // The reset branch runs at the reset edge as well as at each clock edge.
     // Constant values make the result independent of the order of input changes.
     void asyncReset(const Statement &body, const SignalEventControl &event, ExprId enabled) {
+        Place place(event.sourceRange);
         const bool high = event.edge == EdgeKind::PosEdge;
         auto signal = expression(event.expr);
         auto sources = model.levels(signal, high);
@@ -852,6 +890,7 @@ struct Reader {
             else
                 break;
         }
+        Place statement(inner->sourceRange);
         auto branch = inner->as_if<ConditionalStatement>();
         require(branch && branch->conditions.size() == 1 && !branch->conditions[0].pattern,
                 "expected one if statement on the asynchronous reset");
@@ -859,17 +898,11 @@ struct Reader {
                 "the first branch must test the active level of the asynchronous reset");
 
         auto updates = std::move(model.updates);
-        auto properties = model.properties.size();
         model.updates.clear();
+        resetBranch = true;
         lower(branch->ifTrue, &body, enabled);
+        resetBranch = false;
         std::swap(updates, model.updates);
-        require(model.properties.size() == properties,
-                "assertions in an asynchronous reset branch are not supported");
-        for (const auto &update : updates)
-            require(model.isConstant(update.guard) && model.valueAtStart(update.guard) &&
-                        model.isConstant(update.rhs) &&
-                        (!update.index || model.isConstant(update.index->selector)),
-                    "asynchronous reset values must be constant");
         // The branches that a constant condition skips assign nothing.
         std::erase_if(updates, [&](const Update &update) {
             return model.valueAtStart(update.guard) == 0;
@@ -891,10 +924,12 @@ struct Reader {
             require(bits && !update.index, "unsupported reset value of " + update.state);
             std::ranges::copy(*bits, word->second.begin() + update.offset);
         }
-        for (const auto &[name, word] : words)
+        for (const auto &[name, word] : words) {
+            Place place(declared.at(name));
             require(word == model.constantBits(model.initial.at(name)),
                     "an asynchronous reset that starts active requires equal initial and reset "
                     "values of " + name);
+        }
     }
 
     // A register that drives a reset settles after the edge and may be reset itself.
@@ -913,6 +948,7 @@ struct Reader {
         for (auto &reset : model.resets)
             for (const auto &source : reset.sources | std::views::filter(isRegister)) {
                 // The process would run twice after one edge, the second time without a reset.
+                Place place(declared.at(source.signal));
                 require(model.writtenOnce(source.signal, source),
                         "two assignments at one edge could pulse the asynchronous reset from " +
                             source.signal);
@@ -933,8 +969,13 @@ struct Reader {
                         reset.sources, [&](const auto &source) { return drives(other, source); });
                 });
             });
-            require(next != model.resets.end(),
+            if (next == model.resets.end()) {
+                // Each of the remaining resets has a register among its sources.
+                const auto &sources = model.resets.front().sources;
+                Place place(declared.at(std::ranges::find_if(sources, isRegister)->signal));
+                throw std::invalid_argument(
                     "an asynchronous reset cannot depend on a register that it resets");
+            }
             ordered.push_back(std::move(*next));
             model.resets.erase(next);
         }
@@ -973,6 +1014,7 @@ struct Reader {
 
     void immediate(const BlockStatement &block, const ImmediateAssertionStatement &a,
                    ExprId guard) {
+        require(!resetBranch, "assertions in an asynchronous reset branch are not supported");
         // A named begin/end block around an unlabeled statement is not a label.
         require(block.syntax && block.syntax == a.syntax && !a.isDeferred && !a.isFinal,
                 "expected a labelled non-deferred immediate assertion");
@@ -982,7 +1024,7 @@ struct Reader {
         bool sampled = sampledBranch || sampledCalls != calls;
         if (sampled) {
             require(!resetBlock, "sampled functions in a block with an asynchronous reset");
-            sampledGuards.push_back(guard);
+            sampledGuards.emplace_back(guard, block.sourceRange.start());
         }
         // The guard is false at sample 0, so begin one sample earlier and let the
         // check start at sample 1, where $past has a sample to read.
@@ -994,6 +1036,7 @@ struct Reader {
         } else {
             model.properties.push_back({kind, id, {{start, guard}}, {{0, condition}}});
         }
+        model.properties.back().position = position(block.sourceRange.start());
     }
 
     Sequence tests(const AssertionExpr &expr, int delay, int origin) {
@@ -1009,6 +1052,7 @@ struct Reader {
     }
 
     std::optional<ExprId> disableOf(const Expression &e, Property::Kind kind, int duration) {
+        Place place(e.sourceRange);
         auto id = expression(e);
         auto constant = std::get_if<bool>(&model.expressions.at(id).value);
         if (constant && !*constant) return std::nullopt;
@@ -1036,6 +1080,7 @@ struct Reader {
     }
 
     void property(const BlockStatement &block) {
+        Place place(block.sourceRange);
         auto a = block.body.as_if<ConcurrentAssertionStatement>();
         require(a, "expected a labelled assertion");
         auto [kind, id] = propertyInfo(block, a->assertionKind, a->ifTrue, a->ifFalse);
@@ -1046,6 +1091,7 @@ struct Reader {
         auto condition = body->as_if<DisableIffAssertionExpr>();
         if (condition) body = &condition->expr;
         Property result{kind, id, {}, {}};
+        result.position = position(block.sourceRange.start());
         if (auto b = body->as_if<BinaryAssertionExpr>()) {
             bool next = b->op == BinaryAssertionOperator::NonOverlappedImplication;
             require(kind != Property::Cover &&
@@ -1075,6 +1121,7 @@ struct Reader {
         std::vector<const BlockStatement *> properties;
         for (auto member : hierarchy.members) {
             const auto &s = *member;
+            Place place(s.location);
             if (auto alias = s.as_if<TypeAliasType>()) {
                 require(alias->isEnum(), "only enum type declarations");
                 typeOf(*alias);
@@ -1100,6 +1147,7 @@ struct Reader {
                 }
                 auto type = typeOf(v.getType());
                 auto n = hierarchy.name(s);
+                declared.emplace(n, s.location);
                 if (hierarchy.childOutputs.contains(&s)) {
                     auto net = s.as_if<NetSymbol>();
                     require(!v.getInitializer() &&
@@ -1166,36 +1214,40 @@ struct Reader {
         }
 
         // Resolve every expression after collecting declarations, even on unreachable paths.
-        std::vector<Drives> driven;
-        auto record = [&](auto claims) {
+        std::vector<Driver> driven;
+        auto record = [&](slang::SourceRange range, auto claims) {
             drives.clear();
             claims();
-            driven.push_back(std::move(drives));
+            driven.push_back({std::move(drives), range.start()});
         };
         for (auto symbol : assigns)
-            record([&] {
+            record(symbol->getAssignment().sourceRange, [&] {
                 auto a = symbol->getAssignment().as_if<AssignmentExpression>();
                 require(a, "expected a continuous assignment");
                 claim(a->left());
             });
         for (auto block : comb)
-            record([&] { outputs(*block); });
+            record(block->sourceRange, [&] { outputs(*block); });
         for (auto &[name, init] : nets)
-            if (init) driven.push_back({{name, std::vector(model.states.at(name).width, true)}});
+            if (init)
+                driven.push_back({{{name, std::vector(model.states.at(name).width, true)}},
+                                  declared.at(name)});
         split(driven);
         for (auto &[symbol, rhs] : hierarchy.childInputs)
             define(hierarchy.name(*symbol), expression(*rhs));
         for (auto &[name, init] : nets)
             if (init) define(name, expression(*init));
         for (std::size_t i = 0; i < assigns.size(); ++i)
-            continuous(*assigns[i], driven[i]);
+            continuous(*assigns[i], driven[i].drives);
         auto netlist = model.definitions;
         for (std::size_t i = 0; i < comb.size(); ++i)
-            lowerCombinational(*comb[i], driven[assigns.size() + i]);
+            lowerCombinational(*comb[i], driven[assigns.size() + i].drives);
         for (auto &[name, id] : model.definitions)
             if (!netlist.contains(name)) procedural.insert(name);
-        for (auto &[name, init] : nets)
+        for (auto &[name, init] : nets) {
+            Place place(declared.at(name));
             require(model.definitions.contains(name), "undriven wire: " + name);
+        }
         for (auto &[name, id] : model.definitions)
             driver.erase(name);
         model.checkDependencies();
@@ -1204,11 +1256,14 @@ struct Reader {
         for (auto [block, reset] : blocks)
             lowerClocked(*block, reset, enabled);
         registerResets();
-        for (auto guard : sampledGuards)
+        for (auto [guard, location] : sampledGuards) {
+            Place place(location);
             require(model.valueAtStart(guard) == 0,
                     "sampled functions require a guard that is false at sample 0");
+        }
         // Simulation leaves the final value in the variable. The model has no such value.
         for (const auto &name : loopVariables) {
+            Place place(declared.at(name));
             require(!model.definitions.contains(name) &&
                         std::ranges::none_of(driver.at(name), [](auto owner) { return owner; }),
                     "assignment to a loop variable: " + name);
@@ -1216,14 +1271,19 @@ struct Reader {
             model.states.erase(name);
             model.storage.erase(name);
         }
-        for (const auto &[name, drivers] : driver)
+        for (const auto &[name, drivers] : driver) {
+            Place place(declared.at(name));
             for (auto owner : drivers)
                 require(owner, "undriven state bit: " + name);
+        }
         for (auto block : properties)
             property(*block);
         for (const auto &expr : model.expressions)
-            if (auto name = std::get_if<string>(&expr.value))
-                require(!loopVariables.contains(*name), "loop variable read outside: " + *name);
+            if (auto name = std::get_if<string>(&expr.value);
+                name && loopVariables.contains(*name)) {
+                Place place(declared.at(*name));
+                throw std::invalid_argument("loop variable read outside: " + *name);
+            }
         require(std::ranges::any_of(model.properties,
                                     [](const Property &p) { return p.kind != Property::Assume; }),
                 "no assertions or cover goals");
@@ -1254,8 +1314,26 @@ Model readDesign(const std::string &top, const std::string &source) {
             "slang rejected source");
     require(root.topInstances.size() == 1 && root.topInstances.front()->name == top,
             "expected exactly one matching top");
-    reader.read(root.topInstances.front()->body);
-    checkLiterals((*tree)->root(), reader.unusedOperands());
+    reader.position = [&](slang::SourceLocation location) {
+        return frontend::position(*design.getSourceManager(), location,
+                                  (*tree)->getSourceBufferIds().front(), source);
+    };
+    auto reject = [&](const std::invalid_argument &e, slang::SourceLocation location) {
+        throw std::invalid_argument(string(e.what()) + " (" + reader.position(location) + ")");
+    };
+    Place::rejected.reset();
+    try {
+        // Problems of the design as a whole are reported at the name of the module.
+        Place place(root.topInstances.front()->body.getDefinition().location);
+        reader.read(root.topInstances.front()->body);
+        checkLiterals((*tree)->root(), reader.unusedOperands());
+    } catch (const CombinationalCycle &e) {
+        // A memory address can also reveal a cycle while an expression is read.
+        reject(e, reader.declared.at(e.signal));
+    } catch (const std::invalid_argument &e) {
+        if (!Place::rejected) throw;
+        reject(e, *Place::rejected);
+    }
     return std::move(reader.model);
 }
 } // namespace native
