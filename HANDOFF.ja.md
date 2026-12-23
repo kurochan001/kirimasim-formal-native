@@ -4,9 +4,9 @@
 
 ## ここから再開する（2026年12月23日）
 
-**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。その後、`ed94c7e` に続く [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) で `disable iff` を追加したので、これを含む `main` を使います。[PR #3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) で非同期リセットを加えました。[PR #4](https://github.com/kurochan001/kirimasim-formal-native/pull/4) でループ、メモリーの範囲外のアドレス、教材の比較を加えました。[PR #5](https://github.com/kurochan001/kirimasim-formal-native/pull/5) で複数アサーションの k 帰納法を加えました。[PR #6](https://github.com/kurochan001/kirimasim-formal-native/pull/6) で k 帰納法に `disable iff` と非同期リセットを加えました。[PR #7](https://github.com/kurochan001/kirimasim-formal-native/pull/7) で P5 の方式の比較を記録しました。検査器の変更はありません。[PR #8](https://github.com/kurochan001/kirimasim-formal-native/pull/8) で `--find-invariant` を加えました。[PR #9](https://github.com/kurochan001/kirimasim-formal-native/pull/9) で、後で矛盾する仮定も報告するようにしました。[PR #10](https://github.com/kurochan001/kirimasim-formal-native/pull/10) で、`--k-induct` にも同じ検査を加えました。続く `--induct` での検査は、`b84a941` から分けた `feature/induct-assumptions` で実装しました。PR #2 より前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
+**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。その後、`ed94c7e` に続く [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) で `disable iff` を追加したので、これを含む `main` を使います。[PR #3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) で非同期リセットを加えました。[PR #4](https://github.com/kurochan001/kirimasim-formal-native/pull/4) でループ、メモリーの範囲外のアドレス、教材の比較を加えました。[PR #5](https://github.com/kurochan001/kirimasim-formal-native/pull/5) で複数アサーションの k 帰納法を加えました。[PR #6](https://github.com/kurochan001/kirimasim-formal-native/pull/6) で k 帰納法に `disable iff` と非同期リセットを加えました。[PR #7](https://github.com/kurochan001/kirimasim-formal-native/pull/7) で P5 の方式の比較を記録しました。検査器の変更はありません。[PR #8](https://github.com/kurochan001/kirimasim-formal-native/pull/8) で `--find-invariant` を加えました。[PR #9](https://github.com/kurochan001/kirimasim-formal-native/pull/9) で、後で矛盾する仮定も報告するようにしました。[PR #10](https://github.com/kurochan001/kirimasim-formal-native/pull/10) で、`--k-induct` にも同じ検査を加えました。[PR #11](https://github.com/kurochan001/kirimasim-formal-native/pull/11) で `--induct` にも加えました。続いて、不変条件の探索で使うレジスタ間の関係を、`40d6a08` から分けた `feature/stronger-search` で実装しました。PR #2 より前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
 
-**教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題には D6 の判断が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
+**教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題には D6 の判断が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 
 | 項目 | 実装・検証済み | 残っていること |
 |---|---|---|
@@ -24,10 +24,10 @@
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|loops|memories|antecedents|k-induction|k-together|k-resets|invariants|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|loops|memories|antecedents|k-induction|k-together|k-resets|invariants|relations|replay)$' --output-on-failure
 ```
 
-上記は13試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら30本、[共通テスト](#共通テストの使い方)を設定すれば38本です。`--find-invariant` を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各38本が通りました。リセットを含む k 帰納法を加えた版は、macOS arm64 の通常版・ASan/UBSan 版と [CI](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51176924240) で各37本が通りました。追加前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は14試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら31本、[共通テスト](#共通テストの使い方)を設定すれば39本です。レジスタ間の関係を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各39本が通りました。最初の `--find-invariant` の版は、macOS arm64 の通常版・ASan/UBSan 版で各38本が通りました。リセットを含む k 帰納法を加えた版は、macOS arm64 の通常版・ASan/UBSan 版と [CI](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51176924240) で各37本が通りました。追加前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -75,6 +75,7 @@ cat "$tmp/run/report.json"
 | `k-together` | まとめて仮定するアサーション、個々の帰納段階、範囲外の読み出しの値、すべての経路を終わらせる仮定 |
 | `k-resets` | 基底と個々の帰納段階での `disable iff` と非同期リセット、必要なパルス、`ALL_UNSAT` での到達可能な全状態 |
 | `invariants` | 報告された節と全列挙の照合、失敗、時間の制限、式のファイル、ビットの添字、拒否する形 |
+| `relations` | 関係の各形と全列挙の照合、アサーションとしての読み直し、符号付きの添字と短いメモリー、難しい問い合わせで短くなる有界検査 |
 
 依存や ABI を変えるときはビルド先を分けます。Ubuntu 24.04 ARM64 で `c4e086c` の slang と Z3 をソースから作る構成は設定とビルドに2並列で40分17秒、当時の14試験に52秒かかりました。
 
@@ -100,7 +101,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 
 `python3 -B tests/sampled.py build/kirimasim-formal-native --sim "$KIRIMASIM"` で、2ビットの16通りの遷移を照合します。kirimasim 0.6.2（`00e538d1f030`）と公開版の 0.7.1（`e7a1e0c8ec14`）は `!$rose(x)` などを後件に置くと拒否するため、再生用には各関数を直接後件に置きました。
 
-`python3 -B tests/disable.py build/kirimasim-formal-native --sim "$KIRIMASIM"` は、乱択した設計の証拠を再生します。立ち上がりの間だけのリセットをシミュレーターがどう扱うかも確認します。`tests/async_reset.py`、`tests/loops.py`、`tests/k_resets.py`、`tests/invariants.py` でも同じオプションを使えます。別の設計を調べるには `--count` と `--seed` を使います。`tests/invariants.py` と `tests/handbook.py` に `--smt yices-smt2` を付けると、不変条件のすべての問い合わせを別のソルバーでも確かめます。
+`python3 -B tests/disable.py build/kirimasim-formal-native --sim "$KIRIMASIM"` は、乱択した設計の証拠を再生します。立ち上がりの間だけのリセットをシミュレーターがどう扱うかも確認します。`tests/async_reset.py`、`tests/loops.py`、`tests/k_resets.py`、`tests/invariants.py` でも同じオプションを使えます。別の設計を調べるには `--count` と `--seed` を使います。`tests/invariants.py`、`tests/relations.py`、`tests/handbook.py` に `--smt yices-smt2` を付けると、不変条件のすべての問い合わせを別のソルバーでも確かめます。
 
 `native-shared-antecedents` は [前件の検査](tests/antecedents.py) から共通側の `vacuity.py` を読みます。10構成で深さ12までの前件96件（到達52件、未達44件）と到達例の遷移を照合します。
 
@@ -133,6 +134,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [induct](src/induction.cpp) | 候補は状態だけを参照します。それぞれの式を新しいコンテキストで解き、初期値は包含の検査だけに課します。ほかの検査は、見えているリセットと矛盾しない状態から始めます。 |
 | [kInduct](src/k_induction.cpp) | 基底は初期状態から調べます。帰納段階では、選んだアサーションをすべて仮定し、失敗する検査より前の状態の重複を禁じます。初期値は課しませんが、先頭の時点で見えているリセットは状態に反映します。帰納段階だけの反例は終了値4です。 |
 | [findInvariant](src/invariant.cpp) → [reach](src/pdr.cpp) | 探索の結果は候補として扱います。失敗は `search` が見つけたものだけを、不変条件は `induct` に通ったものだけを報告します。状態はレジスタとメモリーの値だけなので、2サンプルにわたる検査では2つ目のサンプルの入力も読みます。2種類の時間の制限は1つの[監視スレッド](src/watchdog.hpp)で守ります。 |
+| [findRelations](src/relations.cpp) | 探索と同じく、結果は候補として扱います。探索は各遷移の最初のサンプルで関係を仮定するので、関係はまとめて、初期状態で成り立ち、どの合法な遷移でも保たれる必要があります。関係の文字列は、SystemVerilog として読んでも式と同じ意味でなければなりません。作業量は状態のビット数に応じて減らし、時間は残りの4分の1までに抑えます。 |
 | [legalPaths](src/paths.cpp) | 終わりのない合法な経路があるときだけ、不変条件と `ALL_UNSAT` を採用します。渡す事実は、サンプル1以降のどの合法なサンプルでも成り立つ必要があります。サンプル1までの合法な経路がなければ、最初の問い合わせからは何も分かりません。どのサンプルからも次へ進める入力があることを示すか、同じサンプルに戻る経路を見つけます。次に進めないサンプルは到達できない場合もあるので、それだけでは何も決まりません。 |
 | [report](src/report.cpp) | 個別判定と全体判定を集計し、JSON と終了値を返します。 |
 
@@ -150,7 +152,7 @@ python3 -B tests/handbook.py build/kirimasim-formal-native ../lsi-verification-h
 ```
 
 1. 拒否している2課題について、D6 を決めます。FIFO の `detect-mutation3` は、`count === 0 || (^count) === 1'bx` のときだけリセットします。値が決まっていれば2つ目の比較は偽で、教材の手順もフォークもそう扱います。ただし受理すると、X から始めるシミュレーションで見える電源投入時の動作は検査の対象から外れます。選択肢は、拒否を続けるか、`===` を `==`、X との比較を偽として受理して報告に明記するかです。
-2. [P5](docs/development-plan.ja.md#p5ic3pdr-と非有界判定) の一覧に沿って不変条件の探索を広げます。6ビット以上のクレジットカウンター、8エントリーの FIFO のデータ保持、16段のパイプラインは10秒以内に終わりませんでした。SystemVerilog からの変換を確かめるには、検査器とコードを共有しないプログラムが必要です。教材の試験ではフォークを使っています。
+2. [P5](docs/development-plan.ja.md#p5ic3pdr-と非有界判定) の一覧に沿って不変条件の探索を広げます。`total == odd + even` には加算の結合則が必要で、16ビットでは約5秒かかり、32ビットでは終わりませんでした。サンプル100での失敗は、見つかっても10秒以内に確認できないことがあります。SystemVerilog からの変換を確かめるには、検査器とコードを共有しないプログラムが必要です。教材の試験ではフォークを使っています。
 3. レジスタから作るリセットには、立ち上がりの後にレジスタが確定する順序が必要です。拒否の判定は [frontend](src/frontend.cpp) の `asyncReset` にあります。レジスタを参照する `disable iff` には、最後の立ち上がりより後の値が必要です。どちらも、この38課題では使われていません。
 
 ### 2. 互換性と連携を確認する

@@ -45,6 +45,8 @@ class Search {
     // The step also depends on inputs, pulses and values from outside a memory.
     z3::expr_vector inputs;
     z3::expr legal, failure, atFailure, atStart;
+    // Known facts exclude states from the search. A cube may still contain such states.
+    std::vector<ExprId> relations;
     z3::solver initial, forward, backward;
     std::vector<std::vector<Cube>> frames;
     std::optional<z3::model> counterexample;
@@ -84,6 +86,8 @@ class Search {
         temporary = 0;
         addStep(forward);
         forward.add(legal);
+        for (auto relation : relations)
+            forward.add(encoder.eval(relation, 0));
         forward.add(z3::implies(atFailure, failure));
         forward.add(z3::implies(atStart, formula(ctx, [&](auto &s) { encoder.initialize(s); })));
         for (unsigned i = 1; i < frames.size(); ++i)
@@ -255,18 +259,63 @@ class Search {
         return true;
     }
 
-    std::vector<Clause> clausesAfter(unsigned i) const {
-        std::vector<Clause> result;
-        for (unsigned k = i + 1; k < frames.size(); ++k)
-            for (const auto &cube : frames[k]) {
-                auto &clause = result.emplace_back();
-                for (auto lit : cube)
-                    clause.push_back({bits[lit / 2].first, bits[lit / 2].second, lit % 2 == 0});
-            }
-        return result;
+    Clause clauseOf(const Cube &cube) const {
+        Clause clause;
+        for (auto lit : cube)
+            clause.push_back({bits[lit / 2].first, bits[lit / 2].second, lit % 2 == 0});
+        return clause;
     }
 
-    std::optional<std::vector<Clause>> run() {
+    // Keep the relations and blocked cubes that rule out a failure, and then
+    // those that keep the ones already chosen.
+    void select(const std::vector<Cube> &cubes, Reachability &found) {
+        auto checker = solver();
+        addStep(checker);
+        checker.add(legal);
+        checker.add(z3::implies(atFailure, failure));
+        const auto total = relations.size() + cubes.size();
+        z3::expr_vector assumptions(ctx);
+        std::unordered_map<unsigned, std::size_t> ids;
+        for (std::size_t i = 0; i < total; ++i) {
+            const auto n = static_cast<unsigned>(i);
+            const bool relation = i < relations.size();
+            auto before = relation ? encoder.eval(relations[i], 0)
+                                   : !meets(cubes[i - relations.size()], now);
+            auto after = relation ? encoder.eval(relations[i], 1)
+                                  : !meets(cubes[i - relations.size()], next);
+            assumptions.push_back(name("holds", n));
+            ids.emplace(assumptions.back().id(), i);
+            checker.add(z3::implies(assumptions.back(), before));
+            checker.add(z3::implies(name("fails", n), !after));
+        }
+        std::vector<bool> chosen(total);
+        std::vector<std::size_t> open;
+        auto require = [&](const z3::expr &goal) {
+            assumptions.push_back(goal);
+            if (satisfiable(checker, assumptions))
+                throw std::logic_error("the search ended without an invariant");
+            assumptions.pop_back();
+            for (const auto &term : checker.unsat_core())
+                if (auto it = ids.find(term.id()); it != ids.end() && !chosen[it->second]) {
+                    chosen[it->second] = true;
+                    open.push_back(it->second);
+                }
+        };
+        require(atFailure);
+        while (!open.empty()) {
+            const auto i = open.back();
+            open.pop_back();
+            require(name("fails", static_cast<unsigned>(i)));
+        }
+        found.invariant.emplace();
+        for (std::size_t i = 0; i < total; ++i)
+            if (chosen[i] && i < relations.size())
+                found.relations.push_back(i);
+            else if (chosen[i])
+                found.invariant->push_back(clauseOf(cubes[i - relations.size()]));
+    }
+
+    std::optional<std::vector<Cube>> run() {
         for (unsigned top = 1;; ++top) {
             frames.resize(top + 2);
             while (true) {
@@ -282,16 +331,22 @@ class Search {
                 for (auto cube : std::vector(frames[i]))
                     if (std::ranges::contains(frames[i], cube) && block(cube, i + 1, None))
                         store(cube, i + 1);
-                if (frames[i].empty()) return clausesAfter(i);
+                if (frames[i].empty()) {
+                    std::vector<Cube> result;
+                    for (unsigned k = i + 1; k < frames.size(); ++k)
+                        result.insert(result.end(), frames[k].begin(), frames[k].end());
+                    return result;
+                }
             }
         }
     }
 
   public:
-    Search(const Model &model, const std::vector<const Property *> &targets)
+    Search(const Model &model, const std::vector<const Property *> &targets,
+           const std::vector<ExprId> &known)
         : encoder(model, ctx), now(ctx), next(ctx), inputs(ctx), legal(ctx), failure(ctx),
           atFailure(ctx.bool_const("failure!")), atStart(ctx.bool_const("start!")),
-          initial(solver()), forward(solver()), backward(solver()), frames(2) {
+          relations(known), initial(solver()), forward(solver()), backward(solver()), frames(2) {
         for (const auto &[state, type] : model.states)
             for (unsigned bit = 0; bit < type.width; ++bit) {
                 const auto i = static_cast<unsigned>(bits.size());
@@ -322,8 +377,9 @@ class Search {
         Reachability found;
         watchdog.emplace(ctx, budget);
         try {
-            found.invariant = run();
+            auto cubes = run();
             found.steps = steps;
+            if (cubes) select(*cubes, found);
         } catch (const Interrupted &e) {
             found.stop = e.stop;
         } catch (const z3::exception &) {
@@ -339,7 +395,7 @@ class Search {
 } // namespace
 
 Reachability reach(const Model &model, const std::vector<const Property *> &targets,
-                   const Budget &budget) {
-    return Search(model, targets).result(budget);
+                   const std::vector<ExprId> &relations, const Budget &budget) {
+    return Search(model, targets, relations).result(budget);
 }
 } // namespace native

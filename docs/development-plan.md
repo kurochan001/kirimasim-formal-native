@@ -296,6 +296,7 @@ Our PDR needs a similar number of queries to ABC, at 0.1 to 0.2 ms each instead 
 - [x] Test against enumeration, damaged invariants, the handbook assertions one by one and the fork
 - [x] Report assumptions that contradict each other at any later sample
 - [x] Do the same for `ALL_UNSAT` from `--k-induct` and `--induct`
+- [x] Find relations between whole registers, for designs in which clauses over single bits are too many
 - [ ] Let another program check the whole result, including the translation from SystemVerilog
 
 **Search for invariants, 2026-12-23.** `--find-invariant` runs the bounded search over eight samples, then [our PDR](../src/pdr.cpp), and writes `invariant.json`. The search only proposes. A failing path counts once the bounded search finds it as well, and an invariant once it passes the [three checks](../src/induction.cpp) of P4a, now for several assertions and with resets. A proposal that fails its check ends the run with exit code 3. [README](../README.md#search-for-an-invariant-experimental) and [FAQ Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports) describe the output.
@@ -326,6 +327,23 @@ All eight proof exercises of the handbook and the control in the shared `guard.s
 [The random test](../tests/random_induction.py) now also walks through up to 12 of 16 states, with the visited states as the candidate and an assumption that may stop the walk. Results and first illegal samples of 4,000 cases (seeds 1 to 8, 500 each) matched enumeration: 809 `ALL_UNSAT` and 636 `INCONSISTENT`, 436 of them after sample 2. The tests detected nine of ten deliberate errors in this part. The tenth requires only sample 0 to be legal. That is enough for all current callers, so no verdict changes.
 
 kirimasim-unr reads `induction.json`. Its entries in `checks` keep their form. A copy of revision `eed9ec6` accepted reports with an endless path as before. It treats `INCONSISTENT` and an undecided `legal_paths` as an error of the tool. That does not accept a point as unreachable, but kirimasim-unr needs a change to give the reason.
+
+**Relations between whole registers, 2026-12-23.** Our PDR describes states by single bits. For two equal 32-bit counters, or credits that move between two counters, it needs hundreds of clauses or does not finish. `--find-invariant` now [guesses relations](../src/relations.cpp) before the search, in the forms listed in [FAQ Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports).
+
+1. Follow up to 24 random legal paths of 32 samples and collect the relations that hold in all of them. Inputs of one bit are often held for a while, and resets are rare, so that the paths get further.
+2. Drop relations until the others hold initially and after every legal step. PDR then assumes the rest and adds clauses where they are not enough.
+3. Keep only the relations and clauses that the assertion needs, directly or through others.
+
+Guesses are proposals like those of PDR. The result still has to pass the three checks of P4a, which now include the relations. The guesses use at most a quarter of the remaining time, or 10 s. If a query of the first bounded search is too hard, the samples before it now count as the prefix. The proof does not depend on its length.
+
+| Designs | Decided within 10 s before | Now |
+|---|---:|---:|
+| The 40 designs of growing size | 32 | 39 |
+| 24 more designs in other styles, written afterwards as a check | 16 | 23 |
+
+The new figures are CPU time on macOS arm64, because other work was running on the machine. The earlier ones are elapsed time. Credit counters of 12 bits, FIFO data integrity with 8 entries of 8 bits and the 16-stage pipeline now take less than 1 s. A failure at sample 100 takes 10 to 17 s, most of it for the confirmation by the bounded search. Two of the 24 designs, sums of two partial totals of 8 and 16 bits, needed two changes made after this check: the shorter prefix above, and guesses that leave out a first sample in which registers have no value yet. The 32-bit version still did not finish, because its step needs the associativity of addition. On the 16-bit version five strategies of Z3 all took 2 to 3 s for that query.
+
+[The tests](../tests/relations.py) evaluate the reported text in Python, repeat the three checks over every state and input, and give each invariant back to the checker as an assertion. All 600 random designs (seeds 1 to 8, 75 each) matched: 83 failed and 517 had an invariant, 461 with a relation. After the change the [earlier test](../tests/invariants.py) again matched on 4,500 designs (seeds 1 to 10, 150 of each of three kinds). Yices answered `unsat` to every query. The handbook gives the same verdicts as before, and the fork proved the 46 invariants that are not empty. The tests detected all 20 deliberate errors in this part, among them a text that differs from the checked relation and relations that are not checked over a step. One of them, a memory index without a word, was found only after a design for it was added.
 
 ### P6 Performance, portability, resource limits, distribution audit
 

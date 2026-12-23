@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "induction.hpp"
+#include "relations.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -50,6 +51,27 @@ std::string render(const Model &model, const Clause &clause) {
     }
     return text.empty() ? "1'b0" : text;
 }
+
+// If a query of the search ran out of time, keep only the samples before it. The
+// result is the one of a complete search to the returned depth, or zero if there
+// is no such search. Assumptions are checked first at each sample.
+int shorten(const Model &model, Result &base) {
+    if (base.firstIllegal >= 0 || base.pathStop == Stop::TotalTimeout) return 0;
+    int depth = 256;
+    for (std::size_t i = 0; i < base.findings.size(); ++i) {
+        const auto &finding = base.findings[i];
+        if (!finding.trace.empty()) return 0;
+        if (model.properties[i].kind != Property::Assume)
+            depth = std::min(depth, finding.checkedSamples);
+    }
+    if (depth < 2) return 0;
+    base.pathStop.reset();
+    for (auto &finding : base.findings) {
+        finding.stop.reset();
+        finding.checkedSamples = std::min(finding.checkedSamples, depth);
+    }
+    return depth;
+}
 } // namespace
 
 FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budget) {
@@ -60,19 +82,32 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
         found.base = search(model, depth, budget);
         return found.base.allUnsat();
     };
-    if (!examine(8)) return found;
+    if (!examine(8)) {
+        // The proof does not depend on the length of the prefix.
+        const int depth = shorten(model, found.base);
+        if (!depth) return found;
+        found.depth = depth;
+    }
 
     std::vector<const Property *> targets;
     for (const auto &target : plan.targets)
         targets.push_back(&model.properties[target.index]);
-    found.search = reach(model, targets, budget);
+    const auto relations = findRelations(model, budget);
+    std::vector<ExprId> known;
+    for (const auto &relation : relations)
+        known.push_back(relation.test);
+    found.search = reach(model, targets, known, budget);
     if (found.search->stop) return found;
     if (!found.search->invariant) {
         if (examine(found.search->steps + plan.firstSample + 1))
             throw std::logic_error("the bounded search does not confirm the failing path");
         return found;
     }
-    const auto predicate = predicateOf(model, *found.search->invariant);
+    std::vector<ExprId> parts;
+    for (auto i : found.search->relations)
+        parts.push_back(relations[i].test);
+    parts.push_back(predicateOf(model, *found.search->invariant));
+    const auto predicate = join(model, Binary::And, parts);
     auto checks = induct(model, targets, predicate, budget);
     auto fails = [](const Obligation &check) { return !check.trace.empty(); };
     if (fails(checks.initiation) || fails(checks.closure) ||
@@ -89,6 +124,8 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
         }
     }
     found.checks = std::move(checks);
+    for (auto i : found.search->relations)
+        found.clauses.push_back(relations[i].text);
     for (const auto &clause : *found.search->invariant)
         found.clauses.push_back(render(model, clause));
     return found;

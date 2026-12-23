@@ -211,14 +211,14 @@ This experimental mode does not check certificates externally or issue the share
 
 ### Search for an invariant (experimental)
 
-`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` looks for a reason why an assertion holds at every sample. It needs neither K nor supporting assertions and accepts the same assertions as `--k-induct`. For the FIFO above, `ap_flags` alone has a `SAT` step for every K up to 8. The search proves it with an invariant of four clauses.
+`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` looks for a reason why an assertion holds at every sample. It needs neither K nor supporting assertions and accepts the same assertions as `--k-induct`. For the FIFO above, `ap_flags` alone has a `SAT` step for every K up to 8. The search proves it, because `count == reference_count` holds in every state after the reset.
 
 ```bash
 build/kirimasim-formal-native --find-invariant ap_flags fifo_formal fifo.sv out-inv
 cat out-inv/invariant.json
 ```
 
-`invariant.json` (`kirimasim-formal/invariant/1`) lists the clauses in `invariant`. Each is an OR of register bits, such as `!count[0] || !past_valid || reference_count[0]`. All clauses together hold in every state that the design can reach under the assumptions, and no such state lets the assertion fail. An empty list means that the assertion holds from any state. Repeat the option to find one invariant for several assertions.
+`invariant.json` (`kirimasim-formal/invariant/1`) lists the clauses in `invariant`. Each is an OR of register bits, such as `!s[0] || !s[1]`, and may end in a relation between whole registers, as in `!past_valid || count == reference_count`. All clauses together hold in every state that the design can reach under the assumptions, and no such state lets the assertion fail. An empty list means that the assertion holds from any state. Repeat the option to find one invariant for several assertions.
 
 The checker does not trust its own search. It reports an invariant only after the three checks of `--induct` return `UNSAT` in a new solver, with one `exclusion` for each assertion. It also writes each query to an SMT-LIB 2 file named in `formula`, so that another solver can repeat it. The answer should be `unsat`.
 
@@ -233,8 +233,8 @@ for query in out-inv/*.smt2; do yices-smt2 "$query"; done
 | `INCONSISTENT` | 2 | The assumptions contradict each other. No legal path reaches sample `first_illegal` |
 | `INCONCLUSIVE` | 4 | A time limit stopped the search or a check, or `legal_paths` is undecided. `reason` gives the cause |
 
-- The search has no depth limit, so set `--total-timeout-s` for larger designs. Wide counters, deep pipelines and large memories can take very long.
-- `depth` is the number of samples that the bounded search covered. It covers eight samples first. A longer path to a failure is searched again up to that failure, so another assertion that fails later can still show `UNSAT`.
+- The search has no depth limit, so set `--total-timeout-s` for larger designs. It first guesses equalities, constant sums and differences, upper bounds and the contents of FIFOs from random legal paths. Designs that need other facts about wide registers or large memories can take very long.
+- `depth` is the number of samples that the bounded search covered. It covers eight samples first. If a query there runs out of time, the samples before it count and the search goes on. A longer path to a failure is searched again up to that failure, so another assertion that fails later can still show `UNSAT`.
 - If the assumptions contradict each other at some sample, no path goes on and a proof says nothing about later samples. The checker therefore looks for paths without an end and records the evidence in `legal_paths`. With `formula`, every legal sample in the invariant has a legal successor. With `frames`, the last sample of a legal path repeats sample `loop_start`. If neither works within 256 samples, the result is `INCONCLUSIVE` even though the invariant passed. [Q30](docs/faq.md#q30-why-is-the-result-inconclusive-although-an-invariant-is-listed) gives examples.
 - This mode does not write `report.json` or issue the shared verdict `PROVEN`.
 
