@@ -402,7 +402,7 @@ Compare under the same assumptions and observation points, reduce disagreements 
 - **Changes that widen acceptance.** They come with acceptance tests, rejection tests for adjacent unsupported constructs, extensions of the generator and the exhaustive enumeration of the random differential test, and proposed additions to the shared tests.
 - **Regression checks.** Report existing and added items separately. If the native checker's `report.json` in the shared tests changes, explain why from the specification.
 - **Fault injection.** After adding a test, inject one fault into the checker and confirm that the test fails.
-- **Form of a rejection.** A rejection keeps three rules: exit code 2, a reason on the last line of standard error that starts with `invalid or unsupported:`, and no output directory created.
+- **Form of a rejection.** A rejection keeps three rules: exit code 2, a reason on the last line of standard error that starts with `invalid or unsupported:`, and no output directory created. The reason stays on one line, because the shared tests require it. A problem in the source ends with its place as `(file:line:column)`, which [tests/positions.py](../tests/positions.py) checks.
 - **Documents.** When the supported scope changes, fix the scope section of the README, the glossary and the relevant parts of the FAQ in the same change.
 
 ## 6. Constructs the target circuits use

@@ -20,12 +20,13 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
     auto visit = [&](auto &self, ExprId id) -> void {
         auto &mark = marks.at(id);
         if (mark == Done) return;
-        if (mark == Active) throw std::invalid_argument("combinational cycle");
         mark = Active;
         const auto &value = expressions.at(id).value;
         if (auto name = std::get_if<std::string>(&value)) {
             ++uses.reads;
             if (auto it = definitions.find(*name); it != definitions.end()) {
+                // Expressions form a tree without names, so only a name can close a cycle.
+                if (marks.at(it->second) == Active) throw CombinationalCycle(*name);
                 uses.wires.insert(*name);
                 self(self, it->second);
             } else if (model.inputs.contains(*name))

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "sequence.hpp"
 #include "hierarchy.hpp"
+#include "place.hpp"
 #include <slang/ast/expressions/AssertionExpr.h>
+#include <slang/syntax/SyntaxNode.h>
 
 namespace native::frontend {
 using namespace slang::ast;
@@ -25,6 +27,7 @@ std::vector<SequenceTerm> sequence(const AssertionExpr &expr, int delay) {
     int offset = delay;
     int size = 0;
     auto append = [&](const AssertionExpr &part) {
+        Place place(part.syntax ? part.syntax->sourceRange() : slang::SourceRange::NoLocation);
         auto simple = part.as_if<SimpleAssertionExpr>();
         int count = 1;
         if (auto group = part.as_if<SequenceWithMatchExpr>()) {

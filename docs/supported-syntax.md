@@ -166,6 +166,17 @@ These rules apply to the condition of a `disable iff`.
 
 ## Rewriting what is rejected
 
+The message ends with the place in the source as file, line and column.
+
+```text
+invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
+```
+
+- A problem with a whole signal, such as a missing driver or a combinational cycle, names its declaration. With two drivers it names the second one.
+- Text from a macro counts as the place that uses the macro. In a module with several instances the place is in the module and does not say which instance is meant.
+- `no assertions or cover goals` names the module. A wrong label, depth or `--invariant` has no place in the source.
+- For `slang rejected source`, read the diagnostics from slang printed just before it.
+
 The checker accepts every form in the right column.
 
 | Rejected | Message | Write instead |
@@ -196,4 +207,4 @@ The checker accepts every form in the right column.
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
 
-If you cannot tell which line is meant, remove assertions and instances step by step until the smallest design still gives the message. These messages have no line number yet. Diagnostics from slang do name the file and line.
+If the place alone does not explain the message, remove assertions and instances step by step until the smallest design still gives it.

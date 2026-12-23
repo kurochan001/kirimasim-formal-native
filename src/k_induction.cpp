@@ -13,7 +13,7 @@ namespace {
 Property stepOf(const Model &model, const Property &p) {
     if (p.duration() == 0) return p;
     if (p.firstCheck() != 1 || p.duration() != 1)
-        throw std::invalid_argument("expected all assertion clauses due together at sample 0 or 1");
+        p.reject("expected all assertion clauses due together at sample 0 or 1");
 
     // Keep the smaller, memoryless step for 1'b1 |=> P when P only
     // reads the current frame. The base still starts at sample 1. A disable
@@ -75,8 +75,7 @@ Obligation checkStep(const Model &model, const KPlan &plan, const Property &goal
 // Keep all assumptions and only the selected assertions for the initialized
 // base search. Other checks must not affect its witnesses or budget.
 KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels) {
-    if (model.hasDelayedAssumptions())
-        throw std::invalid_argument("induction requires same-cycle assumptions");
+    if (auto p = model.delayedAssumption()) p->reject("induction requires same-cycle assumptions");
     std::erase_if(model.properties, [&](const Property &p) {
         return p.kind != Property::Assume &&
                (p.kind != Property::Assert || !std::ranges::contains(labels, p.id));

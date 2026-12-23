@@ -41,6 +41,7 @@ A stop before step 4 leaves no output directory. A stop during step 5 keeps the 
 | [sequence.cpp](../src/sequence.cpp) | Expands `##N` and `[*M]` into conditions with sample numbers |
 | [memory.cpp](../src/memory.cpp) | Turns memory accesses into a selection and an update of each word |
 | [bits.cpp](../src/bits.cpp) | Keeps the value of each bit of a combinational signal while its assignments are read |
+| [place.cpp](../src/place.cpp) | Remembers the place in the source that is being read, for the message of a rejection |
 | [dependencies.cpp](../src/dependencies.cpp) | Finds combinational loops, constants and the signals behind a reset |
 | [model.hpp](../src/model.hpp) | Types of the `Model`: expressions, updates, resets, properties, results |
 | [encoding.cpp](../src/encoding.cpp) | Turns the `Model` into Z3 formulas for each sample |

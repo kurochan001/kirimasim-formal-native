@@ -59,7 +59,7 @@ Every check can also end without a verdict of its own.
 
 | End | Meaning | Output directory |
 |---|---|---|
-| Exit code 2 with `invalid or unsupported: …` | A problem with the arguments, the input file or its syntax | Not created |
+| Exit code 2 with `invalid or unsupported: …` | A problem with the arguments, the input file or its syntax. A problem in the source ends with its place, such as `(fifo.sv:24:17)` | Not created |
 | Exit code 3 with `error: …` | A problem at run time, such as a failed write | May remain |
 | A signal | Stopped from outside. The report keeps the results so far ([Q31](faq.md#q31-what-is-left-if-i-stop-a-run-or-it-runs-out-of-memory)) | Holds a report |
 

@@ -76,7 +76,7 @@ At sample 0, `first=1`, so `en=0`. If the initial `q` is 1, it holds its value, 
 | 0 | `BOUNDED_SAFE` / `COVERED` | Check that `properties` contains every check you intended, and that the depth is enough. |
 | 1 | `FAILED` | Read the `id`, `sample` and `trace` of the entry concerned. |
 | 2 | `INCONSISTENT` | Check `first_illegal` and `assumptions`. |
-| 2 | Invalid input, unsupported, no targets | Read the reason after `invalid or unsupported:` on standard error. No report is written for this run. |
+| 2 | Invalid input, unsupported, no targets | Read the reason after `invalid or unsupported:` on standard error and the place in the source at its end. No report is written for this run. |
 | 3 | Execution error | Read the reason after `error:` on standard error, and check the parent of the output directory and the write permissions. |
 | 4 | `INCONCLUSIVE` | Look for individual `NOT_REACHED` and `INCONCLUSIVE` entries, and tell covers that were not reached apart from checks that were cut short. |
 | Signal, 128 + its number in a shell | Stopped from outside | Read `stop_reason` and the results so far. See [Q31](#q31-what-is-left-if-i-stop-a-run-or-it-runs-out-of-memory). |

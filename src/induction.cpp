@@ -119,16 +119,15 @@ Candidate candidate(Model &model, std::string_view label,
     auto target = std::ranges::find(model.properties, label, &Property::id);
     if (target == model.properties.end() || target->kind == Property::Assume)
         throw std::invalid_argument("expected an assert or cover label");
-    if (model.hasDelayedAssumptions())
-        throw std::invalid_argument("induction requires same-cycle assumptions");
-    if (model.hasDisable()) throw std::invalid_argument("induction does not support disable iff");
+    if (auto p = model.delayedAssumption()) p->reject("induction requires same-cycle assumptions");
+    if (auto p = model.disabled()) p->reject("induction does not support disable iff");
     if (!model.resets.empty())
         throw std::invalid_argument("induction does not support asynchronous reset");
     if (!model.outsideReads.empty())
         throw std::invalid_argument("induction requires addresses inside each memory");
     if (target->duration() > 1 || target->lhs.size() > 1 || target->rhs.size() != 1 ||
         (target->duration() && target->lhs.empty()))
-        throw std::invalid_argument("induction requires a simple assertion or cover");
+        target->reject("induction requires a simple assertion or cover");
     if (model.hasVectors()) throw std::invalid_argument("induction requires scalar signals");
     // An elaborated genvar or a width calculation may be wider than one bit
     // even when the state, inputs and candidate are all scalar.
@@ -137,7 +136,7 @@ Candidate candidate(Model &model, std::string_view label,
         id = Predicate(model, *invariant).parse();
     } else {
         if (target->duration())
-            throw std::invalid_argument("next-cycle assertion requires --invariant");
+            target->reject("next-cycle assertion requires --invariant");
         id = target->rhs.front().test;
         if (!target->lhs.empty()) {
             auto neg = model.add(bit, Unary{Unary::Not, target->lhs.front().test});
