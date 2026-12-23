@@ -73,10 +73,59 @@ def ids(text):
     return re.findall(r"^\s*(\w+): assert ", text, re.M)
 
 
+def register(name, value, width, right=0, step=1, signed=False):
+    """The names by which a clause can read a register: as a whole and each bit."""
+    return {name: (value, width, signed),
+            **{f"{name}[{right + step * i}]": value >> i & 1 for i in range(width)}}
+
+
+def operand(text, values):
+    """The value and width of one operand. None stands for a read outside a memory."""
+    if number := re.fullmatch(r"(\d+)'d(\d+)", text):
+        return int(number[2]), int(number[1])
+    if cast := re.fullmatch(r"(\d+)'\((.*)\)", text):
+        return total(cast[2], values)[0] % 2 ** int(cast[1]), int(cast[1])
+    if part := re.fullmatch(r"([\w.]+)\[(-?\d+):(-?\d+)\]", text):
+        left, right = int(part[2]), int(part[3])
+        places = range(right, left + 1) if left >= right else range(right, left - 1, -1)
+        return sum(values[f"{part[1]}[{at}]"] << i for i, at in enumerate(places)), len(places)
+    if word := re.fullmatch(r"([\w.]+)\[([A-Za-z_][\w.]*)\]", text):
+        at = values[word[2]]
+        index, width, signed = at if isinstance(at, tuple) else (int(at), 1, False)
+        index -= 2 ** width if signed and index >> width - 1 else 0
+        text = f"{word[1]}[{index}]"
+        if text not in values:
+            return None, 1
+    value = values[text]
+    return value[:2] if isinstance(value, tuple) else (int(value), 1)
+
+
+def total(text, values, width=0):
+    """A sum or difference, computed in the width of its widest operand."""
+    first, *rest = re.split(r" ([+-]) (?![^(]*\))", text)
+    parts = [(1, operand(first, values))]
+    parts += [(1 if op == "+" else -1, operand(term, values))
+              for op, term in zip(rest[::2], rest[1::2])]
+    width = max(width, *(size for _, (_, size) in parts))
+    if any(value is None for _, (value, _) in parts):
+        return None, width
+    return sum(sign * value for sign, (value, _) in parts) % 2 ** width, width
+
+
+def term_holds(term, values):
+    if literal := LITERAL.fullmatch(term):
+        return bool(values[literal[2]]) != bool(literal[1])
+    left, op, right = re.split(r" (==|!=|<=|<|>) ", term)
+    width = max(total(side, values)[1] for side in (left, right))
+    a, b = (total(side, values, width)[0] for side in (left, right))
+    if a is None or b is None:
+        return False
+    return {"==": a == b, "!=": a != b, "<=": a <= b, "<": a < b, ">": a > b}[op]
+
+
 def holds(clauses, values):
-    """Evaluate the clauses. values maps each name, with its bit index, to a bit."""
-    return all(clause != "1'b0" and
-               any(bool(values[name]) != bool(negated) for negated, name in LITERAL.findall(clause))
+    """Evaluate the clauses. values maps the names from register, or a name to a bit."""
+    return all(clause != "1'b0" and any(term_holds(term, values) for term in clause.split(" || "))
                for clause in clauses)
 
 
@@ -220,7 +269,7 @@ def with_chains(args, rng, counts):
     counts["ends after sample 8"] += r["status"] == "INCONSISTENT" and end > 8
     if r["status"] != "INVARIANT_FOUND":
         return
-    check(all(holds(r["invariant"], {f"n[{i}]": n >> i & 1 for i in range(4)}) for n in reached),
+    check(all(holds(r["invariant"], register("n", n, 4)) for n in reached),
           context)
     check_loop(r)
 
@@ -249,7 +298,7 @@ def with_vectors(args, rng, counts):
 
     def safe(state):
         q, m = state
-        return holds(r["invariant"], {"q[0]": q & 1, "q[1]": q >> 1, "mem[0]": m})
+        return holds(r["invariant"], {**register("q", q, 2), "mem[0]": m})
 
     check(safe((machine.init, 0)) and safe((machine.init, 1)), ("initiation", context))
     for state in filter(safe, itertools.product(range(4), range(2))):
@@ -272,8 +321,7 @@ def directed(args):
         endmodule"""
         r = run(args, text, ["p"])
         step = 1 if left >= right else -1
-        value = {f"n[{right + step * i}]": i for i in range(4)}
-        states = [{name: n >> i & 1 for name, i in value.items()} for n in range(16)]
+        states = [register("n", n, 4, right, step) for n in range(16)]
         inside = {n for n in range(16) if holds(r["invariant"], states[n])}
         check(r["status"] == "INVARIANT_FOUND" and {8, 9} <= inside and 2 not in inside and
               all((8 if n == 9 else (n + 1) % 16) in inside for n in inside), (text, r))
@@ -289,7 +337,8 @@ def directed(args):
     check(k_together.run(args.native, pair.replace("a <= b; b <= a;", "a <= b; b <= b && !a;"), 1,
                          ["p"])[0]["status"] == "STEP_SAT", pair)
     r = run(args, pair, ["p", "q"])
-    check(r["status"] == "INVARIANT_FOUND" and sorted(r["invariant"]) == ["!a", "!b"], r)
+    inside = [(a, b) for a in range(2) for b in range(2) if holds(r["invariant"], {"a": a, "b": b})]
+    check(r["status"] == "INVARIANT_FOUND" and inside == [(0, 0)], r)
     # An assertion that holds in every state needs no clause.
     r = run(args, pair, ["open"])
     check(r["status"] == "INVARIANT_FOUND" and r["invariant"] == [], r)
@@ -389,10 +438,9 @@ def directed(args):
     hard = """module m(input logic clk, take, give);
       logic [11:0] free = 1000, used = 0;
       wire t = take && free != 0, g = give && used != 0;
-      always_ff @(posedge clk) if (t && !g) begin free <= free - 1; used <= used + 1; end
-        else if (g && !t) begin free <= free + 1; used <= used - 1; end
-      p: assert property (@(posedge clk) used <= 1000);
-      sum: assert property (@(posedge clk) free + used == 12'd1000);
+      always_ff @(posedge clk) if (t && !g) begin free <= free - 2; used <= used + 1; end
+        else if (g && !t) begin free <= free + 2; used <= used - 1; end
+      p: assert property (@(posedge clk) used <= 500);
     endmodule"""
     r = run(args, hard, ["p"], "--total-timeout-s", "2", "--query-timeout-ms", "20000")
     check(r["status"] == "INCONCLUSIVE" and r["search"]["status"] == "INCONCLUSIVE" and

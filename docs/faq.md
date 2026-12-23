@@ -272,7 +272,19 @@ The assertion does not imply itself one step later. From `a = 1` and `b = 0`, bi
 build/kirimasim-formal-native --find-invariant ap_same twins twins.sv out-twins
 ```
 
-`invariant.json` lists `!a[1] || b[1]`, `a[0] || !b[0]`, `a[1] || !b[1]` and `!a[0] || b[0]`. Two clauses that mirror each other mean that the bits are equal, so together the four clauses say `a == b`. The initial state satisfies this, every step keeps it, and it implies `ap_same`.
+`invariant.json` lists `a == b`. The initial state satisfies this, every step keeps it, and it implies `ap_same`.
+
+The checker guesses such relations from random legal paths and keeps those that hold initially and after every step. They have one of these forms, which `!v || ` or `v || ` can limit to one value of a one-bit register `v`.
+
+| Form | Typical use |
+| --- | --- |
+| `a == b`, `a == b + 8'd1`, `a == 8'd5` | Copies, pipeline stages and registers that stay constant |
+| `free + used == 6'd40` | Credits that move between two counters |
+| `n <= 4'd8` | A counter that stops before its largest value |
+| `n[2:0] == wp - rp` | The entry count of a FIFO |
+| `3'(at - rp) < n`, `mem[at] == want` | An entry of a FIFO that the assertion follows, and its data |
+
+If these are not enough, the search adds clauses over single bits, such as `!s[0] || !s[1]` for a one-hot register. Two clauses that mirror each other, such as `!a[1] || b[1]` and `a[1] || !b[1]`, mean that the bits are equal.
 
 The names and bit indices are those of the source. You can therefore put each clause in parentheses, join them with `&&`, add the result as an assertion and check it like any other. In a hierarchical design the names contain instance paths such as `u.q[0]`, which the checker does not accept in expressions.
 
