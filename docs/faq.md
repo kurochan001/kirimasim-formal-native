@@ -409,7 +409,7 @@ First use a report with `--details` to see which goals have a small `checked_sam
 | Many unrelated goals | Split them over several files for the check and run them separately. With independent counters this reduced the work by a factor of 1.5 to 4. It helps little if one goal dominates. |
 | Wide data or large memories | Check a version made smaller by parameters first. |
 | `reason` is `query_timeout` | Raise `--query-timeout-ms`. The default is 3 s per query. |
-| Very different times from run to run at depths of 32 or more | Use a machine that is less busy. The shortcut for long bounds has a short time limit. The verdict does not change. |
+| Slow from the ninth sample on at depths of 32 or more | Rewrite assumptions to one sample and goals to two samples at most. The shortcut that checks the rest at once is tried only if all of them have this form. Keep the state in between in a register. |
 
 The [performance record](notes/performance-2026-12-23.md) has the measurements and their conditions.
 

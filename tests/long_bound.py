@@ -6,6 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from bench import bounded, lanes, measure, target, verify
 from random_diff import check
 
 exe = Path(sys.argv[1]).resolve()
@@ -57,4 +58,24 @@ r, props = run("""low: cover property (@(posedge clk) n == 2);
 check(props["low"]["sample"] == 2 and props["low"]["checked_samples"] == 3, r)
 for name in ["step", "false_goal"]:
     check(props[name]["checked_samples"] == 256 and props[name]["reason"] == "bound_exhausted", r)
-print("long-bound witnesses, delayed violations, bounded misses and late inconsistencies passed")
+
+# The search itself is cheap here, since the design has no choice after reset. From an
+# arbitrary state the sum is hard to check, so the optional checks reach their limit.
+# Giving up must lead back to the ordinary search and not to a verdict.
+for late, code in ((None, 0), (20, 1)):
+    extra = f" + 96'(n == {late})" if late else ""
+    r, props = run(f"""logic [95:0] odd = 0, even = 0, total = 0, d = 1;
+    always_ff @(posedge clk) begin
+      d <= {{d[94:0], d[95] ^ d[2]}};
+      if (n[0]) odd <= odd + d; else even <= even + d;
+      total <= total + d{extra};
+    end
+    sum: assert property (@(posedge clk) total == odd + even);""", code, 40)
+    check(props["sum"].get("sample") == (late + 1 if late else None), r)
+    check(props["sum"]["checked_samples"] == (late + 2 if late else 40), r)
+# Without the optional checks this takes far more than a minute, with them well under a
+# second. They must not depend on how busy the machine is.
+case = bounded("lanes 12", lanes(12), "lanes", 64, {f"hit{i}": target(i) for i in range(12)})
+verify(case, measure(exe, case, 60)[1])
+print("long-bound witnesses, delayed violations, bounded misses, late inconsistencies "
+      "and the limit of the optional checks passed")
