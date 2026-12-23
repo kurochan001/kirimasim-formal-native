@@ -201,9 +201,11 @@ Registers and memory words define a state. Inputs, reset pulses and values read 
 | --- | --- | --- |
 | `BASE_FAILED` | 1 | `checks.base.frames` contains a failure from an initial state |
 | `STEP_SAT` | 4 | Only the induction step found a failure. Its starting state may be unreachable |
-| `ALL_UNSAT` | 0 | No query found a counterexample and all returned UNSAT. Assumptions that contradict each other only after the base are not reported |
-| `INCONSISTENT` | 2 | Legal paths ended during the base. Any earlier failure is retained |
-| `INCONCLUSIVE` | 4 | A query timed out or remained undecided |
+| `ALL_UNSAT` | 0 | No query found a counterexample and all returned UNSAT. Some path satisfies the assumptions forever |
+| `INCONSISTENT` | 2 | No legal path reaches sample `first_illegal`, in the base or after it. Any earlier failure is retained |
+| `INCONCLUSIVE` | 4 | A query timed out or remained undecided, or `legal_paths` is undecided |
+
+If the base and all steps are `UNSAT`, the checker looks for a path without an end, because a proof says nothing about samples that no legal path reaches. `legal_paths` holds the evidence in the same form as for [`--find-invariant`](#search-for-an-invariant-experimental). Its `formula` may rely on the assertions that read a single sample.
 
 This experimental mode does not check certificates externally or issue the shared `report.json`.
 

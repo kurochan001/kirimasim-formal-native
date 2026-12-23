@@ -99,9 +99,28 @@ KInduction kInduct(const Model &model, const KPlan &plan, int k, const Budget &b
     KInduction result;
     // Check every prefix. A full-length path alone would lose an earlier
     // violation if a later assumption made that prefix impossible to extend.
-    result.base = search(model, k + plan.firstSample, budget);
+    result.depth = k + plan.firstSample;
+    result.base = search(model, result.depth, budget);
     for (const auto &target : plan.targets)
         result.steps.push_back(checkStep(model, plan, target.step, k, budget));
+    if (!result.base.allUnsat() || std::ranges::any_of(result.steps, [](const Obligation &step) {
+            return step.stop || !step.trace.empty();
+        }))
+        return result;
+
+    // The assertions now hold on every legal path. Those that read one sample
+    // exclude some states from which no path goes on.
+    std::vector<Property> facts;
+    for (const auto &target : plan.targets)
+        if (target.step.duration() == 0) facts.push_back(target.step);
+    result.paths = legalPaths(model, facts, budget);
+    if (const int end = result.paths->firstIllegal; end >= 0) {
+        result.paths.reset();
+        result.depth = end + 1;
+        result.base = search(model, result.depth, budget);
+        if (result.base.allUnsat())
+            throw std::logic_error("the bounded search does not confirm the contradiction");
+    }
     return result;
 }
 } // namespace native

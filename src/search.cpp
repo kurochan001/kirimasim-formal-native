@@ -109,6 +109,13 @@ void refine(const Model &model, const Encoder &encoder, Queries &queries, const 
 }
 } // namespace
 
+bool Result::allUnsat() const {
+    return firstIllegal < 0 && !pathStop &&
+           std::ranges::all_of(findings, [](const Finding &finding) {
+               return finding.trace.empty() && !finding.stop;
+           });
+}
+
 Result search(const Model &model, int depth, const Budget &budget, SearchMode mode) {
     std::vector<Target> targets;
     for (std::size_t i = 0; i < model.properties.size(); ++i) {

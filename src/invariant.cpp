@@ -58,10 +58,7 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
     auto examine = [&](int depth) {
         found.depth = depth;
         found.base = search(model, depth, budget);
-        return found.base.firstIllegal < 0 && !found.base.pathStop &&
-               std::ranges::all_of(found.base.findings, [](const Finding &finding) {
-                   return finding.trace.empty() && !finding.stop;
-               });
+        return found.base.allUnsat();
     };
     if (!examine(8)) return found;
 
@@ -84,7 +81,7 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
     if (any([](const Obligation &check) { return !check.trace.empty(); }))
         throw std::logic_error("the invariant found does not pass its checks");
     if (!any([](const Obligation &check) { return check.stop.has_value(); })) {
-        found.paths = legalPaths(model, predicate, budget);
+        found.paths = legalPaths(model, {{Property::Assert, "", {}, {{0, predicate}}}}, budget);
         if (const int end = found.paths->firstIllegal; end >= 0) {
             // The proof is empty from this sample on. Report only the contradiction.
             found.paths.reset();

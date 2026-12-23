@@ -295,7 +295,7 @@ Our PDR needs a similar number of queries to ABC, at 0.1 to 0.2 ms each instead 
 - [x] Accept an invariant only after the three checks in a new context, and write the formulas as SMT-LIB 2 files
 - [x] Test against enumeration, damaged invariants, the handbook assertions one by one and the fork
 - [x] Report assumptions that contradict each other at any later sample
-- [ ] Do the same for `ALL_UNSAT` from `--k-induct`
+- [x] Do the same for `ALL_UNSAT` from `--k-induct`
 - [ ] Let another program check the whole result, including the translation from SystemVerilog
 
 **Search for invariants, 2026-12-23.** `--find-invariant` runs the bounded search over eight samples, then [our PDR](../src/pdr.cpp), and writes `invariant.json`. The search only proposes. A failing path counts once the bounded search finds it as well, and an invariant once it passes the [three checks](../src/induction.cpp) of P4a, now for several assertions and with resets. A proposal that fails its check ends the run with exit code 3. [README](../README.md#search-for-an-invariant-experimental) and [FAQ Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports) describe the output.
@@ -316,6 +316,10 @@ For a single query, the default solver of Z3 5.3.3 chooses a strategy of its own
 Step 1 settled all eight proof exercises of the handbook and the 17 designs of the shared tests that the mode accepts with all their assertions.
 
 [The tests](../tests/invariants.py) now also draw assumptions about registers and walks through up to 16 states that an assumption can stop. All verdicts and first illegal samples of 4,500 designs (seeds 1 to 10, 150 of each of three kinds) matched enumeration: 2,510 with an invariant, 1,025 failures and 965 contradictions, of which 172 in the walks came after sample 8. A repeated sample was the evidence for 263 invariants. Yices again answered `unsat` to every query. kirimasim 0.7.1 reproduced the failures of 1,200 designs with resets or walks (seeds 31 to 35 and 1226) that need no value from outside a memory. Tests detected eleven more deliberate errors, among them a dead end taken as a continuation, choices that share one next state although a reset changes it, and a repetition that ignores the inputs.
+
+**The same for k-induction, 2026-12-23.** `--k-induct` saw a contradiction only within its base, so it reported `ALL_UNSAT` at K=2 for a design whose paths all end before sample 12. It now looks for a path without an end once the base and all steps are `UNSAT`, and gives `INCONSISTENT` or `INCONCLUSIVE` otherwise. Step 1 may use the assertions, because they then hold at every legal sample. It takes only those that the step checks at a single sample. One such assertion can exclude an unreachable state from which no path goes on.
+
+All eight proof exercises of the handbook and the control in the shared `guard.sv` still give `ALL_UNSAT`. Verdicts and first illegal samples of 2,400 designs matched enumeration in the tests for [several assertions](../tests/k_together.py) and for [resets](../tests/k_resets.py) (seeds 1 to 8, 150 each): 937 `ALL_UNSAT`, 365 `STEP_SAT`, 747 `BASE_FAILED` and 351 `INCONSISTENT`, 94 of them after the base. The walks in the invariant test (seeds 1 to 10, 150 each) added 305 contradictions after the base. Yices answered `unsat` to every query for step 1. The tests detected ten deliberate errors in this part, among them a use of assertions that span two samples and a reason taken from the shorter base. An eleventh changes no verdict: if a time limit stops a step, it still looks for a path without an end.
 
 ### P6 Performance, portability, resource limits, distribution audit
 

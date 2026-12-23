@@ -203,6 +203,9 @@ struct Result {
     int firstIllegal = -1;
     std::optional<Stop> pathStop;
     std::vector<Finding> findings;
+
+    // Every goal was searched to the full depth and none was reached.
+    bool allUnsat() const;
 };
 
 Model readDesign(const std::string &top, const std::string &source);
