@@ -19,12 +19,11 @@
 | `logic [1:0][3:0] q`、`struct`、`union`、`real` | 不可 | 1 次元のベクターに分ける |
 | 宣言の初期値 `logic q = 0;` | 可 | 定数式に限る。初期値がなければ、任意の値から始まる |
 | `initial` | 不可 | 宣言の初期値を使う |
-| `enum` | 可 | モジュールの中で宣言する。`trace` には基底型のビットが入る |
-| `enum` 以外の `typedef` | 条件付き | モジュールの外なら可、中では不可 |
+| `enum` | 可 | `trace` には基底型のビットが入る |
+| `typedef` | 可 | モジュールの中、手前、package のどこでもよい。型そのものは、この表にあるものに限る |
 | `parameter`、`localparam` | 可 | 整数に限る。子では上書きできる。型のパラメーターは不可 |
-| package や `$unit` の型と、範囲に使う定数 | 可 | `p::word_t`、`logic [p::N-1:0]` |
-| package や `$unit` の定数と列挙値を式で使う | 不可 | モジュールの中の `localparam` で受ける |
-| `import p::*;` | 条件付き | モジュールの外なら可、中と見出しでは不可 |
+| package や `$unit` の型、定数、列挙値 | 可 | `p::word_t`、`p::N`、`p::RUN` |
+| `import p::*;`、`import p::RUN;` | 可 | モジュールの手前、見出し、中のどこでもよい |
 | package や `$unit` の信号 | 不可 | |
 | `inout`、配列のポート、interface | 不可 | |
 
@@ -56,7 +55,7 @@
 | `if`、`case`、`for` | 可 | `case` は最初に一致した項目を選ぶ |
 | `y[0] = a;`、`y[3:1] = b;`、`assign y[0] = a;` | 可 | 1 つのビットを駆動できるのは 1 か所だけ。別々のビットなら、別々の `assign` やブロックで駆動できる。1 つのベクトルに、レジスタのビットと組合せ論理のビットは混ぜられない |
 | 変数 `i` を使う `y[i] = a;` | 可 | `always_comb` の中に限る。`i` のどの値も `y` の範囲に入ること。`i` がループ変数の場合も含めて、ほかの場所で `y` を駆動しないこと |
-| 代入先の連接 `{c, s} = …;` | 不可 | 信号ごとに代入する |
+| 代入先の連接 `{c, s} = …;`、`assign {c, q[1:0]} = …;` | 可 | 右辺を先に読む。同じビットは 1 回だけ書ける。添字は定数に限る |
 | 値が決まらない経路（ラッチ）、`always_latch` | 不可 | 先に既定値を代入する |
 | 代入より前に、同じブロックの出力を読む | 不可 | |
 | 組合せループ | 不可 | `y[1]` が `y[0]` に依存する形は、別々の `assign` で駆動する場合と、1 つのブロックの中だけで完結する場合に使える。ブロックの外を通って同じベクトルの別のビットに戻る経路は、ループとみなす |
@@ -114,8 +113,9 @@
 |---|---|---|
 | 子のインスタンス、`.clk`、`.*` | 可 | 子の `clk` はトップの `clk` に直接つなぐ |
 | 入力ポートへの式 `.d({a, b})` | 可 | |
-| 出力ポート | 条件付き | 幅、符号、範囲が同じ信号全体につなぐ。親での名前で 1 回だけ記録する |
-| `.q(bus[1:0])`、`.q({h, l})`、`.q()`、省略 | 不可 | |
+| 出力ポート `.q(w)` | 可 | `w` と幅、符号、範囲が同じなら 1 つの信号とみなし、親での名前で記録する |
+| `.q(bus[1:0])`、`.q({h, l})`、幅や符号の違う `.q(w)` | 可 | ポートからの `assign` と同じ。ポートは `u.q` の名前で記録する |
+| 出力の `.q()` と、接続の省略 | 可 | 入力は必ずつなぐ |
 | `generate` の `for` と `if` | 可 | |
 | インスタンス配列 `u[1:0]`、`bind` | 不可 | |
 | 式の中の階層参照 `u.q` | 不可 | アサーションを子モジュールの中に置く |
@@ -182,13 +182,8 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 拒否される書き方 | 表示 | 書き換え方 |
 |---|---|---|
 | `assign y[0] = a;` と `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` と `assign y = {r, a};` |
-| `assign {c, s} = 5'(a) + 5'(b);` | `expected a signal` | `assign t = 5'(a) + 5'(b);`、`assign c = t[4];`、`assign s = t[3:0];` |
-| `.q({h, l})`、`.q(bus[1:0])` | `child output requires a matching whole signal` | 同じ幅の信号で受け、`assign` で分ける |
-| `.full()` | `unconnected port: full` | `logic unused;` を宣言してつなぐ |
-| `import p::*;`（モジュールの中） | `unsupported module member` | モジュールの前に移す |
-| 式の中の `p::RUN` | `expected an enum in the top module` | `localparam logic [1:0] RUN = p::RUN;` |
-| 式の中の `p::N` | `expected a signal in the top module …` | `localparam int N = p::N;` |
-| `typedef logic [3:0] w_t;`（モジュールの中） | `only enum type declarations` | モジュールの前に移す |
+| 変数 `i` を使う `{c, q[i]} = …;` | `expected a constant index in a concatenation` | `t = …;`、`c = t[1];`、`q[i] = t[0];` |
+| 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |
 | `initial q = 0;` | `clocked RTL or labelled SVA required` | `logic q = 0;` |
 | `a << 1` | `unsupported binary operand widths` | `{a[2:0], 1'b0}` |
 | `a << b` | `unsupported binary operation` | `case (b)` で値ごとに連接を選ぶ |

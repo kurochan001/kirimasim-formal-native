@@ -50,7 +50,10 @@ def main():
             ("  wire w = a\n    && /*^*/$rose(b);", "sampled functions require a previous sample"),
             (vector + "  always_comb begin\n    q = 0;\n    for (int i = 0; i < 2; i++)\n"
              "      if (a) q[/*^*/x +: 2] = x;\n  end", "expected a constant index"),
-            (vector + "  assign /*^*/{q[3:1], q[0]} = 4'd0;", "expected a signal"),
+            (vector + "  assign {/*^*/q[3:1], q[1:0]} = 5'd0;",
+             "a concatenation may assign one bit twice: q"),
+            (vector + "  always_comb begin\n    q = 0;\n    {q[0], /*^*/q[x]} = x;\n  end",
+             "expected a constant index in a concatenation"),
             (vector + "  always_comb begin\n    q[3:1] = 0;\n    q[0] = ^/*^*/q;\n  end",
              "read before blocking assignment: q"),
             (vector + "  always_ff @(posedge clk) begin\n    q <= 0;\n    /*^*/q += 1;\n  end",
@@ -180,10 +183,10 @@ def main():
     for text, message in (
             (child.format(body="/*^*/d ** 2") + use.format(d="a", q="w"),
              "unsupported binary operand widths"),
-            (child.format(body="d") + use.format(d="a", q="/*^*/{w}"),
-             "child output requires a matching whole signal"),
-            (child.format(body="d") + use.format(d="a", q="").replace("c u", "c /*^*/u"),
-             "unconnected port: q")):
+            (child.format(body="d") + use.format(d="a", q="{w, /*^*/a}"),
+             "invalid combinational assignment target"),
+            (child.format(body="d") + use.format(d="", q="w").replace("c u", "c /*^*/u"),
+             "unconnected input: d")):
         line, column = place(text)
         got = rejection(exe, {"m.sv": text})
         check(got == f"invalid or unsupported: {message} (m.sv:{line}:{column})\n", (text, got))

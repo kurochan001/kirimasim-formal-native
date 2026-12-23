@@ -233,7 +233,16 @@ Tests detected eleven deliberate errors, among them running a loop step before t
 
 The [test](../tests/partial.py) compares random designs with an interpreter that shares no code with the checker, for all 32 inputs each. 2,000 designs (seeds 31 to 38, 250 each) also matched simulation with kirimasim 0.7.1 (`e7a1e0c8ec14`). It detected eleven deliberate errors, such as a reversed bit order, a missed bit that only one side of an `if` assigns, a lost sign and a missed second driver. The reports of the 429 shared cases are byte for byte the same as before. A [generated register block](https://github.com/kurochan001/kirimasim-uvm-template/blob/1c39c8a3f1a06a0536f8687148ea11093521e854/tests/reuse/generated/timer_regs.sv) is accepted too, and its verdicts and hit samples at depth 16 match the fork.
 
-A concatenation as the target, as in `{c, s} = …`, and a vector that mixes bits of registers and of combinational logic are still rejected.
+A vector that mixes bits of registers and of combinational logic is still rejected.
+
+**Connections, concatenations and packages, 2026-12-24.** Three requests from kirimasim-uvm-template are done.
+
+- **Open outputs** ([issue #16](https://github.com/kurochan001/kirimasim-formal-native/issues/16)). The port stays a signal of the child, such as `u.full`, and nothing reads it. An open input is still rejected, because its value would be unknown.
+- **Outputs connected to anything** ([issue #17](https://github.com/kurochan001/kirimasim-formal-native/issues/17)). If width, sign and range agree, port and signal remain one value, so existing reports do not change. Every other connection is a continuous assignment from the port, with the conversion that slang determines.
+- **Concatenations as targets**, in `assign`, `always_comb` and `always_ff`. All parts take their value from the right-hand side as it was before the assignment. A simulator may write the parts in any order, so no bit may appear twice, and in `always_comb` an index may not be a variable.
+- **Packages** ([issue #18](https://github.com/kurochan001/kirimasim-formal-native/issues/18)). Imports may stand anywhere, and constants and enum values work in expressions. Signals of a package are still rejected.
+
+The [random designs](../tests/partial.py) now assign to concatenations and connect outputs of children with other widths and signs. 1,600 of them (seeds 303 to 306, 400 each) matched the interpreter on all 32 inputs, and another 180 also matched simulation with kirimasim 0.7.1. Tests detected 21 deliberate errors. The [tests of instances](../tests/instances.py) had expected only that a design is rejected. A second top module was the actual reason in all nine cases, so they now name the reason that they expect.
 
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).

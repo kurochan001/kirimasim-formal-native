@@ -294,13 +294,13 @@ Unsupported syntax is rejected with exit code 2 before solving. It is never igno
 
 | Area | Accepted | Main limits |
 | --- | --- | --- |
-| [Types and ports](docs/supported-syntax.md#modules-and-types) | Integral types and one-dimensional packed vectors of 1–4096 bits, `enum`, integral parameters | One top and one `clk`. No structures or multidimensional packed arrays |
+| [Types and ports](docs/supported-syntax.md#modules-and-types) | Integral types and one-dimensional packed vectors of 1–4096 bits, `enum`, integral parameters, packages | One top and one `clk`. No structures or multidimensional packed arrays |
 | [Expressions](docs/supported-syntax.md#expressions) | Addition, subtraction, comparisons, logical and bitwise operations, concatenation, fixed ranges, a variable bit inside the range | No multiplication, division or shift of signals, no X or Z |
 | [Combinational logic](docs/supported-syntax.md#combinational-logic) | `assign`, `always_comb`, `if`, `case`, `for` | One driver for each bit. No latches or loops |
 | [Clocked logic](docs/supported-syntax.md#clocked-logic) | Nonblocking assignments at `@(posedge clk)`, partial updates | Every bit needs a driver |
 | [Asynchronous reset](docs/supported-syntax.md#asynchronous-reset) | One per process, from inputs and register bits | None that needs several signals at once |
 | [Memories](docs/supported-syntax.md#memories) | Internal, one dimension, up to 256 words | No initial values or whole-array assignments |
-| [Hierarchy](docs/supported-syntax.md#hierarchy) | Child instances, `generate` | Connect each output to a whole signal |
+| [Hierarchy](docs/supported-syntax.md#hierarchy) | Child instances with any connection, open outputs, `generate` | No instance arrays, no `bind`, no references such as `u.q` |
 | [Assertions](docs/supported-syntax.md#assertions) | `\|->`, `\|=>`, `##N`, `[*M]`, `$past` and similar, `disable iff`, immediate assertions | No sequences of variable length, no assertions without a label |
 
 Keep these points in mind when you read a verdict.

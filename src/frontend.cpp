@@ -117,6 +117,8 @@ struct Reader {
     // $past reads no sample before 0 if these guards are false there.
     std::vector<std::pair<ExprId, slang::SourceLocation>> sampledGuards;
     unsigned sampledCalls = 0;
+    // The output of a child whose connection is being read.
+    const Symbol *port = nullptr;
     bool sampledBranch = false, resetBlock = false, resetBranch = false;
 
     string nameOf(const Expression &e, bool writing = false) const {
@@ -202,6 +204,64 @@ struct Reader {
         auto value = constant(expr);
         require(value.isInteger(), message);
         return literal(type, value.integer());
+    }
+
+    // What an assignment writes, with the offset in the assigned value. Only a
+    // concatenation such as {carry, sum} has more than one target.
+    struct Target {
+        const Expression &expr;
+        unsigned offset;
+    };
+
+    static std::vector<Target> targets(const Expression &left) {
+        std::vector<Target> result;
+        unsigned offset = 0;
+        auto visit = [&](auto &self, const Expression &e) -> void {
+            if (auto concat = e.as_if<ConcatenationExpression>()) {
+                for (auto part : concat->operands() | std::views::reverse)
+                    self(self, *part);
+                return;
+            }
+            Place place(e.sourceRange);
+            result.push_back({e, offset});
+            offset += typeOf(*e.type).width;
+        };
+        visit(visit, left);
+        return result;
+    }
+
+    // The bits of the assigned value that one of several targets receives. Within a
+    // concatenation, read only the operands that hold them. In {y, z} = {z, x} the value of
+    // y depends on z, but not on itself.
+    ExprId valueFor(const Target &target, ExprId value, bool several) {
+        if (!several) return value;
+        return part(value, target.offset, typeOf(*target.expr.type).width);
+    }
+
+    ExprId part(ExprId value, unsigned offset, unsigned width) {
+        if (offset == 0 && width == model.expressions.at(value).type.width) return value;
+        const BitType type{width, false, static_cast<int>(width) - 1, 0};
+        auto concat = std::get_if<Concat>(&model.expressions.at(value).value);
+        if (!concat || concat->repeat != 1) return model.add(type, Select{value, offset});
+        Concat result;
+        unsigned low = 0;
+        for (auto operand : std::vector(concat->parts) | std::views::reverse) {
+            const auto high = low + model.expressions.at(operand).type.width;
+            const auto first = std::max(low, offset), last = std::min(high, offset + width);
+            if (first < last)
+                result.parts.insert(result.parts.begin(), part(operand, first - low, last - first));
+            low = high;
+        }
+        if (result.parts.size() == 1) return result.parts.front();
+        return model.add(type, std::move(result));
+    }
+
+    // A simulator may assign the parts of a concatenation in any order.
+    using Written = std::set<std::pair<string, unsigned>>;
+    static void once(Written &written, const string &name, const Slice &dest) {
+        for (unsigned i = dest.offset; i < dest.offset + dest.width; ++i)
+            require(written.emplace(name, i).second,
+                    "a concatenation may assign one bit twice: " + name);
     }
 
     Slice slice(const Expression &e, bool past = false) {
@@ -425,19 +485,16 @@ struct Reader {
         if (auto n = e.as_if<IntegerLiteral>()) return literal(type, n->getValue());
         if (auto n = e.as_if<UnbasedUnsizedIntegerLiteral>()) return literal(type, n->getValue());
         if (auto ref = e.as_if<NamedValueExpression>()) {
-            if (auto item = ref->symbol.as_if<EnumValueSymbol>()) {
-                auto scope = item->getParentScope();
-                require(scope && (hierarchy.contains(scope) ||
-                                  (scope->asSymbol().kind == SymbolKind::EnumType &&
-                                   hierarchy.contains(scope->asSymbol().getParentScope()))),
-                        "expected an enum in the top module");
+            // Constants may come from a package. Signals may not, see Hierarchy::path.
+            if (auto item = ref->symbol.as_if<EnumValueSymbol>())
                 return literal(type, item->getValue().integer());
+            if (auto p = ref->symbol.as_if<ParameterSymbol>()) {
+                require(p->getValue().isInteger(), "expected a known integral parameter");
+                return literal(type, p->getValue().integer());
             }
             if (auto value = bindings ? bindings->findLocal(&ref->symbol) : nullptr)
                 return literal(type, value->integer());
             auto name = nameOf(e);
-            if (auto p = ref->symbol.as_if<ParameterSymbol>())
-                return literal(type, p->getValue().integer());
             require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
                     "unknown signal or clock used as data: " + name);
             if (auto value = combinationalBits(name, type, 0)) return *value;
@@ -487,6 +544,13 @@ struct Reader {
                             return *value;
             return model.add(type, Select{expression(part.base, past), part.offset, part.bit});
         }
+        if (e.kind == ExpressionKind::EmptyArgument) {
+            // slang leaves the value of a connected output empty.
+            require(port, "expected an argument");
+            auto name = hierarchy.name(*port);
+            if (auto value = combinationalBits(name, type, 0)) return *value;
+            return model.add(type, name);
+        }
         if (auto call = e.as_if<CallExpression>()) {
             require(call->isSystemCall() && call->arguments().size() == 1, "unsupported call");
             auto function = call->getSubroutineName();
@@ -511,27 +575,59 @@ struct Reader {
                 "multiple combinational drivers for " + name);
     }
 
-    void continuous(const ContinuousAssignSymbol &symbol, const Drives &driven) {
+    // An assign statement, or the connection of a child's output.
+    struct Continuous {
+        const AssignmentExpression &assignment;
+        const Symbol *output = nullptr;
+    };
+
+    static Continuous assignmentOf(const ContinuousAssignSymbol &symbol) {
         Place place(symbol.getAssignment().sourceRange);
         auto a = symbol.getAssignment().as_if<AssignmentExpression>();
         require(a && !symbol.getDelay() && !a->timingControl && !a->isCompound() &&
                     !a->isNonBlocking() && !symbol.getDriveStrength().first &&
                     !symbol.getDriveStrength().second,
                 "expected a continuous assignment without delay or strength");
-        const auto &[name, bits] = *driven.begin();
-        frontend::Bits value(static_cast<unsigned>(bits.size()));
-        auto dest = slice(a->left());
-        auto rhs = expression(a->right());
-        require(!dest.bit && model.expressions.at(rhs).type.width == dest.width,
-                "combinational assignment width mismatch");
-        value.assign(dest.offset, dest.width, rhs);
-        defineBits(name, bits, value);
+        return {*a};
+    }
+
+    void continuous(const Continuous &one, const Drives &driven) {
+        const auto &a = one.assignment;
+        Place place(a.sourceRange);
+        std::map<string, frontend::Bits> values;
+        for (const auto &[name, bits] : driven)
+            values.emplace(name, static_cast<unsigned>(bits.size()));
+        const auto parts = targets(a.left());
+        std::vector<Slice> places;
+        Written written;
+        for (const auto &target : parts) {
+            Place part(target.expr.sourceRange);
+            places.push_back(slice(target.expr));
+            require(!places.back().bit, "expected a constant index in a continuous assignment");
+            once(written, nameOf(places.back().base), places.back());
+        }
+        port = one.output;
+        auto rhs = expression(a.right());
+        port = nullptr;
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            auto value = valueFor(parts[i], rhs, parts.size() > 1);
+            require(model.expressions.at(value).type.width == places[i].width,
+                    "combinational assignment width mismatch");
+            values.at(nameOf(places[i].base)).assign(places[i].offset, places[i].width, value);
+        }
+        for (const auto &[name, bits] : driven)
+            defineBits(name, bits, values.at(name));
     }
 
     // Record the bits that a combinational assignment can write. A selection that is not
     // constant, also in a loop, counts as the whole signal. The standard uses the same rule
     // for the variables that no other process may write.
-    void claim(const Expression &target) {
+    void claim(const Expression &left) {
+        for (const auto &target : targets(left))
+            claimPart(target.expr);
+    }
+
+    void claimPart(const Expression &target) {
         Place place(target.sourceRange);
         auto base = &target;
         bool fixed = true;
@@ -751,18 +847,37 @@ struct Reader {
             auto a = st->expr.as_if<AssignmentExpression>();
             require(a && !a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected a blocking assignment without delay");
-            auto dest = slice(a->left());
-            auto name = nameOf(dest.base, true);
-            require(locals.contains(name) && !loopVariables.contains(name),
-                    "invalid combinational assignment target");
-            auto rhs = expression(a->right());
-            require(model.expressions.at(rhs).type.width == (dest.bit ? 1u : dest.width),
-                    "blocking assignment width mismatch");
-            auto &value = locals.at(name);
-            if (dest.bit) return value.assign(model, dest.offset, dest.width, *dest.bit, rhs);
-            if (&dest.base == &a->left())
-                rhs = model.add(model.states.at(name), Unary{Unary::Convert, rhs});
-            value.assign(dest.offset, dest.width, rhs);
+            const auto parts = targets(a->left());
+            std::vector<std::pair<string, Slice>> places;
+            Written written;
+            for (const auto &target : parts) {
+                Place part(target.expr.sourceRange);
+                auto dest = slice(target.expr);
+                auto name = nameOf(dest.base, true);
+                require(locals.contains(name) && !loopVariables.contains(name),
+                        "invalid combinational assignment target");
+                if (parts.size() > 1) {
+                    // The other parts could change the index.
+                    require(!dest.bit, "expected a constant index in a concatenation");
+                    once(written, name, dest);
+                }
+                places.emplace_back(std::move(name), std::move(dest));
+            }
+            const auto rhs = expression(a->right());
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                const auto &[name, dest] = places[i];
+                auto part = valueFor(parts[i], rhs, parts.size() > 1);
+                require(model.expressions.at(part).type.width == (dest.bit ? 1u : dest.width),
+                        "blocking assignment width mismatch");
+                auto &value = locals.at(name);
+                if (dest.bit) {
+                    value.assign(model, dest.offset, dest.width, *dest.bit, part);
+                    continue;
+                }
+                if (&dest.base == &parts[i].expr)
+                    part = model.add(model.states.at(name), Unary{Unary::Convert, part});
+                value.assign(dest.offset, dest.width, part);
+            }
         } else
             throw std::invalid_argument("unsupported combinational statement");
     }
@@ -837,18 +952,33 @@ struct Reader {
             require(a && a->isNonBlocking() && !a->timingControl && !a->isCompound(),
                     "expected nonblocking assignment without delay");
             require(!sampledBranch, "sampled functions cannot control an assignment");
-            auto dest = slice(a->left());
-            auto rhs = expression(a->right());
-            require(model.expressions.at(rhs).type.width == (dest.bit ? 1u : dest.width),
-                    "assignment width mismatch");
+            const auto parts = targets(a->left());
+            std::vector<Slice> places;
+            for (const auto &target : parts) {
+                Place part(target.expr.sourceRange);
+                places.push_back(slice(target.expr));
+            }
+            const auto rhs = expression(a->right());
             const auto first = model.updates.size();
-            if (auto sel = dest.base.as_if<ElementSelectExpression>();
-                sel && sel->value().type->isUnpackedArray()) {
-                auto words = memory(*sel, false);
-                for (unsigned i = 0; i < words.names.size(); ++i)
-                    write(words.names[i], dest, process, words.enable(model, guard, i), rhs);
-            } else {
-                write(nameOf(dest.base, true), dest, process, guard, rhs);
+            Written written;
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                Place target(parts[i].expr.sourceRange);
+                const auto &dest = places[i];
+                const auto value = valueFor(parts[i], rhs, parts.size() > 1);
+                require(model.expressions.at(value).type.width == (dest.bit ? 1u : dest.width),
+                        "assignment width mismatch");
+                if (auto sel = dest.base.as_if<ElementSelectExpression>();
+                    sel && sel->value().type->isUnpackedArray()) {
+                    auto words = memory(*sel, false);
+                    for (unsigned j = 0; j < words.names.size(); ++j) {
+                        if (parts.size() > 1) once(written, words.names[j], dest);
+                        write(words.names[j], dest, process, words.enable(model, guard, j), value);
+                    }
+                } else {
+                    auto name = nameOf(dest.base, true);
+                    if (parts.size() > 1) once(written, name, dest);
+                    write(name, dest, process, guard, value);
+                }
             }
             if (resetBranch)
                 for (const auto &update : model.updates | std::views::drop(first))
@@ -1116,17 +1246,16 @@ struct Reader {
         hierarchy.read(body);
         std::vector<const Statement *> comb;
         std::vector<std::pair<const Statement *, const SignalEventControl *>> blocks;
-        std::vector<const ContinuousAssignSymbol *> assigns;
+        std::vector<Continuous> assigns;
         std::map<string, const Expression *> nets;
         std::vector<const BlockStatement *> properties;
         for (auto member : hierarchy.members) {
             const auto &s = *member;
             Place place(s.location);
-            if (auto alias = s.as_if<TypeAliasType>()) {
-                require(alias->isEnum(), "only enum type declarations");
-                typeOf(*alias);
+            // The type is checked where a signal uses it. slang resolves imported names.
+            if (s.kind == SymbolKind::TypeAlias || s.kind == SymbolKind::ExplicitImport ||
+                s.kind == SymbolKind::WildcardImport)
                 continue;
-            }
             if (auto item = s.as_if<TransparentMemberSymbol>()) {
                 require(item->wrapped.kind == SymbolKind::EnumValue, "expected an enum item");
                 continue;
@@ -1188,7 +1317,7 @@ struct Reader {
                 continue;
             }
             if (auto a = s.as_if<ContinuousAssignSymbol>()) {
-                assigns.push_back(a);
+                assigns.push_back(assignmentOf(*a));
                 continue;
             }
             auto p = s.as_if<ProceduralBlockSymbol>();
@@ -1220,12 +1349,10 @@ struct Reader {
             claims();
             driven.push_back({std::move(drives), range.start()});
         };
-        for (auto symbol : assigns)
-            record(symbol->getAssignment().sourceRange, [&] {
-                auto a = symbol->getAssignment().as_if<AssignmentExpression>();
-                require(a, "expected a continuous assignment");
-                claim(a->left());
-            });
+        for (auto [symbol, assignment] : hierarchy.connections)
+            assigns.push_back({*assignment, symbol});
+        for (const auto &one : assigns)
+            record(one.assignment.sourceRange, [&] { claim(one.assignment.left()); });
         for (auto block : comb)
             record(block->sourceRange, [&] { outputs(*block); });
         for (auto &[name, init] : nets)
@@ -1238,7 +1365,7 @@ struct Reader {
         for (auto &[name, init] : nets)
             if (init) define(name, expression(*init));
         for (std::size_t i = 0; i < assigns.size(); ++i)
-            continuous(*assigns[i], driven[i].drives);
+            continuous(assigns[i], driven[i].drives);
         auto netlist = model.definitions;
         for (std::size_t i = 0; i < comb.size(); ++i)
             lowerCombinational(*comb[i], driven[assigns.size() + i].drives);

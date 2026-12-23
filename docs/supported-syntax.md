@@ -19,12 +19,11 @@ Each "yes" and "no" below was confirmed with a small design on 2026-12-23. If yo
 | `logic [1:0][3:0] q`, `struct`, `union`, `real` | No | Split it into one-dimensional vectors |
 | Declaration initializer `logic q = 0;` | Yes | A constant expression. Without one, the register starts with any value |
 | `initial` | No | Use a declaration initializer |
-| `enum` | Yes | Declared inside the module. `trace` holds the bits of the base type |
-| `typedef` of anything else | Depends | Yes outside a module, no inside |
+| `enum` | Yes | `trace` holds the bits of the base type |
+| `typedef` | Yes | In a module, before it or in a package. The type itself must be one of this table |
 | `parameter`, `localparam` | Yes | Integral. Children can be overridden. No type parameters |
-| Types of a package or `$unit`, and constants used in a range | Yes | `p::word_t`, `logic [p::N-1:0]` |
-| Constants and enum values of a package or `$unit` in an expression | No | Copy them to a `localparam` in the module |
-| `import p::*;` | Depends | Yes outside a module, no inside it or in its header |
+| Types, constants and enum values of a package or `$unit` | Yes | `p::word_t`, `p::N`, `p::RUN` |
+| `import p::*;`, `import p::RUN;` | Yes | Before a module, in its header or inside it |
 | Signals of a package or `$unit` | No | |
 | `inout`, array ports, interfaces | No | |
 
@@ -56,7 +55,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `if`, `case`, `for` | Yes | A `case` takes the first matching item |
 | `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector |
 | `y[i] = a;` with a variable `i` | Yes | In `always_comb` only. Every value of `i` must be an index of `y`. No other process may drive `y`, also if `i` is a loop variable |
-| `{c, s} = …;` as a target | No | Assign each signal on its own |
+| `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice, and an index must be constant |
 | A path that leaves a value open (a latch), `always_latch` | No | Assign a default first |
 | Reading an output of a block before assigning it there | No | |
 | Combinational loops | No | `y[1]` may depend on `y[0]` if separate `assign` statements drive them, or within one block. A path that leaves a block and returns to another bit of the same vector counts as a loop |
@@ -70,7 +69,7 @@ The checker uses the values after all signals have settled. A simulator can fail
 |---|---|---|
 | `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | One clock, named `clk` |
 | `negedge clk`, several clocks, clock gating | No | |
-| `q <= d;`, `q[3:1] <= …;`, `q[i] <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins |
+| `q <= d;`, `q[3:1] <= …;`, `q[i] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | A driver for every bit | Required | One bit without a driver is rejected. Separate processes must drive different bits |
 | `if`, `case`, `begin … end` | Yes | |
 | `unique if`, `priority if` | Yes | Treated as a plain `if`. Violations of the qualifier are not checked |
@@ -114,8 +113,9 @@ Each word appears in `trace` under a name such as `mem[0]`.
 |---|---|---|
 | Child instances, `.clk`, `.*` | Yes | Connect the `clk` of a child directly to the `clk` of the top |
 | An expression at an input, `.d({a, b})` | Yes | |
-| Output ports | Depends | Connect a whole signal of the same width, sign and range. It is recorded once, under the name in the parent |
-| `.q(bus[1:0])`, `.q({h, l})`, `.q()`, omitted | No | |
+| `.q(w)` at an output | Yes | If `w` has the same width, sign and range, both are one signal, recorded under the name in the parent |
+| `.q(bus[1:0])`, `.q({h, l})`, `.q(w)` with another width or sign | Yes | Works like `assign` from the port. The port is recorded as `u.q` |
+| `.q()` or no connection at an output | Yes | An input must be connected |
 | `for` and `if` in `generate` | Yes | |
 | Instance arrays `u[1:0]`, `bind` | No | |
 | Hierarchical references in expressions, `u.q` | No | Put the assertion inside the child module |
@@ -182,13 +182,8 @@ The checker accepts every form in the right column.
 | Rejected | Message | Write instead |
 |---|---|---|
 | `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
-| `assign {c, s} = 5'(a) + 5'(b);` | `expected a signal` | `assign t = 5'(a) + 5'(b);`, `assign c = t[4];`, `assign s = t[3:0];` |
-| `.q({h, l})`, `.q(bus[1:0])` | `child output requires a matching whole signal` | Connect a signal of the same width and split it with `assign` |
-| `.full()` | `unconnected port: full` | Declare `logic unused;` and connect it |
-| `import p::*;` inside a module | `unsupported module member` | Move it before the module |
-| `p::RUN` in an expression | `expected an enum in the top module` | `localparam logic [1:0] RUN = p::RUN;` |
-| `p::N` in an expression | `expected a signal in the top module …` | `localparam int N = p::N;` |
-| `typedef logic [3:0] w_t;` inside a module | `only enum type declarations` | Move it before the module |
+| `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
+| `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
 | `initial q = 0;` | `clocked RTL or labelled SVA required` | `logic q = 0;` |
 | `a << 1` | `unsupported binary operand widths` | `{a[2:0], 1'b0}` |
 | `a << b` | `unsupported binary operation` | Select a concatenation for each value with `case (b)` |

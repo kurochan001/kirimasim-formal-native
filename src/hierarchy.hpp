@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace slang::ast {
+class AssignmentExpression;
 class Expression;
 class InstanceSymbol;
 class Scope;
@@ -34,6 +35,9 @@ class Hierarchy {
     std::set<const Symbol *> inputs;
     std::set<const Symbol *> childOutputs;
     std::map<const Symbol *, const slang::ast::Expression *> childInputs;
+    // Outputs that do not share one value with a whole signal of the parent. The connection
+    // is a continuous assignment from the port.
+    std::vector<std::pair<const Symbol *, const slang::ast::AssignmentExpression *>> connections;
 
     void read(const Scope &top);
     bool contains(const Scope *scope) const { return paths.contains(scope); }

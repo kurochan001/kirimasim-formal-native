@@ -200,6 +200,9 @@ def deposit_types(args, tmp):
 module part(input logic clk, output level_t level);
   always_ff @(posedge clk) if (level == 3'd1) level <= level_t'(3'd6);
 endmodule
+module split(input logic clk, go, output logic [1:0] pair);
+  always_ff @(posedge clk) if (go) pair <= ~pair;
+endmodule
 module kinds(input logic clk, go);
   typedef enum logic [1:0] {IDLE, RUN, WAIT} state_t;
   typedef enum logic {OFF, ON} flag_t;
@@ -214,6 +217,8 @@ module kinds(input logic clk, go);
   // kirimasim cannot sample a word of a memory in an assertion.
   wire [1:0] first = queue[0], last = queue[1];
   part u(.clk, .level);
+  wire high, low;
+  split v(.clk, .go, .pair({high, low}));
   for (genvar i = 0; i < 2; i++) begin : lane
     state_t own;
     always_ff @(posedge clk) if (go) own <= RUN;
@@ -226,7 +231,7 @@ module kinds(input logic clk, go);
   always @(posedge clk) if (go) queue[0] <= WAIT;
   seen: cover property (@(posedge clk) go && state == WAIT && flag == OFF && first == RUN &&
     last == IDLE && level == 3'd1 && number == -5'sd3 && rising == 4'b1010 && count == -7 &&
-    !single ##1 1'b1);
+    !single && high && !low ##1 1'b1);
 endmodule
 """)
     result = subprocess.run([args.native, "--details", "kinds", "3", source, tmp / "kinds"],
@@ -235,7 +240,9 @@ endmodule
     report, dest = tmp / "kinds" / "report.json", tmp / "kinds" / "export"
     signals = json.loads(report.read_text())["signals"]
     states = [name for name, meta in signals.items() if meta["kind"] == "state"]
-    check(len(states) == 11 and signals["level"]["storage"] == "u.level", signals)
+    # An output that is split keeps the name of the port.
+    check(len(states) == 12 and signals["level"]["storage"] == "u.level" and
+          "storage" not in signals["v.pair"], signals)
     deposit = [arg for name in states for arg in ("--deposit", name)]
     invoke(report, "seen", dest, *deposit)
     compiles(args.native, source, dest)
