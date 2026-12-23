@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "induction.hpp"
+#include "signals.hpp"
 #include "versions.hpp"
 #include <algorithm>
 #include <charconv>
@@ -26,7 +27,9 @@ constexpr std::string_view usage =
     "  --details             Include reasons, budgets, signal types and versions\n"
     "  --query-timeout-ms N  Limit each solver query (default 3000 ms)\n"
     "  --total-timeout-s N   Limit elapsed search time from startup (default unlimited)\n"
-    "Both limits require positive integers and enable --details.\n";
+    "  --memory-limit-mb N   End the search once Z3 holds N MiB (default unlimited)\n"
+    "The limits require positive integers and enable --details. SIGINT, SIGTERM, SIGHUP and\n"
+    "SIGXCPU end the search. The results so far are written before the process ends.\n";
 
 unsigned positive(std::string_view key, std::string_view text) {
     int n = 0;
@@ -67,11 +70,13 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         }
         auto split = arg.find('=');
         auto key = arg.substr(0, split);
-        if (key != "--query-timeout-ms" && key != "--total-timeout-s" && key != "--induct" &&
-            key != "--invariant" && key != "--k-induct" && key != "--find-invariant")
+        if (key != "--query-timeout-ms" && key != "--total-timeout-s" &&
+            key != "--memory-limit-mb" && key != "--induct" && key != "--invariant" &&
+            key != "--k-induct" && key != "--find-invariant")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
-            (key == "--total-timeout-s" && options.budget.totalSeconds))
+            (key == "--total-timeout-s" && options.budget.totalSeconds) ||
+            (key == "--memory-limit-mb" && options.budget.memoryMb))
             throw std::invalid_argument("repeated option: " + std::string(key));
         if (split == arg.npos && ++i == argc)
             throw std::invalid_argument("missing value for " + std::string(key));
@@ -94,8 +99,10 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (key == "--query-timeout-ms") {
             options.budget.queryMs = n;
             querySet = true;
-        } else {
+        } else if (key == "--total-timeout-s") {
             options.budget.totalSeconds = n;
+        } else {
+            options.budget.memoryMb = n;
         }
     }
     if (!options.kTargets.empty() &&
@@ -116,9 +123,15 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         throw std::invalid_argument("expected TOP DEPTH SOURCE.sv NEW_DIR (see --help)");
     return args;
 }
-} // namespace
 
-int main(int argc, char **argv) {
+// A signal still ends the process as usual before there is a place for results.
+void createOutput(const std::filesystem::path &dir) {
+    if (!std::filesystem::create_directory(dir))
+        throw std::invalid_argument("output directory already exists");
+    native::catchSignals();
+}
+
+int run(int argc, char **argv) {
     try {
         Command options;
         if (argc == 1) {
@@ -141,8 +154,7 @@ int main(int argc, char **argv) {
         if (options.target) {
             auto model = native::readDesign(args[0], args[1]);
             auto predicate = native::candidate(model, *options.target, options.invariant);
-            if (!std::filesystem::create_directory(args[2]))
-                throw std::invalid_argument("output directory already exists");
+            createOutput(args[2]);
             auto result = native::checkCandidate(model, predicate, options.budget);
             return native::reportInduction(model, predicate, result, options.budget, args[2]);
         }
@@ -151,16 +163,14 @@ int main(int argc, char **argv) {
             if (k > 255) throw std::invalid_argument("K must be 1..255");
             auto model = native::readDesign(args[0], args[2]);
             auto plan = native::prepareKInduction(model, options.kTargets);
-            if (!std::filesystem::create_directory(args[3]))
-                throw std::invalid_argument("output directory already exists");
+            createOutput(args[3]);
             auto result = native::kInduct(model, plan, k, options.budget);
             return native::reportKInduction(model, plan, k, result, options.budget, args[3]);
         }
         if (!options.proved.empty()) {
             auto model = native::readDesign(args[0], args[1]);
             auto plan = native::prepareKInduction(model, options.proved);
-            if (!std::filesystem::create_directory(args[2]))
-                throw std::invalid_argument("output directory already exists");
+            createOutput(args[2]);
             auto result = native::findInvariant(model, plan, options.budget);
             return native::reportInvariant(model, plan, result, options.budget, args[2]);
         }
@@ -170,8 +180,7 @@ int main(int argc, char **argv) {
         if (err != std::errc{} || end != raw.data() + raw.size() || depth < 2 || depth > 256)
             throw std::invalid_argument("depth must be 2..256 samples");
         auto model = native::readDesign(args[0], args[2]);
-        if (!std::filesystem::create_directory(args[3]))
-            throw std::invalid_argument("output directory already exists");
+        createOutput(args[3]);
         auto result = native::search(model, depth, options.budget);
         // Run diagnostics after the regular search so they cannot change its
         // solver state, witnesses or verdict. Both passes share the same deadline.
@@ -188,4 +197,11 @@ int main(int argc, char **argv) {
         std::cerr << "error: " << e.what() << '\n';
         return 3;
     }
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    const int code = run(argc, argv);
+    native::raiseCaughtSignal();
+    return code;
 }

@@ -133,10 +133,8 @@ Result search(const Model &model, int depth, const Budget &budget, SearchMode mo
     Result result;
     result.findings.resize(model.properties.size());
     for (int t = 0; t < depth; ++t) {
-        if (budget.expired(Budget::Clock::now())) {
-            result.pathStop = Stop::TotalTimeout;
-            break;
-        }
+        result.pathStop = budget.stopped();
+        if (result.pathStop) break;
         if (t == 8 && depth >= 32 && canFinishBound(model, targets, result, budget)) {
             for (const auto &target : targets) {
                 auto &finding = result.findings[target.index];
@@ -177,8 +175,8 @@ Result search(const Model &model, int depth, const Budget &budget, SearchMode mo
             solver.pop();
             if (answer) {
                 finding.checkedSamples = t + 1;
-            } else if (answer.error() == Stop::TotalTimeout) {
-                result.pathStop = Stop::TotalTimeout;
+            } else if (endsRun(answer.error())) {
+                result.pathStop = answer.error();
                 break;
             } else {
                 // This target has a gap. A later hit could no longer be called its first.

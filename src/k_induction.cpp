@@ -40,10 +40,8 @@ Obligation checkStep(const Model &model, const KPlan &plan, const Property &goal
     const int end = first + k;
     encoder.startAnywhere(solver);
     for (int t = 0; t <= end; ++t) {
-        if (budget.expired(Budget::Clock::now())) {
-            result.stop = Stop::TotalTimeout;
-            return result;
-        }
+        result.stop = budget.stopped();
+        if (result.stop) return result;
         if (t) encoder.transition(solver, t - 1);
         encoder.assume(solver, t);
         if (t < first) continue;

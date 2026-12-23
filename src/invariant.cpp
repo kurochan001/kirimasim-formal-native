@@ -56,7 +56,7 @@ std::string render(const Model &model, const Clause &clause) {
 // result is the one of a complete search to the returned depth, or zero if there
 // is no such search. Assumptions are checked first at each sample.
 int shorten(const Model &model, Result &base) {
-    if (base.firstIllegal >= 0 || base.pathStop == Stop::TotalTimeout) return 0;
+    if (base.firstIllegal >= 0 || (base.pathStop && endsRun(*base.pathStop))) return 0;
     int depth = 256;
     for (std::size_t i = 0; i < base.findings.size(); ++i) {
         const auto &finding = base.findings[i];

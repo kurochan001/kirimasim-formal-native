@@ -75,7 +75,8 @@ else()
 endif()
 add_executable(kirimasim-formal-native
   src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/sequence.cpp src/dependencies.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
-  src/induction.cpp src/k_induction.cpp src/pdr.cpp src/paths.cpp src/relations.cpp src/invariant.cpp src/report.cpp)
+  src/induction.cpp src/k_induction.cpp src/pdr.cpp src/paths.cpp src/relations.cpp src/invariant.cpp src/report.cpp
+  src/budget.cpp src/signals.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
   KF_VERSION="${PROJECT_VERSION}" KF_SLANG_REV="${SLANG_REV}")
 option(KF_WARNINGS_AS_ERRORS "Treat warnings in the checker as errors" OFF)
@@ -156,6 +157,8 @@ if(BUILD_TESTING)
   add_test(NAME native-immediate COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/immediate.py"
     $<TARGET_FILE:kirimasim-formal-native> 40 1)
   add_test(NAME native-replay COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-limits COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/limits.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-build-config COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_config.py"
     "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_GENERATOR}")

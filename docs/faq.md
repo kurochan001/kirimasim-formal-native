@@ -79,6 +79,7 @@ At sample 0, `first=1`, so `en=0`. If the initial `q` is 1, it holds its value, 
 | 2 | Invalid input, unsupported, no targets | Read the reason after `invalid or unsupported:` on standard error. No report is written for this run. |
 | 3 | Execution error | Read the reason after `error:` on standard error, and check the parent of the output directory and the write permissions. |
 | 4 | `INCONCLUSIVE` | Look for individual `NOT_REACHED` and `INCONCLUSIVE` entries, and tell covers that were not reached apart from checks that were cut short. |
+| Signal, 128 + its number in a shell | Stopped from outside | Read `stop_reason` and the results so far. See [Q31](#q31-what-is-left-if-i-stop-a-run-or-it-runs-out-of-memory). |
 
 ### Q7. If the result is `FAILED`, can I conclude that the RTL has a bug?
 
@@ -169,7 +170,7 @@ The current native checker handles the constructs listed in the [supported scope
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
-It helps when there are not enough samples for the cover to come true. If an assumption forbids the behavior, a greater depth still cannot reach it. If the solver is undecided, make the circuit or the goal smaller to narrow down the conditions that reproduce it. The default Z3 limit is **3 seconds per query**. [Set a time budget](../README.md#time-limits-and-detailed-results) to change it. The process makes several queries, so the whole run can take longer than 3 seconds.
+It helps when there are not enough samples for the cover to come true. If an assumption forbids the behavior, a greater depth still cannot reach it. If the solver is undecided, make the circuit or the goal smaller to narrow down the conditions that reproduce it. The default Z3 limit is **3 seconds per query**. [Set a time budget](../README.md#limits-and-detailed-results) to change it. The process makes several queries, so the whole run can take longer than 3 seconds.
 
 ### Q17. Does `CANDIDATE_REJECTED` from `--induct` mean the design has a bug?
 
@@ -334,3 +335,22 @@ endmodule
 With `if (en) n <= n + 1;` some paths end and others do not, because `en` can stay low. One endless path is enough for a proof that is not empty. `legal_paths` then shows two equal samples.
 
 The checker follows paths for at most 256 samples. With `INCONCLUSIVE`, `bound_exhausted` in `legal_paths` means that by then the legal paths had neither all ended nor repeated a sample. This happens with a wide free-running counter in an assumption, or with an assumption such as `data == n` that fixes a wide input. The invariant itself passed its checks. To settle the question, make the counter or the input narrower with a parameter, or prove the assumption as an assertion of the block that drives the input.
+
+### Q31. What is left if I stop a run or it runs out of memory?
+
+| How the run ends | Report | Exit status |
+|---|---|---|
+| `--total-timeout-s` or `--memory-limit-mb` is reached | Complete, with `total_timeout` or `memory_limit` | 4, or 1 if an assertion had already failed |
+| Ctrl-C, `kill`, `timeout`, a closed terminal | Complete, with `interrupted` | The signal, as for any other program |
+| `kill -9`, the out-of-memory killer, a crash | None | The signal |
+
+Everything decided before the stop stays valid: a failure or a cover with its trace, and `checked_samples` for the rest. A check that was cut short is `INCONCLUSIVE`, never safe. If a failure had been found, `status` is `FAILED` even though `stop_reason` is `interrupted`.
+
+Prefer the limits of the checker to those of the system. A run that the system kills leaves an output directory without `report.json`. To use both, let the checker stop first:
+
+```bash
+timeout 120 build/kirimasim-formal-native toggle 256 examples/toggle.sv out-limited \
+  --total-timeout-s 100 --memory-limit-mb 2000
+```
+
+If a run reaches the memory limit, a smaller `DEPTH`, fewer goals in one run or a smaller memory in the design helps. After a stop the checker usually reacts within a few hundredths of a second. The slowest of 67 stops in the middle of heavy searches took 0.5 s.

@@ -7,6 +7,25 @@
 
 namespace native {
 namespace {
+// The file gets its name once it is complete, so an interrupted run leaves none
+// that is cut short.
+class NewFile {
+    std::filesystem::path path, part;
+    std::ofstream out;
+
+  public:
+    explicit NewFile(const std::filesystem::path &path) : path(path), part(path) {
+        part += ".part";
+        out.exceptions(std::ios::badbit | std::ios::failbit);
+        out.open(part);
+    }
+    std::ostream &stream() { return out; }
+    void finish() {
+        out.close();
+        std::filesystem::rename(part, path);
+    }
+};
+
 void writeTrace(std::ostream &out, const Trace &trace) {
     out << '[';
     bool firstFrame = true;
@@ -93,6 +112,7 @@ void writeDetails(std::ostream &out, const Model &model, const Budget &budget) {
         out << *budget.totalSeconds;
     else
         out << "null";
+    if (budget.memoryMb) out << R"(,"memory_limit_mb":)" << *budget.memoryMb;
     Versions versions;
     out << R"(},"versions":{"native":")" << KF_VERSION << R"(","slang":")"
         << versions.slangVersion() << R"(","slang_revision":")" << KF_SLANG_REV << R"(","z3":")"
@@ -133,9 +153,8 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     bool inconsistent = result.firstIllegal >= 0;
     bool pending = result.pathStop.has_value();
     bool failed = false, uncovered = false, anyAssert = false;
-    std::ofstream out;
-    out.exceptions(std::ios::badbit | std::ios::failbit);
-    out.open(dir / "report.json");
+    NewFile file(dir / "report.json");
+    auto &out = file.stream();
     out << "{\"schema\":\"kirimasim-formal/1\",\"backend\":\"native\",\"top\":\"" << model.top
         << "\",\"depth\":" << depth << ",\"assumptions\":[";
     writeAssumptions(out, model);
@@ -180,12 +199,13 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     if (inconsistent) out << ",\"first_illegal\":" << result.firstIllegal;
     if (options.details) {
         writeDetails(out, model, options.budget);
-        if (result.pathStop) out << R"(,"stop_reason":")" << nameOf(*result.pathStop) << '"';
     } else if (model.hasVectors()) {
         writeSignals(out, model);
     }
+    if (result.pathStop && (options.details || result.pathStop == Stop::Interrupted))
+        out << R"(,"stop_reason":")" << nameOf(*result.pathStop) << '"';
     out << "}\n";
-    out.close();
+    file.finish();
     std::cout << status << '\n';
     return inconsistent ? 2 : failed ? 1 : undecided ? 4 : 0;
 }
@@ -222,11 +242,9 @@ static void writeBase(std::ostream &out, const Model &model, const Result &base,
 // Each query gets a file of its own for a second solver.
 static void writeFormula(std::ostream &out, const std::filesystem::path &dir,
                          const std::string &name, const std::string &query) {
-    std::ofstream file;
-    file.exceptions(std::ios::badbit | std::ios::failbit);
-    file.open(dir / (name + ".smt2"));
-    file << query;
-    file.close();
+    NewFile file(dir / (name + ".smt2"));
+    file.stream() << query;
+    file.finish();
     out << R"(,"formula":")" << name << R"(.smt2")";
 }
 
@@ -248,9 +266,8 @@ static void writeLegalPaths(std::ostream &out, const Model &model, const LegalPa
 
 int reportInduction(const Model &model, const Candidate &candidate, const CheckedCandidate &result,
                     const Budget &budget, const std::filesystem::path &dir) {
-    std::ofstream out;
-    out.exceptions(std::ios::badbit | std::ios::failbit);
-    out.open(dir / "induction.json");
+    NewFile file(dir / "induction.json");
+    auto &out = file.stream();
     out << R"({"schema":"kirimasim-formal/induction/1","backend":"native","top":")" << model.top
         << R"(","target":{"id":")" << candidate.target.id << R"(","kind":")"
         << (candidate.target.kind == Property::Assert ? "assert" : "cover") << R"("},"invariant":")"
@@ -282,7 +299,7 @@ int reportInduction(const Model &model, const Candidate &candidate, const Checke
     if (inconsistent) out << R"(,"first_illegal":)" << result.firstIllegal;
     writeDetails(out, model, budget);
     out << "}\n";
-    out.close();
+    file.finish();
     std::cout << status << '\n';
     return inconsistent ? 2 : sat ? 1 : pending ? 4 : 0;
 }
@@ -305,9 +322,8 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
                   : pending    ? "INCONCLUSIVE"
                   : stepSat    ? "STEP_SAT"
                                : "ALL_UNSAT";
-    std::ofstream out;
-    out.exceptions(std::ios::badbit | std::ios::failbit);
-    out.open(dir / "k-induction.json");
+    NewFile file(dir / "k-induction.json");
+    auto &out = file.stream();
     // One label keeps the original layout. Several labels have checks of their own.
     const bool single = plan.targets.size() == 1;
     out << R"({"schema":"kirimasim-formal/k-induction/1","backend":"native","top":")" << model.top
@@ -344,7 +360,7 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
     if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';
     writeDetails(out, model, budget);
     out << "}\n";
-    out.close();
+    file.finish();
     std::cout << status << '\n';
     return inconsistent ? 2 : failed ? 1 : (pending || stepSat) ? 4 : 0;
 }
@@ -368,15 +384,14 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
                   : failed                    ? "FAILED"
                   : stopped || !result.checks ? "INCONCLUSIVE"
                                               : "INVARIANT_FOUND";
-    std::ofstream out;
-    out.exceptions(std::ios::badbit | std::ios::failbit);
+    NewFile file(dir / "invariant.json");
+    auto &out = file.stream();
     auto writeCheck = [&](const std::string &name, const Obligation &check) {
         out << R"({"status":")" << (check.stop ? "INCONCLUSIVE" : "UNSAT") << '"';
         if (check.stop) out << R"(,"reason":")" << nameOf(*check.stop) << '"';
         writeFormula(out, dir, name, check.formula);
         out << '}';
     };
-    out.open(dir / "invariant.json");
     out << R"({"schema":"kirimasim-formal/invariant/1","backend":"native","top":")" << model.top
         << R"(","assumptions":[)";
     writeAssumptions(out, model);
@@ -418,7 +433,7 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
     if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';
     writeDetails(out, model, budget);
     out << "}\n";
-    out.close();
+    file.finish();
     std::cout << status << '\n';
     return inconsistent ? 2 : failed ? 1 : stopped || !result.checks ? 4 : 0;
 }

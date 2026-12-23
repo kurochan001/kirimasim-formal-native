@@ -365,10 +365,20 @@ The new figures are CPU time on macOS arm64, because other work was running on t
 
 **Search optimization, 2026-12-17.** The 45-second outer limit on `wide_truncate` at depth 150 prompted optional checks in [bounded search](../src/search.cpp). At depths of at least 32 after an exact eight-sample prefix, check that repeating inputs permits every legal frame to extend. Separately look for an outstanding goal after one to four consecutive hit-free samples. This second check leaves inputs free and includes a preceding frame for delayed implications. Only discharge the remaining bound when both counterexample queries are unsatisfiable. Optional checks are capped at 100 ms each within the configured budgets. Compared 1,000 random cases at depth 40 (seed 17) and [late events](../tests/long_bound.py). Tests detected a mutation bypassing the extension check.
 
+**Memory limit and signals, 2026-12-23.** Total time, the memory limit and a signal now end a run in the same way in every mode, and the report keeps what was decided before. [FAQ Q31](faq.md#q31-what-is-left-if-i-stop-a-run-or-it-runs-out-of-memory) lists the cases. Before, SIGTERM left an empty output directory. Z3 took SIGINT for itself during a query, so Ctrl-C ended only that query with the reason `unknown` and the run went on.
+
+- `--memory-limit-mb` counts Z3's own allocations. That works on every system and gives nearly the same result in a build with sanitizers. A thread looks every 10 ms and interrupts the query. Z3 has a hard limit of its own, but it throws in the middle of an update, and earlier results could be lost. With limits of 25 to 250 on three designs Z3 exceeded the limit by at most 15 MiB. The whole process used 1.2 to 1.7 times the limit.
+- After a signal the checker writes the report and then ends by the same signal. The shared 0.3 proposal treats a run ended from outside as failed, and that does not change. A caller that ignores a signal, as `nohup` does, still has it ignored.
+- Reports are written under another name and renamed at the end. A run that is killed or finds no space leaves no report that is cut short.
+- An interrupt that reaches Z3 just after a query makes the next call on the solver fail. The thread therefore interrupts only during a query, and an empty query clears one that comes late.
+
+[The tests](../tests/limits.py) stop heavy searches with each signal and by memory in all four modes. They also send SIGTERM at 1,000 random moments of short runs (seeds 41 to 44, 250 each). Each report was either absent, equal to that of the whole run or a correct part of it, as in 539 cases. Tests detected 16 deliberate errors. Two more, interrupts outside a query and a late one that is not cleared, need a coincidence of microseconds. With a delay added at the critical point, the report was lost with either error and kept without them. All 429 shared reports are byte-identical to those of `ca0eeac`, and the run time did not change.
+
+`memory_limit` and `interrupted` are new values of `reason`, and `memory_limit_mb` is a new entry of `budget`. The shared 0.3 proposal needs them before it becomes final.
+
 - Measure performance first. Choose benchmark circuits that vary in size and depth, and record time and memory. The current reference figure is 0.08 seconds for the toggle example at depth 256 (Release, a 2-core machine, a single measurement).
 - Unroll only the logic relevant to each goal. Currently all goals share one solver.
 - Building and testing on macOS. The configuration on arm64 with slang from source and Z3 from the wheel was checked on 2026-12-13: build, CTest and the native checker's runs of the shared tests. The standalone build including Z3 from source passed on Ubuntu ARM64 on 2026-12-17. Continuous testing on macOS remains open.
-- Memory limits, and what is output when the run is stopped from outside.
 - License notices for the dependencies included in distributions (slang, fmt, Boost.Regex, toml++, Z3).
 
 ### P7 Comparison with external tools
