@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
-#include "budget.hpp"
+#include "watchdog.hpp"
 #include <expected>
 #include <utility>
-#include <z3++.h>
 
 namespace native {
-// Both reachability and goal checks consume the same wall-clock budget.
+// Both reachability and goal checks consume the same budget.
 class Queries {
     const Budget &budget;
     unsigned configuredMs;
+    std::optional<Watchdog> watchdog;
 
   public:
     z3::solver solver;
@@ -18,19 +18,28 @@ class Queries {
     Queries(const Budget &budget, z3::solver chosen)
         : budget(budget), configuredMs(budget.queryMs), solver(std::move(chosen)) {
         solver.set("timeout", configuredMs);
+        watchdog.emplace(solver.ctx(), budget, false);
     }
 
     std::expected<z3::check_result, Stop> check() {
         const auto start = Budget::Clock::now();
+        if (auto stop = budget.stopped(start)) return std::unexpected(*stop);
         const auto limit = budget.limit(start);
         if (limit.milliseconds == 0) return std::unexpected(Stop::TotalTimeout);
         if (limit.milliseconds != configuredMs) {
             configuredMs = limit.milliseconds;
             solver.set("timeout", configuredMs);
         }
+        watchdog->begin();
         auto answer = solver.check();
+        watchdog->end();
         const auto end = Budget::Clock::now();
-        if (budget.expired(end)) return std::unexpected(Stop::TotalTimeout);
+        if (auto stop = budget.stopped(end)) {
+            // An interrupt can arrive as the query ends, and the next call on the
+            // solver would then fail. Any other query clears it.
+            z3::solver(solver.ctx(), z3::solver::simple()).check();
+            return std::unexpected(*stop);
+        }
         if (answer == z3::unknown) {
             // Z3 5.3.3 incremental checks can report "canceled" when their timer fires.
             // Only attribute a cancellation to the timer if the actual limit elapsed.

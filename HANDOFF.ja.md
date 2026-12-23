@@ -4,7 +4,7 @@
 
 ## ここから再開する（2026年12月23日）
 
-**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。その後、`ed94c7e` に続く [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) で `disable iff` を追加したので、これを含む `main` を使います。[PR #3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) で非同期リセットを加えました。[PR #4](https://github.com/kurochan001/kirimasim-formal-native/pull/4) でループ、メモリーの範囲外のアドレス、教材の比較を加えました。[PR #5](https://github.com/kurochan001/kirimasim-formal-native/pull/5) で複数アサーションの k 帰納法を加えました。[PR #6](https://github.com/kurochan001/kirimasim-formal-native/pull/6) で k 帰納法に `disable iff` と非同期リセットを加えました。[PR #7](https://github.com/kurochan001/kirimasim-formal-native/pull/7) で P5 の方式の比較を記録しました。検査器の変更はありません。[PR #8](https://github.com/kurochan001/kirimasim-formal-native/pull/8) で `--find-invariant` を加えました。[PR #9](https://github.com/kurochan001/kirimasim-formal-native/pull/9) で、後で矛盾する仮定も報告するようにしました。[PR #10](https://github.com/kurochan001/kirimasim-formal-native/pull/10) で、`--k-induct` にも同じ検査を加えました。[PR #11](https://github.com/kurochan001/kirimasim-formal-native/pull/11) で `--induct` にも加えました。[PR #12](https://github.com/kurochan001/kirimasim-formal-native/pull/12) で、不変条件の探索にレジスタ間の関係を加えました。続いて、レジスタを使うリセットと `disable iff` を、`ca0eeac` から分けた `feature/register-resets` で実装しました。このブランチでは、PR #3 以降のすべての版にある[リセット値の誤り](docs/development-plan.ja.md#p3配列リセットsva反例の再生)も直しています。PR #2 より前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
+**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。その後、`ed94c7e` に続く [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) で `disable iff` を追加したので、これを含む `main` を使います。[PR #3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) で非同期リセットを加えました。[PR #4](https://github.com/kurochan001/kirimasim-formal-native/pull/4) でループ、メモリーの範囲外のアドレス、教材の比較を加えました。[PR #5](https://github.com/kurochan001/kirimasim-formal-native/pull/5) で複数アサーションの k 帰納法を加えました。[PR #6](https://github.com/kurochan001/kirimasim-formal-native/pull/6) で k 帰納法に `disable iff` と非同期リセットを加えました。[PR #7](https://github.com/kurochan001/kirimasim-formal-native/pull/7) で P5 の方式の比較を記録しました。検査器の変更はありません。[PR #8](https://github.com/kurochan001/kirimasim-formal-native/pull/8) で `--find-invariant` を加えました。[PR #9](https://github.com/kurochan001/kirimasim-formal-native/pull/9) で、後で矛盾する仮定も報告するようにしました。[PR #10](https://github.com/kurochan001/kirimasim-formal-native/pull/10) で、`--k-induct` にも同じ検査を加えました。[PR #11](https://github.com/kurochan001/kirimasim-formal-native/pull/11) で `--induct` にも加えました。[PR #12](https://github.com/kurochan001/kirimasim-formal-native/pull/12) で、不変条件の探索にレジスタ間の関係を加えました。[PR #13](https://github.com/kurochan001/kirimasim-formal-native/pull/13) で、レジスタを使うリセットと `disable iff` を加えました。PR #3 以降のすべての版にある[リセット値の誤り](docs/development-plan.ja.md#p3配列リセットsva反例の再生)も直しています。続いて、メモリーの上限と、シグナルを受けたときのレポートを `feature/resource-limits` で実装しました。PR #2 より前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題には D6 の判断が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 
@@ -14,7 +14,7 @@
 | P2 | M0〜M7 の例題。1ビット317件、多ビット100件、階層12件で判定と証拠を照合 | 構文を広げる際も従来の1ビット出力を維持し、追加事例を分けて集計 |
 | P3 | 小規模メモリー、即時検査、固定長シーケンス、サンプル比較、`disable iff` と非同期リセット（どちらもレジスタに対応）、`for` ループ、波形再生、教材38課題のうち36課題 | 複数の信号がそろって有効になるリセット、X と比べる2課題（D6） |
 | P4a・P4・P5 | 候補検査 `--induct`、複数のアサーションを扱う `--k-induct`、不変条件を探す `--find-invariant` は試験機能。後の2つは1周期の履歴、`disable iff`、非同期リセットを扱い、どちらでも教材の証明8課題が成立 | 複数周期の履歴、遅延を含む仮定、大きい設計での探索、証明書検査 |
-| P6・P7 | 深い有界検査の探索短縮、共通の参照モデルとフォークとの比較 | 資源制限、配布時のライセンス確認、同じ仮定と観測点での外部ツール比較 |
+| P6・P7 | 深い有界検査の探索短縮、メモリーの上限、シグナルを受けたときのレポート、共通の参照モデルとフォークとの比較 | 性能の基準、配布時のライセンス確認、同じ仮定と観測点での外部ツール比較 |
 
 ### 短時間で動作を確認する
 
@@ -24,10 +24,10 @@
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|loops|memories|antecedents|k-induction|k-together|k-resets|invariants|relations|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|loops|memories|antecedents|k-induction|k-together|k-resets|invariants|relations|limits|replay)$' --output-on-failure
 ```
 
-上記は15試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら32本、[共通テスト](#共通テストの使い方)を設定すれば40本です。レジスタを使うリセットを加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各40本が通りました。レジスタ間の関係を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各39本が通りました。最初の `--find-invariant` の版は、macOS arm64 の通常版・ASan/UBSan 版で各38本が通りました。リセットを含む k 帰納法を加えた版は、macOS arm64 の通常版・ASan/UBSan 版と [CI](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51176924240) で各37本が通りました。追加前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は16試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら33本、[共通テスト](#共通テストの使い方)を設定すれば41本です。メモリーの上限とシグナルを加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各41本が通りました。レジスタを使うリセットを加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各40本が通りました。レジスタ間の関係を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各39本が通りました。最初の `--find-invariant` の版は、macOS arm64 の通常版・ASan/UBSan 版で各38本が通りました。リセットを含む k 帰納法を加えた版は、macOS arm64 の通常版・ASan/UBSan 版と [CI](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51176924240) で各37本が通りました。追加前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -63,6 +63,7 @@ cat "$tmp/run/report.json"
 | --- | --- |
 | `smoke`、`random-diff` | 59項目と乱択300回路の全列挙 |
 | `cli`、`budget`、`build-config` | 版、終了値、検査ごとと全体の時間切れ、依存先の設定エラー |
+| `limits` | すべてのモードでのメモリーの上限と各シグナル、無作為な時点でのシグナル、途中までのレポートが残らないこと |
 | `vectors`、`vector-diff`、`indexing`、`memories` | 算術、符号、添字範囲、部分書き込みと読み出しの衝突、どのワードも選ばないアドレス |
 | `loops` | ループの展開、`+:` と `-:`、定数の演算、即時の検査の `$past` |
 | `combinational`、`structure`、`instances` | 依存関係、定数、分岐の優先順位、階層ラベル |
@@ -137,7 +138,9 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [findInvariant](src/invariant.cpp) → [reach](src/pdr.cpp) | 探索の結果は候補として扱います。失敗は `search` が見つけたものだけを、不変条件は `induct` に通ったものだけを報告します。状態はレジスタとメモリーの値だけなので、2サンプルにわたる検査では2つ目のサンプルの入力も読みます。2種類の時間の制限は1つの[監視スレッド](src/watchdog.hpp)で守ります。 |
 | [findRelations](src/relations.cpp) | 探索と同じく、結果は候補として扱います。探索は各遷移の最初のサンプルで関係を仮定するので、関係はまとめて、初期状態で成り立ち、どの合法な遷移でも保たれる必要があります。関係の文字列は、SystemVerilog として読んでも式と同じ意味でなければなりません。作業量は状態のビット数に応じて減らし、時間は残りの4分の1までに抑えます。 |
 | [legalPaths](src/paths.cpp) | 終わりのない合法な経路があるときだけ、不変条件と `ALL_UNSAT` を採用します。渡す事実は、サンプル1以降のどの合法なサンプルでも成り立つ必要があります。サンプル1までの合法な経路がなければ、最初の問い合わせからは何も分かりません。どのサンプルからも次へ進める入力があることを示すか、同じサンプルに戻る経路を見つけます。次に進めないサンプルは到達できない場合もあるので、それだけでは何も決まりません。 |
-| [report](src/report.cpp) | 個別判定と全体判定を集計し、JSON と終了値を返します。 |
+| [Budget](src/budget.cpp)、[Queries](src/queries.hpp)、[Watchdog](src/watchdog.hpp) | 実行全体を終えるかどうかは、`stopped` だけで判定します。シグナル、メモリーの上限、全体の時間が対象です。一度止まると、後の段階は始めません。Z3 への割り込みは問い合わせの間だけ送り、遅れて届いたものは消します。 |
+| [signals](src/signals.cpp) | 出力先ができてからシグナルを受け取ります。レポートを書いた後、同じシグナルで終了します。 |
+| [report](src/report.cpp) | 個別判定と全体判定を集計し、JSON と終了値を返します。ファイルは、書き終えてから本来の名前になります。 |
 
 検査の深さは2〜256サンプルです。`report.json` の `schema` は `kirimasim-formal/1`、`backend` は `native` です。`sample` は0始まり、`trace` はその時点までの入力と状態を含みます。指定深さまで探索しても未達の cover は `NOT_REACHED`、途中で打ち切ったものは `INCONCLUSIVE` です。全体判定では `INCONSISTENT` と `FAILED` が未決着より優先されます。終了値の対応表は README にあります。
 
@@ -161,6 +164,7 @@ python3 -B tests/handbook.py build/kirimasim-formal-native ../lsi-verification-h
 - [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec.ja.md) の従来の4引数を維持します。[0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) の詳細欄はオプションで、時間予算0は終了値2です。固定版の結果があれば [`--scalar --baseline`](README.ja.md#共通テストを-native-版だけで実行する) で入力と出力317件をバイト単位で照合します。
 - [k 帰納法の試験](tests/k_induction.py)では `guard.sv` の正常版が K=1 で `STEP_SAT`、K=2 で `ALL_UNSAT`、`ESCAPE` 版が K=3 で時点3の `BASE_FAILED` になります。初期状態から再生するのは `BASE_FAILED` だけです。フォークの証明書検査と native の問い合わせ結果を区別し、共通の `PROVEN` は未導入で、`--find-invariant` も使いません。
 - kirimasim-unr は `induction.json` を読み、`checks`、`status`、終了値を厳しく照合します。`--induct` の `INCONSISTENT` と、`legal_paths` が決まらない `INCONCLUSIVE` は、ツールの異常として扱います。連携形式を確定する前に、この2つの扱いを kirimasim-unr とすり合わせてください。
+- 共通仕様 0.3 案には、理由の `memory_limit` と `interrupted`、項目の `memory_limit_mb` がまだありません。新しいオプションを使ったときか、シグナルを受けたときだけ現れます。
 - `CMakeLists.txt` を変えると [CI](.github/workflows/native.yml) のキャッシュキーが変わります。その場合は `restore-keys` により、同じサニタイザー設定の以前のキャッシュを復元します。変更後はログの `Cache restored from key` とヒット件数を確認します。PR の実行で保存したキャッシュは `main` では使えません。
 
 [2026年12月14日の方針](docs/notes/claude-code-handoff-2026-12-14.ja.md)に従い、コミット末尾は `Assisted-by: <ツール>:<モデル>` とし、`Co-Authored-By` は付けません。上流や別リポジトリのソース、非公開の回帰データをこの実装に取り込みません。

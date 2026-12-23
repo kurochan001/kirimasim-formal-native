@@ -30,7 +30,7 @@ Bounded checking supports single-clock circuits with scalar and one-dimensional 
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
 | P3 | Arrays, reset, SVA and witness replay | Small memories, waveform export, replay checks, immediate assertions, fixed delays, consecutive repetition, sampled values, `disable iff`, asynchronous reset and `for` loops implemented. 36 of the 38 handbook exercises run as bounded checks. More language support planned |
-| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | Experimental k-induction over several assertions and automatic search for invariants, both also with `disable iff` and asynchronous reset, and P6 search optimization implemented. The eight proof exercises of the handbook pass. Other work planned |
+| P4–P7 | k-induction, IC3/PDR, performance and distribution, comparison with external tools | Experimental k-induction over several assertions and automatic search for invariants, both also with `disable iff` and asynchronous reset, and the P6 search optimization, memory limit and reports after a signal implemented. The eight proof exercises of the handbook pass. Other work planned |
 
 The work and completion criteria of each stage are in the [development plan](docs/development-plan.md), and the reasons behind them in the [review record of 2026-12-13](docs/notes/review-2026-12-13.md). The steps for the next work are in the [development handoff](HANDOFF.md).
 
@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 32 local tests covering smoke cases, differential testing, CLI behavior, budgets, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, combinational logic, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 33 local tests covering smoke cases, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, combinational logic, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -125,6 +125,7 @@ The arguments are the top name, the number of samples (2–256), a self-containe
 | 2 | INCONSISTENT, invalid input, outside the supported scope, or no targets. Input errors create neither a report nor the output directory |
 | 3 | Execution error |
 | 4 | INCONCLUSIVE, for example a cover not reached within the bound or an undecided solver result |
+| Ended by a signal | [The run was stopped from outside](#limits-and-detailed-results). The report holds the results up to then |
 
 ### Multi-bit output
 
@@ -132,20 +133,23 @@ Run `build/kirimasim-formal-native shift 5 examples/shift.sv out-shift` on the [
 
 When a signal is wider than one bit, `signals` lists the width, signedness, left and right bounds and role of every input and state. The `trace` uses numeric `0` or `1` for one bit. Wider values are exact-width binary strings in declaration order, starting at the left bound. Signed values keep the sign bit.
 
-### Time limits and detailed results
+### Limits and detailed results
 
-The four positional arguments preserve the original output. Use `--details` or either time limit to add fields to `report.json` following the [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md).
+The four positional arguments preserve the original output. Use `--details` or any limit to add fields to `report.json` following the [shared 0.3 proposal](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.md).
 
 ```bash
 build/kirimasim-formal-native toggle 5 examples/toggle.sv out-limited \
   --query-timeout-ms 500 --total-timeout-s 10
 ```
 
-- `--query-timeout-ms` limits one query (default 3000 milliseconds). `--total-timeout-s` limits elapsed time from startup (default unlimited). Supply each at most once as an integer from 1 to 2147483647. Invalid or repeated limits return 2 before creating output.
+- `--query-timeout-ms` limits one query (default 3000 milliseconds). `--total-timeout-s` limits elapsed time from startup (default unlimited). `--memory-limit-mb` ends the search once Z3 holds that many MiB (default unlimited). Supply each at most once as an integer from 1 to 2147483647. Invalid or repeated limits return 2 before creating output.
 - Each query is capped by the remaining total time, including the time spent parsing. Parsing and output are not forcibly interrupted. Use an outer process timeout for a hard wall-clock limit.
-- `budget` gives effective limits (`null` for unlimited), `versions` gives the checker and dependency versions, and `signals` lists the kind, width, signedness and indices of each input and state except the clock.
+- The memory limit counts what Z3 has allocated, not the whole process. In measurements on macOS arm64 the process used 1.2 to 1.7 times the limit at its peak, with the higher ratios for limits below 100. Leave room for this in a container. If the system kills the process first, no report is left.
+- SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGXCPU end the search. The checker writes the report with the results so far and then ends by the same signal, so a caller sees the same status as without the report. A second signal of the same kind ends it at once. SIGKILL cannot be caught.
+- A report gets its name only once it is complete. If the output directory has no `report.json`, the run did not get that far. The other JSON reports work the same way.
+- `budget` gives effective limits (`null` for unlimited, `memory_limit_mb` only if set), `versions` gives the checker and dependency versions, and `signals` lists the kind, width, signedness and indices of each input and state except the clock.
 - `properties[].checked_samples` counts the completed prefix. Sample zero counts for next-cycle implications even though no obligation can end there. A witness gives `sample + 1`.
-- `reason` is `witness`, `bound_exhausted`, `query_timeout`, `total_timeout`, `unknown` or `inconsistent`. A goal query that times out leaves other goals eligible for checking. If a path query is undecided or the total budget expires, `stop_reason` records why the search stopped. Earlier witnesses remain valid.
+- `reason` is `witness`, `bound_exhausted`, `query_timeout`, `total_timeout`, `memory_limit`, `interrupted` (by a signal), `unknown` or `inconsistent`. A goal query that times out leaves other goals eligible for checking. If a path query is undecided, or if the total time, the memory limit or a signal ends the run, `stop_reason` records why the search stopped. After a signal it is also in the short report without `--details`. Earlier witnesses remain valid. A witness that was still being simplified can list a reset pulse or an unknown read that it does not need.
 
 At depths of 32 or more, after eight samples the checker tries to discharge the remaining bound at once. It checks that every legal frame can be extended by repeating its inputs and that no outstanding goal can first occur later. If either check is inconclusive or fails, ordinary search continues. `checked_samples` includes samples discharged together. All verdicts remain bounded by the requested depth.
 
