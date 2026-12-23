@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
+#include "cone.hpp"
 #include "model.hpp"
 #include <array>
 #include <unordered_map>
@@ -10,6 +11,11 @@ namespace native {
 class Encoder {
     const Model &model;
     z3::context &ctx;
+    // What the constraints cover: the whole model or one cone.
+    std::map<std::string, BitType> inputs, registers;
+    std::vector<Update> updates;
+    std::vector<AsyncReset> resets;
+    std::vector<const Property *> assumptions;
 
     struct Cache {
         int sample = -1;
@@ -35,7 +41,8 @@ class Encoder {
     z3::expr with(const States &states, const z3::expr &term, int t) const;
 
   public:
-    Encoder(const Model &model, z3::context &ctx) : model(model), ctx(ctx) {}
+    // With a cone, nothing outside is constrained, and only goals inside can be used.
+    Encoder(const Model &model, z3::context &ctx, const Cone *cone = nullptr);
 
     z3::context &context() const { return ctx; }
     // The variable for an input or a register at a sample.

@@ -73,6 +73,24 @@ z3::expr hasLevel(const z3::expr &word, const BitLevel &source) {
 }
 } // namespace
 
+Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone)
+    : model(model), ctx(ctx), inputs(model.inputs), registers(model.states), updates(model.updates),
+      resets(model.resets) {
+    for (std::size_t i = 0; i < model.properties.size(); ++i)
+        if (const auto &p = model.properties[i];
+            p.kind == Property::Assume && (!cone || cone->assumptions.contains(i)))
+            assumptions.push_back(&p);
+    if (!cone) return;
+    auto outside = [&](const auto &item) { return !cone->signals.contains(item.first); };
+    std::erase_if(inputs, outside);
+    std::erase_if(registers, outside);
+    auto foreign = [&](const Update &update) { return !registers.contains(update.state); };
+    std::erase_if(updates, foreign);
+    for (auto &reset : resets)
+        std::erase_if(reset.updates, foreign);
+    std::erase_if(resets, [](const AsyncReset &reset) { return reset.updates.empty(); });
+}
+
 z3::expr Encoder::value(const std::string &name, int t) const {
     if (t < 0) throw std::logic_error("signal read before sample zero");
     const auto symbol = name + "@" + std::to_string(t);
@@ -176,9 +194,9 @@ z3::expr Encoder::encode(ExprId id, int t) const {
 
 std::set<std::string> Encoder::resetInputs() const {
     std::set<std::string> result;
-    for (const auto &reset : model.resets)
+    for (const auto &reset : resets)
         for (const auto &source : reset.sources)
-            if (model.inputs.contains(source.signal)) result.insert(source.signal);
+            if (inputs.contains(source.signal)) result.insert(source.signal);
     return result;
 }
 
@@ -205,7 +223,7 @@ void Encoder::write(States &states, const Update &update, const z3::expr &guard,
 // briefly active in the gap, has already replaced the value from the last edge.
 // The resets are in order, so a register that drives one has its final value.
 void Encoder::settle(States &states, int t) const {
-    for (const auto &reset : model.resets) {
+    for (const auto &reset : resets) {
         auto active = ctx.bool_val(false);
         for (const auto &source : reset.sources) {
             auto state = states.find(source.signal);
@@ -228,14 +246,14 @@ void Encoder::settle(States &states, int t) const {
 Encoder::Edge Encoder::edge(int t) const {
     Edge result;
     auto &next = result.settled;
-    for (const auto &[name, type] : model.states)
+    for (const auto &[name, type] : registers)
         next.emplace(name, value(name, t));
-    for (const auto &update : model.updates)
+    for (const auto &update : updates)
         write(next, update, eval(update.guard, t), t);
-    for (const auto &reset : model.resets) {
+    for (const auto &reset : resets) {
         auto active = ctx.bool_val(false);
         for (const auto &source : reset.sources) {
-            if (!model.states.contains(source.signal)) continue;
+            if (!registers.contains(source.signal)) continue;
             if (!result.assigned) result.assigned = next;
             active = active || hasLevel(result.assigned->at(source.signal), source) ||
                      hasLevel(next.at(source.signal), source);
@@ -259,11 +277,11 @@ z3::expr Encoder::with(const States &states, const z3::expr &term, int t) const 
 
 void Encoder::initialize(z3::solver &solver) const {
     States first;
-    for (const auto &[name, type] : model.states) {
+    for (const auto &[name, type] : registers) {
         auto init = model.initial.find(name);
         if (init != model.initial.end()) {
             first.emplace(name, eval(init->second, 0));
-        } else if (!model.resets.empty()) {
+        } else if (!resets.empty()) {
             auto start = name + "!start";
             first.emplace(name, type.width == 1 ? ctx.bool_const(start.c_str())
                                                 : ctx.bv_const(start.c_str(), type.width));
@@ -275,12 +293,12 @@ void Encoder::initialize(z3::solver &solver) const {
 }
 
 void Encoder::startAnywhere(z3::solver &solver) const {
-    if (model.resets.empty()) return;
+    if (resets.empty()) return;
     // A pulse before sample 0 would only select some of these states.
     for (const auto &name : resetInputs())
         solver.add(!pulse(name, 0));
     States first;
-    for (const auto &[name, type] : model.states)
+    for (const auto &[name, type] : registers)
         first.emplace(name, value(name, 0));
     settle(first, 0);
     for (const auto &[name, expr] : first)
@@ -358,8 +376,8 @@ z3::expr Encoder::holds(const Property &p, int t) const {
 }
 
 void Encoder::assume(z3::solver &solver, int t) const {
-    for (const auto &p : model.properties)
-        if (p.kind == Property::Assume && t >= p.firstCheck()) solver.add(holds(p, t));
+    for (auto p : assumptions)
+        if (t >= p->firstCheck()) solver.add(holds(*p, t));
 }
 
 void Encoder::simplePath(z3::solver &solver, int last) const {
@@ -370,7 +388,7 @@ void Encoder::simplePath(z3::solver &solver, int last) const {
     z3::expr_vector states(ctx);
     for (int t = 0; t <= last; ++t) {
         z3::expr_vector parts(ctx);
-        for (const auto &[name, type] : model.states)
+        for (const auto &[name, type] : registers)
             parts.push_back(bits(value(name, t)));
         if (parts.empty())
             states.push_back(ctx.bool_val(true));
@@ -381,7 +399,7 @@ void Encoder::simplePath(z3::solver &solver, int last) const {
 }
 
 void Encoder::repeatInputs(z3::solver &solver, int t) const {
-    for (const auto &[name, type] : model.inputs)
+    for (const auto &[name, type] : inputs)
         solver.add(value(name, t + 1) == value(name, t));
 }
 
@@ -430,7 +448,7 @@ Trace Encoder::trace(const z3::model &solution, int end) const {
     Trace frames;
     for (int t = 0; t <= end; ++t) {
         auto &frame = frames.emplace_back();
-        for (auto group : {&model.inputs, &model.states}) {
+        for (auto group : {&inputs, &registers}) {
             for (const auto &[name, type] : *group) {
                 auto term = solution.eval(value(name, t), true);
                 frame.emplace_back(name, digits(term, type.width));

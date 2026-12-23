@@ -4,6 +4,7 @@
 #include "unknown.hpp"
 #include "witness.hpp"
 #include <algorithm>
+#include <memory>
 
 namespace native {
 namespace {
@@ -19,74 +20,106 @@ struct Target {
     }
 };
 
+// Goals that share a solver, with only the part of the design that can influence them.
+struct Group {
+    const Cone &cone;
+    Encoder encoder;
+    Queries queries;
+    // Goals that were not reached so far and have no gap.
+    std::vector<const Target *> open;
+
+    Group(const Model &model, const Cone &cone, const Queries &other)
+        : cone(cone), encoder(model, other.solver.ctx(), &cone), queries(other) {}
+
+    // Extend the paths to a sample, including its assumptions.
+    void reach(int t) {
+        auto &solver = queries.solver;
+        if (!samples) encoder.initialize(solver);
+        for (; samples <= t; ++samples) {
+            if (samples) encoder.transition(solver, samples - 1);
+            encoder.assume(solver, samples);
+        }
+    }
+
+  private:
+    int samples = 0;
+};
+
 // The first eight samples have a legal path and exact BMC results. Try to
 // discharge the rest of a long bound without changing the bounded verdicts.
 // These optional checks have no initial constraints. Inconclusive checks always
-// fall back to the original search, whose solver and witnesses stay untouched.
+// fall back to the original search, whose solvers and witnesses stay untouched.
 // Together they may do as much work as the search did for the first samples, or about
 // 0.1 s for a small design, so that a failed attempt stays cheap. A time limit would
 // give up on a busy machine.
-bool canFinishBound(const Model &model, const std::vector<Target> &targets, const Result &prefix,
-                    unsigned allowance, const Budget &budget) {
-    // The extension shortcut is restricted to assumptions on one frame.
-    if (model.delayedAssumption()) return false;
-    std::vector<Target> remaining;
-    for (const auto &target : targets) {
-        const auto &finding = prefix.findings[target.index];
-        if (finding.stop || target.p.duration() > 1) return false;
-        if (finding.trace.empty()) remaining.push_back(target);
+class BoundShortcut {
+    const Model &model;
+    unsigned allowance;
+    z3::context ctx;
+    Queries first;
+
+    std::optional<z3::check_result> check(Queries &queries) {
+        // Zero would mean no limit.
+        const auto used = first.work();
+        queries.solver.set("rlimit", used < allowance ? allowance - used : 1u);
+        auto answer = queries.check();
+        return answer ? std::optional(*answer) : std::nullopt;
     }
 
-    z3::context ctx;
-    Encoder encoder(model, ctx);
-    Queries queries(ctx, budget);
-    auto &solver = queries.solver;
-    auto check = [&] {
-        // Zero would mean no limit.
-        const auto used = queries.work();
-        solver.set("rlimit", used < allowance ? allowance - used : 1u);
-        return queries.check();
-    };
-    encoder.assume(solver, 0);
-    encoder.transition(solver, 0);
+  public:
+    BoundShortcut(const Model &model, unsigned allowance, const Budget &budget)
+        : model(model), allowance(allowance), first(ctx, budget) {}
 
     // Updates are total. Every legal frame must admit an extension, otherwise
     // even an already satisfied set of covers could hide a later first_illegal.
-    solver.push();
-    encoder.repeatInputs(solver, 0);
-    auto illegal = ctx.bool_val(false);
-    for (const auto &p : model.properties)
-        if (p.kind == Property::Assume) illegal = illegal || !encoder.holds(p, 1);
-    solver.add(illegal);
-    auto extension = check();
-    solver.pop();
-    if (!extension || *extension != z3::unsat) return false;
-    if (remaining.empty()) return true;
-
-    auto hit = [&](int t) {
-        auto goal = ctx.bool_val(false);
-        for (const auto &target : remaining)
-            goal = goal || target.event(encoder, t);
-        return goal;
-    };
+    bool pathsContinue(const Cone &legality) {
+        // The extension shortcut is restricted to assumptions on one frame.
+        if (model.delayedAssumption()) return false;
+        Encoder encoder(model, ctx, &legality);
+        Queries queries(first);
+        auto &solver = queries.solver;
+        encoder.assume(solver, 0);
+        encoder.transition(solver, 0);
+        encoder.repeatInputs(solver, 0);
+        auto illegal = ctx.bool_val(false);
+        for (auto index : legality.assumptions)
+            illegal = illegal || !encoder.holds(model.properties[index], 1);
+        solver.add(illegal);
+        return check(queries) == z3::unsat;
+    }
 
     // No first hit can follow k hit-free samples (k = 1..4). Frame zero
     // supplies the history for a delayed assertion ending at frame one.
-    // The extension check's repeated-input restriction was popped above.
-    encoder.assume(solver, 1);
-    for (int k = 1; k <= 4; ++k) {
-        solver.add(!hit(k));
-        encoder.transition(solver, k);
-        encoder.assume(solver, k + 1);
-        solver.push();
-        solver.add(hit(k + 1));
-        auto result = check();
-        solver.pop();
-        if (!result) return false;
-        if (*result == z3::unsat) return true;
+    bool staysClear(const Group &group) {
+        auto late = [](const Target *target) { return target->p.duration() > 1; };
+        if (std::ranges::any_of(group.open, late)) return false;
+        Encoder encoder(model, ctx, &group.cone);
+        Queries queries(first);
+        auto &solver = queries.solver;
+        auto hit = [&](int t) {
+            auto goal = ctx.bool_val(false);
+            for (auto target : group.open)
+                goal = goal || target->event(encoder, t);
+            return goal;
+        };
+        encoder.assume(solver, 0);
+        encoder.transition(solver, 0);
+        encoder.assume(solver, 1);
+        for (int k = 1; k <= 4; ++k) {
+            solver.add(!hit(k));
+            encoder.transition(solver, k);
+            encoder.assume(solver, k + 1);
+            solver.push();
+            solver.add(hit(k + 1));
+            auto result = check(queries);
+            solver.pop();
+            if (!result) return false;
+            if (*result == z3::unsat) return true;
+        }
+        return false;
     }
-    return false;
-}
+};
+
 // Prefer a path that is the same for every value read outside a memory, as
 // simulation shows X there. Otherwise list the values that the witness needs.
 void refine(const Model &model, const Encoder &encoder, Queries &queries, const Target &target,
@@ -124,83 +157,168 @@ bool Result::allUnsat() const {
            });
 }
 
-Result search(const Model &model, int depth, const Budget &budget, SearchMode mode) {
+namespace {
+class Search {
+    const Model &model;
+    const int depth;
+    const Budget &budget;
+    const SearchMode mode;
     std::vector<Target> targets;
-    for (std::size_t i = 0; i < model.properties.size(); ++i) {
-        const auto &p = model.properties[i];
-        if (mode == SearchMode::Properties ? p.kind != Property::Assume : p.hasAntecedent())
-            targets.push_back({p, i, mode});
-    }
-    if (targets.empty()) return {};
+    Partition parts;
     z3::context ctx;
-    Encoder encoder(model, ctx);
-    Queries queries(ctx, budget);
-    auto &solver = queries.solver;
-    encoder.initialize(solver);
-
+    Queries first; // Only starts the solvers of the groups.
+    std::vector<std::unique_ptr<Group>> groups;
+    // Tells whether a path is legal. The solvers with goals are faster without this
+    // question, for which they would have to find values for everything they have.
+    Group legality;
+    // The whole design, once there is a witness.
+    std::optional<Encoder> encoder;
+    std::optional<Queries> whole;
+    int wholeSamples = 0;
+    unsigned questions = 0;
+    bool finished = false;
     Result result;
-    result.findings.resize(model.properties.size());
-    for (int t = 0; t < depth; ++t) {
-        result.pathStop = budget.stopped();
-        if (result.pathStop) break;
-        if (t == 8 && depth >= 32 &&
-            canFinishBound(model, targets, result, std::max(queries.work(), 1'000'000u), budget)) {
-            for (const auto &target : targets) {
-                auto &finding = result.findings[target.index];
-                if (finding.trace.empty()) finding.checkedSamples = depth;
-            }
-            break;
-        }
-        if (t) encoder.transition(solver, t - 1);
-        encoder.assume(solver, t);
 
-        // Earlier witnesses remain valid if no legal path reaches this sample.
-        auto paths = queries.check();
-        if (!paths) {
-            result.pathStop = paths.error();
-            break;
+    // The solver of a group chose a path for its part of the design. Since the other
+    // assumptions share no signal with it, the rest of a legal path always fits.
+    std::optional<Stop> complete(const Target &target, const Trace &part, int t) {
+        if (!whole) {
+            encoder.emplace(model, ctx);
+            whole.emplace(first);
+            encoder->initialize(whole->solver);
         }
-        if (*paths == z3::unsat) {
-            result.firstIllegal = t;
-            break;
+        auto &solver = whole->solver;
+        for (; wholeSamples <= t; ++wholeSamples) {
+            if (wholeSamples) encoder->transition(solver, wholeSamples - 1);
+            encoder->assume(solver, wholeSamples);
         }
-        for (const auto &target : targets) {
-            auto &finding = result.findings[target.index];
-            if (!finding.trace.empty() || finding.stop) continue;
-            auto first =
-                mode == SearchMode::Antecedents ? target.p.duration() : target.p.firstCheck();
-            if (t < first) {
+        auto &finding = result.findings[target.index];
+        solver.push();
+        solver.add(target.event(*encoder, t));
+        solver.push();
+        for (int i = 0; i <= t; ++i)
+            solver.add(encoder->matches(part[i], i, true, true));
+        auto answer = whole->check();
+        if (answer && *answer != z3::sat) throw std::logic_error("witness does not fit the design");
+        if (answer) record(*encoder, solver.get_model(), finding, t);
+        solver.pop();
+        if (answer) refine(model, *encoder, *whole, target, finding, t, budget);
+        solver.pop();
+        return answer ? std::nullopt : std::optional(answer.error());
+    }
+
+    // Look for a path of the group that reaches the goal at a sample.
+    std::expected<bool, Stop> reaches(Group &group, const Target &target, int t) {
+        group.reach(t);
+        auto &solver = group.queries.solver;
+        auto event = target.event(group.encoder, t);
+        // An assumption leaves the solver as it is. Removing a formula again would
+        // also remove what the solver has learned from it.
+        auto question = ctx.bool_const(("question!" + std::to_string(questions++)).c_str());
+        solver.add(z3::implies(question, event));
+        z3::expr_vector asked(ctx);
+        asked.push_back(question);
+        auto answer = group.queries.check(asked);
+        if (!answer || *answer == z3::sat) {
+            std::optional<Trace> part;
+            if (answer) part = group.encoder.trace(solver.get_model(), t);
+            solver.add(!question);
+            if (!answer) return std::unexpected(answer.error());
+            if (auto stop = complete(target, *part, t)) return std::unexpected(*stop);
+            return true;
+        }
+        // No legal path has the event here. This can help with later questions.
+        solver.add(!event);
+        return false;
+    }
+
+    // Ask for each goal of a group that is due. Return false at the end of the run.
+    bool checkGoals(Group &group, int t) {
+        for (auto target : std::vector(group.open)) {
+            auto &finding = result.findings[target->index];
+            auto due =
+                mode == SearchMode::Antecedents ? target->p.duration() : target->p.firstCheck();
+            auto reached = t < due ? false : reaches(group, *target, t);
+            if (reached) {
                 finding.checkedSamples = t + 1;
-                continue;
-            }
-            auto term = target.event(encoder, t);
-            solver.push();
-            solver.add(term);
-            auto answer = queries.check();
-            if (answer && *answer == z3::sat) {
-                record(encoder, solver.get_model(), finding, t);
-                refine(model, encoder, queries, target, finding, t, budget);
-            }
-            solver.pop();
-            if (answer) {
-                finding.checkedSamples = t + 1;
-            } else if (endsRun(answer.error())) {
-                result.pathStop = answer.error();
-                break;
+            } else if (endsRun(reached.error())) {
+                result.pathStop = reached.error();
+                return false;
             } else {
                 // This target has a gap. A later hit could no longer be called its first.
-                finding.stop = answer.error();
+                finding.stop = reached.error();
             }
+            if (!reached || *reached) std::erase(group.open, target);
         }
-        if (result.pathStop) break;
-        // Only the primary pass needs path feasibility for the entire bound.
-        if (mode == SearchMode::Antecedents &&
-            std::ranges::all_of(targets, [&](const Target &target) {
-                const auto &f = result.findings[target.index];
-                return !f.trace.empty() || f.stop.has_value();
-            }))
-            break;
+        return true;
     }
-    return result;
+
+    void finishBound() {
+        BoundShortcut shortcut(model, std::max(first.work(), 1'000'000u), budget);
+        if (!shortcut.pathsContinue(parts.legality)) return;
+        std::erase_if(groups, [&](auto &group) {
+            if (!shortcut.staysClear(*group)) return false;
+            for (auto target : group->open)
+                result.findings[target->index].checkedSamples = depth;
+            return true;
+        });
+        // Nothing may be left to look for, and every path can go on.
+        finished = groups.empty();
+    }
+
+  public:
+    Search(const Model &model, const std::vector<std::size_t> &goals, int depth,
+           const Budget &budget, SearchMode mode)
+        : model(model), depth(depth), budget(budget), mode(mode), parts(partition(model, goals)),
+          first(ctx, budget), legality(model, parts.legality, first) {
+        for (auto goal : goals)
+            targets.push_back({model.properties[goal], goal, mode});
+        result.findings.resize(model.properties.size());
+        for (const auto &[cone, members] : parts.groups) {
+            auto &group = *groups.emplace_back(std::make_unique<Group>(model, cone, first));
+            for (auto goal : members)
+                group.open.push_back(&*std::ranges::find(targets, goal, &Target::index));
+        }
+    }
+
+    Result run() {
+        for (int t = 0; t < depth && !finished; ++t) {
+            result.pathStop = budget.stopped();
+            if (result.pathStop) break;
+            if (t == 8 && depth >= 32) {
+                finishBound();
+                if (finished) break;
+            }
+            // Earlier witnesses remain valid if no legal path reaches this sample.
+            legality.reach(t);
+            auto paths = legality.queries.check();
+            if (!paths) {
+                result.pathStop = paths.error();
+                break;
+            }
+            if (*paths == z3::unsat) {
+                result.firstIllegal = t;
+                break;
+            }
+            for (auto &group : groups)
+                if (!checkGoals(*group, t)) return std::move(result);
+            // A solver that has no goal left only takes memory.
+            std::erase_if(groups, [](auto &group) { return group->open.empty(); });
+            // Only the primary pass needs path feasibility for the entire bound.
+            if (mode == SearchMode::Antecedents && groups.empty()) break;
+        }
+        return std::move(result);
+    }
+};
+} // namespace
+
+Result search(const Model &model, int depth, const Budget &budget, SearchMode mode) {
+    std::vector<std::size_t> goals;
+    for (std::size_t i = 0; i < model.properties.size(); ++i)
+        if (const auto &p = model.properties[i];
+            mode == SearchMode::Properties ? p.kind != Property::Assume : p.hasAntecedent())
+            goals.push_back(i);
+    if (goals.empty()) return {};
+    return Search(model, goals, depth, budget, mode).run();
 }
 } // namespace native

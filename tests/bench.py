@@ -163,6 +163,51 @@ def timers(n, width):
     return "\n".join(text) + "\nendmodule\n"
 
 
+def queues(n):
+    """Several queues with their own goals. A reset, a stall and the data connect them."""
+    text = [f"""module queues(input logic clk, rst, stall, input logic [{n - 1}:0] req, pop,
+              input logic [7:0] d);
+  logic [{n - 1}:0] grant = 0, mask = 0;
+  logic [{n - 1}:0] high, pick;
+  always_comb high = req & mask;
+  always_comb pick = high != 0 ? high & (~high + 1'b1) : req & (~req + 1'b1);
+  always_ff @(posedge clk or posedge rst)
+    if (rst) begin
+      grant <= 0;
+      mask <= 0;
+    end else if (!stall) begin
+      grant <= pick;
+      if (pick != 0) mask <= ~(pick | (pick - 1'b1));
+    end
+  one: assert property (@(posedge clk) (grant & (grant - 1'b1)) == 0);"""]
+    for i in range(n):
+        text.append(f"""  logic [7:0] mem{i} [0:3];
+  logic [2:0] wr{i} = 0, rd{i} = 0, n{i} = 0;
+  logic [3:0] age{i} = 0;
+  wire push{i} = req[{i}] && n{i} != 4 && !stall;
+  wire pop{i} = pop[{i}] && n{i} != 0;
+  always_ff @(posedge clk) if (push{i}) mem{i}[wr{i}[1:0]] <= d;
+  always_ff @(posedge clk or posedge rst)
+    if (rst) begin
+      wr{i} <= 0;
+      rd{i} <= 0;
+      n{i} <= 0;
+      age{i} <= 0;
+    end else begin
+      if (push{i}) wr{i} <= wr{i} + 1;
+      if (pop{i}) rd{i} <= rd{i} + 1;
+      n{i} <= n{i} + 3'(push{i}) - 3'(pop{i});
+      age{i} <= n{i} == 0 ? 0 : age{i} == 15 ? 15 : age{i} + 1;
+    end
+  count{i}: assert property (@(posedge clk) n{i} == 3'(wr{i} - rd{i}));
+  limit{i}: assert property (@(posedge clk) n{i} <= 4);
+  young{i}: assert property (@(posedge clk) disable iff (rst) n{i} == 0 |=> age{i} <= 1);
+  data{i}: assert property (@(posedge clk) disable iff (rst)
+    push{i} && n{i} == 0 |=> mem{i}[rd{i}[1:0]] == $past(d));
+  full{i}: cover property (@(posedge clk) n{i} == 4);""")
+    return "\n".join(text) + "\nendmodule\n"
+
+
 def bounded(name, source, top, depth, hits=(), quick=False):
     """All goals are safe or covered except those in hits."""
     labels = re.findall(r"^  (\w+): (assert|cover) property", source, re.M)
@@ -195,7 +240,7 @@ def cases():
                       {"full": words, "wrap": words + 1}, depth == 8)
     for n in (8, 16, 32):
         yield bounded(f"arbiter {n}", arbiter(n), "arbiter", 12, {"eight": 8}, n == 8)
-    for n, depth in ((8, 12), (32, 8), (64, 8), (16, 64)):
+    for n, depth in ((8, 12), (32, 8), (64, 8), (128, 6), (16, 64)):
         yield bounded(f"lanes {n}", lanes(n), "lanes", depth,
                       {f"hit{i}": target(i) for i in range(n)}, n == 8)
     for n, width in ((20, 8), (40, 8), (40, 32), (60, 8)):
@@ -205,6 +250,9 @@ def cases():
                       quick=stages == 4)
     for n, depth in ((2, 12), (32, 12), (32, 24)):
         yield bounded(f"timers {n}x8", timers(n, 8), "timers", depth, quick=n == 2)
+    for n, depth in ((4, 10), (16, 8)):
+        yield bounded(f"queues {n}", queues(n), "queues", depth,
+                      {f"full{i}": 4 for i in range(n)})
     for n, k in ((8, 2), (32, 2), (32, 8)):
         yield k_induct(f"arbiter {n}", arbiter(n), "arbiter", k, ["one", "asked", "busy"], n == 8)
     for words, width in ((4, 8), (16, 8)):

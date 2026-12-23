@@ -4,22 +4,31 @@
 #include "watchdog.hpp"
 #include <expected>
 #include <limits>
+#include <memory>
 #include <utility>
 
 namespace native {
-// Both reachability and goal checks consume the same budget.
+// Both reachability and goal checks consume the same budget. Several solvers in one
+// context share a watchdog, and only one of them can run at a time.
 class Queries {
     const Budget &budget;
     unsigned configuredMs;
-    std::optional<Watchdog> watchdog;
+    std::shared_ptr<Watchdog> watchdog;
 
   public:
     z3::solver solver;
     Queries(z3::context &ctx, const Budget &budget) : Queries(budget, z3::solver(ctx)) {}
     Queries(const Budget &budget, z3::solver chosen)
-        : budget(budget), configuredMs(budget.queryMs), solver(std::move(chosen)) {
+        : budget(budget), configuredMs(budget.queryMs),
+          watchdog(std::make_shared<Watchdog>(chosen.ctx(), budget, false)),
+          solver(std::move(chosen)) {
         solver.set("timeout", configuredMs);
-        watchdog.emplace(solver.ctx(), budget, false);
+    }
+    // An empty solver next to another one.
+    explicit Queries(const Queries &other)
+        : budget(other.budget), configuredMs(budget.queryMs), watchdog(other.watchdog),
+          solver(other.solver.ctx()) {
+        solver.set("timeout", configuredMs);
     }
 
     // What Z3 has done in this context so far, in its own units. Unlike time, this does
@@ -34,7 +43,8 @@ class Queries {
         return 0;
     }
 
-    std::expected<z3::check_result, Stop> check() {
+    // The assumptions hold for this query only.
+    std::expected<z3::check_result, Stop> check(const z3::expr_vector &assumptions) {
         const auto start = Budget::Clock::now();
         if (auto stop = budget.stopped(start)) return std::unexpected(*stop);
         const auto limit = budget.limit(start);
@@ -44,7 +54,7 @@ class Queries {
             solver.set("timeout", configuredMs);
         }
         watchdog->begin();
-        auto answer = solver.check();
+        auto answer = solver.check(assumptions);
         watchdog->end();
         const auto end = Budget::Clock::now();
         if (auto stop = budget.stopped(end)) {
@@ -64,5 +74,6 @@ class Queries {
         }
         return answer;
     }
+    std::expected<z3::check_result, Stop> check() { return check(z3::expr_vector(solver.ctx())); }
 };
 } // namespace native

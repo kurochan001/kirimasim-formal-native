@@ -35,24 +35,11 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
                 uses.states.insert(*name);
         } else if (auto u = std::get_if<Unary>(&value)) {
             if (u->op == Unary::Past) uses.past = true;
-            self(self, u->operand);
-        } else if (auto b = std::get_if<Binary>(&value)) {
-            self(self, b->left);
-            self(self, b->right);
-        } else if (auto s = std::get_if<Select>(&value)) {
-            self(self, s->operand);
-            if (s->index) self(self, s->index->selector);
-        } else if (auto c = std::get_if<Concat>(&value)) {
-            for (auto part : c->parts)
-                self(self, part);
-        } else if (auto m = std::get_if<Mux>(&value)) {
-            self(self, m->condition);
-            self(self, m->yes);
-            self(self, m->no);
         } else if (std::holds_alternative<Unknown>(value)) {
             ++uses.reads;
             uses.unknown = true;
         }
+        eachOperand(expressions.at(id), [&](ExprId operand) { self(self, operand); });
         mark = Done;
     };
     if (root)

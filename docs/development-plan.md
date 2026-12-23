@@ -378,11 +378,21 @@ The new figures are CPU time on macOS arm64, because other work was running on t
 
 `memory_limit` and `interrupted` are new values of `reason`, and `memory_limit_mb` is a new entry of `budget`. The shared 0.3 proposal needs them before it becomes final.
 
-**Benchmarks, 2026-12-23.** The [performance record](notes/performance-2026-12-23.md) measures seven circuits in 31 cases with [tests/bench.py](../tests/bench.py), which also checks every verdict. It compares two versions by instructions, since CPU time varied by up to 43 % under load. The remaining work on speed follows from it.
+**Benchmarks, 2026-12-23.** The [performance record](notes/performance-2026-12-23.md) measures seven circuits in 31 cases with [tests/bench.py](../tests/bench.py), which also checks every verdict. It compares two versions by instructions, since CPU time varied by up to 43 % under load. The groups of goals below follow from it.
 
 **Limit of the optional checks, 2026-12-23.** The optional checks for long bounds now stop after an amount of work in Z3 (`rlimit`) instead of 100 ms of elapsed time each. Together they may use as much as the search did for the first eight samples, or about 0.1 s of work if that is more. With 48 counters at depth 64 and 18 runs at once, all 18 runs used to fall back to the ordinary search. Now all of them use the shortcut. The [tests](../tests/long_bound.py) check that verdicts stay correct when the limit is reached and that the shortcut is really used. They detected two deliberate errors: taking the limit for the absence of a counterexample, and never using the shortcut. 1,000 random cases at depth 40 (seeds 17 to 20) match the enumeration, and the reports of the 429 shared cases are byte for byte the same as before.
 
-- Unroll only the logic relevant to each goal. Currently all goals share one solver. With 8 to 64 independent counters, one run took 1.5 to 4 times as many instructions as separate runs together. Circuits with one dominant goal gain little.
+**Groups of goals, 2026-12-24.** The bounded search now finds out [what each goal depends on](../src/cone.cpp) and uses a solver for each [group of related goals](architecture.md#groups-of-goals), at most 32. A goal is assumed for one query instead of being added and removed again, so the solver keeps what it learns. On the [benchmarks](notes/performance-2026-12-24.md) the bounded checks took 8 instead of 44 s. Runs with many independent goals need up to three times the memory.
+
+- A part of the design is searched together with every assumption that shares a signal with it. A separate solver with all assumptions decides whether a path is legal. The whole design completes each witness, and a path that does not fit would end the run with an error.
+- [The tests](../tests/cones.py) draw designs with three parts that expressions, resets, disable conditions and assumptions can connect. The reference searches the whole design and follows each witness through it. 3,200 designs (seeds 11 to 18, 400 each) with 8,697 hits and 4,339 triggers matched, 387 of the hits at sample 8 or later. 321 further witnesses were replayed in kirimasim 0.7.1.
+- All 429 shared reports have the same verdicts, reasons and samples as those of `877edc7`, and 238 are byte-identical. The others contain a different witness. All 1,764 witnesses passed replay. The results on the handbook did not change.
+- Tests detected 26 deliberate errors, among them a missing guard, index, disable condition or assumption, and a goal given up too early. Eight more variants change only the speed or the memory, or leave out something that another rule adds anyway.
+
+The remaining work on speed:
+
+- The queries of `--k-induct` and `--find-invariant` still contain the whole design. Only the bounded search that they start with is faster.
+- A single hard goal, such as a sum over data in `pipeline`, gains nothing from groups.
 - Building and testing on macOS. The configuration on arm64 with slang from source and Z3 from the wheel was checked on 2026-12-13: build, CTest and the native checker's runs of the shared tests. The standalone build including Z3 from source passed on Ubuntu ARM64 on 2026-12-17. Continuous testing on macOS remains open.
 - License notices for the dependencies included in distributions (slang, fmt, Boost.Regex, toml++, Z3).
 

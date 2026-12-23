@@ -408,12 +408,12 @@ First use a report with `--details` to see which goals have a small `checked_sam
 | Symptom | What to try |
 |---|---|
 | Much slower with each increase in depth | Use only the depth that you need. A FIFO in the benchmarks took about twice the work for each further sample. To cover every sample, [`--find-invariant`](unbounded-proofs.md) can be faster than a greater depth. |
-| Many unrelated goals | Split them over several files for the check and run them separately. With independent counters this reduced the work by a factor of 1.5 to 4. It helps little if one goal dominates. |
+| Many unrelated goals | Up to 32 unrelated groups need no change, since the checker [separates them itself](architecture.md#groups-of-goals). Split more of them over several runs. Eight runs took a quarter of the work for 256 independent counters. |
 | Wide data or large memories | Check a version made smaller by parameters first. |
 | `reason` is `query_timeout` | Raise `--query-timeout-ms`. The default is 3 s per query. |
-| Slow from the ninth sample on at depths of 32 or more | Rewrite assumptions to one sample and goals to two samples at most. The shortcut that checks the rest at once is tried only if all of them have this form. Keep the state in between in a register. |
+| Slow from the ninth sample on at depths of 32 or more | Rewrite assumptions to one sample and goals to two samples at most. The shortcut that checks the rest at once needs this form for all assumptions and for the goals of the same group. Keep the state in between in a register. |
 
-The [performance record](notes/performance-2026-12-23.md) has the measurements and their conditions.
+The [performance record](notes/performance-2026-12-24.md) has the measurements and their conditions.
 
 ### Q34. How do I use it in CI?
 

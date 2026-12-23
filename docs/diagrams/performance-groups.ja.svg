@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="496" viewBox="0 0 960 496">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">変更の前と後の命令数</title>
+  <desc id="desc">8つの有界検査の命令数を、変更の前と後で比べる。単位は10の9乗。fifo 4x8 @12 30.1 から 2.8、arbiter 16 @12 8.0 から 0.9、lanes 64 @8 34.1 から 4.4、deep 40x8 @44 10.1 から 1.3、timers 32x8 @24 9.9 から 1.8、pipeline 8x8 @12 5.8 から 5.3、queues 4 @10 39.0 から 1.6、queues 16 @8 87.5 から 6.0。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="494" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">変更の前と後の命令数</text>
+  <text x="32" y="74" class="note">棒の長さは、有界検査1回の命令数（10⁹）。右端は何分の1になったか。</text>
+  <rect x="190" y="92" width="12" height="12" rx="3" fill="#c58a2e"/>
+  <text x="208" y="103" class="small">変更前</text>
+  <rect x="290" y="92" width="12" height="12" rx="3" fill="#2f5f99"/>
+  <text x="308" y="103" class="small">変更後</text>
+  <path d="M190 118 V456" stroke="#7d93a1" stroke-width="1"/>
+  <text x="190" y="474" class="small middle">0</text>
+  <path d="M314 118 V456" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="314" y="474" class="small middle">20</text>
+  <path d="M438 118 V456" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="438" y="474" class="small middle">40</text>
+  <path d="M562 118 V456" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="562" y="474" class="small middle">60</text>
+  <path d="M686 118 V456" stroke="#e0e8ec" stroke-width="1"/>
+  <text x="686" y="474" class="small middle">80</text>
+  <text x="178" y="144" class="code end">fifo 4x8 @12</text>
+  <path d="M190 124 H372.4 Q376.4 124 376.4 128 V134 Q376.4 138 372.4 138 H190 Z" fill="#c58a2e"/>
+  <text x="384.4" y="136" class="small">30.1</text>
+  <path d="M190 140 H203.2 Q207.2 140 207.2 144 V150 Q207.2 154 203.2 154 H190 Z" fill="#2f5f99"/>
+  <text x="215.2" y="152" class="small">2.8</text>
+  <text x="928" y="144" class="small end">10.8 分の 1</text>
+  <text x="178" y="186" class="code end">arbiter 16 @12</text>
+  <path d="M190 166 H235.3 Q239.3 166 239.3 170 V176 Q239.3 180 235.3 180 H190 Z" fill="#c58a2e"/>
+  <text x="247.3" y="178" class="small">8.0</text>
+  <path d="M190 182 H192.7 Q195.5 182 195.5 184.728 V193.272 Q195.5 196 192.7 196 H190 Z" fill="#2f5f99"/>
+  <text x="203.5" y="194" class="small">0.9</text>
+  <text x="928" y="186" class="small end">9.0 分の 1</text>
+  <text x="178" y="228" class="code end">lanes 64 @8</text>
+  <path d="M190 208 H397.7 Q401.7 208 401.7 212 V218 Q401.7 222 397.7 222 H190 Z" fill="#c58a2e"/>
+  <text x="409.7" y="220" class="small">34.1</text>
+  <path d="M190 224 H213.4 Q217.4 224 217.4 228 V234 Q217.4 238 213.4 238 H190 Z" fill="#2f5f99"/>
+  <text x="225.4" y="236" class="small">4.4</text>
+  <text x="928" y="228" class="small end">7.7 分の 1</text>
+  <text x="178" y="270" class="code end">deep 40x8 @44</text>
+  <path d="M190 250 H248.8 Q252.8 250 252.8 254 V260 Q252.8 264 248.8 264 H190 Z" fill="#c58a2e"/>
+  <text x="260.8" y="262" class="small">10.1</text>
+  <path d="M190 266 H194.3 Q198.3 266 198.3 270 V276 Q198.3 280 194.3 280 H190 Z" fill="#2f5f99"/>
+  <text x="206.3" y="278" class="small">1.3</text>
+  <text x="928" y="270" class="small end">7.6 分の 1</text>
+  <text x="178" y="312" class="code end">timers 32x8 @24</text>
+  <path d="M190 292 H247.7 Q251.7 292 251.7 296 V302 Q251.7 306 247.7 306 H190 Z" fill="#c58a2e"/>
+  <text x="259.7" y="304" class="small">9.9</text>
+  <path d="M190 308 H197.0 Q201.0 308 201.0 312 V318 Q201.0 322 197.0 322 H190 Z" fill="#2f5f99"/>
+  <text x="209.0" y="320" class="small">1.8</text>
+  <text x="928" y="312" class="small end">5.6 分の 1</text>
+  <text x="178" y="354" class="code end">pipeline 8x8 @12</text>
+  <path d="M190 334 H222.3 Q226.3 334 226.3 338 V344 Q226.3 348 222.3 348 H190 Z" fill="#c58a2e"/>
+  <text x="234.3" y="346" class="small">5.8</text>
+  <path d="M190 350 H218.6 Q222.6 350 222.6 354 V360 Q222.6 364 218.6 364 H190 Z" fill="#2f5f99"/>
+  <text x="230.6" y="362" class="small">5.3</text>
+  <text x="928" y="354" class="small end">1.1 分の 1</text>
+  <text x="178" y="396" class="code end">queues 4 @10</text>
+  <path d="M190 376 H427.8 Q431.8 376 431.8 380 V386 Q431.8 390 427.8 390 H190 Z" fill="#c58a2e"/>
+  <text x="439.8" y="388" class="small">39.0</text>
+  <path d="M190 392 H195.9 Q199.9 392 199.9 396 V402 Q199.9 406 195.9 406 H190 Z" fill="#2f5f99"/>
+  <text x="207.9" y="404" class="small">1.6</text>
+  <text x="928" y="396" class="small end">24.4 分の 1</text>
+  <text x="178" y="438" class="code end">queues 16 @8</text>
+  <path d="M190 418 H728.4 Q732.4 418 732.4 422 V428 Q732.4 432 728.4 432 H190 Z" fill="#c58a2e"/>
+  <text x="740.4" y="430" class="small">87.5</text>
+  <path d="M190 434 H223.3 Q227.3 434 227.3 438 V444 Q227.3 448 223.3 448 H190 Z" fill="#2f5f99"/>
+  <text x="235.3" y="446" class="small">6.0</text>
+  <text x="928" y="438" class="small end">14.5 分の 1</text>
+</svg>
