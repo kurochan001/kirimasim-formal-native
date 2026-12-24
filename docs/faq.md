@@ -322,7 +322,7 @@ The checker guesses such relations from random legal paths and keeps those that 
 
 If these are not enough, the search adds clauses over single bits, such as `!s[0] || !s[1]` for a one-hot register. Two clauses that mirror each other, such as `!a[1] || b[1]` and `a[1] || !b[1]`, mean that the bits are equal.
 
-The names and bit indices are those of the source. You can therefore put each clause in parentheses, join them with `&&`, add the result as an assertion and check it like any other. In a hierarchical design the names contain instance paths such as `u.q[0]`, which the checker does not accept in expressions.
+The names and bit indices are those of the source. You can therefore put each clause in parentheses, join them with `&&`, add the result as an assertion and check it like any other. In a hierarchical design the names contain instance paths such as `u.q[0]`, so put the assertion into the top module.
 
 The order and choice of clauses can change with the design or the version of Z3. Another invariant can be just as valid, so do not compare them in a regression. Compare `status` instead.
 

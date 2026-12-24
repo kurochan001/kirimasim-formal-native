@@ -55,7 +55,7 @@
 |---|---|
 | [main.cpp](../src/main.cpp) | 引数、処理の順序、終了値 |
 | [frontend.cpp](../src/frontend.cpp) | slang の構文木から `Model` を作る。拒否のほとんどはここで決まる |
-| [hierarchy.cpp](../src/hierarchy.cpp) | インスタンス、ポートの接続、`generate`、トップからの相対名 |
+| [hierarchy.cpp](../src/hierarchy.cpp) | インスタンスとその配列、`bind`、ポートの接続、`generate`、トップからの相対名 |
 | [sequence.cpp](../src/sequence.cpp) | シーケンスを一致の仕方ごとに分け、それぞれをサンプルの番号付きの条件に展開する |
 | [memory.cpp](../src/memory.cpp) | メモリーの読み書きを、ワードごとの選択と更新に変える |
 | [range.cpp](../src/range.cpp) | 添字がとりうる値と、選択が触れうるビットを求める |

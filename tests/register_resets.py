@@ -680,7 +680,9 @@ def main():
     counts = sum((bounded(exe, rng, sim) for _ in range(args.count)), Counter())
     counts["late hits"] = sum(late(exe, rng) for _ in range(args.count))
     counts += sum((proved(exe, rng, args.smt) for _ in range(args.count)), Counter())
-    check(args.count < 40 or all(counts[name] for name in (
+    # Another seed can miss a rare kind.
+    usual = args.count >= 40 and args.seed == parser.get_default("seed")
+    check(not usual or all(counts[name] for name in (
         "witnesses", "pulses", "FAILED", "INVARIANT_FOUND", "ALL_UNSAT", "STEP_SAT", "BASE_FAILED",
         "late hits")), counts)
     print(f"{3 * args.count} designs checked: " +

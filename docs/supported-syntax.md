@@ -140,8 +140,10 @@ Each word appears in `trace` under a name such as `mem[0]`.
 | `.q(bus[1:0])`, `.q({h, l})`, `.q(w)` with another width or sign | Yes | Works like `assign` from the port. The port is recorded as `u.q` |
 | `.q()` or no connection at an output | Yes | An input must be connected |
 | `for` and `if` in `generate` | Yes | |
-| Instance arrays `u[1:0]`, `bind` | No | |
-| Hierarchical references in expressions, `u.q` | No | Put the assertion inside the child module |
+| Instance arrays, `leaf u[3:0](.a(bus), .q(w));` | Yes | Also with several dimensions. A connection of the same width goes to every element, and a wider one or an array is split from the left |
+| `bind leaf watch w(.clk, .q);` | Yes | Also to single instances, as in `bind leaf : m.u …`. The path of an instance starts at the top, so [the replay tool](../README.md#view-and-replay-a-witness) cannot find it below its testbench |
+| Reading a signal of another module, `u.q`, `u[2].mem[i]`, `m.a` | Yes | Also in assertions, from a child upward and for parameters |
+| Assigning a signal of another module | No | Use a port |
 
 Property names are relative to the top, such as `left.ap_sample` or `lane[1].unit.u.copy`.
 

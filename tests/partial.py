@@ -363,6 +363,10 @@ def generated(exe, rng, sim):
     return len(design.processes)
 
 
+# Designs with a form that the simulator does not have yet.
+SKIPPED = []
+
+
 def simulate(sim, rng, source, width, table):
     rows = rng.sample(list(table), len(table))
     steps = "\n".join(f"    x = 3'd{x}; y = 2'd{y}; #1 $display(\"ROW %b\", all);" for x, y in rows)
@@ -383,6 +387,10 @@ endmodule
         (Path(tmp) / "tb.sv").write_text(source + "\nendmodule\n" + bench)
         r = subprocess.run([sim, "--timescale=1ns/1ps", "--state=4", "--top=tb", "tb.sv"],
                            cwd=tmp, capture_output=True, text=True, timeout=60)
+        if r.returncode and "(not implemented yet)" in r.stdout + r.stderr:
+            SKIPPED.append(source)
+            check(len(SKIPPED) < 5, SKIPPED)
+            return
         got = re.findall(r"ROW ([01xz]+)", r.stdout)
         # A value may be given as text if some of its bits are X.
         wanted = [v if isinstance(v, str) else f"{v:0{width}b}" for v in map(table.get, rows)]
