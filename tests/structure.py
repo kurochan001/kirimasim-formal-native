@@ -31,6 +31,68 @@ def generate(rng, sequential):
     return header + "\n".join(arms + ["endcase"] + checks + ["endmodule"])
 
 
+def packages(exe):
+    """Types and constants of packages, by name and by import. Signals stay out."""
+    package = """package p;
+      typedef logic [3:0] word_t;
+      typedef enum logic [1:0] {IDLE, RUN = 2'd2, STOP} mode_t;
+      localparam int N = 3;
+      parameter word_t START = 4'd9;
+      logic hidden = 1'b1;
+    endpackage
+    package other; localparam word_t N = 4'd5; endpackage
+    """.replace("word_t N", "logic [3:0] N")
+    body = """
+      word_t q = {0}START;
+      mode_t mode = {0}IDLE;
+      always_ff @(posedge clk) begin
+        mode <= mode == {0}RUN ? {0}STOP : {0}RUN;
+        if (mode == {0}RUN) q <= q + word_t'({0}N);
+      end
+      start: assert property (@(posedge clk) mode == {0}IDLE |-> q == 4'd9);
+      next: assert property (@(posedge clk) mode == 2'd2 |=> mode == 2'd3 && q == $past(q) + 4'd3);
+      never: assert property (@(posedge clk) mode != 2'd1);
+      bad: assert property (@(posedge clk) mode != {0}STOP || q == {0}START);
+    """
+    typed = body.replace("word_t", "p::word_t").replace("mode_t", "p::mode_t").format("p::")
+    head = "module m{0}(input logic clk); {1}"
+    for text in (package + head.format(" import p::*; ", body.format("")),
+                 package + head.format("", "import p::*;" + body.format("")),
+                 package + "import p::*; " + head.format("", body.format("")),
+                 package + head.format("", "import p::word_t, p::mode_t, p::START, p::N; "
+                                           "import p::IDLE, p::RUN, p::STOP;" + body.format("")),
+                 package + head.format("", typed),
+                 # The definitions may also stand in the module or before it.
+                 package[len("package p;"):package.index("logic hidden")] +
+                 head.format("", body.format("")),
+                 head.format("", package[len("package p;"):package.index("logic hidden")] +
+                             body.format(""))):
+        r = test(exe, text + " endmodule", 1)
+        status = {p["id"]: (p["status"], p.get("sample")) for p in r["properties"]}
+        check(status.pop("bad") == ("FAILED", 2) and len(status) == 3 and
+              all(s == "BOUNDED_SAFE" for s, _ in status.values()), (text, r))
+    # The nearest declaration counts, and an unused import changes nothing.
+    test(exe, package + head.format(" import p::*, other::*; ", "localparam N = 7; "
+         "a: assert property (@(posedge clk) N == 7 && p::N == 3 && other::N == 5);") +
+         " endmodule")
+    signal = "expected a signal in the top module or its instances: hidden"
+    for text, message in (
+            (head.format(" import p::*; ", "a: assert property (@(posedge clk) hidden);"), signal),
+            (head.format("", "import p::hidden; a: assert property (@(posedge clk) hidden);"),
+             signal),
+            (head.format("", "logic hidden = 0; always_ff @(posedge clk) hidden <= 0; "
+                             "a: assert property (@(posedge clk) p::hidden != hidden);"), signal),
+            (head.format("", "typedef struct packed {logic a, b;} s_t; s_t s; always_ff @(posedge "
+                             "clk) s <= 0; a: assert property (@(posedge clk) s == 0);"),
+             "expected a scalar or one packed dimension")):
+        test(exe, package + text + " endmodule", 2, message=message)
+    # The value of a constant must be known, also in a package that is only used by name.
+    for value, message in (("2'b1x", "X/Z bits in a constant"),
+                           ("bit'(1'bx)", "explicit X/Z literal")):
+        test(exe, f"package p; localparam logic [1:0] X = {value}; endpackage " + head.format(
+            "", "a: assert property (@(posedge clk) p::X == 2'd2); endmodule"), 2, message=message)
+
+
 def main():
     exe = Path(sys.argv[1]).resolve()
     count = int(sys.argv[2]) if len(sys.argv) > 2 else 50
@@ -55,6 +117,7 @@ def main():
     check(r["properties"][0]["status"] == "BOUNDED_SAFE", r)
     for prop in r["properties"][1:]:
         check(prop["sample"] == 2 and [t["phase"] for t in prop["trace"]] == ["00", "01", "10"], r)
+    packages(exe)
     for snippet in [
         "always_ff @(posedge clk) casez(x) 0:q<=x; default:q<=!x; endcase",
         "always_ff @(posedge clk) casex(x) 1:q<=x; default:q<=!x; endcase",

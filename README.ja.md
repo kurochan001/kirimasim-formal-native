@@ -294,13 +294,13 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
 
 | 領域 | 使えるもの | 主な制限 |
 | --- | --- | --- |
-| [型とポート](docs/supported-syntax.ja.md#モジュールと型) | 1〜4096ビットの整数型と1次元のパックドベクター、`enum`、整数のパラメーター | トップと `clk` は1つ。構造体、多次元のパックド配列は不可 |
+| [型とポート](docs/supported-syntax.ja.md#モジュールと型) | 1〜4096ビットの整数型と1次元のパックドベクター、`enum`、整数のパラメーター、package | トップと `clk` は1つ。構造体、多次元のパックド配列は不可 |
 | [式](docs/supported-syntax.ja.md#式) | 加減算、比較、論理・ビット演算、連接、固定範囲の選択、範囲内の可変ビット | 信号の乗除算とシフト、X と Z は不可 |
 | [組合せ論理](docs/supported-syntax.ja.md#組合せ論理) | `assign`、`always_comb`、`if`、`case`、`for` | 1つのビットを駆動するのは1か所だけ。ラッチとループは不可 |
 | [クロック付きの論理](docs/supported-syntax.ja.md#クロック付きの論理) | `@(posedge clk)` のノンブロッキング代入、部分更新 | すべてのビットに駆動元が必要 |
 | [非同期リセット](docs/supported-syntax.ja.md#非同期リセット) | プロセスごとに1つ。入力とレジスタのビットから作れる | 複数の信号がそろって有効になるものは不可 |
 | [メモリー](docs/supported-syntax.ja.md#メモリー) | 内部に1次元、256ワードまで | 初期値と配列全体の代入は不可 |
-| [階層](docs/supported-syntax.ja.md#階層) | 子のインスタンス、`generate` | 出力は信号全体に接続する |
+| [階層](docs/supported-syntax.ja.md#階層) | 子のインスタンスと任意の接続、つながない出力、`generate` | インスタンス配列、`bind`、`u.q` のような参照は不可 |
 | [アサーション](docs/supported-syntax.ja.md#アサーション) | `\|->`、`\|=>`、`##N`、`[*M]`、`$past` など、`disable iff`、即時アサーション | 可変長のシーケンスと、名前のないアサーションは不可 |
 
 判定を読むときは、次の点に注意してください。

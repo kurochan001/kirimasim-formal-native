@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 """Assign parts of combinational vectors and compare every input with an interpreter.
 
-The interpreter runs the statements on lists of bits, where None is a bit without a
-value. It shares no code with the checker. With --sim the same designs also run in
+Assignments also write to concatenations, and outputs of child instances connect to such
+parts, possibly with another width or sign. The interpreter runs the statements on lists of
+bits, where None is a bit without a value. It shares no code with the checker. With --sim the same designs also run in
 kirimasim, with the inputs in random order.
 """
 import argparse
@@ -18,6 +19,15 @@ from vector_diff import Word
 
 OPS = {"^": lambda a, b: a ^ b, "&": lambda a, b: a & b, "|": lambda a, b: a | b,
        "+": lambda a, b: a + b, "-": lambda a, b: a - b}
+
+
+RELAY = """module relay #(parameter int W = 1)
+  (input logic [W-1:0] d, output logic [W-1:0] q, output logic signed [W-1:0] s,
+   output wire [W-1:0] n);
+  assign {n, q} = {~d, d};
+  always_comb s = d;
+endmodule
+"""
 
 
 def bits(number, width):
@@ -42,6 +52,7 @@ class Design:
                       for name, word in self.words.items()}
         self.own = {}
         self.processes = []
+        self.children = 0
         self.continuous = set(self.targets)
         self.drive()
 
@@ -65,14 +76,19 @@ class Design:
         self.single = len(blocks) == 1
         jobs += blocks
         rng.shuffle(jobs)
-        for job in jobs:
+        while jobs:
+            job = jobs.pop()
             if isinstance(job, dict):
                 self.block(job)
                 for name, owned in job.items():
                     self.ready[name] |= owned
-            else:
-                name, low, high = job
-                self.processes.append(self.assign(name, low, high, "assign "))
+                continue
+            pieces = [job]
+            while jobs and isinstance(jobs[-1], tuple) and rng.random() < 0.4:
+                pieces.append(jobs.pop())
+            self.processes.append(self.child(pieces) if rng.random() < 0.4 else
+                                  self.assign(pieces, "assign "))
+            for name, low, high in pieces:
                 self.ready[name] |= set(range(low, high))
 
     def part(self, name, low, high):
@@ -136,12 +152,43 @@ class Design:
         op = rng.choice(list(OPS))
         return f"({a} {op} {b})", lambda env: OPS[op](f(env), g(env)) % (1 << width)
 
-    def assign(self, name, low, high, prefix=""):
-        text, fn = self.expr(high - low)
+    def target(self, pieces):
+        """A signal, a part of it or a concatenation, which may contain another one."""
+        parts = [self.part(*piece) for piece in pieces]
+        if len(parts) > 2 and self.rng.random() < 0.5:
+            parts[:2] = [f"{{{parts[0]}, {parts[1]}}}"]
+        text = parts[0] if len(pieces) == 1 else f"{{{', '.join(parts)}}}"
+
+        def write(env, value):
+            for name, low, high in reversed(pieces):
+                env[name][low:high] = bits(value, high - low)
+                value >>= high - low
+        return text, sum(high - low for _, low, high in pieces), write
+
+    def assign(self, pieces, prefix=""):
+        where, width, write = self.target(pieces)
+        text, fn = self.expr(width)
+        return f"{prefix}{where} = {text};", lambda env: write(env, fn(env))
+
+    def child(self, pieces):
+        """Connect one output of a child. The others stay open."""
+        rng = self.rng
+        where, width, write = self.target(pieces)
+        inner = max(1, width + rng.choice([0, 0, 0, -1, 1, 2]))
+        text, fn = self.expr(inner)
+        port = rng.choice("qsn")
+        others = [rng.choice(["", f", .{name}()"]) for name in "qsn" if name != port]
+        self.children += 1
 
         def run(env):
-            env[name][low:high] = bits(fn(env), high - low)
-        return f"{prefix}{self.part(name, low, high)} = {text};", run
+            value = fn(env)
+            if port == "n":
+                value ^= (1 << inner) - 1
+            if port == "s" and value >> (inner - 1):
+                value -= 1 << inner
+            write(env, value)
+        return (f"relay #({inner}) u{self.children}(.d({text}), .{port}({where})"
+                f"{''.join(others)});", run)
 
     def block(self, owned):
         rng = self.rng
@@ -191,10 +238,12 @@ class Design:
         rng.shuffle(pieces)
         before = {name: set(self.ready[name]) for name in self.own}
         body = []
-        for name, low, high in pieces:
-            body.append(self.assign(name, low, high))
+        while pieces:
+            group = [pieces.pop() for _ in range(rng.choice([1, 1, 2, 3])) if pieces]
+            body.append(self.assign(group))
             # Later pieces may read the bits that already have a value.
-            self.ready[name] |= set(range(low, high))
+            for name, low, high in group:
+                self.ready[name] |= set(range(low, high))
         self.ready |= before
         return self.join(body)
 
@@ -237,7 +286,13 @@ class Design:
         high = low + 1
         while high in self.own[name] and rng.random() < 0.5:
             high += 1
-        return self.assign(name, low, high)
+        pieces = [(name, low, high)]
+        others = [other for other in self.own if other != name]
+        if others and rng.random() < 0.3:
+            other = rng.choice(others)
+            bit = rng.choice(sorted(self.own[other]))
+            pieces.insert(rng.randint(0, 1), (other, bit, bit + 1))
+        return self.assign(pieces)
 
     def loop(self, name):
         """Pass a value from bit to bit, up or down."""
@@ -266,7 +321,7 @@ class Design:
 
     def source(self, processes=None):
         width = sum(self.words[name].width for name in self.targets)
-        lines = [f"module m(input logic clk, input {self.words['x'].declaration()} x,",
+        lines = [f"{RELAY if self.children else ''}module m(input logic clk, input {self.words['x'].declaration()} x,",
                  f"         input {self.words['y'].declaration()} y,",
                  f"         output logic [{width - 1}:0] all);"]
         for name in self.targets:
@@ -393,6 +448,49 @@ def accepted(exe):
          "q[i] = q[i - 1] ^ a; end", "q[1] == a && !q[1022] && q[1023] == a")
 
 
+def concatenations(exe):
+    ports = "input logic clk, input logic [2:0] x, input logic [1:0] y"
+
+    def safe(body, claim, code=0):
+        test(exe, f"module m({ports}); {body} "
+                  f"p: assert property (@(posedge clk) {claim}); endmodule", code)
+
+    adder = "logic c; logic [2:0] s; {} {{c, s}} = x + 3'(y); "
+    for kind in ("assign", "always_comb"):
+        safe(adder.format(kind), "{1'b0, x} + 4'(y) == {c, s}")
+        safe(adder.format(kind), "{1'b0, x} + 4'(y) == {1'b0, s}", 1)
+    # The right-hand side is read before any part is written.
+    safe("logic [1:0] a, b; always_comb begin a = x[1:0]; b = y; {a, b} = {b, a}; end",
+         "a == y && b == x[1:0]")
+    # Every part has its own operands, also across the borders of the right-hand side.
+    safe("wire [1:0] a; wire b, c; assign {b, a, c} = {a[0], x[0], c, x[1]};",
+         "a == {x[0], x[1]} && b == x[1] && c == x[1]")
+    safe("logic [2:0] a; logic [1:0] b; always_comb begin {a, b} = {y, x}; {b, a} = {a, b}; end",
+         "{b, a} == {y, x}")
+    safe("logic [2:0] a; logic [1:0] b; logic c; assign {a, c, b} = {2{y, x[0]}};",
+         "a == {y, x[0]} && c == y[1] && b == {y[0], x[0]}")
+    # Signs count on the right only. A part has no sign.
+    safe("logic signed [1:0] a; logic signed [2:0] b; logic signed [3:0] r; "
+         "assign {a, b} = $signed(x); assign r = a;", "b == $signed(x) && r == {4{x[2]}}")
+    registers = ("logic [1:0] a [0:1]; logic [3:0] n = 0; always_ff @(posedge clk) "
+                 "begin {a[1], n[y], a[0]} <= {y, x}; if (x[2]) {n, a[x[0]]} <= 6'd9; end ")
+    safe(registers + "q: assert property (@(posedge clk) !x[2] |=> "
+         "{a[1], a[0]} == {$past(y), $past(x[1:0])} && n[$past(y)] == $past(x[2])); "
+         "r: assert property (@(posedge clk) x[2] && !x[0] |=> "
+         "{a[1], n, a[0]} == {$past(y), 4'd2, 2'd1});", "1'b1")
+    safe(registers, "n != 4'd2", 1)
+    # Reset values from a concatenation.
+    test(exe, """module m(input logic clk, rst, d); logic c; logic [1:0] q;
+      always_ff @(posedge clk or posedge rst) if (rst) {c, q} <= 3'b101; else {c, q} <= {q, d};
+      p: assert property (@(posedge clk) rst |-> c && q == 2'd1);
+      n: assert property (@(posedge clk) disable iff (rst) 1'b1 |=> {c, q} == $past({q, d}));
+    endmodule""")
+    for body in ("{a, a} <= x[1:0];", "{n[y], n[2]} <= x[1:0];", "{n[y], n[x[1:0]]} <= x[1:0];",
+                 "{w[y[0]], w[1]} <= {x, 1'b0};", "{n, n[0]} <= {x, y};"):
+        safe("logic a; logic [3:0] n; logic [1:0] w [0:1]; always_ff @(posedge clk) begin "
+             "a <= 0; n <= 0; w[0] <= 0; w[1] <= 0; " + body + " end", "x == x", 2)
+
+
 def rejected(exe):
     def fails(body, message, ports="input logic a, input logic [1:0] x"):
         source = (f"module m(input logic clk, {ports}); {body} "
@@ -436,7 +534,21 @@ def rejected(exe):
     fails("logic [1:0] q; wire w = q[0]; always_comb begin q[0] = a; q[1] = w; end",
           "combinational cycle")
     fails("wire [1:0] q; assign q[0] = a; assign q[1] = q[a];", "combinational cycle")
-    fails(vector + "logic c; assign {c, q} = 5'd0;", "expected a signal")
+    # The parts of a concatenation have no order.
+    twice = "a concatenation may assign one bit twice"
+    fails(vector + "assign {q[1:0], q[2:0]} = 5'd0; assign q[3] = a;", twice)
+    fails("logic [2:0] q; always_comb begin q = 3'd0; {q[1], q} = {a, 3'd0}; end", twice)
+    fails(vector + "logic c; always_comb begin q = 4'd0; {c, q[x]} = {a, a}; end",
+          "expected a constant index in a concatenation")
+    fails(vector + "logic c; assign {c, q[x]} = 2'd0;",
+          "slang rejected source")
+    fails(vector + "logic c; assign {c, q[2:0]} = 4'd0;", every)
+    fails(vector + "logic c; assign {c, q} = 5'd0; assign q[1] = a;", several)
+    fails(vector + "logic c; always_comb {c, q[2:0]} = {q, a};", every)
+    fails("logic q, c; always_comb {c, q} = {q, a};", early)
+    fails("logic q; assign {a, q} = 2'd0;", "invalid combinational assignment target")
+    fails("logic q; assign {clk, q} = 2'd0;", "invalid combinational assignment target")
+    fails("wire q, c; assign {c, q} = {q, c};", "combinational cycle")
     fails("logic [1:0] w [0:1]; always_comb w[0] = x;",
           "invalid combinational assignment target")
     fails("logic [2:0] q; always_comb begin q = 3'd0; q[x] = a; end",
@@ -463,6 +575,7 @@ def main():
     exe, rng = args.native.resolve(), random.Random(args.seed)
     sim = args.sim.resolve(strict=True) if args.sim else None
     accepted(exe)
+    concatenations(exe)
     rejected(exe)
     processes = sum(generated(exe, rng, sim) for _ in range(args.count))
     print(f"{args.count} designs with {processes} drivers of parts, all 32 inputs each, checked"

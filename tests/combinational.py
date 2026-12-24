@@ -12,7 +12,7 @@ from pathlib import Path
 from random_diff import check
 
 
-def test(exe, source, code=0, options=()):
+def test(exe, source, code=0, options=(), message=""):
     with tempfile.TemporaryDirectory() as tmp:
         sv, out = Path(tmp) / "design.sv", Path(tmp) / "out"
         sv.write_text(source)
@@ -21,7 +21,7 @@ def test(exe, source, code=0, options=()):
         check(p.returncode == code, (source, p))
         if code == 2:
             check(not out.exists() and p.stderr.rstrip().splitlines()[-1].startswith(
-                "invalid or unsupported: "), p)
+                f"invalid or unsupported: {message}"), (source, message, p))
             return
         return json.loads((out / "report.json").read_text())
 

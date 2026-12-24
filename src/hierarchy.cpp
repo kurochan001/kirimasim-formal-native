@@ -69,7 +69,12 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         checkPort(*p);
         auto connection = child.getPortConnection(*p);
         auto e = connection ? connection->getExpression() : nullptr;
-        require(e, "unconnected port: " + string(p->name));
+        if (!e) {
+            // Nothing reads an output that is left open.
+            require(p->direction == ArgumentDirection::Out,
+                    "unconnected input: " + string(p->name));
+            continue;
+        }
         Place connected(e->sourceRange);
         if (p->direction == ArgumentDirection::In) {
             if (p->name == "clk") {
@@ -83,17 +88,17 @@ void Hierarchy::connect(const InstanceSymbol &child) {
             }
             continue;
         }
-        // Keep one state value, with the parent's visible name. Reject output
-        // slicing or implicit width changes instead of losing part of a driver.
+        // Keep one state value, with the parent's visible name, if both sides agree.
         auto a = e->as_if<AssignmentExpression>();
-        auto dest = a ? a->left().as_if<NamedValueExpression>() : nullptr;
-        require(dest &&
-                    (dest->symbol.kind == SymbolKind::Net ||
-                     dest->symbol.kind == SymbolKind::Variable) &&
-                    dest->type->getBitWidth() == p->getType().getBitWidth() &&
-                    dest->type->isSigned() == p->getType().isSigned() &&
-                    dest->type->getFixedRange() == p->getType().getFixedRange(),
-                "child output requires a matching whole signal");
+        require(a, "expected a signal for the output " + string(p->name));
+        auto dest = a->left().as_if<NamedValueExpression>();
+        if (!dest ||
+            (dest->symbol.kind != SymbolKind::Net && dest->symbol.kind != SymbolKind::Variable) ||
+            dest->type->isSigned() != p->getType().isSigned() ||
+            dest->type->getFixedRange() != p->getType().getFixedRange()) {
+            connections.emplace_back(p->internalSymbol, a);
+            continue;
+        }
         require(!inputs.contains(&dest->symbol) && !childInputs.contains(&dest->symbol) &&
                     childOutputs.insert(&dest->symbol).second,
                 "conflicting child output drivers");
