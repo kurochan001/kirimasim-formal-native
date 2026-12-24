@@ -12,7 +12,7 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Top module | Yes | Exactly one, with ANSI ports and a one-bit input `clk` |
+| Top module | Yes | Exactly one, with ANSI ports and a [clock](#clocked-logic) of one bit |
 | Several files | Yes | The checker takes one file. Combine others with `` `include `` ([Q32](faq.md#q32-how-do-i-check-a-design-that-is-split-over-several-files)) |
 | `logic`, `bit`, `int` and other integral types | Yes | 1 to 4096 bits, all two-valued |
 | `logic [7:0] q`, `logic [0:7] q`, `logic [9:2] q` | Yes | Ascending or descending. The lower bound need not be 0 |
@@ -57,7 +57,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
 | X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
 | `f(a)` with a `function` | Yes | See [functions and tasks](#functions-and-tasks) |
-| Reading `clk` as a value | No | |
+| Reading the clock as a value | No | |
 
 ## Combinational logic
 
@@ -85,7 +85,8 @@ The checker uses the values after all signals have settled. A simulator can fail
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
 | `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | One clock, named `clk` |
-| `negedge clk`, several clocks, clock gating | No | |
+| `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | All processes and properties use the same edge of one input of the top. The checker finds it there, so no option is needed |
+| Several clocks, both edges, clock gating | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | A driver for every bit | Required | One bit without a driver is rejected. Separate processes must drive different bits |
 | `if`, `case`, `begin … end` | Yes | |
@@ -151,7 +152,7 @@ Each word appears in `trace` under a name such as `mem[0]` or `mem[1][3]`.
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to the `clk` of the top. The port can have another name, as in `.aclk(clk)` |
+| Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to that of the top. The port can have another name, as in `.aclk(clk)`, but a port with the name `clk` must be the clock |
 | An expression at an input, `.d({a, b})` | Yes | |
 | `.q(w)` at an output | Yes | If `w` has the same width, sign and range, both are one signal, recorded under the name in the parent |
 | `.q(bus[1:0])`, `.q({h, l})`, `.q(w)` with another width or sign | Yes | Works like `assign` from the port. The port is recorded as `u.q` |
@@ -199,7 +200,7 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 | `default clocking @(posedge clk); endclocking` | Yes | The signals of a clocking block, such as `cb.valid`, cannot be used |
 | `disable iff`, `default disable iff` | Yes | The condition can read inputs and registers. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) for the rules |
 | `else $error("…");` | Yes | One string only. It is not executed |
-| Immediate `assert`, `assume`, `cover` | Yes | Only at `@(posedge clk)`. Checks the old values on the branch taken. The label includes the names of enclosing blocks |
+| Immediate `assert`, `assume`, `cover` | Yes | Only in a process at the clock edge. Checks the old values on the branch taken. The label includes the names of enclosing blocks |
 | Immediate assertions in `always_comb`, `assert #0`, `assert final` | No | |
 | Assertions without a label | No | |
 | Pass actions | No | |

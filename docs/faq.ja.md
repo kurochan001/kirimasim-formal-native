@@ -151,7 +151,8 @@ endmodule
 | `depth must be 2..256 samples` | 深さは 2〜256 の整数です。 |
 | `expected exactly one matching top` | ファイル内のトップが一つで、引数とモジュール名が一致するかを確認します。 |
 | `no assertions or cover goals` | `assume` だけでは検査できません。名前付きの `assert` か `cover` が必要です。 |
-| `only @(posedge clk) is supported` | クロック名、エッジ、イベント条件を確認します。 |
+| `only @(posedge clk) is supported` | すべてのプロセスとプロパティで、同じクロックの同じエッジを使います。`iff` は付けられません。メッセージには、検査器が見つけたクロックとエッジが出ます。 |
+| `expected one input as the clock of all processes and properties` | すべてのイベントに現れるトップの入力がありません。2 つ目のクロック、`clk && en` のように論理で作ったクロック、値としても読んでいるクロックがないか確認します。 |
 | `sampled functions require a previous sample` | `$past(q)` は `##1` の後など、直前の時点が必ずある位置で使います。`$past(q, 2)` には 2 サンプル必要です。 |
 | `sampled functions require a guard that is false at sample 0` | 即時の検査の `$past` に、サンプル 0 で到達する可能性があります。`logic past_valid = 0;` を宣言し、クロック付きプロセスで 1 にして、検査を `if (past_valid)` の中に置きます。 |
 | `expected a constant loop ...` | `for` の開始値、条件、更新で参照できるのは、定数と外側のループ変数だけです。 |

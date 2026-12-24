@@ -151,7 +151,8 @@ First check the exit code and standard error. Common causes are the following.
 | `depth must be 2..256 samples` | The depth is an integer from 2 to 256. |
 | `expected exactly one matching top` | Check that the file has one top, and that the argument matches the module name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
-| `only @(posedge clk) is supported` | Check the clock name, the edge and the event condition. |
+| `only @(posedge clk) is supported` | All processes and properties must use the same edge of the same clock, without `iff`. The message names the clock and the edge that the checker found. |
+| `expected one input as the clock of all processes and properties` | No input of the top appears in every event. Look for a second clock, a clock from logic such as `clk && en`, or a clock that is also read as a value. |
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. `$past(q, 2)` needs two of them. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
 | `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |

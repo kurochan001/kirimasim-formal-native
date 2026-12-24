@@ -88,7 +88,7 @@
 | `properties` | いつも | 目標ごとの結果。次の表を参照 |
 | `status` | いつも | 全体の判定 |
 | `first_illegal` | `INCONSISTENT` | 合法な経路がなくなった最初のサンプル |
-| `signals` | 2 ビット以上の信号があるとき、または詳細 | [信号表](#信号表上限版) |
+| `signals`、`clock` | 2 ビット以上の信号があるとき、または詳細 | [信号表](#信号表上限版) |
 | `budget`、`versions` | 詳細 | [上限と版](#信号表上限版) |
 | `stop_reason` | 探索が途中で止まったとき（詳細）、またはシグナルのとき | [理由](#理由) |
 
@@ -221,7 +221,8 @@
 
 | 項目 | 意味 |
 |---|---|
-| `signals.<名前>.kind` | `input` か `state`。`clk` と組合せ論理の信号は入らない |
+| `clock.name`、`.edge` | トップのクロックのポート名と、`posedge` か `negedge`。`clk` の立ち上がりなら省く |
+| `signals.<名前>.kind` | `input` か `state`。クロックと組合せ論理の信号は入らない |
 | `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字。構造体と多次元の配列では `[幅 - 1:0]` とする |
 | `signals.<名前>.storage` | 子のレジスタを親の信号名で記録したときの、レジスタの階層名（詳細） |
 | `budget.query_timeout_ms`、`.total_timeout_s` | 使った上限。制限なしは `null` |

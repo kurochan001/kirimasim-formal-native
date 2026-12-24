@@ -88,6 +88,10 @@ void writeAssumptions(std::ostream &out, const Model &model) {
 }
 
 void writeSignals(std::ostream &out, const Model &model, bool details = false) {
+    // Most designs use the rising edge of "clk", which needs no entry.
+    if (const auto &[name, rising] = model.clock; name != "clk" || !rising)
+        out << R"(,"clock":{"name":")" << name << R"(","edge":")"
+            << (rising ? "posedge" : "negedge") << R"("})";
     out << R"(,"signals":{)";
     bool first = true;
     for (const auto *group : {&model.inputs, &model.states}) {

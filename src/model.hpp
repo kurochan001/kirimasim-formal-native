@@ -238,6 +238,11 @@ struct CombinationalCycle : std::invalid_argument {
 
 struct Model {
     std::string top;
+    // The clock is no input of the model. Each sample is one of its edges.
+    struct Clock {
+        std::string name = "clk";
+        bool rising = true;
+    } clock;
     std::map<std::string, BitType> inputs, states;
     // The dimensions of a signal with several of them, from the left. "width" is the number
     // of bits that an index selects.

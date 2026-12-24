@@ -88,7 +88,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `properties` | Always | One result per goal, see the next table |
 | `status` | Always | Overall verdict |
 | `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
-| `signals` | If a signal is wider than one bit, or details | [Signal table](#signal-table-limits-and-versions) |
+| `signals`, `clock` | If a signal is wider than one bit, or details | [Signal table](#signal-table-limits-and-versions) |
 | `budget`, `versions` | Details | [Limits and versions](#signal-table-limits-and-versions) |
 | `stop_reason` | If the search stopped early (details), or after a signal | [Reason](#reasons) |
 
@@ -221,7 +221,8 @@ A proof says nothing about samples that no legal path reaches. The checker there
 
 | Entry | Meaning |
 |---|---|
-| `signals.<name>.kind` | `input` or `state`. `clk` and combinational signals are left out |
+| `clock.name`, `.edge` | Clock port of the top and `posedge` or `negedge`. Missing for the rising edge of `clk` |
+| `signals.<name>.kind` | `input` or `state`. The clock and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
 | `signals.<name>.storage` | Hierarchical name of a child's register that is recorded under the parent's signal (details) |
 | `budget.query_timeout_ms`, `.total_timeout_s` | Limits in use, `null` for none |

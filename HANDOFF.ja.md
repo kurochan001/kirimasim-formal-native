@@ -43,8 +43,9 @@
 | [#40](https://github.com/kurochan001/kirimasim-formal-native/pull/40) | タスクと `void` の関数、シミュレーションが計算し直す場所で信号を読む関数 |
 | [#41](https://github.com/kurochan001/kirimasim-formal-native/pull/41) | `--k-induct` と `--find-invariant` で、数サンプルに及ぶアサーション |
 | [#42](https://github.com/kurochan001/kirimasim-formal-native/pull/42) | その両方で、数サンプルに及ぶ仮定と、上限のないアサーション。数サンプルに及ぶ仮定の `disable iff`（すべての検査方法） |
+| [#43](https://github.com/kurochan001/kirimasim-formal-native/pull/43) | 2次元以上のメモリー |
 
-`feature/memory-dimensions` では、2次元以上のメモリーを扱えるようにしました。
+`feature/clock-names` では、トップのクロックにどんな名前でも付けられるようにし、立ち下がりエッジで動く設計も扱えるようにしました。
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題には D6 の判断が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 
@@ -67,7 +68,7 @@ cmake --build "$b" --target kirimasim-formal-native -j2
 ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|loops|memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
 ```
 
-上記は19試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら50本、[共通テスト](#共通テストの使い方)を設定すれば58本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は19試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら51本、[共通テスト](#共通テストの使い方)を設定すれば59本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -110,6 +111,7 @@ cat "$tmp/run/report.json"
 | `packed` | 入れ子の構造体、共用体、配列をたどる無作為な読み書きを、すべての入力で比べる。1ビットの名前、代入パターン、大きな配列とメモリーの比較、ポート、拒否する書き方 |
 | `arrays` | 範囲の異なるアンパックド配列を、全体、一部の範囲、`foreach`、インスタンス、関数で写す無作為な設計を、すべての入力で要素のリストと比べる。3次元までのメモリーへの行や要素の代入と、クロックエッジの後のワードも比べる。リセット、定数、証明、拒否する書き方 |
 | `loops` | ループの展開、`+:` と `-:`、定数の演算、即時の検査の `$past` |
+| `clocks` | ほかの7つの試験の無作為な設計で、クロックを別の名前や立ち下がりエッジに変えても結果が同じになること。クロックの見つけ方、再生、拒否する書き方 |
 | `interfaces` | interface の信号、レジスタ、メモリーを無作為に作り、1つだけ、または配列で置く。modport を通したモジュール、interface 自身、トップのそれぞれが駆動し、interface を使わない同じ論理と比べる。リセット付きの小さなバスを全モードで検査、拒否する書き方 |
 | `scopes` | 1つずつ、配列、生成ブロックに置いた無作為なモジュールに、それぞれ `bind` で別のモジュールを付け、モジュールをまたいで信号を読む。全インスタンスの計算と比べる。FIFO に付けたプロパティを全モードで検査、拒否する書き方 |
 | `combinational`、`structure`、`instances` | 依存関係、定数、package、分岐の優先順位、階層ラベル、つながない出力と分けてつなぐ出力。拒否は理由まで確かめる |
@@ -187,7 +189,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | 入口 | 守るべき性質 |
 |---|---|
 | [main](src/main.cpp) → [readDesign、Reader](src/frontend.cpp) | slang の診断、単一トップ、信号の所属、型、クロック、駆動元、プロパティを出力作成前に確認します。 |
-| [Hierarchy](src/hierarchy.cpp) | slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。インスタンス配列の要素は、slang が並べるとおり、範囲の小さい添字から数えます。ほかのモジュールの信号は読めますが、代入できるのは interface の信号だけです。modport の項目は interface の信号を指すので、シンボルを比べる前に `signal` で元の信号に直します。出力は、幅、符号、範囲がすべて同じときだけ親の信号と1つにまとめます。それ以外の接続は `assign` として扱います。 |
+| [Hierarchy](src/hierarchy.cpp) | `findClock` は、エッジを使うすべてのイベントに現れる、ただ1つのトップの入力をクロックとします。選び間違えても、必ず拒否で終わります。slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。インスタンス配列の要素は、slang が並べるとおり、範囲の小さい添字から数えます。ほかのモジュールの信号は読めますが、代入できるのは interface の信号だけです。modport の項目は interface の信号を指すので、シンボルを比べる前に `signal` で元の信号に直します。出力は、幅、符号、範囲がすべて同じときだけ親の信号と1つにまとめます。それ以外の接続は `assign` として扱います。 |
 | [Words](src/memory.cpp) | 次元ごとに、添字のビット列の順にワードを並べ、読み出しは選択回路、書き込みはワードごとの条件付き代入に展開します。何も選ばない添字があり得る次元では、添字の値を1つずつ比べ、読み出しの最後を不明な値にします。不明な値は全次元で共通です。ワードを持つのは、クロック付きの論理が駆動する配列だけです。それ以外の配列は、最初の式を読む前に `becomeWire` が1本のベクターに変えます。型ではなく `isMemory` で判別してください。 |
 | [Ranges](src/range.cpp) | 添字の上下限と刻みは、桁あふれで折り返す場合も含めて、式がとりうるすべての値で正しくなければなりません。読み出しが不明になりうるかをこれで決めるので、誤ると動作を見落とします。拒否は添字の型だけで判断します。必ず範囲外になる添字を計算する設計もあるからです。 |
 | [frontend](src/frontend.cpp) の `step`、`selection`、`destination` | 添字とメンバーは、その手前の値の中での位置を選びます。範囲を外れた添字が、読み書きのどちらでも、隣の要素に及んではいけません。1ビットの名前は、モデルの `bitName` だけで作ります。報告する不変条件は、そのままアサーションとして使えなければならないからです。 |
@@ -233,7 +235,7 @@ python3 -B tests/handbook.py build/kirimasim-formal-native ../lsi-verification-h
 
 - [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec.ja.md) の従来の4引数を維持します。[0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) の詳細欄はオプションで、時間予算0は終了値2です。固定版の結果があれば [`--scalar --baseline`](README.ja.md#共通テストを-native-版だけで実行する) で入力と出力317件をバイト単位で照合します。
 - [k 帰納法の試験](tests/k_induction.py)では `guard.sv` の正常版が K=1 で `STEP_SAT`、K=2 で `ALL_UNSAT`、`ESCAPE` 版が K=3 で時点3の `BASE_FAILED` になります。初期状態から再生するのは `BASE_FAILED` だけです。フォークの証明書検査と native の問い合わせ結果を区別し、共通の `PROVEN` は未導入で、`--find-invariant` も使いません。
-- kirimasim-unr は `induction.json` を読み、`checks`、`status`、終了値を厳しく照合します。`--induct` の `INCONSISTENT` と、`legal_paths` が決まらない `INCONCLUSIVE` は、ツールの異常として扱います。連携形式を確定する前に、この2つの扱いを kirimasim-unr とすり合わせてください。
+- kirimasim-unr は `induction.json` を読み、`checks`、`status`、終了値を厳しく照合します。`--induct` の `INCONSISTENT` と、`legal_paths` が決まらない `INCONCLUSIVE` は、ツールの異常として扱います。連携形式を確定する前に、この2つの扱いを kirimasim-unr とすり合わせてください。`clock` も新しい項目です。クロックの名前が `clk` 以外のときと、立ち下がりエッジのときだけ出ます。kirimasim-unr はまだどちらも使いません。
 - 共通仕様 0.3 案には、理由の `memory_limit` と `interrupted`、項目の `memory_limit_mb` がまだありません。新しいオプションを使ったときか、シグナルを受けたときだけ現れます。
 - `CMakeLists.txt` を変えると [CI](.github/workflows/native.yml) のキャッシュキーが変わります。その場合は `restore-keys` により、同じサニタイザー設定の以前のキャッシュを復元します。変更後はログの `Cache restored from key` とヒット件数を確認します。PR の実行で保存したキャッシュは `main` では使えません。
 

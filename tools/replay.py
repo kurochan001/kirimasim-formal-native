@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from native_wave import check_wave, probes, require, witness_vcd
+from native_wave import Clock, check_wave, probes, require, witness_vcd
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 # An array of instances can have several dimensions.
@@ -29,6 +29,15 @@ def failure_of(target, base):
     return dict(id=target, kind="assert", sample=base["sample"], trace=base["frames"],
                 unknown_reads=base.get("unknown_reads", []),
                 reset_pulses=base.get("reset_pulses", []))
+
+
+def clock_of(report):
+    """The entry is missing for the rising edge of a port with the name clk."""
+    clock = report.get("clock", {"name": "clk", "edge": "posedge"})
+    require(isinstance(clock, dict) and clock.keys() == {"name", "edge"}
+            and isinstance(clock["name"], str) and re.fullmatch(IDENT, clock["name"])
+            and clock["edge"] in ("posedge", "negedge"), "invalid clock")
+    return Clock(clock["name"], clock["edge"] == "posedge")
 
 
 def select_goal(report, target):
@@ -78,6 +87,7 @@ def select_goal(report, target):
 def read_witness(path, target, deposits):
     report = json.loads(path.read_text(), object_pairs_hook=unique)
     goal = select_goal(report, target)
+    clock = goal["clock"] = clock_of(report)
     top = report["top"]
     require(re.fullmatch(IDENT, top), "invalid top")
     signals = report.get("signals")
@@ -86,7 +96,7 @@ def read_witness(path, target, deposits):
         kind = meta["kind"]
         register = PATH + r"(?:\[-?[0-9]+\])*"
         pattern = IDENT if kind == "input" else register
-        require(kind in ("input", "state") and name != "clk" and re.fullmatch(pattern, name),
+        require(kind in ("input", "state") and name != clock.name and re.fullmatch(pattern, name),
                 f"invalid signal {name}")
         if "storage" in meta:
             require(kind == "state" and re.fullmatch(register, meta["storage"]),
@@ -126,10 +136,11 @@ def read_witness(path, target, deposits):
     return top, signals, goal
 
 
-def bench(top, signals, rows, deposits, pulses=()):
+def bench(top, signals, rows, deposits, pulses=(), clock=Clock()):
+    before, after = (0, 1) if clock.rising else (1, 0)
     inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
-    lines = ["`timescale 1ns/1ps", "module kf_tb;", "  logic clock = 0;"]
-    ports = [".clk(clock)"]
+    lines = ["`timescale 1ns/1ps", "module kf_tb;", f"  logic clock = {before};"]
+    ports = [f".{clock.name}(clock)"]
     for i, name in enumerate(inputs):
         meta = signals[name]
         signed = " signed" if meta["signed"] else ""
@@ -167,7 +178,7 @@ def bench(top, signals, rows, deposits, pulses=()):
             lines.append(f"    #{wait - 1};")
         else:
             lines.append(f"    #{wait};")
-        lines.append("    clock = 1; #5; clock = 0;")
+        lines.append(f"    clock = {after}; #5; clock = {before};")
     lines += ["    #1; $finish;", "  end", "endmodule"]
     return "\n".join(lines) + "\n"
 
@@ -238,9 +249,9 @@ def main():
             sim = args.sim.resolve(strict=True)
             require(sim.is_file(), "missing simulator")
             source = args.source.read_bytes()
-        wave = witness_vcd(top, signals, rows)
-        pulses = goal["reset_pulses"]
-        stimulus = bench(top, signals, rows, args.deposit, pulses)
+        pulses, clock = goal["reset_pulses"], goal["clock"]
+        wave = witness_vcd(top, signals, rows, clock)
+        stimulus = bench(top, signals, rows, args.deposit, pulses, clock)
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
         (root / "stimulus.sv").write_text(stimulus)
@@ -252,7 +263,7 @@ def main():
     try:
         (root / "design.sv").write_bytes(source)
         hits = simulate(sim, root, goal)
-        check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"])
+        check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clock)
         if goal["kind"] == "cover":
             # Attempts that began at different samples can match together at the last one. The
             # shorter prefix below shows that none matched before.
@@ -263,7 +274,7 @@ def main():
                 prefix.mkdir()
                 (prefix / "design.sv").write_bytes(source)
                 (prefix / "stimulus.sv").write_text(
-                    bench(top, signals, rows[:-1], args.deposit, pulses))
+                    bench(top, signals, rows[:-1], args.deposit, pulses, clock))
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)

@@ -265,8 +265,10 @@ struct Reader {
     void clockOf(const TimingControl &tc) const {
         Place place(tc.sourceRange);
         auto c = tc.as_if<SignalEventControl>();
-        require(c && !c->iffCondition && c->edge == EdgeKind::PosEdge && nameOf(c->expr) == "clk",
-                "only @(posedge clk) is supported");
+        const auto edge = hierarchy.rising ? EdgeKind::PosEdge : EdgeKind::NegEdge;
+        require(c && !c->iffCondition && c->edge == edge && nameOf(c->expr) == hierarchy.clock,
+                "only @(" + string(hierarchy.rising ? "posedge " : "negedge ") + hierarchy.clock +
+                    ") is supported");
     }
 
     // Return the reset edge of "posedge clk or posedge rst", or null for the clock alone.
@@ -281,7 +283,7 @@ struct Reader {
         auto clock = list->events[0]->as_if<SignalEventControl>();
         auto reset = list->events[1]->as_if<SignalEventControl>();
         require(clock && reset, "expected a clock and one asynchronous reset");
-        if (!clock->expr.as_if<ValueExpressionBase>() || nameOf(clock->expr) != "clk")
+        if (!clock->expr.as_if<ValueExpressionBase>() || nameOf(clock->expr) != hierarchy.clock)
             std::swap(clock, reset);
         clockOf(*clock);
         require(!reset->iffCondition &&
@@ -760,7 +762,8 @@ struct Reader {
             return model.add(type, std::move(all));
         }
         if (auto value = combinationalBits(name, type, 0)) return *value;
-        require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
+        require(name != hierarchy.clock &&
+                    (model.inputs.contains(name) || model.states.contains(name)),
                 "unknown signal or clock used as data: " + name);
         return model.add(type, name);
     }
@@ -2863,6 +2866,7 @@ struct Reader {
     void read(const InstanceBodySymbol &body) {
         top = &body;
         hierarchy.read(body);
+        model.clock = {hierarchy.clock, hierarchy.rising};
         std::vector<const Statement *> initials;
         // Only always_comb runs again when a signal changes that a function in it reads.
         std::vector<std::pair<const Statement *, bool>> comb;
@@ -2926,7 +2930,7 @@ struct Reader {
                 }
                 if (hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
-                    if (n == "clk")
+                    if (n == hierarchy.clock)
                         require(type.width == 1, "expected scalar clock");
                     else
                         model.inputs.emplace(n, type);
