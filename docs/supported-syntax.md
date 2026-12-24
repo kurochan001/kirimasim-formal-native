@@ -89,14 +89,15 @@ The checker uses the values after all signals have settled. A simulator can fail
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | Each process has one clock |
-| `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | A clock is an input of the top, and everything that uses it uses the same edge. The checker finds the clocks there, so no option is needed |
+| `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | Each process has one clock and one edge of it |
+| `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | A clock is an input of the top. The checker finds the clocks there, so no option is needed |
+| `@(posedge clk)` and `@(negedge clk)` in one design | Yes | [Every edge is a sample](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock), so a cycle has two |
 | `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
 | Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks) |
 | `always_latch if (!clk) held = en;` with `assign gclk = clk & held;` | Yes | A [gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock), also as a cell in a module of its own, with several enables or behind another gate. For the falling edge, `clk \| held` with a latch that is open while `clk` is 1 |
 | `@(posedge ck[1])`, `.clk(bank_clk[i])` | Yes | A clock can be one bit of a vector, a structure or an array, also one that goes through ports as a whole. Each index must be constant. An input must be packed. Nothing can read the other bits of a signal with a clock |
 | `wire n = ~clk;` with `@(posedge n)` | Yes | The same as `@(negedge clk)` |
-| Both edges of one clock, a gate without a latch, such as `clk && en`, a clock made by a register or a multiplexer | No | |
+| Both edges of a clock in one process, a gate without a latch, such as `clk && en`, a clock made by a register or a multiplexer | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | A driver for every bit | Required | A register with a driver for some bits only is rejected. A register or a word of a memory without any driver is rejected if something reads it. Separate processes must drive different bits |
 | Checks of parameters in `initial`, `initial assert (W > 1);` | Yes | Also inside `if` with a constant condition. They are ignored if they hold, and otherwise the design is rejected |
@@ -250,7 +251,7 @@ These rules apply to the condition of a `disable iff`.
 |---|---|---|---|
 | Targets | Every `assert` and `cover` | The `assert`s you name | One `assert` or `cover` you name |
 | Vectors and memories | Yes | Yes | No, only one-bit signals and words |
-| Several clocks, or a property at the edges of a gated clock | Yes, but not with `--antecedents` | Yes | No |
+| Several clocks, both edges of one clock, or a property at the edges of a gated clock | Yes, but not with `--antecedents` | Yes | No |
 | `disable iff`, asynchronous reset | Yes | Yes | No |
 | Assumptions that reach a later sample | Yes | Yes | No |
 | Sequences without an upper bound, `until`, `always p` inside a property | Yes | Yes | No |
@@ -258,7 +259,7 @@ These rules apply to the condition of a `disable iff`.
 
 For the last three rows the proofs add [registers that remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). If a `disable iff` belongs to such a property, a proof needs each term to compare its input with a constant, as in `rst`, `!ready` or `en == 0`. An expression such as `{rst, 1'b0} == 2` is rejected with `a proof cannot follow the inputs of this disable iff between samples`.
 
-With several clocks all checks over several samples get such registers, also in a bounded check, and this limit of `disable iff` does not apply. Sampled functions such as `$past` then work only in concurrent properties. The same holds for properties and processes at the edges of a gated clock.
+With several clocks, or both edges of one, all checks over several samples get such registers, also in a bounded check, and this limit of `disable iff` does not apply. Sampled functions such as `$past` then work only in concurrent properties. The same holds for properties and processes at the edges of a gated clock.
 
 ## Rewriting what is rejected
 

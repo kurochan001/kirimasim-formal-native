@@ -60,7 +60,7 @@ def main():
              "read before blocking assignment: q"),
             (vector + "  always_ff @(posedge clk) begin\n    q <= 0;\n    /*^*/q += 1;\n  end",
              "expected nonblocking assignment without delay"),
-            ("  logic q;\n  always_ff @(/*^*/negedge clk) q <= a;",
+            ("  logic q;\n  always_ff @(/*^*/posedge clk iff a) q <= a;",
              "only @(posedge clk) is supported"),
             ("  logic q;\n  always_ff @(posedge clk)\n    casez (x)\n      /*^*/2'b1x: q <= a;\n"
              "    endcase", "X bits in an item of casez"),
@@ -90,7 +90,8 @@ def main():
              "disable iff across samples requires an OR of terms that each follow one input or "
              "one register assigned at most once per edge"),
             ("  logic q;\n  always_ff @(posedge /*^*/x[a]) q <= a;", "expected a signal"),
-            ("  p1: assert property (@(/*^*/negedge clk) a);", "only @(posedge clk) is supported"),
+            ("  p1: assert property (@(/*^*/posedge clk iff a) a);",
+             "only @(posedge clk) is supported"),
             ("  /*^*/p1: assert property (@(posedge clk) a) $display(b);",
              "expected a labelled assertion without a pass action"),
             (vector + "  assign q[3:1] = 0;\n  assign #1 /*^*/q[0] = a;",

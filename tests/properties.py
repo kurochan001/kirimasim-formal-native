@@ -310,7 +310,7 @@ def rejected(exe):
     fails("assert property (@(posedge clk) a |-> nexttime ($past(b, 2) == b))",
           "$past requires 2 previous samples, but only 1 is certain here")
     fails("assert property (@(posedge clk) a |-> @(negedge clk) b)",
-          "only @(posedge clk) is supported")
+          "expected one clock in a property")
 
 
 def main():

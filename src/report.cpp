@@ -38,7 +38,8 @@ void writeTrace(std::ostream &out, const Model &model, const Trace &trace, bool 
         firstFrame = false;
         bool first = true;
         for (const auto &[name, digits] : frame) {
-            if (!helpers && model.isHelper(name)) continue;
+            if (!helpers && (model.isHelper(name) || model.levelsOfClocks.contains(name)))
+                continue;
             out << (first ? "" : ",") << '"' << name << "\":";
             if (digits.size() == 1)
                 out << digits;
@@ -155,11 +156,11 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     bool first = true;
     for (const auto *group : {&model.inputs, &model.states}) {
         for (const auto &[name, type] : *group) {
-            if (model.isHelper(name)) continue;
+            if (model.isHelper(name) || model.levelsOfClocks.contains(name)) continue;
             if (!first) out << ',';
             first = false;
             const bool ticks = model.hasSeveralClocks() && group == &model.inputs &&
-                               std::ranges::contains(model.clocks, name, &Clock::name);
+                               std::ranges::contains(model.clocks, name, &Clock::tick);
             out << '"' << name << R"(":{"kind":")"
                 << (ticks ? "clock" : group == &model.inputs ? "input" : "state")
                 << R"(","width":)" << type.width << R"(,"signed":)"
@@ -343,7 +344,7 @@ static void writeHelpers(std::ostream &out, const KPlan &plan) {
             << R"(","width":)" << type.width << R"(,"signed":)"
             << (type.isSigned ? "true" : "false");
         if (model.clocks.size() > 1)
-            out << R"(,"clock":")" << model.clocks[helper.clock].name << '"';
+            out << R"(,"clock":")" << model.clocks[helper.clock].tick() << '"';
         std::string reset;
         for (const auto &source : helper.resets)
             reset += (reset.empty() ? "" : " || ") + std::string(source.level ? "" : "!") +

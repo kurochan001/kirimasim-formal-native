@@ -32,7 +32,7 @@ cases = [
     (block, 2, None),
     (block.replace("1'b0", "1'bx") + prop, 0, "BOUNDED_SAFE"),
     (block.replace("1'b0", "1'bz") + prop, 2, None),
-    (block.replace("posedge clk", "negedge clk") + prop, 2, None),
+    (block.replace("posedge clk", "negedge clk") + prop, 1, "FAILED"),
     (block.replace("posedge clk", "posedge y") + prop, 1, "FAILED"),
     (block.replace("q <=", "q =") + prop, 2, None),
     (block + prop[3:], 2, None),
@@ -83,9 +83,9 @@ strict = [
 # Unsupported inputs. Each one stays here until a later phase accepts it on purpose.
 unsupported = [
     block + "a: assume property (@(posedge clk) disable iff (x && y) x |=> q);" + prop,
-    block + "property pp; @(negedge clk) x |=> q; endproperty p: assert property (pp);",
+    block + "property pp; @(posedge clk iff y) x |=> q; endproperty p: assert property (pp);",
     block + "c: cover property (@(posedge clk) x |-> q);",
-    block + "default clocking cb @(negedge clk); endclocking p: assert property (x |=> q);",
+    block + "default clocking cb @(posedge clk iff y); endclocking p: assert property (x |=> q);",
     block + "p: assert property (@(posedge clk) $past(x) |=> q);",
     block + "initial q = 1'b0;" + prop,
     block + "final $display(q);" + prop,

@@ -135,7 +135,7 @@ def main():
     ]:
         test(exe, "module m(input logic clk, x); always @(posedge clk) begin " + body +
              " end other: cover property (@(posedge clk) x); endmodule", 2)
-    for process in ("always_comb", "always @*", "initial", "always @(negedge clk)"):
+    for process in ("always_comb", "always @*", "initial", "always @(posedge clk or negedge clk)"):
         test(exe, f"module m(input logic clk, x); {process} begin p: assert(x); end "
              "other: cover property (@(posedge clk) x); endmodule", 2)
     test(exe, "module m(input logic clk, x); always @(posedge clk) begin a: assume(x); end "

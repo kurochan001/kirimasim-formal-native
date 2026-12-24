@@ -3,8 +3,9 @@
 import re
 from collections import namedtuple
 
-# A clock of the top module and the edge at which the design samples. It is a port, or one bit
-# of a port, counted from the right.
+# An edge of a clock at which the design samples. The clock is a port of the top module, or one
+# bit of a port, counted from the right. The name is that in the trace. A design that uses both
+# edges has two of these.
 Clock = namedtuple("Clock", "name rising port width bit", defaults=("clk", True, None, 1, 0))
 
 
@@ -26,17 +27,53 @@ def ports_of(clocks):
     return ports
 
 
-def levels_of(clocks, active=()):
-    """The value of a port. The active clocks have the level after their edge."""
-    bits = ["0"] * clocks[0].width
-    for one in clocks:
-        bits[-1 - one.bit] = str(int(one.rising == (one in active)))
-    return "".join(bits)
+def is_same(one, two):
+    """Whether two edges are those of one clock."""
+    return (one.port or one.name, one.bit) == (two.port or two.name, two.bit)
+
+
+def has_both(clock, clocks):
+    """Whether the design also samples at the other edge, so that the level stays until then."""
+    return any(is_same(clock, one) and one.rising != clock.rising for one in clocks)
 
 
 def edges_at(clocks, row):
     """The clocks with an edge at a sample. Only a report about several clocks names them."""
     return [clock for clock in clocks if len(clocks) == 1 or row[clock.name]]
+
+
+class Levels:
+    """The values of the ports with clocks. A clock with one edge is idle between its edges."""
+
+    def __init__(self, clocks, rows):
+        self.clocks, self.ports = clocks, ports_of(clocks)
+        self.bits = {name: ["0"] * port[0].width for name, port in self.ports.items()}
+        # The first edge of a clock tells its level at the start.
+        for one in clocks:
+            first = next((two for row in rows for two in edges_at(clocks, row)
+                          if is_same(one, two)), one)
+            self.put(one, not first.rising)
+
+    def put(self, clock, level):
+        self.bits[clock.port or clock.name][-1 - clock.bit] = str(int(level))
+
+    def value(self, port):
+        return "".join(self.bits[port])
+
+    def start(self, row):
+        """Let the clocks of a sample have their edges. Return the ports that change."""
+        return self.change([(one, one.rising) for one in edges_at(self.clocks, row)])
+
+    def end(self, row):
+        """Return to the idle levels, which a clock with both edges does not have."""
+        return self.change([(one, not one.rising) for one in edges_at(self.clocks, row)
+                            if not has_both(one, self.clocks)])
+
+    def change(self, levels):
+        for one, level in levels:
+            self.put(one, level)
+        changed = {one.port or one.name for one, _ in levels}
+        return [name for name in self.ports if name in changed]
 
 
 def witness_vcd(top, signals, rows, clock=Clock()):
@@ -46,11 +83,12 @@ def witness_vcd(top, signals, rows, clock=Clock()):
     ports = ports_of(clocks)
     keys = {name: f"c{i or ''}" for i, name in enumerate(ports)}
 
-    def levels(ones, active):
-        for name, port in ports.items():
-            if any(one in ones for one in port):
-                value = levels_of(port, ones if active else ())
-                yield f"{value}{keys[name]}" if len(value) == 1 else f"b{value} {keys[name]}"
+    levels = Levels(clocks, rows)
+
+    def values(names):
+        for name in names:
+            value = levels.value(name)
+            yield f"{value}{keys[name]}" if len(value) == 1 else f"b{value} {keys[name]}"
 
     lines = [f"$comment Native two-state witness, sampled before {edge} $end",
              "$timescale 1 ns $end", f"$scope module {top} $end",
@@ -74,17 +112,17 @@ def witness_vcd(top, signals, rows, clock=Clock()):
         indices = f" [{meta['left']}:{meta['right']}]" if meta["width"] > 1 else ""
         lines.append(f"$var wire {meta['width']} {code} {leaf}{indices} $end")
     lines.extend(["$upscope $end"] * (len(active) + 1))
-    lines += ["$enddefinitions $end", "#0", "$dumpvars", *levels(clocks, False)]
+    lines += ["$enddefinitions $end", "#0", "$dumpvars", *values(ports)]
     for t, row in enumerate(rows):
         if t:
-            lines += [f"#{10*t}", *levels(edges_at(clocks, rows[t - 1]), False)]
+            lines += [f"#{10*t}", *values(levels.end(rows[t - 1]))]
         for name, code in codes.items():
             value = row[name]
             lines.append(f"{value}{code}" if type(value) is int else f"b{value} {code}")
         if not t:
             lines.append("$end")
-        lines += [f"#{10*t+5}", *levels(edges_at(clocks, row), True)]
-    lines += [f"#{10*len(rows)}", *levels(edges_at(clocks, rows[-1]), False)]
+        lines += [f"#{10*t+5}", *values(levels.start(row))]
+    lines += [f"#{10*len(rows)}", *values(levels.end(rows[-1]))]
     return "\n".join(lines) + "\n"
 
 
@@ -144,6 +182,7 @@ def check_wave(text, signals, rows, root, clock=Clock()):
     units, codes = declarations(header, root, signals, ports)
     selected = set(codes.values())
     ticks = {codes.pop(name): port for name, port in ports.items()}
+    both = {one: has_both(one, clocks) for one in clocks}
     values, before = {}, {}
     sample, now = 0, -1
     # The clocks that had an edge at the present time.
@@ -180,6 +219,10 @@ def check_wave(text, signals, rows, root, clock=Clock()):
                                        (bits, before.get(code), values.get(code)))
             # Another bit of the port has changed.
             if digit == present and one.width > 1:
+                continue
+            if both[one] and (present is None or digit != str(int(one.rising))):
+                # The first value, or an edge of the other entry of this clock.
+                require(digit in ("0", "1"), f"unexpected clock value at tick {now}")
                 continue
             if digit == str(int(one.rising)):
                 idle = str(int(not one.rising))

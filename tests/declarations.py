@@ -314,15 +314,15 @@ def rejected(exe):
           "a named property or sequence cannot have variables or use itself: pp")
     fails("property pp; @(posedge clk) a |=> pp; endproperty p: assert property (pp);",
           "a named property or sequence cannot have variables or use itself: pp")
-    fails("property pp; @(negedge clk) a; endproperty p: assert property (pp);",
+    fails("property pp; @(posedge clk iff b) a; endproperty p: assert property (pp);",
           "only @(posedge clk) is supported")
-    fails("sequence s; @(negedge clk) a; endsequence p: cover property (s);",
+    fails("sequence s; @(posedge clk iff b) a; endsequence p: cover property (s);",
           "only @(posedge clk) is supported")
     fails("sequence s; @(posedge a) b; endsequence "
           "p: assert property (@(posedge clk) a |=> s);",
           "unknown signal or clock used as data: a")
     fails("p: assert property (a |=> q);", "explicit property clock required")
-    fails("default clocking cb @(negedge clk); endclocking p: assert property (a |=> q);",
+    fails("default clocking cb @(posedge clk iff b); endclocking p: assert property (a |=> q);",
           "only @(posedge clk) is supported")
     fails("default clocking cb @(posedge clk); input a; endclocking p: assert property (cb.a);",
           "expected a signal in the top module or its instances: a")

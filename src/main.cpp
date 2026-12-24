@@ -181,7 +181,8 @@ int run(int argc, char **argv) {
             throw std::invalid_argument("depth must be 2..256 samples");
         auto model = native::readDesign(args[0], args[2]);
         if (options.antecedents && !model.looksAtEverySample())
-            throw std::invalid_argument("--antecedents requires a single clock without a gate");
+            throw std::invalid_argument(
+                "--antecedents requires a single clock with one edge and without a gate");
         native::separateClocks(model);
         createOutput(args[3]);
         auto result = native::search(model, depth, options.budget);

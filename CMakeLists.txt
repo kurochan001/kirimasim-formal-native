@@ -167,6 +167,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/several_clocks.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-gated-clocks COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gated_clocks.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-both-edges COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/both_edges.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-interfaces COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/interfaces.py"
     "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-scopes COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/scopes.py"

@@ -414,27 +414,26 @@ struct Reader {
 
     // The start of a message about something that needs an edge at every sample.
     string clockKind() const {
-        return model.hasSeveralClocks() ? "with several clocks " : "with a gated clock ";
+        if (!model.hasSeveralClocks()) return "with a gated clock ";
+        const bool single = model.clocks[0].other &&
+                            (model.clocks.size() == 2 || model.clocks[2].gate);
+        return single ? "with both edges of a clock " : "with several clocks ";
     }
 
     // The position of the clock in Model::clocks.
     std::size_t clockOf(const TimingControl &tc) const {
         Place place(tc.sourceRange);
         auto c = tc.as_if<SignalEventControl>();
-        const auto edgeOf = [](const Clock &clock) {
-            return clock.rising ? EdgeKind::PosEdge : EdgeKind::NegEdge;
-        };
-        const auto &clocks = hierarchy.clocks;
-        const auto found = c ? hierarchy.clockOf(c->expr).value_or(clocks.size()) : clocks.size();
-        if (found == clocks.size() || c->iffCondition || c->edge != edgeOf(clocks[found])) {
-            string all;
-            for (const auto &clock : clocks)
-                if (found == clocks.size() || &clock == &clocks[found])
-                    all += (all.empty() ? "@(" : " or @(") +
-                           string(clock.rising ? "posedge " : "negedge ") + clock.name + ")";
-            throw std::invalid_argument("only " + all + " is supported");
-        }
-        return found;
+        const auto found = c ? hierarchy.clockOf(c->expr) : std::nullopt;
+        const bool rising = c && c->edge == EdgeKind::PosEdge;
+        if (found && !c->iffCondition && (rising || c->edge == EdgeKind::NegEdge))
+            if (const auto result = hierarchy.edgeOf(*found, rising)) return *result;
+        string all;
+        for (const auto &clock : hierarchy.clocks)
+            if (!found || clock.name == hierarchy.clocks[*found].name)
+                all += (all.empty() ? "@(" : " or @(") +
+                       string(clock.rising ? "posedge " : "negedge ") + clock.name + ")";
+        throw std::invalid_argument("only " + all + " is supported");
     }
 
     struct Edges {
@@ -451,6 +450,7 @@ struct Reader {
         auto reset = list->events[1]->as_if<SignalEventControl>();
         require(clock && reset, "expected a clock and one asynchronous reset");
         if (!hierarchy.clockOf(clock->expr)) std::swap(clock, reset);
+        require(!hierarchy.clockOf(reset->expr), "expected one edge of a clock for each process");
         const auto found = clockOf(*clock);
         require(!reset->iffCondition &&
                     (reset->edge == EdgeKind::PosEdge || reset->edge == EdgeKind::NegEdge),
@@ -2738,8 +2738,9 @@ struct Reader {
         const Statement *body;
     };
     std::optional<Transparent> transparent(const frontend::Latch &latch) const {
-        const auto clock = hierarchy.clockOf(latch.signal);
-        if (!clock || latch.value == hierarchy.clocks[*clock].rising) return std::nullopt;
+        auto clock = hierarchy.clockOf(latch.signal);
+        if (clock) clock = hierarchy.edgeOf(*clock, !latch.value);
+        if (!clock) return std::nullopt;
         return Transparent{*clock, latch.body};
     }
 

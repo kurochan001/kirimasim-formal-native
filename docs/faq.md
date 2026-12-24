@@ -151,14 +151,15 @@ First check the exit code and standard error. Common causes are the following.
 | `depth must be 2..256 samples` | The depth is an integer from 2 to 256. |
 | `expected a module with the name …` | Check that the file has this module and that the argument matches its name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
-| `only @(posedge clk) is supported` | All processes and properties of a clock must use the same edge, without `iff`. The message names the clock and the edge that the checker found. |
+| `only @(posedge clk) is supported` | The event has `iff`, or it uses the edge of a gated clock that its gate does not pass on. The message names the edges that work. |
+| `expected one edge of a clock for each process` | The process has both edges of one clock in its event. Write a process for each edge. See [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). |
 | `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
 | `expected an input of the top module as a clock: …` | This clock comes from a register or from logic that is no gate, such as a multiplexer. For the check, use the clock itself and the condition as an enable, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
 | `expected one driver of the clock …` | Two assignments or outputs drive the wire of this clock, or something drives an input of the top. With different values the clock would be unknown. |
 | `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
 | `expected a latch that is open until the edge of a clock` | The condition of this latch is no clock, or the latch is open after the edge instead of before it. For the rising edge write `if (!clk)`. |
 | `expected reads of a latch only at the edges of its clock: …` | A process or property of another clock, or a `disable iff`, reads the latch while it can be closed. Read its input there, or copy the value into a register first. |
-| `with several clocks an asynchronous reset that starts active …` | Only a declaration makes the reset active, so nothing resets this register before the first edge of its own clock. Declare it with its reset value, or leave out the first value of the register that drives the reset. |
+| `with several clocks an asynchronous reset that starts active …`, also `with both edges of a clock …` | Only a declaration makes the reset active, so nothing resets this register before the first edge of its own clock. Declare it with its reset value, or leave out the first value of the register that drives the reset. |
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. `$past(q, 2)` needs two of them. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
 | `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |
@@ -556,3 +557,33 @@ Both assertions hold. `clk` is still the only clock of the design, so each sampl
 - A vector can hold a gated clock for each part of a design. Each bit is then a clock of its own, but nothing can read the vector as data. Without `[i]`, an event on a vector is rejected.
 - `--antecedents` and `--induct` do not work with a property at the edges of a gated clock. With `@(posedge clk)` they do.
 - With `--k-induct`, `K` counts samples and not the edges of the gated clock.
+
+### Q38. How does the checker treat a design that uses both edges of one clock?
+
+Every edge is a sample, whether the clock rises or falls. The two kinds of edges take turns, and either one can come first. Nothing else is assumed, so an input can change between any two edges.
+
+![Waveforms of a design with always_ff @(posedge clk) p <= d; and always_ff @(negedge clk) n <= p;. Every edge of clk is a sample. clk rises at samples 0, 2 and 4 and falls at samples 1 and 3. d is 1 at sample 0 and 0 afterwards. p changes only when clk rises and is 1 at samples 1 and 2. n changes only when clk falls and is 1 at samples 2 and 3. The property @(posedge clk) d |=> n looks at sample 0 and at sample 2, the next rising edge. The values in the trace are 1, 0, 1, 0, 1 for posedge clk and 0, 1, 0, 1, 0 for negedge clk.](diagrams/both-edges.svg)
+
+```systemverilog
+module half(input logic clk, d);
+  logic p = 0, n = 0;
+  always_ff @(posedge clk) p <= d;
+  always_ff @(negedge clk) n <= p;
+  ap_half: assert property (@(posedge clk) d |=> n);
+endmodule
+```
+
+The assertion holds, because `n` takes the value of `p` half a cycle after `p` has taken that of `d`.
+
+| | One edge | Both edges |
+|---|---|---|
+| Depth 20 | 20 cycles | 10 cycles |
+| `K` with `--k-induct` | Cycles | Half cycles |
+| `\|=>`, `##1`, `$past` | The next or previous sample | The next or previous edge of the same kind, two samples away |
+| Clock in `trace` | Left out | `posedge clk` and `negedge clk`. Each is 1 at the samples with this edge |
+
+- Each process and each property uses one edge. `always_ff @(posedge clk or negedge clk)` is rejected, and so is a property that changes from one edge to the other.
+- A property reads the registers of the other edge as they are at its own edge. In the example, `@(posedge clk)` sees the `n` of half a cycle before.
+- In an invariant of `--find-invariant`, `clk` is the level just before the sample. It is 0 at a rising edge and 1 at a falling one, like the sampled value of `clk` in SystemVerilog.
+- The same limits apply as with [several clocks](#q36-how-does-the-checker-treat-several-clocks). For example, `--induct` and `--antecedents` do not work, and `$past` works only in concurrent properties.
+- kirimasim 0.7.1 has no concurrent properties at a falling edge. To replay a design with some, leave them out of a copy of the source. Those at the rising edge can be replayed.

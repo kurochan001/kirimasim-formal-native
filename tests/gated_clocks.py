@@ -15,7 +15,8 @@ from pathlib import Path
 
 from random_diff import check
 from register_resets import ATOMS
-from several_clocks import Clocks, Several, bounded, facts, proved, recorded, replay, results, run
+from several_clocks import (Clocks, Several, bounded, facts, proved, recorded, replay, results, run,
+                            wire)
 
 
 class Gates(Clocks):
@@ -102,7 +103,9 @@ class Gated(Several):
 
     def latch(self, clock, name, value):
         rng = self.rng_
-        test = clock if self.edges[clock] == "negedge" else f"{rng.choice('!~')}{clock}"
+        test = "" if self.edges[clock] == "negedge" else rng.choice("!~")
+        clock = wire(clock)
+        test += clock
         event = rng.choice(["always_latch", "always @*", f"always @({clock}, {value})",
                             f"always @({value} or {clock})"] if value.isidentifier() else
                            ["always_latch", "always @*"])
@@ -128,11 +131,11 @@ class Gated(Several):
             cell = plain(name)
             self.cells.append(CELL.format(name=cell, latch=latch,
                                           logic=text if up else f"~({text})"))
-            wire = "" if "[" in name else f"wire {name}; "
-            self.lines.append(f"{wire}cell_{cell} u_{cell}(.ck({source}), "
+            declared = "" if "[" in name else f"wire {name}; "
+            self.lines.append(f"{declared}cell_{cell} u_{cell}(.ck({wire(source)}), "
                               f".en({enables[0]}), .test(1'b0), .out({name}));")
             return
-        terms = [source if high == up else f"{rng.choice('!~')}{source}"]
+        terms = [("" if high == up else rng.choice("!~")) + wire(source)]
         for i, atom in enumerate(enables):
             held, inverse = f"{plain(name)}_{i}", rng.random() < 0.5
             value = f"!({atom})" if inverse else atom
@@ -143,7 +146,7 @@ class Gated(Several):
         if len(terms) > 1 and rng.random() < 0.3:
             # By De Morgan, the same gate with an inverter behind it.
             text = "!(" + (" | " if up else " & ").join(f"!({term})" for term in terms) + ")"
-        if text == source:
+        if text == wire(source):
             self.copies.add(name)
         self.lines.append(f"assign {name} = {text};" if "[" in name else
                           rng.choice([f"wire {name} = {text};",
@@ -160,9 +163,10 @@ class Gated(Several):
             for gate, (source, _) in self.gates.items():
                 family |= {gate} if source in family else set()
             for i, line in enumerate(lines):
-                event = re.search(r"@\((?:.* or )?(?:pos|neg)edge (\w+)", line)
-                clocks = set(re.findall(r"edge (\w+(?:\[\d\])?)", line)) & set(self.every)
-                if event and clocks and clocks <= family and "disable" not in line:
+                edges = re.findall(r"((?:pos|neg)edge) (\w+(?:\[\d\])?)", line)
+                clocks = {name for edge, clock in edges for name in (clock, f"{edge} {clock}")
+                          if name in self.every}
+                if clocks and clocks <= family and "disable" not in line:
                     # The body of a process with a reset is in the next line.
                     last = i + 1 if "always_ff" in line and " or " in line else i
                     for j in range(i, last + 1):
@@ -512,7 +516,6 @@ def rejected(exe):
     fails(one + "wire g = a ^ x; " + use, clock)
     fails(one + "wire g = a | x; " + use, "only @(negedge g) is supported (design.sv:2:")
     fails(good + "always_ff @(negedge g) q <= x; " + use, "only @(posedge g) is supported")
-    fails(one + "wire g = ~a; " + use, "expected one edge of the clock a")
     fails(good + one.replace("x;", "g;") + use, "unknown signal or clock used as data: g")
     fails(good.replace("wire g = a & l", "wire g; assign g = a & l; assign g = x") + one + use,
           "expected one driver of the clock g")
@@ -614,9 +617,9 @@ def rejected(exe):
     fails(good + one + "logic mem [0:2]; always_ff @(posedge a) mem[0] <= x; k: assert property "
           "(@(posedge g) 1 |=> mem[$past({x, q})]); endmodule", LIMITS[0])
     fails(good + one + "k: assert property (@(posedge g) q); endmodule",
-          "--antecedents requires a single clock without a gate", "--antecedents", "m", "4")
+          "--antecedents requires a single clock with one edge", "--antecedents", "m", "4")
     fails(good + one + "k: assert property (@(posedge g) q); endmodule",
-          "induction requires a single clock without a gate", "--induct", "k", "--invariant",
+          "induction requires a single clock with one edge", "--induct", "k", "--invariant",
           "1'b1", "m")
 
 
