@@ -89,7 +89,7 @@ def main():
              "  p1: assert property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
              "disable iff across samples requires an OR of terms that each follow one input or "
              "one register assigned at most once per edge"),
-            ("  logic q;\n  always_ff @(posedge /*^*/x[0]) q <= a;", "expected a signal"),
+            ("  logic q;\n  always_ff @(posedge /*^*/x[a]) q <= a;", "expected a signal"),
             ("  p1: assert property (@(/*^*/negedge clk) a);", "only @(posedge clk) is supported"),
             ("  /*^*/p1: assert property (@(posedge clk) a) $display(b);",
              "expected a labelled assertion without a pass action"),

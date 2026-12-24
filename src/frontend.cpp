@@ -417,11 +417,6 @@ struct Reader {
         return model.hasSeveralClocks() ? "with several clocks " : "with a gated clock ";
     }
 
-    bool isClock(const Expression &expr) const {
-        auto value = expr.as_if<ValueExpressionBase>();
-        return value && hierarchy.isClock(value->symbol);
-    }
-
     // The position of the clock in Model::clocks.
     std::size_t clockOf(const TimingControl &tc) const {
         Place place(tc.sourceRange);
@@ -430,9 +425,7 @@ struct Reader {
             return clock.rising ? EdgeKind::PosEdge : EdgeKind::NegEdge;
         };
         const auto &clocks = hierarchy.clocks;
-        const auto found = c && isClock(c->expr)
-                               ? *hierarchy.clockOf(c->expr.as<ValueExpressionBase>().symbol)
-                               : clocks.size();
+        const auto found = c ? hierarchy.clockOf(c->expr).value_or(clocks.size()) : clocks.size();
         if (found == clocks.size() || c->iffCondition || c->edge != edgeOf(clocks[found])) {
             string all;
             for (const auto &clock : clocks)
@@ -457,7 +450,7 @@ struct Reader {
         auto clock = list->events[0]->as_if<SignalEventControl>();
         auto reset = list->events[1]->as_if<SignalEventControl>();
         require(clock && reset, "expected a clock and one asynchronous reset");
-        if (!isClock(clock->expr)) std::swap(clock, reset);
+        if (!hierarchy.clockOf(clock->expr)) std::swap(clock, reset);
         const auto found = clockOf(*clock);
         require(!reset->iffCondition &&
                     (reset->edge == EdgeKind::PosEdge || reset->edge == EdgeKind::NegEdge),
@@ -827,21 +820,23 @@ struct Reader {
         return model.add({width, false, static_cast<int>(width) - 1, 0}, Select{value, offset});
     }
 
+    // Some bits of the value that a chain of selections starts from. Only these bits need a
+    // value, and only their drivers are read.
+    ExprId bitsAt(const Expression &root, BitType type, unsigned place, int past) {
+        if (auto ref = root.as_if<ValueExpressionBase>())
+            if (const auto kind = frontend::Hierarchy::signal(ref->symbol).kind;
+                kind == SymbolKind::Variable || kind == SymbolKind::FormalArgument ||
+                kind == SymbolKind::Net)
+                if (!bindings || !bindings->findLocal(&ref->symbol))
+                    if (auto value = combinationalBits(nameOf(*ref), type, place)) return *value;
+        return model.add(type, Select{expression(root, past), place});
+    }
+
     // Read what a selection or an access to a member takes from a value. Elements outside the
     // declared range are unknown.
     ExprId selection(const Expression &e, BitType type, int past) {
         const auto &root = rootOf(e);
-        if (const auto place = placeOf(e)) {
-            // Only the selected bits need a value, and only their drivers are read.
-            if (auto ref = root.as_if<ValueExpressionBase>())
-                if (const auto kind = frontend::Hierarchy::signal(ref->symbol).kind;
-                    kind == SymbolKind::Variable || kind == SymbolKind::FormalArgument ||
-                    kind == SymbolKind::Net)
-                    if (!bindings || !bindings->findLocal(&ref->symbol))
-                        if (auto value = combinationalBits(nameOf(*ref), type, *place))
-                            return *value;
-            return model.add(type, Select{expression(root, past), *place});
-        }
+        if (const auto place = placeOf(e)) return bitsAt(root, type, *place, past);
         const auto last = step(e).value();
         const auto operand = expression(last.value, past);
         if (!last.selector) return model.add(type, Select{operand, last.offset});
@@ -2743,7 +2738,7 @@ struct Reader {
         const Statement *body;
     };
     std::optional<Transparent> transparent(const frontend::Latch &latch) const {
-        const auto clock = hierarchy.clockOf(*latch.signal);
+        const auto clock = hierarchy.clockOf(latch.signal);
         if (!clock || latch.value == hierarchy.clocks[*clock].rising) return std::nullopt;
         return Transparent{*clock, latch.body};
     }
@@ -2755,7 +2750,7 @@ struct Reader {
         Place place(latch.sourceRange);
         const auto found = frontend::latchOf(block);
         const bool named = block.procedureKind == ProceduralBlockKind::AlwaysLatch ||
-                           (found && hierarchy.clockOf(*found->signal));
+                           (found && hierarchy.clockOf(found->signal));
         latch.visit(makeVisitor(
             [&](auto &self, const AssignmentExpression &a) {
                 for (const auto &target : targets(a.left())) {
@@ -2815,6 +2810,16 @@ struct Reader {
         }
     }
 
+    // One bit of an enable. The others can have other drivers.
+    ExprId bitOf(const frontend::Term &term) {
+        const auto &expr = *term.expr;
+        const auto bit = static_cast<unsigned>(term.place);
+        if (typeOf(*expr.type).width == 1) return expression(expr);
+        if (const auto place = placeOf(expr))
+            return bitsAt(rootOf(expr), {1, false}, *place + bit, 0);
+        return bitsOf(expression(expr), bit, 1);
+    }
+
     // The enable must not change while its clock is at the level after the edge. Only a latch
     // that is closed for all of this time is sure to hold it.
     void enableGates() {
@@ -2842,10 +2847,10 @@ struct Reader {
             };
             auto &result = model.clocks[clock].gate->enable;
             if (const auto &source = model.clocks[gate.source].gate) result = source->enable;
-            for (const auto &[expr, value] : gate.enables) {
-                const auto one = expression(*expr);
+            for (const auto &term : gate.enables) {
+                const auto one = bitOf(term);
                 holds(holds, one);
-                result = both(result, value ? one : negated(one));
+                result = both(result, term.value ? one : negated(one));
             }
         }
     }
@@ -3652,11 +3657,17 @@ struct Reader {
             forget(name);
             nets.erase(name);
         };
-        // Return whether the value goes to a whole signal, which then has none either.
+        // Return whether the value goes to a signal that has no value. A signal has none either if
+        // it takes one of its bits from here.
         auto passes = [&](const Expression &left, bool copied) {
-            auto to = copied ? left.as_if<NamedValueExpression>() : nullptr;
-            const auto name = to ? nameOf(*to, true) : "";
-            if (!model.states.contains(name)) return false;
+            if (!copied && copies.empty()) return false;
+            const auto &root = rootOf(left);
+            const auto word = memoryOf(root);
+            auto to = (word ? *word : root).as_if<NamedValueExpression>();
+            if (!to || isLocal(to->symbol)) return false;
+            const auto name = nameOf(*to, true);
+            if (copied && isMemory(*to)) becomeWire(name);
+            if (!copies.contains(name) && !(copied && model.states.contains(name))) return false;
             drop(name);
             return true;
         };
@@ -3731,9 +3742,12 @@ struct Reader {
                 continue;
             }
             if (s.kind == SymbolKind::Net || s.kind == SymbolKind::Variable) {
-                // A wire or a port that only passes the clock on.
-                if (hierarchy.isClock(s) && !hierarchy.inputs.contains(&s)) continue;
                 auto &v = s.as<ValueSymbol>();
+                if (hierarchy.isClock(s)) {
+                    require(!hierarchy.inputs.contains(&s) || !v.getInitializer(),
+                            "input initializer");
+                    continue;
+                }
                 auto array = v.getType().getCanonicalType().as_if<FixedSizeUnpackedArrayType>();
                 if (array && hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
@@ -3766,10 +3780,7 @@ struct Reader {
                 }
                 if (hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
-                    if (hierarchy.isClock(s))
-                        require(type.width == 1, "expected scalar clock");
-                    else
-                        model.inputs.emplace(n, type);
+                    model.inputs.emplace(n, type);
                     continue;
                 }
                 // Classify derived values after collecting all drivers, independent of
@@ -3795,10 +3806,7 @@ struct Reader {
             }
             if (auto a = s.as_if<ContinuousAssignSymbol>()) {
                 assigns.push_back(assignmentOf(*a));
-                const auto &one = assigns.back().assignment;
-                if (isClock(one.left()) &&
-                    (isClock(one.right()) || hierarchy.isLogicOfClock(one.right())))
-                    assigns.pop_back();
+                if (hierarchy.drivesClocks(assigns.back().assignment.left())) assigns.pop_back();
                 continue;
             }
             auto p = s.as_if<ProceduralBlockSymbol>();

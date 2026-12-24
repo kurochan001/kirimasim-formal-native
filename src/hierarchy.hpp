@@ -23,15 +23,24 @@ namespace native::frontend {
 void require(bool ok, const std::string &message);
 std::string ident(std::string_view name);
 
-// An operand that has to have a certain value.
+// One bit of a signal. The places count from the right, and in an unpacked array from its
+// leftmost element.
+struct Bit {
+    const slang::ast::Symbol *symbol;
+    std::uint64_t place = 0;
+    auto operator<=>(const Bit &) const = default;
+};
+
+// One bit of an expression that has to have a certain value.
 struct Term {
     const slang::ast::Expression *expr;
+    std::uint64_t place;
     bool value;
 };
 
-// The parts of a block such as "if (!clk) q = d;". It is open while the signal has the value.
+// The parts of a block such as "if (!clk) q = d;". It is open while the bit has the value.
 struct Latch {
-    const slang::ast::Symbol *signal;
+    Bit signal;
     bool value;
     const slang::ast::Statement *body;
 };
@@ -45,8 +54,9 @@ class Hierarchy {
     using Scope = slang::ast::Scope;
     std::map<const Scope *, std::string> paths;
     std::map<const Symbol *, std::string> aliases;
-    // The clocks and every signal that only passes one on, with the position of the clock.
-    std::map<const Symbol *, std::size_t> ticks;
+    // The clocks and every bit that only passes one on, with the position of the clock.
+    std::map<Bit, std::size_t> ticks;
+    const Symbol *root = nullptr;
 
     void findClock(const Scope &top);
     void connect(const slang::ast::InstanceSymbol &child);
@@ -60,8 +70,8 @@ class Hierarchy {
     // assign it.
     static bool shared(const Symbol &symbol);
 
-    // The inputs of the top that are clocks, and then the gated clocks, each after the one that
-    // it comes from. Every port of a child that connects to one has its name here.
+    // The inputs of the top that are clocks, or bits of them, and then the gated clocks, each
+    // after the one that it comes from.
     std::vector<Clock> clocks;
     // A gated clock has an edge at those of its source at which all enables have their value.
     struct Gate {
@@ -72,7 +82,6 @@ class Hierarchy {
     std::map<std::size_t, Gate> gates;
     // The input behind a clock.
     std::size_t inputOf(std::size_t clock) const;
-    bool isLogicOfClock(const slang::ast::Expression &expr) const;
 
     std::vector<const Symbol *> members;
     std::set<const Symbol *> inputs;
@@ -83,8 +92,12 @@ class Hierarchy {
     std::vector<std::pair<const Symbol *, const slang::ast::AssignmentExpression *>> connections;
 
     void read(const Scope &top);
-    std::optional<std::size_t> clockOf(const Symbol &symbol) const;
-    bool isClock(const Symbol &symbol) const { return clockOf(symbol).has_value(); }
+    std::optional<std::size_t> clockOf(const Bit &bit) const;
+    std::optional<std::size_t> clockOf(const slang::ast::Expression &expr) const;
+    // Whether some bit of a signal is a clock. No bit of it has a value in the model then.
+    bool isClock(const Symbol &symbol) const;
+    // Whether an assignment to the expression writes only signals with clocks.
+    bool drivesClocks(const slang::ast::Expression &left) const;
     bool contains(const Scope *scope) const { return paths.contains(scope); }
     std::string name(const Symbol &symbol) const;
     std::string label(const Symbol &symbol) const;

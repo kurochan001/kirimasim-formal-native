@@ -145,7 +145,8 @@ def main():
         generated(exe, rng)
     connections(exe)
     for snippet, message in [
-        ("wire [1:0] z; leaf u(x[0], x, z);",
+        ("wire [1:0] z; leaf u(x[0], x, z);", "unknown signal or clock used as data: u.d"),
+        ("wire [1:0] z; leaf u(^x, x, z);",
          "expected an input of the top module as a clock: u.clk"),
         ("wire [1:0] z; leaf u(clk, x, z); leaf v(clk, x, z);",
          "conflicting child output drivers"),

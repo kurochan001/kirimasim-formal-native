@@ -10,8 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from native_wave import (Clock, check_wave, clocks_in, edges_at, probes, require,
-                         witness_vcd)
+from native_wave import (Clock, check_wave, clocks_in, edges_at, levels_of, ports_of, probes,
+                         require, witness_vcd)
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 # An array of instances can have several dimensions.
@@ -36,14 +36,29 @@ def clocks_of(report):
     """The entry is missing for the rising edge of a single port with the name clk."""
     clocks = report.get("clocks", [report.get("clock", {"name": "clk", "edge": "posedge"})])
     require(isinstance(clocks, list) and all(
-        isinstance(clock, dict) and clock.keys() == {"name", "edge"}
-        and isinstance(clock["name"], str) and re.fullmatch(IDENT, clock["name"])
+        isinstance(clock, dict) and clock.keys() - {"vector"} == {"name", "edge"}
+        and isinstance(clock["name"], str)
+        and re.fullmatch(IDENT + r"(?:\[-?[0-9]+\])+" * ("vector" in clock), clock["name"])
         and clock["edge"] in ("posedge", "negedge") for clock in clocks), "invalid clock")
+    for clock in clocks:
+        vector = clock.get("vector", {"name": clock["name"], "width": 2, "bit": 0})
+        require(isinstance(vector, dict) and vector.keys() == {"name", "width", "bit"}
+                and vector["name"] == clock["name"].partition("[")[0]
+                and all(type(vector[key]) is int for key in ("width", "bit"))
+                and 2 <= vector["width"] <= 4096 and 0 <= vector["bit"] < vector["width"],
+                "invalid vector of clocks")
     names = {clock["name"] for clock in clocks}
     require(len(names) == len(clocks) and ("clocks" not in report or
                                            (len(names) > 1 and "clock" not in report)),
             "invalid clocks")
-    return [Clock(clock["name"], clock["edge"] == "posedge") for clock in clocks]
+    result = [Clock(clock["name"], clock["edge"] == "posedge",
+                    *(clock.get("vector", {}).get(key, value) for key, value in
+                      (("name", None), ("width", 1), ("bit", 0))))
+              for clock in clocks]
+    for port in ports_of(result).values():
+        require(len({one.width for one in port}) == 1
+                and len({one.bit for one in port}) == len(port), "invalid vector of clocks")
+    return result
 
 
 def arrays_of(report, signals):
@@ -185,11 +200,19 @@ def read_witness(path, target, deposits):
 
 def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
     clocks = clocks_in(clock)
-    ticks = {one: f"clock_{i}" if len(clocks) > 1 else "clock" for i, one in enumerate(clocks)}
+    vectors = ports_of(clocks)
     inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
-    lines = ["`timescale 1ns/1ps", "module kf_tb;",
-             *(f"  logic {tick} = {int(not one.rising)};" for one, tick in ticks.items())]
-    ports = [f".{one.name}({tick})" for one, tick in ticks.items()]
+    lines, ports, ticks = ["`timescale 1ns/1ps", "module kf_tb;"], [], {}
+    for i, (name, bits) in enumerate(vectors.items()):
+        variable, width = f"clock_{i}" if len(vectors) > 1 else "clock", bits[0].width
+        for one in bits:
+            ticks[one] = f"{variable}[{one.bit}]" if width > 1 else variable
+        if width > 1:
+            lines.append(f"  logic [{width - 1}:0] {variable} = {width}'b{levels_of(bits)};")
+            ports.append(f".{name}({{>>{{{variable}}}}})")
+        else:
+            lines.append(f"  logic {variable} = {levels_of(bits)};")
+            ports.append(f".{name}({variable})")
     drives = {}
     for i, name in enumerate(inputs):
         meta = signals[name]

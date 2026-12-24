@@ -120,7 +120,11 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     // Most designs use the rising edge of "clk", which needs no entry.
     auto writeClock = [&](const Clock &clock) {
         out << R"({"name":")" << clock.name << R"(","edge":")"
-            << (clock.rising ? "posedge" : "negedge") << R"("})";
+            << (clock.rising ? "posedge" : "negedge") << '"';
+        if (const auto &vector = clock.vector)
+            out << R"(,"vector":{"name":")" << vector->name << R"(","width":)" << vector->width
+                << R"(,"bit":)" << vector->bit << '}';
+        out << '}';
     };
     const auto &clock = model.clocks.front();
     if (model.hasSeveralClocks()) {

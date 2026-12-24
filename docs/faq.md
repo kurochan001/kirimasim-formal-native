@@ -154,6 +154,7 @@ First check the exit code and standard error. Common causes are the following.
 | `only @(posedge clk) is supported` | All processes and properties of a clock must use the same edge, without `iff`. The message names the clock and the edge that the checker found. |
 | `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
 | `expected an input of the top module as a clock: …` | This clock comes from a register or from logic that is no gate, such as a multiplexer. For the check, use the clock itself and the condition as an enable, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
+| `expected one driver of the clock …` | Two assignments or outputs drive the wire of this clock, or something drives an input of the top. With different values the clock would be unknown. |
 | `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
 | `expected a latch that is open until the edge of a clock` | The condition of this latch is no clock, or the latch is open after the edge instead of before it. For the rising edge write `if (!clk)`. |
 | `expected reads of a latch only at the edges of its clock: …` | A process or property of another clock, or a `disable iff`, reads the latch while it can be closed. Read its input there, or copy the value into a register first. |
@@ -547,9 +548,11 @@ Both assertions hold. `clk` is still the only clock of the design, so each sampl
 | Several enables, a gate behind another one, an inverter | Yes |
 | `assign g = clk \| held;` for the falling edge, with `if (clk)` in the latch | Yes |
 | `assign g = clk & en;` without a latch | No |
-| A clock from a register, a multiplexer or one bit of a vector | No |
+| `gate u(.clk, .en(en[i]), .g(bank[i]));` with `@(posedge bank[i])`, or `assign bank = {4{clk}} & held;` | Yes |
+| A clock from a register or a multiplexer | No |
 
 - **Why a gate without a latch is rejected.** If `en` changes while `clk` is 1, `g` has an edge in the middle of the cycle, as in the third row of the figure. Registers then change at a time that is no sample. If something outside the design prevents this, write `always_ff @(posedge clk) if (en)` for the check.
 - At the edges of its clock, a latch has the value that its input had just before. Processes and properties of this clock and of clocks gated from it can read it. A `disable iff` or another clock would see it closed too, so there it is rejected.
+- A vector can hold a gated clock for each part of a design. Each bit is then a clock of its own, but nothing can read the vector as data. Without `[i]`, an event on a vector is rejected.
 - `--antecedents` and `--induct` do not work with a property at the edges of a gated clock. With `@(posedge clk)` they do.
 - With `--k-induct`, `K` counts samples and not the edges of the gated clock.
