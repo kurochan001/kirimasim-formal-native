@@ -3,7 +3,7 @@
 
 #include "cone.hpp"
 #include "model.hpp"
-#include <array>
+#include <deque>
 #include <unordered_map>
 #include <z3++.h>
 
@@ -20,11 +20,13 @@ class Encoder {
     // without such a register.
     std::set<std::string> pulsing;
 
-    struct Cache {
-        int sample = -1;
-        std::unordered_map<ExprId, z3::expr> terms;
+    // The terms of one sample. "users" counts the calls that are building terms for it.
+    struct Terms {
+        int sample = -1, users = 0;
+        std::unordered_map<ExprId, z3::expr> known;
     };
-    mutable std::array<Cache, 2> cache;
+    mutable std::deque<Terms> cache{2};
+    Terms &termsAt(int t) const;
     z3::expr unknown(std::size_t read, int t) const;
     z3::expr encode(ExprId id, int t) const;
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
