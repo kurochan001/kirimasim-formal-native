@@ -255,6 +255,49 @@ endmodule
             check(f"sample 0 {name} " in error.stderr, error)
 
 
+def packed_types(args, tmp):
+    """Structures, unions and arrays of several dimensions as ports and registers.
+
+    The report and the testbench number their bits as [width - 1:0]."""
+    source = tmp / "packed.sv"
+    source.write_text("""package types;
+  typedef enum logic [1:0] {IDLE, RUN, WAIT} state_t;
+  typedef struct packed { logic v; state_t s; logic [2:0] n; } item_t;
+  typedef union packed { item_t item; logic [5:0] raw; } view_t;
+endpackage
+module packs import types::*; (input logic clk, input item_t in, input logic [1:0][2:0] m,
+                               output item_t out);
+  item_t [1:0] q;
+  logic [0:2][1:0] k;
+  state_t [1:0] e;
+  view_t u;
+  assign out = q[1];
+  always_ff @(posedge clk) begin
+    q <= {q[0], in}; e <= {e[0], in.s}; u.raw <= u.raw + 1;
+    k[1] <= m[0][1:0]; k[0] <= k[1]; k[2] <= k[0];
+  end
+  seen: cover property (@(posedge clk) q[1].s == WAIT && q[0].n == 5 && k[2] == 3 && e[1] == RUN
+    && u.item.n == 2 && in.v && m[1] == 6
+    ##1 q[0].n == 3 && k[1] == 2 && e[1] == IDLE && in.s == RUN && out.n == 5);
+endmodule
+""")
+    result = subprocess.run([args.native, "packs", "4", source, tmp / "packs"], text=True,
+                            capture_output=True, timeout=15)
+    check(result.returncode == 0, result)
+    report = tmp / "packs" / "report.json"
+    signals = json.loads(report.read_text())["signals"]
+    check(all((meta["left"], meta["right"]) == (meta["width"] - 1, 0)
+              for meta in signals.values()), signals)
+    states = [name for name, meta in signals.items() if meta["kind"] == "state"]
+    check(sorted(states) == ["e", "k", "q", "u"], states)
+    deposit = [arg for name in states for arg in ("--deposit", name)]
+    invoke(report, "seen", tmp / "packs" / "export", *deposit)
+    compiles(args.native, source, tmp / "packs" / "export")
+    if args.sim:
+        invoke(report, "seen", tmp / "packs" / "simulation", "--sim", args.sim, "--source", source,
+               *deposit)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -267,6 +310,7 @@ def main():
         induction_replay(args, tmp)
         invariant_replay(args, tmp)
         deposit_types(args, tmp)
+        packed_types(args, tmp)
         child = tmp / "child.sv"
         child.write_text("""module branch(input logic clk, x, output logic q);
   always_ff @(posedge clk) q <= !x;

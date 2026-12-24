@@ -284,6 +284,21 @@ std::optional<std::vector<BitLevel>> Model::levels(ExprId root, bool wanted) con
     return visit(visit, root, wanted);
 }
 
+std::string Model::bitName(const std::string &signal, unsigned offset) const {
+    const auto &type = this->signal(signal);
+    if (type.width == 1 && !shapes.contains(signal)) return signal;
+    const auto shape = shapes.find(signal);
+    auto dimensions = shape != shapes.end() ? shape->second
+                                            : std::vector{Dimension{type.left, type.right, 1}};
+    std::string text = signal;
+    for (const auto &[left, right, width] : dimensions) {
+        const auto place = static_cast<int>(offset / width);
+        offset %= width;
+        text += "[" + std::to_string(left < right ? right - place : right + place) + "]";
+    }
+    return text;
+}
+
 std::set<std::string> Model::wiresOf(ExprId id) const { return walk(*this, id).wires; }
 
 bool Model::writtenOnce(const std::string &state, std::optional<BitLevel> level) const {

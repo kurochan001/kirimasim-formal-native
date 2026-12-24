@@ -37,6 +37,10 @@ class Encoder {
         States settled;
     };
     mutable std::map<int, Edge> edges;
+    // The places where the writes to a register with many of them divide it.
+    std::map<std::string, std::vector<unsigned>> pieces;
+    void findPieces();
+    z3::expr written(const std::string &name, const std::vector<unsigned> &cuts, int t) const;
     void write(States &states, const Update &update, const z3::expr &guard, int t) const;
     void settle(States &states, int t) const;
     Edge edge(int t) const;

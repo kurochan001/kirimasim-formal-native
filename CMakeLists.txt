@@ -146,6 +146,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native> 60 44 40)
   add_test(NAME native-indexing COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/indexing.py"
     $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-packed COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/packed.py"
+    "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-selections COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/selections.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-sequences COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sequences.py"

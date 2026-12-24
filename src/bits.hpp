@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
-#include "range.hpp"
+#include "model.hpp"
 
 namespace native::frontend {
 
@@ -23,8 +23,9 @@ class Bits {
     explicit Bits(unsigned width) : bits(width) {}
     bool known(unsigned offset, unsigned width) const;
     void assign(unsigned offset, unsigned width, ExprId value);
-    // Assign the bits that an index selects. Those outside the signal are dropped.
-    void assign(Model &model, const Moving &part, ExprId value);
+    // Assign the bits only where the condition holds. Those without a value stay without one,
+    // since an index may select others.
+    void assign(Model &model, unsigned offset, unsigned width, ExprId condition, ExprId value);
     // Take the values of "yes" where the condition holds. A bit needs a value on both paths.
     void merge(Model &model, BitType type, ExprId condition, const Bits &yes);
     ExprId read(Model &model, BitType type, unsigned offset) const;

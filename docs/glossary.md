@@ -13,6 +13,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | Formal verification | A method that represents the circuit and its specification mathematically and checks whether the specification holds. Which initial values and inputs are allowed also affects the result. |
 | DUT (Design Under Test) | The circuit being verified. In the example it is the `toggle` module. |
 | Bit-select | `q[i]` selects a single bit of a packed vector. With `logic [0:3] q` the least significant bit is `q[3]`. |
+| Packed type | A type whose bits lie side by side and can be read as one number. Examples are `logic [3:0][7:0]`, which has four elements of eight bits, and `struct packed`, whose first member holds the highest bits. |
 | Unpacked array | An array with dimensions after the variable name. For example, `logic [7:0] mem [0:3]` contains four independent eight-bit words. |
 | RTL (Register Transfer Level) | A description of how registers update with the clock, and of the logic that determines their values. |
 | Combinational logic | Logic determined entirely by current inputs and state. Its derived signals are omitted from the state trace. |

@@ -54,20 +54,24 @@ ExprId Words::read(Model &model) const {
         model.outsideReads.push_back({memory, unknown, outside, model.history(*address)});
         return value;
     }
-    // A balanced mux tree, starting at the least significant address bit.
-    std::vector<ExprId> level;
+    std::vector<ExprId> words;
     for (const auto &word : names) {
         require(model.states.contains(word), "unknown memory word: " + word);
-        level.push_back(model.add(model.states.at(word), word));
+        words.push_back(model.add(model.states.at(word), word));
     }
-    auto type = model.states.at(names.front());
-    for (unsigned bit = 0; level.size() > 1; ++bit) {
-        auto test = model.add({1, false}, Select{address.value(), bit});
-        for (std::size_t i = 0; i < level.size(); i += 2)
-            level[i / 2] = model.add(type, Mux{test, level[i + 1], level[i]});
-        level.resize(level.size() / 2);
+    return words.size() == 1 ? words.front() : choose(model, address.value(), std::move(words));
+}
+
+ExprId choose(Model &model, ExprId address, std::vector<ExprId> words) {
+    const auto type = model.expressions.at(words.front()).type;
+    // Start at the least significant address bit.
+    for (unsigned bit = 0; words.size() > 1; ++bit) {
+        auto test = model.add({1, false}, Select{address, bit});
+        for (std::size_t i = 0; i < words.size(); i += 2)
+            words[i / 2] = model.add(type, Mux{test, words[i + 1], words[i]});
+        words.resize(words.size() / 2);
     }
-    return level.front();
+    return words.front();
 }
 
 ExprId indexLiteral(Model &model, BitType type, std::int64_t index) {

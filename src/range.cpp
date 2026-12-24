@@ -196,6 +196,20 @@ std::vector<int> Moving::partial() const {
     return result;
 }
 
+std::vector<int> Moving::all(const Model &model) const {
+    const auto type = model.expressions.at(index.selector).type;
+    std::vector<int> result;
+    if (type.width > 12) return result;
+    const int count = 1 << type.width;
+    for (int pattern = 0; pattern < count; ++pattern) {
+        const int value = type.isSigned && pattern >= count / 2 ? pattern - count : pattern;
+        const int place = index.ascending ? index.right - value : value - index.right;
+        if (!covers(place)) return {};
+        result.push_back(place);
+    }
+    return result;
+}
+
 int Moving::value(int place) const {
     return index.ascending ? index.right - place : index.right + place;
 }

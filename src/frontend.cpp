@@ -5,6 +5,7 @@
 #include "hierarchy.hpp"
 #include "memory.hpp"
 #include "place.hpp"
+#include "range.hpp"
 #include "sequence.hpp"
 #include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Compilation.h>
@@ -255,15 +256,39 @@ struct Reader {
         return reset;
     }
 
+    // The bits of a structure, a union or an array of several dimensions are numbered from
+    // the right, as if it were a vector.
     static BitType typeOf(const Type &type) {
-        require(type.isScalar() || type.isPredefinedInteger() || type.isEnum() ||
-                    (type.isPackedArray() && type.getArrayElementType()->isScalar()),
-                "expected a scalar or one packed dimension");
+        const auto tagged = type.getCanonicalType().as_if<PackedUnionType>();
+        require(type.isIntegral() && !(tagged && tagged->isTagged), "expected a packed type");
+        const auto width = type.getBitWidth();
+        require(width && width <= 4096, "expected an integral width in 1..4096");
         const auto range = type.getFixedRange();
-        auto width = type.getBitWidth();
-        require(width && width <= 4096 && width == range.fullWidth(),
-                "expected an integral width in 1..4096");
-        return {width, type.isSigned(), range.left, range.right};
+        if (elementsOf(type).width == 1) return {width, type.isSigned(), range.left, range.right};
+        return {width, type.isSigned(), static_cast<int>(width) - 1, 0};
+    }
+
+    // What an index selects from a packed value, with the width of each element in bits.
+    struct Elements {
+        slang::ConstantRange range;
+        unsigned width;
+    };
+    static Elements elementsOf(const Type &type) {
+        const auto array = type.getCanonicalType().as_if<PackedArrayType>();
+        return {type.getFixedRange(),
+                array ? static_cast<unsigned>(array->elementType.getBitWidth()) : 1};
+    }
+
+    // Record how to write one bit of a signal with several dimensions.
+    void shape(const string &name, const Type &type) {
+        std::vector<Model::Dimension> dimensions;
+        for (auto next = &type; next->getBitWidth() > 1 || next->isPackedArray();) {
+            const auto [range, width] = elementsOf(*next);
+            dimensions.push_back({range.left, range.right, width});
+            if (!next->isPackedArray()) break;
+            next = next->getArrayElementType();
+        }
+        if (dimensions.size() > 1) model.shapes.emplace(name, std::move(dimensions));
     }
 
     ExprId literal(BitType type, slang::SVInt v) {
@@ -274,14 +299,22 @@ struct Reader {
         return model.add(type, Literal{v.toString(slang::LiteralBase::Decimal, false)});
     }
 
-    struct Slice {
-        const Expression &base;
-        // The footprint for driver conflicts can include more than the bits that an index
-        // selects on a particular edge.
+    // Some bits of a signal that an assignment writes.
+    struct Part {
         unsigned offset, width;
+        // The first bit of the assigned value that goes there.
+        unsigned from = 0;
+        // Holds for the indices that select this part.
+        std::optional<ExprId> condition = std::nullopt;
+        // An index that selects single bits among these.
         std::optional<frontend::Moving> moving = std::nullopt;
-
-        unsigned selected() const { return moving ? moving->width : width; }
+    };
+    struct Destination {
+        const Expression &base;
+        unsigned width;
+        std::vector<Part> parts;
+        // Whether the place is constant. There is only one part then.
+        bool fixed;
     };
 
     slang::ConstantValue constant(const Expression &expr) const {
@@ -366,142 +399,212 @@ struct Reader {
 
     // A simulator may assign the parts of a concatenation in any order.
     using Written = std::set<std::pair<string, unsigned>>;
-    static void once(Written &written, const string &name, const Slice &dest) {
-        for (unsigned i = dest.offset; i < dest.offset + dest.width; ++i)
+    static void once(Written &written, const string &name, const Destination &dest) {
+        std::set<unsigned> bits;
+        for (const auto &part : dest.parts)
+            for (unsigned i = part.offset; i < part.offset + part.width; ++i)
+                bits.insert(i);
+        for (auto i : bits)
             require(written.emplace(name, i).second,
                     "a concatenation may assign one bit twice: " + name);
     }
 
-    Slice moving(const Expression &base, const Expression &selector, int right, unsigned width,
-                 int past) {
-        const auto range = base.type->getFixedRange();
-        const frontend::Moving part(model, expression(selector, past), right,
-                                    range.left < range.right, width, typeOf(*base.type).width);
-        const auto places = part.touching();
-        if (places.empty()) return {base, 0, 0, part};
-        const int first = std::max(places.front(), 0);
-        const int last = std::min(places.back() + static_cast<int>(width),
-                                  static_cast<int>(part.size));
-        return {base, static_cast<unsigned>(first), static_cast<unsigned>(last - first), part};
-    }
-
-    // Read the bits that an index selects. Those outside the signal are unknown.
-    ExprId read(const Slice &dest, BitType type, int past) {
-        const auto &part = *dest.moving;
-        const auto operand = expression(dest.base, past);
-        // A selection as wide as the signal has only one place.
-        const auto selected =
-            model.add(type, part.width == part.size ? Select{operand, 0}
-                                                    : Select{operand, dest.offset, part.index});
-        if (part.inside()) return selected;
-        const auto unknown = model.add(type, Unknown{model.outsideReads.size()});
-        auto value = unknown;
-        const int width = static_cast<int>(part.width), size = static_cast<int>(part.size);
-        auto bits = [&](ExprId from, int first, int last) {
-            return model.add({static_cast<unsigned>(last - first), false, last - first - 1, 0},
-                             Select{from, static_cast<unsigned>(first)});
-        };
-        for (int place : part.partial()) {
-            const int first = std::max(place, 0), last = std::min(place + width, size);
-            Concat word;
-            if (last < place + width) word.parts.push_back(bits(unknown, last - place, width));
-            word.parts.push_back(bits(operand, first, last));
-            if (first > place) word.parts.push_back(bits(unknown, 0, first - place));
-            value = model.add(type, Mux{part.at(model, place), model.add(type, std::move(word)),
-                                        value});
-        }
-        const auto wholly = part.wholly(model);
-        const auto outside = model.add({1, false}, Unary{Unary::Not, wholly});
-        model.outsideReads.push_back(
-            {sourceName(dest.base), unknown, outside, model.history(part.index.selector)});
-        return model.add(type, Mux{wholly, selected, value});
-    }
-
-    string sourceName(const Expression &e) const {
-        if (auto word = e.as_if<ElementSelectExpression>()) return sourceName(word->value());
-        return shown(nameOf(e));
-    }
-
-    // The writes that make up an assignment to the bits that an index selects. Nothing happens
-    // to bits outside the signal.
-    struct Piece {
-        Slice dest;
-        ExprId value;
-        std::optional<ExprId> condition = std::nullopt;
+    // One selection or access to a member: what it takes from the value before it.
+    struct Step {
+        const Expression &value;
+        // The bits of one element, and the place of the first selected bit if it is constant.
+        unsigned scale, offset;
+        // Otherwise the index, the value that it has for the element at place 0, and the
+        // number of selected elements.
+        const Expression *selector = nullptr;
+        int right = 0;
+        unsigned count = 1;
     };
-    std::vector<Piece> pieces(const Slice &dest, ExprId value) {
-        if (!dest.moving || dest.moving->inside()) return {{dest, value}};
-        const auto &part = *dest.moving;
-        std::vector<Piece> result;
-        const auto wholly = part.wholly(model);
-        const Slice whole{dest.base, 0, part.size};
-        if (!model.isConstant(wholly))
-            result.push_back({part.width == part.size ? whole : dest, value, wholly});
-        const int width = static_cast<int>(part.width), size = static_cast<int>(part.size);
-        for (int place : part.partial()) {
-            const int first = std::max(place, 0), last = std::min(place + width, size);
-            const auto offset = static_cast<unsigned>(first);
-            const auto count = static_cast<unsigned>(last - first);
-            const BitType type{count, false, last - first - 1, 0};
-            result.push_back({{dest.base, offset, count},
-                              model.add(type, Select{value, static_cast<unsigned>(first - place)}),
-                              part.at(model, place)});
+
+    // Nothing for the name of a signal, for a memory word and for all other values.
+    std::optional<Step> step(const Expression &e) const {
+        if (auto access = e.as_if<MemberAccessExpression>()) {
+            auto field = access->member.as_if<FieldSymbol>();
+            typeOf(*access->value().type);
+            require(field != nullptr, "unsupported member");
+            return Step{access->value(), 1, static_cast<unsigned>(field->bitOffset)};
+        }
+        auto element = e.as_if<ElementSelectExpression>();
+        auto part = e.as_if<RangeSelectExpression>();
+        if (!part && (!element || element->value().type->isUnpackedArray())) return std::nullopt;
+        const auto &value = element ? element->value() : part->value();
+        typeOf(*value.type);
+        const auto [range, scale] = elementsOf(*value.type);
+        int left = 0, right = 0;
+        if (element) {
+            const auto fixed = constant(element->selector());
+            if (!fixed.isInteger())
+                return Step{value, scale, 0, &element->selector(), range.right};
+            const auto i = fixed.integer().as<int>();
+            require(i.has_value(), "invalid bit index");
+            left = right = *i;
+        } else {
+            const auto kind = part->getSelectionKind();
+            const bool up = kind == RangeSelectionKind::IndexedUp;
+            right = index(part->right());
+            if (kind != RangeSelectionKind::Simple) {
+                const int width = right;
+                require(width > 0 && width <= 4096, "invalid part select");
+                if (!constant(part->left()).isInteger()) {
+                    // The index names the lowest element for +: with a range such as [7:0] and
+                    // for -: with a range such as [0:7]. Otherwise it names the highest one.
+                    const bool lowest = range.isDescending() == up;
+                    const int far = lowest ? 0 : range.isDescending() ? width - 1 : 1 - width;
+                    return Step{value, scale, 0, &part->left(), range.right + far,
+                                static_cast<unsigned>(width)};
+                }
+                // Order the bounds as declared.
+                left = index(part->left());
+                require(std::abs(std::int64_t{left}) <= 1 << 30, "invalid part select");
+                const int end = up ? left + (width - 1) : left - (width - 1);
+                const int low = std::min(left, end), high = std::max(left, end);
+                left = range.isDescending() ? high : low;
+                right = range.isDescending() ? low : high;
+            } else {
+                left = index(part->left());
+            }
+        }
+        require(range.containsPoint(left) && range.containsPoint(right),
+                "selection outside declared range");
+        const auto high = range.translateIndex(left), low = range.translateIndex(right);
+        require(high >= low && static_cast<unsigned>(high - low + 1) * scale ==
+                                   typeOf(*e.type).width,
+                "invalid selection direction or width");
+        return Step{value, scale, static_cast<unsigned>(low) * scale};
+    }
+
+    // The value that a chain of selections starts from, and the place if all are constant.
+    static const Expression &rootOf(const Expression &e) {
+        if (auto access = e.as_if<MemberAccessExpression>()) return rootOf(access->value());
+        if (auto part = e.as_if<RangeSelectExpression>()) return rootOf(part->value());
+        auto element = e.as_if<ElementSelectExpression>();
+        if (element && !element->value().type->isUnpackedArray()) return rootOf(element->value());
+        return e;
+    }
+    std::optional<unsigned> placeOf(const Expression &e) const {
+        const auto last = step(e);
+        if (!last) return 0;
+        if (last->selector) return std::nullopt;
+        const auto before = placeOf(last->value);
+        if (!before) return std::nullopt;
+        return *before + last->offset;
+    }
+
+    frontend::Moving moving(const Step &last, int past) {
+        const auto range = last.value.type->getFixedRange();
+        return {model,      expression(*last.selector, past),
+                last.right, range.left < range.right,
+                last.count, typeOf(*last.value.type).width / last.scale};
+    }
+
+    ExprId bitsOf(ExprId value, unsigned offset, unsigned width) {
+        return model.add({width, false, static_cast<int>(width) - 1, 0}, Select{value, offset});
+    }
+
+    // Read what a selection or an access to a member takes from a value. Elements outside the
+    // declared range are unknown.
+    ExprId selection(const Expression &e, BitType type, int past) {
+        const auto &root = rootOf(e);
+        if (const auto place = placeOf(e)) {
+            // Only the selected bits need a value, and only their drivers are read.
+            if (auto ref = root.as_if<NamedValueExpression>())
+                if (ref->symbol.kind == SymbolKind::Variable ||
+                    ref->symbol.kind == SymbolKind::FormalArgument ||
+                    ref->symbol.kind == SymbolKind::Net)
+                    if (!bindings || !bindings->findLocal(&ref->symbol))
+                        if (auto value = combinationalBits(nameOf(*ref), type, *place))
+                            return *value;
+            return model.add(type, Select{expression(root, past), *place});
+        }
+        const auto last = step(e).value();
+        const auto operand = expression(last.value, past);
+        if (!last.selector) return model.add(type, Select{operand, last.offset});
+        const auto part = moving(last, past);
+        const int count = static_cast<int>(part.width), size = static_cast<int>(part.size);
+        model.sharesTerms = true;
+        if (auto places = part.all(model); last.scale > 1 && !places.empty()) {
+            std::vector<ExprId> words;
+            for (int place : places)
+                words.push_back(model.add(
+                    type, Select{operand, static_cast<unsigned>(place) * last.scale}));
+            return frontend::choose(model, part.index.selector, std::move(words));
+        }
+        std::optional<ExprId> value, unknown;
+        if (!part.inside())
+            value = unknown = model.add(type, Unknown{model.outsideReads.size()});
+        auto elements = [&](ExprId from, int first, int end) {
+            return bitsOf(from, static_cast<unsigned>(first) * last.scale,
+                          static_cast<unsigned>(end - first) * last.scale);
+        };
+        // A shift finds single bits. For wider elements compare the index with each place.
+        for (int place : last.scale == 1 ? part.partial() : part.touching()) {
+            const int first = std::max(place, 0), end = std::min(place + count, size);
+            Concat word;
+            if (end < place + count) word.parts.push_back(elements(*unknown, end - place, count));
+            word.parts.push_back(elements(operand, first, end));
+            if (first > place) word.parts.push_back(elements(*unknown, 0, first - place));
+            const auto one = model.add(type, std::move(word));
+            value = value ? model.add(type, Mux{part.at(model, place), one, *value}) : one;
+        }
+        if (last.scale == 1) {
+            // A selection as wide as the value has only one place.
+            const auto selected = model.add(type, part.width == part.size
+                                                      ? Select{operand, 0}
+                                                      : Select{operand, 0, part.index});
+            value = value ? model.add(type, Mux{part.wholly(model), selected, *value}) : selected;
+        }
+        if (unknown) {
+            const auto outside = model.add({1, false}, Unary{Unary::Not, part.wholly(model)});
+            model.outsideReads.push_back(
+                {sourceName(root), *unknown, outside, model.history(part.index.selector)});
+        }
+        return *value;
+    }
+
+    string sourceName(const Expression &root) const {
+        if (auto word = root.as_if<ElementSelectExpression>()) return nameOf(word->value());
+        return shown(nameOf(root));
+    }
+
+    // Where an assignment writes. Nothing happens to elements outside the declared range.
+    // Single bits can stay together unless another selection follows.
+    Destination destination(const Expression &e, bool follows = false) {
+        const auto width = typeOf(*e.type).width;
+        const auto &root = rootOf(e);
+        if (const auto place = placeOf(e)) return {root, width, {{*place, width}}, true};
+        const auto last = step(e).value();
+        const auto before = destination(last.value, true);
+        Destination result{root, width, {}, false};
+        std::optional<frontend::Moving> part;
+        if (last.selector) part = moving(last, false);
+        for (const auto &whole : before.parts) {
+            require(!whole.moving && whole.width == before.width,
+                    "unsupported selection from a part select");
+            if (!part) {
+                result.parts.push_back({whole.offset + last.offset, width, 0, whole.condition});
+                continue;
+            }
+            if (last.scale == 1 && !follows) {
+                result.parts.push_back({whole.offset, whole.width, 0, whole.condition, part});
+                continue;
+            }
+            const int count = static_cast<int>(part->width), size = static_cast<int>(part->size);
+            for (int place : part->touching()) {
+                const int first = std::max(place, 0), end = std::min(place + count, size);
+                const auto selected = part->at(model, place);
+                result.parts.push_back({whole.offset + static_cast<unsigned>(first) * last.scale,
+                                        static_cast<unsigned>(end - first) * last.scale,
+                                        static_cast<unsigned>(first - place) * last.scale,
+                                        whole.condition ? both(*whole.condition, selected)
+                                                        : selected});
+            }
         }
         return result;
-    }
-
-    Slice slice(const Expression &e, int past = false) {
-        auto locate = [&](const Expression &base, int left, int right) -> Slice {
-            auto range = base.type->getFixedRange();
-            require(range.containsPoint(left) && range.containsPoint(right),
-                    "selection outside declared range");
-            auto high = range.translateIndex(left);
-            auto low = range.translateIndex(right);
-            auto width = typeOf(*e.type).width;
-            require(high >= low && static_cast<unsigned>(high - low + 1) == width,
-                    "invalid selection direction or width");
-            return {base, static_cast<unsigned>(low), width};
-        };
-        if (auto sel = e.as_if<ElementSelectExpression>()) {
-            if (sel->value().type->isUnpackedArray()) return {e, 0, typeOf(*e.type).width};
-            auto value = constant(sel->selector());
-            if (value.isInteger()) {
-                auto i = value.integer().as<int>();
-                require(i.has_value(), "invalid bit index");
-                return locate(sel->value(), *i, *i);
-            }
-            const auto right = sel->value().type->getFixedRange().right;
-            return moving(sel->value(), sel->selector(), right, 1, past);
-        }
-        if (auto sel = e.as_if<RangeSelectExpression>()) {
-            auto kind = sel->getSelectionKind();
-            if (kind != RangeSelectionKind::Simple && !constant(sel->left()).isInteger()) {
-                const int width = index(sel->right());
-                require(width > 0 && width <= 4096, "invalid part select");
-                const auto range = sel->value().type->getFixedRange();
-                // The index names the lowest bit for +: with a range such as [7:0] and for
-                // -: with a range such as [0:7]. Otherwise it names the highest one.
-                const bool descending = range.isDescending();
-                const bool lowest = descending == (kind == RangeSelectionKind::IndexedUp);
-                const int far = lowest ? 0 : descending ? width - 1 : 1 - width;
-                return moving(sel->value(), sel->left(), range.right + far,
-                              static_cast<unsigned>(width), past);
-            }
-            int left = index(sel->left()), right = index(sel->right());
-            if (kind != RangeSelectionKind::Simple) {
-                // For base +: width and base -: width, order the bounds as declared.
-                require(right > 0 && right <= 4096 && std::abs(std::int64_t{left}) <= 1 << 30,
-                        "invalid part select");
-                bool up = kind == RangeSelectionKind::IndexedUp;
-                int end = up ? left + (right - 1) : left - (right - 1);
-                const int low = std::min(left, end), high = std::max(left, end);
-                bool ascending = !sel->value().type->getFixedRange().isDescending();
-                left = ascending ? low : high;
-                right = ascending ? high : low;
-            }
-            return locate(sel->value(), left, right);
-        }
-        return {e, 0, typeOf(*e.type).width};
     }
 
     void declareMemory(const ValueSymbol &v, const FixedSizeUnpackedArrayType &array) {
@@ -520,6 +623,7 @@ struct Reader {
         for (int i = array.range.lower();; ++i) {
             auto name = frontend::Words::name(base, i);
             require(model.states.emplace(name, type).second, "duplicate memory word: " + name);
+            shape(name, array.elementType);
             declared.emplace(name, v.location);
             driver[name].resize(type.width);
             if (start) {
@@ -1010,19 +1114,15 @@ struct Reader {
         if (auto sel = e.as_if<ElementSelectExpression>();
             sel && sel->value().type->isUnpackedArray())
             return memory(*sel, past).read(model);
-        if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>()) {
-            auto part = slice(e, past);
-            // Only the selected bits need a value, and only their drivers are read.
-            if (part.moving) return read(part, type, past);
-            if (auto ref = part.base.as_if<NamedValueExpression>())
-                if (ref->symbol.kind == SymbolKind::Variable ||
-                    ref->symbol.kind == SymbolKind::FormalArgument ||
-                    ref->symbol.kind == SymbolKind::Net)
-                    if (!bindings || !bindings->findLocal(&ref->symbol))
-                        if (auto value = combinationalBits(nameOf(*ref), type, part.offset))
-                            return *value;
-            return model.add(type, Select{expression(part.base, past), part.offset});
-        }
+        if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>() ||
+            e.as_if<MemberAccessExpression>())
+            return selection(e, type, past);
+        if (auto p = e.as_if<SimpleAssignmentPatternExpression>())
+            return pattern(p->elements(), 1, type, past);
+        if (auto p = e.as_if<StructuredAssignmentPatternExpression>())
+            return pattern(p->elements(), 1, type, past);
+        if (auto p = e.as_if<ReplicatedAssignmentPatternExpression>())
+            return pattern(p->elements(), index(p->count()), type, past);
         if (e.kind == ExpressionKind::EmptyArgument) {
             // slang leaves the value of a connected output empty.
             require(port, "expected an argument");
@@ -1038,6 +1138,17 @@ struct Reader {
         if (auto in = e.as_if<InsideExpression>()) return inside(*in, past);
         if (auto c = e.as_if<CallExpression>()) return call(*c, type, past);
         throw std::invalid_argument("unsupported RTL expression");
+    }
+
+    // The members of a structure or the elements of an array, from the left.
+    ExprId pattern(std::span<const Expression *const> elements, int count, BitType type,
+                   int past) {
+        Concat word;
+        for (auto element : elements)
+            word.parts.push_back(expression(*element, past));
+        require(count > 0 && !word.parts.empty(), "empty assignment pattern");
+        word.repeat = static_cast<unsigned>(count);
+        return model.add(type, std::move(word));
     }
 
     void define(const string &name, ExprId value) {
@@ -1072,12 +1183,12 @@ struct Reader {
         for (const auto &[name, bits] : driven)
             values.emplace(name, static_cast<unsigned>(bits.size()));
         const auto parts = targets(a.left());
-        std::vector<Slice> places;
+        std::vector<Destination> places;
         Written written;
         for (const auto &target : parts) {
             Place part(target.expr.sourceRange);
-            places.push_back(slice(target.expr));
-            require(!places.back().moving, "expected a constant index in a continuous assignment");
+            places.push_back(destination(target.expr));
+            require(places.back().fixed, "expected a constant index in a continuous assignment");
             once(written, nameOf(places.back().base), places.back());
         }
         port = one.output;
@@ -1087,7 +1198,8 @@ struct Reader {
             auto value = valueFor(parts[i], rhs, parts.size() > 1);
             require(model.expressions.at(value).type.width == places[i].width,
                     "combinational assignment width mismatch");
-            values.at(nameOf(places[i].base)).assign(places[i].offset, places[i].width, value);
+            values.at(nameOf(places[i].base))
+                .assign(places[i].parts.front().offset, places[i].width, value);
         }
         for (const auto &[name, bits] : driven)
             defineBits(name, bits, values.at(name));
@@ -1103,26 +1215,21 @@ struct Reader {
 
     void claimPart(const Expression &target) {
         Place place(target.sourceRange);
-        auto base = &target;
-        bool fixed = true;
-        if (auto sel = target.as_if<ElementSelectExpression>()) {
-            base = &sel->value();
-            fixed = constant(sel->selector()).isInteger();
-        } else if (auto range = target.as_if<RangeSelectExpression>()) {
-            base = &range->value();
-            fixed = constant(range->left()).isInteger() && constant(range->right()).isInteger();
-        }
+        const auto &root = rootOf(target);
+        const auto word = root.as_if<ElementSelectExpression>();
+        const auto &base = word ? word->value() : root;
         // Nothing outside the block reads its variables.
-        if (auto n = base->as_if<NamedValueExpression>())
+        if (auto n = base.as_if<NamedValueExpression>())
             if (auto scope = n->symbol.getParentScope();
                 scope && scope->asSymbol().kind == SymbolKind::StatementBlock)
                 return;
-        auto name = nameOf(*base, true);
+        auto name = nameOf(base, true);
         require(model.states.contains(name), "invalid combinational assignment target");
         const auto width = model.states.at(name).width;
         auto &bits = drives.try_emplace(name, width).first->second;
-        const auto part = fixed ? slice(target) : Slice{*base, 0, width};
-        std::fill_n(bits.begin() + part.offset, part.width, true);
+        const auto first = placeOf(target);
+        std::fill_n(bits.begin() + first.value_or(0), first ? typeOf(*target.type).width : width,
+                    true);
     }
 
     // Call the function with the offset and the width of each group of adjacent set bits.
@@ -1546,12 +1653,7 @@ struct Reader {
     // A clocked process assigns registers without blocking and its own variables with.
     bool writesVariables(const Expression &left) const {
         return std::ranges::all_of(targets(left), [&](const Target &target) {
-            auto base = &target.expr;
-            if (auto sel = base->as_if<ElementSelectExpression>())
-                base = &sel->value();
-            else if (auto range = base->as_if<RangeSelectExpression>())
-                base = &range->value();
-            auto n = base->as_if<NamedValueExpression>();
+            auto n = rootOf(target.expr).as_if<NamedValueExpression>();
             return n && variables.contains(&n->symbol);
         });
     }
@@ -1622,13 +1724,12 @@ struct Reader {
 
     template <typename Value> void blocking(const Expression &left, Value value) {
         const auto parts = targets(left);
-        std::vector<std::pair<string, Slice>> places;
+        std::vector<std::pair<string, Destination>> places;
         Written written;
         for (const auto &target : parts) {
             Place part(target.expr.sourceRange);
-            auto dest = slice(target.expr);
+            auto dest = destination(target.expr);
             auto word = dest.base.as_if<ElementSelectExpression>();
-            if (word && !word->value().type->isUnpackedArray()) word = nullptr;
             string name;
             if (word) {
                 require(frame.initial, "invalid combinational assignment target");
@@ -1644,7 +1745,7 @@ struct Reader {
                                   : "invalid combinational assignment target");
             if (parts.size() > 1) {
                 // The other parts could change the index.
-                require(!dest.moving, "expected a constant index in a concatenation");
+                require(dest.fixed, "expected a constant index in a concatenation");
                 once(written, name, dest);
             }
             places.emplace_back(std::move(name), std::move(dest));
@@ -1653,16 +1754,35 @@ struct Reader {
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const auto &[name, dest] = places[i];
             auto part = valueFor(parts[i], rhs, parts.size() > 1);
-            require(model.expressions.at(part).type.width == dest.selected(),
+            require(model.expressions.at(part).type.width == dest.width,
                     "blocking assignment width mismatch");
             auto &bits = frame.path.locals.at(name);
-            if (dest.moving) {
-                bits.assign(model, *dest.moving, part);
+            if (dest.fixed) {
+                if (&dest.base == &parts[i].expr)
+                    part = model.add(typeOfValue(name), Unary{Unary::Convert, part});
+                bits.assign(dest.parts.front().offset, dest.width, part);
                 continue;
             }
-            if (&dest.base == &parts[i].expr)
-                part = model.add(typeOfValue(name), Unary{Unary::Convert, part});
-            bits.assign(dest.offset, dest.width, part);
+            for (const auto &place : dest.parts) assignIf(bits, place, part);
+        }
+    }
+
+    // Assign the bits that an index selects in a block of combinational logic.
+    void assignIf(frontend::Bits &bits, const Part &place, ExprId value) {
+        if (!place.moving) {
+            bits.assign(model, place.offset, place.width, *place.condition,
+                        part(value, place.from, place.width));
+            return;
+        }
+        const int width = static_cast<int>(place.moving->width);
+        for (int at : place.moving->touching()) {
+            const int first = std::max(at, 0);
+            const int end = std::min(at + width, static_cast<int>(place.moving->size));
+            const auto selected = place.moving->at(model, at);
+            const auto count = static_cast<unsigned>(end - first);
+            bits.assign(model, place.offset + static_cast<unsigned>(first), count,
+                        place.condition ? both(*place.condition, selected) : selected,
+                        part(value, static_cast<unsigned>(first - at), count));
         }
     }
 
@@ -1730,18 +1850,52 @@ struct Reader {
         frame.path.guard = guard;
     }
 
-    void write(const string &key, Slice dest, ExprId guard, ExprId rhs) {
+    void write(const string &key, unsigned offset, unsigned width, ExprId guard, ExprId rhs,
+               std::optional<BitIndex> index = std::nullopt) {
         require(model.states.contains(key) && !model.definitions.contains(key),
                 "assignment to non-state signal");
         auto &drivers = driver.at(key);
-        for (unsigned i = dest.offset; i < dest.offset + dest.width; ++i) {
+        for (unsigned i = offset; i < offset + width; ++i) {
             auto &owner = drivers.at(i);
             require(!owner || owner == frame.process, "multiple drivers for " + key);
             owner = frame.process;
         }
-        std::optional<BitIndex> index;
-        if (dest.moving) index = dest.moving->index;
-        model.updates.push_back({key, guard, rhs, dest.offset, index});
+        model.updates.push_back({key, guard, rhs, offset, index});
+    }
+
+    // Write one part of a register. Each index gets the bits that it selects, whole selections
+    // with one shift and those that stick out of the declared range one by one.
+    void write(const string &key, const Part &place, ExprId guard, ExprId value) {
+        if (place.condition) guard = both(guard, *place.condition);
+        if (!place.moving) {
+            write(key, place.offset, place.width, guard, part(value, place.from, place.width));
+            return;
+        }
+        const auto &bits = *place.moving;
+        const auto places = bits.touching();
+        if (places.empty()) return;
+        const int width = static_cast<int>(bits.width), size = static_cast<int>(bits.size);
+        const auto wholly = bits.wholly(model);
+        if (bits.inside() || !model.isConstant(wholly)) {
+            const int first = std::max(places.front(), 0);
+            const int end = std::min(places.back() + width, size);
+            auto index = bits.index;
+            const int origin = static_cast<int>(place.offset);
+            index.right += index.ascending ? origin : -origin;
+            const auto enabled = bits.inside() ? guard : both(guard, wholly);
+            if (width == size)
+                write(key, place.offset, place.width, enabled, value);
+            else
+                write(key, place.offset + static_cast<unsigned>(first),
+                      static_cast<unsigned>(end - first), enabled, value, index);
+        }
+        for (int at : bits.partial()) {
+            const int first = std::max(at, 0), end = std::min(at + width, size);
+            const auto count = static_cast<unsigned>(end - first);
+            write(key, place.offset + static_cast<unsigned>(first), count,
+                  both(guard, bits.at(model, at)),
+                  part(value, static_cast<unsigned>(first - at), count));
+        }
     }
 
     // Every right-hand side sees the registers before the edge. Later assignments override
@@ -1750,10 +1904,10 @@ struct Reader {
         require(!sampledBranch, "sampled functions cannot control an assignment");
         const auto guard = frame.path.guard;
         const auto parts = targets(a.left());
-        std::vector<Slice> places;
+        std::vector<Destination> places;
         for (const auto &target : parts) {
             Place part(target.expr.sourceRange);
-            places.push_back(slice(target.expr));
+            places.push_back(destination(target.expr));
         }
         const auto rhs = expression(a.right());
         const auto first = model.updates.size();
@@ -1762,16 +1916,14 @@ struct Reader {
             Place target(parts[i].expr.sourceRange);
             const auto &dest = places[i];
             const auto value = valueFor(parts[i], rhs, parts.size() > 1);
-            require(model.expressions.at(value).type.width == dest.selected(),
+            require(model.expressions.at(value).type.width == dest.width,
                     "assignment width mismatch");
-            const auto writes = pieces(dest, value);
             auto put = [&](const string &name, ExprId enabled) {
                 if (parts.size() > 1) once(written, name, dest);
-                for (const auto &[place, part, condition] : writes)
-                    write(name, place, condition ? both(enabled, *condition) : enabled, part);
+                for (const auto &place : dest.parts)
+                    write(name, place, enabled, value);
             };
-            if (auto sel = dest.base.as_if<ElementSelectExpression>();
-                sel && sel->value().type->isUnpackedArray()) {
+            if (auto sel = dest.base.as_if<ElementSelectExpression>()) {
                 auto words = memory(*sel, false);
                 for (unsigned j = 0; j < words.names.size(); ++j)
                     put(words.names[j], words.enable(model, guard, j));
@@ -2200,6 +2352,7 @@ struct Reader {
                 auto type = typeOf(v.getType());
                 auto n = hierarchy.name(s);
                 declared.emplace(n, s.location);
+                shape(n, v.getType());
                 if (hierarchy.childOutputs.contains(&s)) {
                     auto net = s.as_if<NetSymbol>();
                     require(!v.getInitializer() &&

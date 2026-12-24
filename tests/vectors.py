@@ -106,7 +106,7 @@ for body in [
     "localparam bit [1:0] K = 2'bx0; logic [1:0] q; always_ff @(posedge clk) q <= K;",
     "logic [1:0] q; always_ff @(posedge clk) q <= q / x;",
     "logic [1:0] q; always_ff @(posedge clk) q <= x ** q;",
-    "logic [1:0][1:0] q; always_ff @(posedge clk) q <= '0;",
+    "struct { logic [1:0] a; } q; always_ff @(posedge clk) q.a <= '0;",
     "logic [4096:0] q; always_ff @(posedge clk) q <= '0;",
     "logic [1:0] q [2]; always_ff @(posedge clk) q[0] <= 2'd0;",
 ]:

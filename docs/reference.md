@@ -157,7 +157,7 @@ The `schema` is `kirimasim-formal/invariant/1`.
 | `targets[].checks.exclusion` | Whether the invariant rules out a failure of this assertion |
 | `search.status` | `INVARIANT` (found), `PATH` (a path to a failure was found) or `INCONCLUSIVE` |
 | `search.frames`, `search.queries` | Number of levels searched and of queries, as a hint about cost |
-| `invariant` | List of clauses. The invariant is all of them joined by `&&`. An empty list holds in every state |
+| `invariant` | List of clauses. The invariant is all of them joined by `&&`. An empty list holds in every state. A bit is named by its declared indices, as in `q[3]` or `q[1][3]`. In a structure it counts from the right, so that `s[0]` is the last bit of the last member |
 | `checks.initiation`, `checks.closure` | Whether the invariant holds initially and every step keeps it |
 | `legal_paths` | Evidence for a [path without an end](#paths-without-an-end) once all checks pass |
 
@@ -209,7 +209,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | Entry | Meaning |
 |---|---|
 | `signals.<name>.kind` | `input` or `state`. `clk` and combinational signals are left out |
-| `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range |
+| `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
 | `signals.<name>.storage` | Hierarchical name of a child's register that is recorded under the parent's signal (details) |
 | `budget.query_timeout_ms`, `.total_timeout_s` | Limits in use, `null` for none |
 | `budget.memory_limit_mb` | Memory limit, only if set |

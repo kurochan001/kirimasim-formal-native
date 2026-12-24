@@ -2,6 +2,7 @@
 #include "encoding.hpp"
 #include <algorithm>
 #include <memory>
+#include <ranges>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -112,6 +113,7 @@ Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone)
     for (const auto &reset : resets)
         for (const auto &source : reset.sources)
             if (inputs.contains(source.signal)) pulsing.insert(source.signal);
+    findPieces();
     if (!cone) return;
     auto foreign = [&](const Update &update) { return !registers.contains(update.state); };
     std::erase_if(updates, foreign);
@@ -134,7 +136,8 @@ z3::expr Encoder::unknown(std::size_t read, int t) const {
 }
 
 z3::expr Encoder::eval(ExprId id, int t) const {
-    if (model.definitions.empty() && model.outsideReads.empty()) return encode(id, t);
+    if (model.definitions.empty() && model.outsideReads.empty() && !model.sharesTerms)
+        return encode(id, t);
     if (t < 0) throw std::logic_error("expression before sample zero");
     // A shared expression graph can have exponentially many paths. Keep the
     // current and preceding sample so $past also shares computed terms.
@@ -246,6 +249,46 @@ void Encoder::write(States &states, const Update &update, const z3::expr &guard,
     dest = z3::ite(guard, updated, dest);
 }
 
+// Writes to single elements of a large array would each copy the whole vector.
+void Encoder::findPieces() {
+    std::map<std::string, std::vector<const Update *>> writes;
+    for (const auto &update : updates)
+        writes[update.state].push_back(&update);
+    for (const auto &[name, list] : writes) {
+        const bool moves = std::ranges::any_of(list, [](auto u) { return u->index.has_value(); });
+        if (list.size() <= 16 || moves) continue;
+        std::set<unsigned> cuts{0, model.states.at(name).width};
+        for (auto update : list) {
+            cuts.insert(update->offset);
+            cuts.insert(update->offset + model.expressions.at(update->rhs).type.width);
+        }
+        if (cuts.size() > 2) pieces.emplace(name, std::vector(cuts.begin(), cuts.end()));
+    }
+}
+
+// The value of a register after its writes, computed for each piece.
+z3::expr Encoder::written(const std::string &name, const std::vector<unsigned> &cuts,
+                          int t) const {
+    const auto before = value(name, t);
+    std::vector<z3::expr> parts;
+    for (std::size_t i = 0; i + 1 < cuts.size(); ++i)
+        parts.push_back(before.extract(cuts[i + 1] - 1, cuts[i]));
+    for (const auto &update : updates) {
+        if (update.state != name) continue;
+        const auto guard = eval(update.guard, t);
+        const auto rhs = bits(eval(update.rhs, t));
+        const auto end = update.offset + rhs.get_sort().bv_size();
+        for (auto i = std::ranges::lower_bound(cuts, update.offset) - cuts.begin();
+             cuts[i] < end; ++i)
+            parts[i] = z3::ite(guard, rhs.extract(cuts[i + 1] - 1 - update.offset,
+                                                  cuts[i] - update.offset), parts[i]);
+    }
+    z3::expr_vector word(ctx);
+    for (const auto &part : parts | std::views::reverse)
+        word.push_back(part);
+    return z3::concat(word);
+}
+
 // Inputs change once before sample t. A reset that is active there, or was
 // briefly active in the gap, has already replaced the value from the last edge.
 // The resets are in order, so a register that drives one has its final value.
@@ -274,9 +317,12 @@ Encoder::Edge Encoder::edge(int t) const {
     Edge result;
     auto &next = result.settled;
     for (const auto &[name, type] : registers)
-        next.emplace(name, value(name, t));
+        if (auto cuts = pieces.find(name); cuts != pieces.end())
+            next.emplace(name, written(name, cuts->second, t));
+        else
+            next.emplace(name, value(name, t));
     for (const auto &update : updates)
-        write(next, update, eval(update.guard, t), t);
+        if (!pieces.contains(update.state)) write(next, update, eval(update.guard, t), t);
     for (const auto &reset : resets) {
         auto active = ctx.bool_val(false);
         for (const auto &source : reset.sources) {

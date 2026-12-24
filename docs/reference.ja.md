@@ -157,7 +157,7 @@
 | `targets[].checks.exclusion` | 不変条件がこのアサーションの違反を除くか |
 | `search.status` | `INVARIANT`（見つかった）、`PATH`（失敗への経路が見つかった）、`INCONCLUSIVE` |
 | `search.frames`、`search.queries` | 探索した段の数と、問い合わせの数。性能の目安 |
-| `invariant` | 不変条件の節の一覧。すべてを `&&` でつないだものが不変条件。空なら、どの状態でも成り立つ |
+| `invariant` | 不変条件の節の一覧。すべてを `&&` でつないだものが不変条件。空なら、どの状態でも成り立つ。ビットは `q[3]` や `q[1][3]` のように、宣言した添字で表す。構造体では右から数え、`s[0]` は最後のメンバーの最下位ビット |
 | `checks.initiation`、`checks.closure` | 不変条件が初期状態で成り立ち、遷移で保たれるか |
 | `legal_paths` | すべての検査に通ったときの、[終わりのない経路](#終わりのない経路)の根拠 |
 
@@ -209,7 +209,7 @@
 | 項目 | 意味 |
 |---|---|
 | `signals.<名前>.kind` | `input` か `state`。`clk` と組合せ論理の信号は入らない |
-| `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字 |
+| `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字。構造体と多次元の配列では `[幅 - 1:0]` とする |
 | `signals.<名前>.storage` | 子のレジスタを親の信号名で記録したときの、レジスタの階層名（詳細） |
 | `budget.query_timeout_ms`、`.total_timeout_s` | 使った上限。制限なしは `null` |
 | `budget.memory_limit_mb` | メモリーの上限。指定したときだけ出る |
