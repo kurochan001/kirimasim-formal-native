@@ -275,6 +275,12 @@ A [new test](../tests/procedural.py) writes random blocks and functions with var
 
 A [new test](../tests/declarations.py) nests random named sequences with arguments and compares the results with all input histories up to six samples. All 450 designs agreed (seeds 801 to 803, 150 each), and so did 450 designs with random first values. For another 40 designs (seed 804) kirimasim 0.7.1 replayed the first values. The verdicts of the 429 shared reports did not change.
 
+**Sequences of several lengths, 2026-12-24.** A sequence may match in several ways. `##[1:3]`, `[*1:3]`, `or`, `and`, `intersect`, `within` and `throughout` are accepted, and so is `not` of a sequence as a whole property.
+
+The reader expands a sequence into all its ways to match, at most 256. Each is a list of conditions with sample numbers. For an antecedent and for a cover, each way is an attempt of its own. For a consequent, one way is enough, so a check fails at the first sample at which no way is left. The reader writes this as one condition for each sample, which refers to the earlier conditions with `$past`. Sequences without an upper bound stay rejected, because a bounded search cannot show that they never match. The proofs accept only properties of one length.
+
+A [new test](../tests/ranges.py) nests random sequences and compares them with all input histories up to six samples. For each start it keeps the set of samples at which a match can still end, which is a different method from the checker's. All 1,200 designs agreed (seeds 901 to 904, 300 each). kirimasim 0.7.1 replayed the failures of another 180 designs (seeds 905 to 907). All 31 kinds of deliberate errors were detected. The first version of the test missed nine of them. For example, its `disable iff` read an input that no other condition used. The verdicts of the 429 shared reports did not change.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

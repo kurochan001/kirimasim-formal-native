@@ -313,7 +313,7 @@ def rejected(exe):
           "p: assert property (pp);",
           "a named property or sequence cannot have variables or use itself: pp")
     fails("property pp; @(posedge clk) a |=> pp; endproperty p: assert property (pp);",
-          "unsupported property expression")
+          "a named property or sequence cannot have variables or use itself: pp")
     fails("property pp; @(negedge clk) a; endproperty p: assert property (pp);",
           "only @(posedge clk) is supported")
     fails("sequence s; @(negedge clk) a; endsequence p: cover property (s);",
@@ -325,8 +325,8 @@ def rejected(exe):
           "only @(posedge clk) is supported")
     fails("default clocking cb @(posedge clk); input a; endclocking" + goal,
           "a clocking block cannot have signals")
-    fails("sequence s; a ##[1:2] b; endsequence p: cover property (@(posedge clk) s);",
-          "expected a fixed delay")
+    fails("sequence s; a ##[1:$] b; endsequence p: cover property (@(posedge clk) s);",
+          "expected a delay or repetition count with an upper bound")
     fails("p: assert property (@(posedge clk) 1 |=> $past(d, 2) == d);",
           "$past requires 2 previous samples, but only 1 is certain here")
     fails("p: assert property (@(posedge clk) 1 ##2 1 |-> $past(d, 3) == d);",

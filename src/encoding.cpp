@@ -371,34 +371,49 @@ z3::expr Encoder::active(const Property &p, int start, int end) const {
     return result;
 }
 
-z3::expr Encoder::antecedent(const Property &p, int t) const {
-    auto match = matches(p.lhs, t - p.rhs.back().offset);
-    return p.disable ? match && active(p, t - p.duration(), t) : match;
+z3::expr Encoder::antecedent(const Property &property, int t) const {
+    std::optional<z3::expr> result;
+    for (auto p : property.attempts()) {
+        if (t < p->duration()) continue;
+        auto match = matches(p->lhs, t - p->rhs.back().offset);
+        if (p->disable) match = match && active(*p, t - p->duration(), t);
+        result = result ? *result || match : match;
+    }
+    return result.value();
 }
 
-z3::expr Encoder::holds(const Property &p, int t) const {
-    // A cover needs a complete match. For assert and assume each clause
-    // becomes due separately. A later pending clause cannot hide an early
-    // failure, and overlapping attempts can have different start samples.
-    if (p.kind == Property::Cover) {
-        auto match = matches(p.rhs, t);
-        return p.disable ? match && active(p, t - p.duration(), t) : match;
-    }
+z3::expr Encoder::holds(const Property &property, int t) const {
     std::optional<z3::expr> result;
-    for (const auto &step : p.rhs) {
-        int trigger = t - step.offset;
-        if (trigger < p.triggerOffset()) break;
-        auto term = truth(eval(step.test, t));
-        if (!p.lhs.empty()) term = z3::implies(matches(p.lhs, trigger), term);
-        if (p.disable) term = z3::implies(active(p, trigger - p.triggerOffset(), t), term);
-        result = result ? *result && term : term;
+    auto join = [&](const z3::expr &one) {
+        const bool any = property.kind == Property::Cover;
+        result = !result ? one : any ? *result || one : *result && one;
+    };
+    for (auto p : property.attempts()) {
+        if (t < p->firstCheck()) continue;
+        // A cover needs a complete match. For assert and assume each clause
+        // becomes due separately. A later pending clause cannot hide an early
+        // failure, and overlapping attempts can have different start samples.
+        if (p->kind == Property::Cover) {
+            auto match = matches(p->rhs, t);
+            join(p->disable ? match && active(*p, t - p->duration(), t) : match);
+            continue;
+        }
+        for (const auto &step : p->rhs) {
+            int trigger = t - step.offset;
+            if (trigger < p->triggerOffset()) break;
+            auto term = truth(eval(step.test, t));
+            if (!p->lhs.empty()) term = z3::implies(matches(p->lhs, trigger), term);
+            if (p->disable)
+                term = z3::implies(active(*p, trigger - p->triggerOffset(), t), term);
+            join(term);
+        }
     }
     return result.value();
 }
 
 void Encoder::assume(z3::solver &solver, int t) const {
     for (auto p : assumptions)
-        if (t >= p->firstCheck()) solver.add(holds(*p, t));
+        if (t >= p->firstDue()) solver.add(holds(*p, t));
 }
 
 void Encoder::simplePath(z3::solver &solver, int last, const Cone &state) const {

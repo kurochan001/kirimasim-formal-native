@@ -43,7 +43,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | Implication | A rule of the form "if A holds, require B". A is the antecedent and B the consequent. |
 | `A \|-> B` (same-cycle implication) | If A is true, checks B at the same sample. Can be used in `assert` and `assume`. |
 | `A \|=> B` (next-cycle implication) | If A is true, checks B at the next sample. Available in `assert` and `assume`. |
-| `A ##N B`, `A[*M]` | B starts N samples after the end of A. Repetition requires expression A at M successive samples. |
+| `A ##N B`, `A[*M]` | B starts N samples after the end of A. Repetition requires expression A at M successive samples. A range such as `##[1:3]` or `[*1:3]` allows every count in it. |
 | `$past(q)` | The `q` of the previous sample. Use it only where a previous sample is guaranteed. |
 | `$rose`, `$fell`, `$stable`, `$changed` | Compare with the preceding sample. The first two detect a 0 to 1 or 1 to 0 transition of the least significant bit. The last two test equality or inequality of the whole value. |
 | `disable iff (rst)` | Cancels a check while `rst` is true. A canceled check is neither a violation nor a hit. `default disable iff` applies to every concurrent property in its scope that has no condition of its own. |

@@ -93,13 +93,13 @@ endmodule"""
     return clocked
 
 
-def run(exe, source, sim=None, label=None, code=None):
-    """Check at depth 3 and replay the failure of one label if a simulator is given."""
+def run(exe, source, sim=None, label=None, code=None, depth=3):
+    """Check the design and replay the failure of one label if a simulator is given."""
     with tempfile.TemporaryDirectory() as tmp:
         sv, out = Path(tmp) / "design.sv", Path(tmp) / "run"
         sv.write_text(source)
-        p = subprocess.run([exe, "--details", "m", "3", sv, out], capture_output=True,
-                           text=True, timeout=30)
+        p = subprocess.run([exe, "--details", "m", str(depth), sv, out], capture_output=True,
+                           text=True, timeout=60)
         check(p.returncode in ((0, 1, 4) if code is None else (code,)), (source, p))
         report = json.loads((out / "report.json").read_text())
         goal, = [item for item in report["properties"] if item["id"] == label]

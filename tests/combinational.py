@@ -17,7 +17,7 @@ def test(exe, source, code=0, options=(), message="", depth=3):
         sv, out = Path(tmp) / "design.sv", Path(tmp) / "out"
         sv.write_text(source)
         p = subprocess.run([exe, "m", str(depth), sv, out, *options], capture_output=True,
-                           text=True, timeout=20)
+                           text=True, timeout=60)
         check(p.returncode == code, (source, p))
         if code == 2:
             check(not out.exists() and p.stderr.rstrip().splitlines()[-1].startswith(

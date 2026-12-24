@@ -80,26 +80,40 @@ z3::expr Known::assumptions(int t) {
     auto result = ctx.bool_val(true);
     for (const auto &p : model.properties) {
         if (p.kind != Property::Assume) continue;
-        for (const auto &step : p.rhs) {
-            int trigger = t - step.offset;
-            if (trigger < p.triggerOffset()) break;
-            auto clause = holds(step.test, t, true);
-            for (const auto &part : p.lhs)
-                clause =
-                    clause || holds(part.test, trigger - p.triggerOffset() + part.offset, false);
-            if (p.disable) {
-                auto canceled = !encoder.active(p, trigger - p.triggerOffset(), t);
-                // The condition can read a register that takes an unknown value here.
-                if (p.disableReadsState) canceled = canceled && transition(t);
-                clause = clause || canceled;
-            }
-            result = result && clause;
-        }
+        for (auto attempt : p.attempts())
+            result = result && assumption(*attempt, t);
     }
     return result;
 }
 
-z3::expr Known::goal(const Property &p, int t, bool antecedent) {
+z3::expr Known::assumption(const Property &p, int t) {
+    auto result = ctx.bool_val(true);
+    for (const auto &step : p.rhs) {
+        int trigger = t - step.offset;
+        if (trigger < p.triggerOffset()) break;
+        auto clause = holds(step.test, t, true);
+        for (const auto &part : p.lhs)
+            clause = clause || holds(part.test, trigger - p.triggerOffset() + part.offset, false);
+        if (p.disable) {
+            auto canceled = !encoder.active(p, trigger - p.triggerOffset(), t);
+            // The condition can read a register that takes an unknown value here.
+            if (p.disableReadsState) canceled = canceled && transition(t);
+            clause = clause || canceled;
+        }
+        result = result && clause;
+    }
+    return result;
+}
+
+z3::expr Known::goal(const Property &property, int t, bool antecedent) {
+    auto result = ctx.bool_val(false);
+    for (auto p : property.attempts())
+        if (t >= (antecedent ? p->duration() : p->firstCheck()))
+            result = result || attempt(*p, t, antecedent);
+    return result;
+}
+
+z3::expr Known::attempt(const Property &p, int t, bool antecedent) {
     auto matched = [&](const Sequence &sequence, int start) {
         auto result = ctx.bool_val(true);
         for (const auto &part : sequence)
@@ -150,7 +164,7 @@ std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
             solver.add(pulsed ? encoder.pulse(name, t) : !encoder.pulse(name, t));
         }
         for (const auto &p : model.properties)
-            if (p.kind == Property::Assume && t >= p.firstCheck())
+            if (p.kind == Property::Assume && t >= p.firstDue())
                 same = same && encoder.holds(p, t);
     }
     solver.add(!same);

@@ -142,8 +142,12 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 |---|---|---|
 | Labelled `assert`, `assume` and `cover property` | Yes | At module level, with `@(posedge clk)` or a default clock |
 | `a \|-> b`, `a \|=> b` | Yes | In `assert` and `assume` only |
-| `##2`, `a[*3]` | Yes | Fixed counts. Up to 256 conditions on each side and 256 samples in total |
-| `##[1:3]`, `[*1:3]`, `[->1]`, `throughout`, `until`, `s_eventually`, `not` | No | |
+| `##2`, `a[*3]`, `(a ##1 b)[*2]` | Yes | Up to 256 conditions on each side and 256 samples in total |
+| `##[1:3]`, `a[*1:3]` | Yes | With an upper bound, repetitions from 1. Up to 256 ways to match on each side |
+| `or`, `and`, `intersect`, `within`, `a throughout s` between sequences | Yes | Counts toward the same limits |
+| `not s` | Depends | The whole property of an `assert` or `assume`, where `s` is a sequence |
+| `##[1:$]`, `a[*0:2]`, `a[->1]`, `a[=1]`, `first_match` | No | |
+| `until`, `s_eventually`, `nexttime`, `implies`, `iff`, `if`, and operators between properties | No | |
 | `$past(q)`, `$rose`, `$fell`, `$stable`, `$changed` | Depends | Not nested, where a previous sample always exists |
 | `$past(q, 3)` | Depends | After as many samples, as in `1 ##3 1 \|-> …`. Not in immediate checks |
 | `sequence s(a); … endsequence`, `property p(a); … endproperty` | Yes | With arguments, a clock and `disable iff`. No variables, no recursion |
@@ -158,6 +162,15 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 `$rose` and `$fell` compare the least significant bit, `$stable` and `$changed` the whole value. An immediate check with `$past` must be inside a condition such as `if (past_valid)` that the initial values make false at sample 0.
 
 `assert` and `assume` check each condition at the sample where it is due. A `cover` is hit at the sample where the whole sequence has matched.
+
+These rules apply to sequences that can match in several ways.
+
+| Where | Rule |
+|---|---|
+| Consequent | One way is enough. The check fails at the first sample at which no way is left, so `req \|-> ##[1:3] ack` fails three samples after `req` |
+| Antecedent | Every way that matches asks for its own check of the consequent |
+| `cover` | The first way to match is the hit |
+| `--antecedents` | The antecedent counts as reached once the longest way of the consequent has ended within the bound |
 
 These rules apply to the condition of a `disable iff`.
 
@@ -179,7 +192,7 @@ These rules apply to the condition of a `disable iff`.
 | Vectors and memories | Yes | Yes | No, only one-bit signals and words |
 | `disable iff`, asynchronous reset | Yes | Yes | No |
 | Assumptions that reach a later sample | Yes | No | No |
-| Length from the start of the antecedent to the consequent | Up to 256 samples | The consequent is due entirely at the same sample or entirely at the next one | The same sample or the next one |
+| Length from the start of the antecedent to the consequent | Up to 256 samples | One length only. The consequent is due entirely at the same sample or entirely at the next one | One length only, the same sample or the next one |
 
 ## Rewriting what is rejected
 
@@ -210,7 +223,8 @@ The checker accepts every form in the right column.
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
-| `req \|-> ##[1:3] ack` | `expected a fixed delay …` | Add a register that counts the wait and check its limit |
+| `req \|-> ##[1:$] ack` | `expected a delay or repetition count with an upper bound …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
+| `a[*0:1] ##1 b` | `empty sequence is not supported` | `b or (a ##1 b)` |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
 
