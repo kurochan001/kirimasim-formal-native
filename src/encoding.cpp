@@ -539,7 +539,7 @@ z3::expr Encoder::failsFrom(const Property &property) const {
             const int due = p->triggerOffset() + step.offset;
             auto one = *p;
             one.others.clear();
-            one.rhs = {step};
+            one.rhs.assign(1, step);
             auto [entry, added] = failures.try_emplace(due, goal(one, due));
             if (!added) entry->second = entry->second || goal(one, due);
         }
