@@ -46,7 +46,9 @@ def main():
     vector = "  logic [3:0] q;\n"
     for body, message in (
             # While an expression or a statement is read, the smallest part counts.
-            ("  wire w = a & (b\n    ^ (/*^*/x * x) != 0);", "unsupported binary operation"),
+            ("  wire w = a & (b\n    ^ (/*^*/x === x) != 0);", "unsupported binary operation"),
+            ("  wire [1:0] w = x / (/*^*/x + x);", "expected a constant divisor other than 0"),
+            ("  wire w = /*^*/$isunknown(x);", "unsupported call of $isunknown"),
             ("  wire w = a\n    && /*^*/$rose(b);", "sampled functions require a previous sample"),
             (vector + "  always_comb begin\n    q = 0;\n    for (int i = 0; i < 2; i++)\n"
              "      if (a) q[/*^*/x +: 2] = x;\n  end", "expected a constant index"),
@@ -60,8 +62,8 @@ def main():
              "expected nonblocking assignment without delay"),
             ("  logic q;\n  always_ff @(/*^*/negedge clk) q <= a;",
              "only @(posedge clk) is supported"),
-            ("  logic q;\n  always_ff @(posedge clk)\n    /*^*/casez (x)\n      default: q <= a;\n"
-             "    endcase", "expected a plain case statement"),
+            ("  logic q;\n  always_ff @(posedge clk)\n    casez (x)\n      /*^*/2'b1x: q <= a;\n"
+             "    endcase", "X bits in an item of casez"),
             ("  logic q;\n  always_ff @(posedge clk) q <= /*^*/1'bx;", "X/Z bits in a constant"),
             ("  localparam logic [1:0] P = 1 ? 2'b01 : 2'b /*^*/0z;", "explicit X/Z literal"),
             ("  localparam logic [1:0] /*^*/P = 2'b0z;", "expected a known integral parameter"),
@@ -85,8 +87,8 @@ def main():
              "q[i] = a;\n  end", "expected a constant loop condition"),
             (vector + "  always_comb begin\n    q = 0;\n    if (a)\n      /*^*/q[0] <= b;\n  end",
              "expected a blocking assignment without delay"),
-            (vector + "  always_comb begin\n    q = 0;\n    /*^*/casez (x)\n      0: q = 1;\n"
-             "      default: q = 2;\n    endcase\n  end", "expected a plain case statement"),
+            (vector + "  always_comb begin\n    q = 0;\n    casez (x)\n      /*^*/2'bx0: q = 1;\n"
+             "      default: q = 2;\n    endcase\n  end", "X bits in an item of casez"),
             ("  logic r = 0;\n  always_ff @(posedge clk) begin\n    r <= a;\n"
              "    if (!r) /*^*/i: assert ($past(a) == a);\n  end",
              "sampled functions require a guard that is false at sample 0"),
@@ -131,6 +133,16 @@ def main():
             ("  logic q;\n  always_comb /*^*/if (a) q = b;",
              "incomplete combinational assignment to q"),
             ("  wire v = a;\n  wire /*^*/w = !w;", "combinational cycle"),
+            # Functions and variables of a block. The place is inside, not at the call.
+            ("  function logic f(input logic v);\n    return v ^ /*^*/b;\n  endfunction\n"
+             "  wire w = f(a);",
+             "a function may use only its arguments and its own variables: b"),
+            ("  function logic /*^*/f(input logic v);\n    if (v) return 1;\n  endfunction\n"
+             "  wire w = f(a);", "a path of the function gives no value: f"),
+            ("  logic q;\n  always_ff @(posedge clk) begin\n    logic t;\n    if (a) t = b;\n"
+             "    q <= /*^*/t;\n  end", "read before blocking assignment: t"),
+            ("  logic q;\n  always_ff @(posedge clk) begin\n    static logic /*^*/t = 0;\n"
+             "    q <= t;\n  end", "expected an automatic variable with an initializer"),
             ("  wire [2:0] c;\n  assign c[0] = a;\n  assign /*^*/c[1] = c[2];\n"
              "  assign c[2] = c[1] ^ c[0];", "combinational cycle"),
             # The address of this memory shows the cycle while the read is still handled.

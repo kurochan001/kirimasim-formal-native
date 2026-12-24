@@ -245,6 +245,27 @@ A vector that mixes bits of registers and of combinational logic is still reject
 
 The [random designs](../tests/partial.py) now assign to concatenations and connect outputs of children with other widths and signs. 1,600 of them (seeds 303 to 306, 400 each) matched the interpreter on all 32 inputs, and another 180 also matched simulation with kirimasim 0.7.1. Tests detected 21 deliberate errors. The [tests of instances](../tests/instances.py) had expected only that a design is rejected. A second top module was the actual reason in all nine cases, so they now name the reason that they expect.
 
+**Operators, 2026-12-24.** Expressions may use most of the operators that the checker used to reject.
+
+- **Shifts.** A constant amount only moves bits. For a variable amount the solver shifts, with both operands extended so that a large amount moves out every bit. The amount is unsigned, and `>>>` copies the sign only if the result is signed.
+- **Products and quotients.** `*` takes any operands. `/` and `%` need a constant divisor other than 0, because a division by 0 gives X.
+- **Patterns.** In `casez`, `casex`, `inside` and `==?` the digits `?`, Z and X can match either value. The place in the source decides this. The same digits are still rejected everywhere else, also where constant folding would hide them.
+- **`unique` and `priority`** change nothing. The checker does not report their violations, and it still rejects a path without a value.
+- **`y += a` and `y++`** work in `always_comb`, also for parts of a vector and for concatenations.
+- `===` and `$isunknown` are still rejected (D6).
+
+The [new test](../tests/operators.py) nests all operators at random and compares each design with an evaluator that applies the rules for widths and signs on its own. 9,600 expressions (seeds 402 and 502 to 504, 200 designs each) matched on all 32 inputs, and so did 800 random `case` statements. Another 1,440 expressions (seeds 405 and 406) also matched simulation with kirimasim 0.7.1. Tests detected 33 deliberate errors.
+
+**Procedures, 2026-12-24.** One reader now serves `always_comb`, clocked processes and functions.
+
+- **Variables of a block** have a value only from their assignment to the end of the block. A read on a path without an assignment is rejected. In clocked processes blocking assignments may write only such variables.
+- **Functions** are read again for each call. They may use only their arguments, their own variables and constants. A simulator would not evaluate a call again when another signal changes, so a function that reads a signal is rejected.
+- **`break`, `continue` and `return`** end a path. The checker keeps the exact condition of each path, because assignments to registers and later exits depend on it.
+- **A `case` that covers every value** needs no `default`. The checker tries each value of a selector of up to 10 bits against the constant items. An enumeration with unused codes is not covered.
+- **Branches that only loop variables decide** are chosen while the loop is unrolled, so `if (i == 0)` can protect `q[i - 1]`.
+
+A [new test](../tests/procedural.py) writes random blocks and functions with variables, loops and early exits and compares them with an interpreter. All 800 programs (seeds 701 to 704, 200 each) agreed for every one of the 32 inputs. Another 120 (seeds 705 and 706) also agreed with kirimasim 0.7.1. slang evaluated some of the calls as constants with the same results. The test first showed a wrong value: the condition of two joined paths was too narrow if a third path had left the function earlier. This was corrected before the change was merged. The verdicts of the 429 shared reports did not change.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

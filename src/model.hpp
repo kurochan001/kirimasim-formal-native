@@ -46,7 +46,15 @@ struct Binary {
         Less,
         LessEqual,
         Greater,
-        GreaterEqual
+        GreaterEqual,
+        Multiply,
+        // The divisor is a constant other than 0.
+        Divide,
+        Remainder,
+        // The right operand has its own width and is unsigned.
+        ShiftLeft,
+        ShiftRight,
+        ShiftRightSigned
     } op;
     ExprId left, right;
 };

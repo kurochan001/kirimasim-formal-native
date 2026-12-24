@@ -119,9 +119,9 @@ def main():
         check(prop["sample"] == 2 and [t["phase"] for t in prop["trace"]] == ["00", "01", "10"], r)
     packages(exe)
     for snippet in [
-        "always_ff @(posedge clk) casez(x) 0:q<=x; default:q<=!x; endcase",
-        "always_ff @(posedge clk) casex(x) 1:q<=x; default:q<=!x; endcase",
-        "always_ff @(posedge clk) unique case(x) 1:q<=x; default:q<=!x; endcase",
+        "always_ff @(posedge clk) case(x) 1'b?:q<=x; default:q<=!x; endcase",
+        "always_ff @(posedge clk) casez(x) 1'bx:q<=x; default:q<=!x; endcase",
+        "always_comb unique case(x) 1:q=x; endcase",
         "always_comb case(x) 1:q=x; endcase",
         "parameter real A = 0.5; always_ff @(posedge clk) q<=x;",
         "always_ff @(posedge clk) q <= $clog2(x);",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "encoding.hpp"
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 #include <unordered_set>
@@ -24,6 +25,19 @@ z3::expr resize(const z3::expr &value, unsigned width, bool sign) {
     if (size == width) return value;
     if (size > width) return nativeValue(value.extract(width - 1, 0));
     return sign ? z3::sext(bits(value), width - size) : z3::zext(bits(value), width - size);
+}
+
+z3::expr shift(Binary::Op op, const z3::expr &a, const z3::expr &b) {
+    // Extend both, so that an amount beyond the width of the value moves out every bit.
+    const auto value = bits(a), amount = bits(b);
+    const auto size = value.get_sort().bv_size();
+    const auto wide = std::max(size, amount.get_sort().bv_size());
+    const auto word = resize(value, wide, op == Binary::ShiftRightSigned);
+    const auto count = resize(amount, wide, false);
+    const auto result = op == Binary::ShiftLeft    ? z3::shl(bits(word), bits(count))
+                        : op == Binary::ShiftRight ? z3::lshr(bits(word), bits(count))
+                                                   : z3::ashr(bits(word), bits(count));
+    return nativeValue(result.extract(size - 1, 0));
 }
 
 z3::expr binary(Binary::Op op, const z3::expr &a, const z3::expr &b, bool isSigned) {
@@ -54,6 +68,16 @@ z3::expr binary(Binary::Op op, const z3::expr &a, const z3::expr &b, bool isSign
             return isSigned ? bits(a) > bits(b) : z3::ugt(bits(a), bits(b));
         case Binary::GreaterEqual:
             return isSigned ? bits(a) >= bits(b) : z3::uge(bits(a), bits(b));
+        case Binary::Multiply:
+            return nativeValue(bits(a) * bits(b));
+        case Binary::Divide:
+            return nativeValue(isSigned ? bits(a) / bits(b) : z3::udiv(bits(a), bits(b)));
+        case Binary::Remainder:
+            return nativeValue(isSigned ? z3::srem(bits(a), bits(b)) : z3::urem(bits(a), bits(b)));
+        case Binary::ShiftLeft:
+        case Binary::ShiftRight:
+        case Binary::ShiftRightSigned:
+            return shift(op, a, b);
     }
     throw std::logic_error("unknown binary operator");
 }
