@@ -27,7 +27,8 @@
 | package や `$unit` の型、定数、列挙値 | 可 | `p::word_t`、`p::N`、`p::RUN` |
 | `import p::*;`、`import p::RUN;` | 可 | モジュールの手前、見出し、中のどこでもよい |
 | package や `$unit` の信号 | 不可 | |
-| `inout`、配列のポート、interface | 不可 | |
+| `inout`、interface | 不可 | |
+| アンパックド配列のポート `input logic [7:0] a [4]` | 条件付き | 子のポートと、トップの出力に使える。トップの入力には使えない |
 
 ## 式
 
@@ -52,7 +53,7 @@
 | `q[3]`、`q[6:4]`、`q[2 +: 4]`、`q[5 -: 4]` | 可 | 定数の添字は、宣言した範囲に収まること |
 | `q[i]`、`q[i * 4 +: 4]`、`mem[a][i -: 2]` | 可 | 添字は任意の式、幅は定数。範囲外のビットは不明な値になる（[Q24](faq.ja.md#q24-メモリーの範囲外のアドレスはどう扱われますか)）。添字の型のどの値も範囲に入らないときは拒否する |
 | `s.valid`、`q[i].data[3:0]`、`q[i][j +: 2]` | 可 | メンバーと添字はどの順でも続けられる。その次元の範囲を外れた添字は不明な値を読み、隣の要素には及ばない |
-| `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
+| `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型とアンパックド配列に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
 | `===`、`!==`、`$isunknown`、`$countbits`、`{<<{a}}` | 不可 | |
 | `1'bx`、`'z` などの X と Z | 不可 | 例外は、上のように任意の値に一致させる場合と、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
 | `function` の呼び出し `f(a)` | 可 | 読めるのは引数、関数内の変数、定数だけ。どの経路でも値を返すこと。引数は `input` に限り、再帰は不可 |
@@ -65,13 +66,14 @@
 |---|---|---|
 | `assign y = …;`、`wire y = …;` | 可 | 遅延と強度は不可 |
 | `always_comb`、`always @*` | 可 | ブロッキング代入を使う。どの経路でも、すべてのビットの値を決める |
-| `if`、`case`、`for` | 可 | `case` は最初に一致した項目を選ぶ |
+| `if`、`case`、`for`、`foreach`、`repeat (4)` | 可 | `case` は最初に一致した項目を選ぶ。[ループ](#クロック付きの論理)は展開する |
 | `casez`、`casex`、`case (a) inside` | 可 | 項目の `?` と Z は、0 と 1 のどちらにも一致する。X も同じ扱いになるのは `casex` と `inside` だけで、`casez` では拒否する |
 | `unique`、`unique0`、`priority` | 可 | 付いていないものとして扱う。違反は検査しない。値の決まらない経路は、付いていてもラッチとみなす |
 | `y += a;`、`y <<= 1;`、`y++;` | 可 | 独立した文として使う。それより前に `y` の値が決まっていること |
 | ブロック内の `logic t;`、`automatic logic t = a;` | 可 | どの経路でも、`t` を読む前に代入すること。`trace` には出ない |
 | `y[0] = a;`、`y[3:1] = b;`、`assign y[0] = a;` | 可 | 1 つのビットを駆動できるのは 1 か所だけ。別々のビットなら、別々の `assign` やブロックで駆動できる。1 つのベクトルに、レジスタのビットと組合せ論理のビットは混ぜられない |
 | 変数 `i` を使う `y[i] = a;`、`y[i +: 4] = b;` | 可 | `always_comb` の中に限る。範囲外のビットへの代入は無視する。`i` がループ変数の場合も含めて、ほかの場所で `y` を駆動しないこと |
+| `logic [7:0] w [4];`、`w [2][3]` など | 可 | 組合せ論理だけが駆動する配列。何次元でもよく、`trace` には出ない。全体、一部の範囲、要素ごとのどれでも代入できる |
 | 代入先の連接 `{c, s} = …;`、`assign {c, q[1:0]} = …;` | 可 | 右辺を先に読む。同じビットは 1 回だけ書ける。添字は定数に限る |
 | 値が決まらない経路（ラッチ）、`always_latch` | 不可 | 先に既定値を代入する。10 ビットまでの選択式の値を、定数の項目ですべて挙げた `case` には、`default` がなくてもよい |
 | 代入より前に、同じブロックの出力を読む | 不可 | |
@@ -90,11 +92,13 @@
 | `if`、`case`、`begin … end` | 可 | |
 | `casez`、`casex`、`case (a) inside`、`unique`、`priority` | 可 | 組合せ論理と同じ |
 | `for`、`break`、`continue` | 可 | 開始値、条件、更新が定数で決まれば展開する。合計 65,536 回まで |
+| `foreach (q[i])`、`foreach (w[i, j])` | 可 | 各次元を、宣言の左の添字から右の添字へ進む。`break` は、すべての次元を終える |
+| `repeat (4)` | 可 | 回数は定数に限る |
 | ループ内の `if (i == 0) … else q[i] <= q[i-1];` | 可 | `if`、`case`、`? :` の分岐がループ変数だけで決まれば、選ばれた側だけを読む |
 | ブロック内の `logic t;` と `t = …;` | 可 | 組合せ論理と同じ。ブロッキング代入の代入先は、この変数だけ |
 | ループ変数 | 可 | ループの中でもモジュールでも宣言できる。ループの外では読めず、`trace` にも出ない |
 | `$display`、`$write`、`$strobe`、`$monitor` | 可 | 無視する |
-| `while`、`repeat`、`foreach`、`#1` | 不可 | |
+| `while`、`do`、`forever`、`#1` | 不可 | |
 
 ## 非同期リセット
 
@@ -115,13 +119,14 @@
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| `logic [7:0] mem [0:3];`、`mem [4]` | 可 | モジュールの内部、1 次元、256 ワードまで |
+| `logic [7:0] mem [0:3];`、`mem [4]` | 可 | 1 次元、256 ワードまで |
 | `mem[a] <= d;`、`mem[a]` の読み出し | 可 | アドレスの幅は自由。読み出しは更新前の値 |
 | 範囲外のアドレス | 可 | 書き込みは無視し、読み出しは不明な値になる（[Q24](faq.ja.md#q24-メモリーの範囲外のアドレスはどう扱われますか)） |
 | 定数の添字が範囲外 | 不可 | |
 | `logic [7:0] mem [4] = '{default: 0};`、`initial for (…) mem[i] = 0;` | 可 | 初期値がなければ、各ワードは任意の値から始まる |
-| `mem <= '{default: 0};` | 不可 | `for` で 1 ワードずつ代入する |
-| 2 次元以上のメモリー | 不可 | |
+| `mem <= '{default: 0};`、`mem <= next;`、`mem[0:1] <= mem[2:3];` | 可 | 宣言した範囲が違っても、左端のワードから順に対応する |
+| `mem == other`、`en ? mem : other`、`$past(mem)`、`$stable(mem)` | 可 | 両側のワードの数と型をそろえる |
+| 2 次元以上のメモリー | 不可 | `logic [1:0][3:0][7:0] q` のようなパックド配列か、パックド型のワードを使う |
 
 各ワードは `mem[0]` のような名前で `trace` に現れます。
 
@@ -221,9 +226,9 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `always_ff` のレジスタへの `initial q = 0;` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
-| `mem <= '{default: 0};` | `expected a packed type` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
+| `logic [7:0] mem [2][4];` への `mem[i][j] <= d;` | `expected a memory with one dimension` | `logic [3:0][7:0] mem [2];` |
 | 信号 `b` を読む関数 | `a function may use only its arguments …: b` | `b` を引数で渡す |
-| `while (…)`、`repeat (4)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
+| `while (…)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |

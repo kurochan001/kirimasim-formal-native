@@ -166,7 +166,7 @@ def main():
              "else r <= a;",
              "an asynchronous reset cannot depend on a register that it resets")):
         design(exe, body, message)
-    text = "module m(input logic clk, a, output logic /*^*/q [2]);" + TAIL
+    text = "module m(input logic clk, a, inout wire /*^*/q);" + TAIL
     line, column = place(text)
     got = rejection(exe, {"m.sv": text})
     check(got == f"invalid or unsupported: only simple ANSI ports (m.sv:{line}:{column})\n", got)
