@@ -27,7 +27,7 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | Types, constants and enum values of a package or `$unit` | Yes | `p::word_t`, `p::N`, `p::RUN` |
 | `import p::*;`, `import p::RUN;` | Yes | Before a module, in its header or inside it |
 | Signals of a package or `$unit` | No | |
-| `inout`, interfaces | No | |
+| `inout` | No | |
 | Unpacked arrays as ports, `input logic [7:0] a [4]` | Depends | On children and as outputs of the top, but not as inputs of the top |
 
 ## Expressions
@@ -134,7 +134,7 @@ Each word appears in `trace` under a name such as `mem[0]`.
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Child instances, `.clk`, `.*` | Yes | Connect the `clk` of a child directly to the `clk` of the top |
+| Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to the `clk` of the top. The port can have another name, as in `.aclk(clk)` |
 | An expression at an input, `.d({a, b})` | Yes | |
 | `.q(w)` at an output | Yes | If `w` has the same width, sign and range, both are one signal, recorded under the name in the parent |
 | `.q(bus[1:0])`, `.q({h, l})`, `.q(w)` with another width or sign | Yes | Works like `assign` from the port. The port is recorded as `u.q` |
@@ -143,7 +143,18 @@ Each word appears in `trace` under a name such as `mem[0]`.
 | Instance arrays, `leaf u[3:0](.a(bus), .q(w));` | Yes | Also with several dimensions. A connection of the same width goes to every element, and a wider one or an array is split from the left |
 | `bind leaf watch w(.clk, .q);` | Yes | Also to single instances, as in `bind leaf : m.u …`. The path of an instance starts at the top, so [the replay tool](../README.md#view-and-replay-a-witness) cannot find it below its testbench |
 | Reading a signal of another module, `u.q`, `u[2].mem[i]`, `m.a` | Yes | Also in assertions, from a child upward and for parameters |
-| Assigning a signal of another module | No | Use a port |
+| Assigning a signal of another module | No | Use a port or an interface |
+
+An interface groups the signals between modules.
+
+| Construct | Accepted | Conditions and notes |
+|---|---|---|
+| `interface bus(input logic clk); … endinterface`, `bus b(.clk);` | Yes | With parameters, logic, functions and assertions inside. Also in arrays and in other interfaces. A register appears as `b.valid` |
+| `bus.source b`, `bus b` or `interface b` as a port of a child | Yes | The module can read and assign `b.valid`. As everywhere, each bit has one driver |
+| `b.valid` in the module that has the instance `b` | Yes | To read and to assign |
+| `modport source(input ready, output valid);` | Yes | Only names of signals and functions, not `.low(data[1:0])` |
+| An interface as a port of the top module | No | Write a small top that has the instance |
+| Virtual interfaces | No | |
 
 Property names are relative to the top, such as `left.ap_sample` or `lane[1].unit.u.copy`.
 
@@ -168,7 +179,7 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 | `$past(q)`, `$rose`, `$fell`, `$stable`, `$changed` | Depends | Not nested, where a previous sample always exists |
 | `$past(q, 3)` | Depends | After as many samples, as in `1 ##3 1 \|-> …`. Not in immediate checks |
 | `sequence s(a); … endsequence`, `property p(a); … endproperty` | Yes | With arguments, a clock and `disable iff`. No variables, no recursion |
-| `default clocking @(posedge clk); endclocking` | Yes | Without signals in the block |
+| `default clocking @(posedge clk); endclocking` | Yes | The signals of a clocking block, such as `cb.valid`, cannot be used |
 | `disable iff`, `default disable iff` | Yes | The condition can read inputs and registers. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) for the rules |
 | `else $error("…");` | Yes | One string only. It is not executed |
 | Immediate `assert`, `assume`, `cover` | Yes | Only at `@(posedge clk)`. Checks the old values on the branch taken. The label includes the names of enclosing blocks |
@@ -235,6 +246,7 @@ The checker accepts every form in the right column.
 | `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
 | `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
+| `module sink(bus.sink b);` as the top | `expected no interface as a port of the top module` | `module top(input logic clk, valid);` with `bus b(.clk);`, `assign b.valid = valid;` and `sink s(b);` |
 | `initial q = 0;` with `always_ff` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |

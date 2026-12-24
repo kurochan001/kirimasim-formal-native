@@ -27,7 +27,7 @@
 | package や `$unit` の型、定数、列挙値 | 可 | `p::word_t`、`p::N`、`p::RUN` |
 | `import p::*;`、`import p::RUN;` | 可 | モジュールの手前、見出し、中のどこでもよい |
 | package や `$unit` の信号 | 不可 | |
-| `inout`、interface | 不可 | |
+| `inout` | 不可 | |
 | アンパックド配列のポート `input logic [7:0] a [4]` | 条件付き | 子のポートと、トップの出力に使える。トップの入力には使えない |
 
 ## 式
@@ -134,7 +134,7 @@
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| 子のインスタンス、`.clk`、`.*` | 可 | 子の `clk` はトップの `clk` に直接つなぐ |
+| 子のインスタンス、`.clk`、`.*` | 可 | 子のクロックはトップの `clk` に直接つなぐ。`.aclk(clk)` のように、ポートの名前は違ってもよい |
 | 入力ポートへの式 `.d({a, b})` | 可 | |
 | 出力ポート `.q(w)` | 可 | `w` と幅、符号、範囲が同じなら 1 つの信号とみなし、親での名前で記録する |
 | `.q(bus[1:0])`、`.q({h, l})`、幅や符号の違う `.q(w)` | 可 | ポートからの `assign` と同じ。ポートは `u.q` の名前で記録する |
@@ -143,7 +143,18 @@
 | インスタンス配列 `leaf u[3:0](.a(bus), .q(w));` | 可 | 何次元でもよい。ポートと同じ幅の接続はすべての要素に渡り、それより広いベクターと配列は左端から順に分ける |
 | `bind leaf watch w(.clk, .q);` | 可 | `bind leaf : m.u …` のように、1 つのインスタンスにも付けられる。この形のパスはトップから始まるので、[再生ツール](../README.ja.md#反例と到達例を波形で確認する)のテストベンチの下では見つからない |
 | ほかのモジュールの信号の読み出し `u.q`、`u[2].mem[i]`、`m.a` | 可 | アサーションでも、子から上へも、パラメーターにも使える |
-| ほかのモジュールの信号への代入 | 不可 | ポートを使う |
+| ほかのモジュールの信号への代入 | 不可 | ポートか interface を使う |
+
+interface は、モジュールの間の信号をまとめたものです。
+
+| 書き方 | 扱い | 条件と補足 |
+|---|---|---|
+| `interface bus(input logic clk); … endinterface`、`bus b(.clk);` | 可 | パラメーター、論理、関数、アサーションを中に書ける。配列にも、ほかの interface の中にも置ける。レジスタは `b.valid` の名前で記録する |
+| 子のポート `bus.source b`、`bus b`、`interface b` | 可 | そのモジュールで `b.valid` の読み出しも代入もできる。1 つのビットを駆動できるのは、ほかと同じく 1 か所だけ |
+| インスタンス `b` を置いたモジュールでの `b.valid` | 可 | 読み出しも代入もできる |
+| `modport source(input ready, output valid);` | 可 | 信号と関数の名前だけを並べる。`.low(data[1:0])` の形は不可 |
+| トップモジュールのポートの interface | 不可 | インスタンスを置く小さなトップを書く |
+| 仮想 interface（`virtual`） | 不可 | |
 
 プロパティの名前は `left.ap_sample`、`lane[1].unit.u.copy` のように、トップからの相対名になります。
 
@@ -168,7 +179,7 @@
 | `$past(q)`、`$rose`、`$fell`、`$stable`、`$changed` | 条件付き | 入れ子は不可。前のサンプルが必ずある位置で使う |
 | `$past(q, 3)` | 条件付き | `1 ##3 1 \|-> …` のように、その数のサンプルの後で使う。即時の検査では不可 |
 | `sequence s(a); … endsequence`、`property p(a); … endproperty` | 可 | 引数、クロック、`disable iff` も書ける。変数と再帰は不可 |
-| `default clocking @(posedge clk); endclocking` | 可 | ブロックに信号を書かないこと |
+| `default clocking @(posedge clk); endclocking` | 可 | `cb.valid` のような、クロッキングブロックの信号は使えない |
 | `disable iff`、`default disable iff` | 可 | 条件は入力とレジスタを読める。細かい規則は [Q27](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) |
 | `else $error("…");` | 可 | 文字列 1 つだけ。実行はしない |
 | 即時の `assert`、`assume`、`cover` | 可 | `@(posedge clk)` の中だけ。選ばれた分岐で、更新前の値を調べる。名前付きブロックの名前はラベルに含まれる |
@@ -235,6 +246,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `assign y[0] = a;` と `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` と `assign y = {r, a};` |
 | 変数 `i` を使う `{c, q[i]} = …;` | `expected a constant index in a concatenation` | `t = …;`、`c = t[1];`、`q[i] = t[0];` |
 | 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |
+| `module sink(bus.sink b);` をトップにする | `expected no interface as a port of the top module` | `module top(input logic clk, valid);` に `bus b(.clk);`、`assign b.valid = valid;`、`sink s(b);` を書く |
 | `always_ff` のレジスタへの `initial q = 0;` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |

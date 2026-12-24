@@ -4,7 +4,9 @@
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/BlockSymbols.h>
+#include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/types/Type.h>
 #include <stdexcept>
@@ -25,9 +27,27 @@ string ident(std::string_view s) {
     return string(s);
 }
 
+const Symbol &Hierarchy::signal(const Symbol &symbol) {
+    auto entry = symbol.as_if<ModportPortSymbol>();
+    if (!entry) return symbol;
+    require(entry->internalSymbol,
+            "expected a modport that lists signals by name: " + string(symbol.name));
+    return *entry->internalSymbol;
+}
+
+bool Hierarchy::shared(const Symbol &symbol) {
+    auto scope = signal(symbol).getParentScope();
+    while (scope && (scope->asSymbol().kind == SymbolKind::GenerateBlock ||
+                     scope->asSymbol().kind == SymbolKind::GenerateBlockArray))
+        scope = scope->asSymbol().getParentScope();
+    auto body = scope ? scope->asSymbol().as_if<InstanceBodySymbol>() : nullptr;
+    return body && body->getDefinition().definitionKind == DefinitionKind::Interface;
+}
+
 string Hierarchy::name(const Symbol &symbol) const {
-    if (auto it = aliases.find(&symbol); it != aliases.end()) return it->second;
-    return path(symbol);
+    const auto &found = signal(symbol);
+    if (auto it = aliases.find(&found); it != aliases.end()) return it->second;
+    return path(found);
 }
 
 string Hierarchy::path(const Symbol &symbol) const {
@@ -50,6 +70,13 @@ string Hierarchy::label(const Symbol &symbol) const {
     return it->second + id;
 }
 
+bool Hierarchy::isClock(const Symbol &symbol) const {
+    const auto &found = signal(symbol);
+    auto it = aliases.find(&found);
+    return it != aliases.end() ? it->second == "clk"
+                               : found.name == "clk" && inputs.contains(&found);
+}
+
 static void checkPort(const PortSymbol &p) {
     Place place(p.location);
     require(p.isAnsiPort && !p.hasInitializer() && p.internalSymbol &&
@@ -68,8 +95,11 @@ static bool sameBits(const Type &a, const Type &b) {
 
 void Hierarchy::connect(const InstanceSymbol &child) {
     Place place(child.location);
-    require(child.isModule(), "expected a module instance");
+    require(child.isModule() || child.isInterface(), "expected an instance of a module or an "
+                                                     "interface");
     for (auto symbol : child.body.getPortList()) {
+        // slang resolves each name that goes through such a port, such as "bus.valid".
+        if (symbol->kind == SymbolKind::InterfacePort) continue;
         auto p = symbol->as_if<PortSymbol>();
         require(p, "expected a simple module port");
         checkPort(*p);
@@ -83,9 +113,10 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         }
         Place connected(e->sourceRange);
         if (p->direction == ArgumentDirection::In) {
-            if (p->name == "clk") {
-                auto n = e->as_if<NamedValueExpression>();
-                require(n && name(n->symbol) == "clk" && p->getType().getBitWidth() == 1,
+            auto n = e->as_if<ValueExpressionBase>();
+            const bool clock = n && isClock(n->symbol);
+            if (clock || p->name == "clk") {
+                require(clock && p->getType().getBitWidth() == 1,
                         "child clock must be connected to clk");
                 aliases.emplace(p->internalSymbol, "clk");
                 inputs.insert(p->internalSymbol);
@@ -127,7 +158,8 @@ void Hierarchy::instances(const Symbol &symbol, const string &path) {
 void Hierarchy::collect(const Scope &scope, const string &path) {
     require(paths.emplace(&scope, path).second, "repeated elaborated scope");
     for (const auto &s : scope.members()) {
-        if (s.kind == SymbolKind::Port || s.kind == SymbolKind::StatementBlock ||
+        if (s.kind == SymbolKind::Port || s.kind == SymbolKind::InterfacePort ||
+            s.kind == SymbolKind::Modport || s.kind == SymbolKind::StatementBlock ||
             s.kind == SymbolKind::Genvar)
             continue;
         if (s.kind == SymbolKind::Instance || s.kind == SymbolKind::InstanceArray) {
@@ -152,6 +184,9 @@ void Hierarchy::collect(const Scope &scope, const string &path) {
 void Hierarchy::read(const Scope &top) {
     bool clock = false;
     for (const auto &s : top.members()) {
+        Place place(s.location);
+        require(s.kind != SymbolKind::InterfacePort,
+                "expected no interface as a port of the top module");
         if (auto p = s.as_if<PortSymbol>()) {
             checkPort(*p);
             if (p->direction == ArgumentDirection::In) {

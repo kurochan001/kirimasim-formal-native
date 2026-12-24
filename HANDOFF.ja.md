@@ -38,8 +38,9 @@
 | [#35](https://github.com/kurochan001/kirimasim-formal-native/pull/35) | #30 以降の誤りの修正。`y == $past(w, 3)` のような条件を、[違うサンプル](docs/development-plan.ja.md#p3配列リセットsva反例の再生)で検査することがあった |
 | [#36](https://github.com/kurochan001/kirimasim-formal-native/pull/36) | `bind`、インスタンス配列、`u.q` のようなほかのモジュールの信号の読出し |
 | [#37](https://github.com/kurochan001/kirimasim-formal-native/pull/37) | `not`、`if`、`implies`、`nexttime` のようなプロパティの演算子、`first_match`、`[*0:3]` |
+| [#38](https://github.com/kurochan001/kirimasim-formal-native/pull/38) | `##[1:$]`、`[*0:$]`、`[->2]` のような上限のないシーケンスと `until`（有界検査だけ）。複数の試行が同時に到達する `cover` の再生を訂正 |
 
-`feature/unbounded` では、`##[1:$]`、`[*0:$]`、`[->2]` のような上限のないシーケンスと、後件での `until`、`until_with`、`always` を使えるようにしました。受け付けるのは有界検査だけです。
+`feature/interfaces` では、interface を通してモジュールの間で信号を共有できるようにしました。modport と配列も使えます。子のクロックのポートには、どんな名前も使えます。
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題には D6 の判断が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 
@@ -62,7 +63,7 @@ cmake --build "$b" --target kirimasim-formal-native -j2
 ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|loops|memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|limits|replay)$' --output-on-failure
 ```
 
-上記は17試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら47本、[共通テスト](#共通テストの使い方)を設定すれば55本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は17試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら48本、[共通テスト](#共通テストの使い方)を設定すれば56本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -105,6 +106,7 @@ cat "$tmp/run/report.json"
 | `packed` | 入れ子の構造体、共用体、配列をたどる無作為な読み書きを、すべての入力で比べる。1ビットの名前、代入パターン、大きな配列とメモリーの比較、ポート、拒否する書き方 |
 | `arrays` | 範囲の異なるアンパックド配列を、全体、一部の範囲、`foreach`、インスタンス、関数で写す無作為な設計を、すべての入力で要素のリストと比べる。リセット、定数、証明、拒否する書き方 |
 | `loops` | ループの展開、`+:` と `-:`、定数の演算、即時の検査の `$past` |
+| `interfaces` | interface の信号、レジスタ、メモリーを無作為に作り、1つだけ、または配列で置く。modport を通したモジュール、interface 自身、トップのそれぞれが駆動し、interface を使わない同じ論理と比べる。リセット付きの小さなバスを全モードで検査、拒否する書き方 |
 | `scopes` | 1つずつ、配列、生成ブロックに置いた無作為なモジュールに、それぞれ `bind` で別のモジュールを付け、モジュールをまたいで信号を読む。全インスタンスの計算と比べる。FIFO に付けたプロパティを全モードで検査、拒否する書き方 |
 | `combinational`、`structure`、`instances` | 依存関係、定数、package、分岐の優先順位、階層ラベル、つながない出力と分けてつなぐ出力。拒否は理由まで確かめる |
 | `partial` | ベクトルの一部と連接への代入、子の出力からの接続を、別に書いた計算と全入力で比較。値のないビット、二重の駆動、ループの拒否 |
@@ -179,7 +181,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | 入口 | 守るべき性質 |
 |---|---|
 | [main](src/main.cpp) → [readDesign、Reader](src/frontend.cpp) | slang の診断、単一トップ、信号の所属、型、クロック、駆動元、プロパティを出力作成前に確認します。 |
-| [Hierarchy](src/hierarchy.cpp) | slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。インスタンス配列の要素は、slang が並べるとおり、範囲の小さい添字から数えます。ほかのモジュールの信号は読めますが、代入はできません。出力は、幅、符号、範囲がすべて同じときだけ親の信号と1つにまとめます。それ以外の接続は `assign` として扱います。 |
+| [Hierarchy](src/hierarchy.cpp) | slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。インスタンス配列の要素は、slang が並べるとおり、範囲の小さい添字から数えます。ほかのモジュールの信号は読めますが、代入できるのは interface の信号だけです。modport の項目は interface の信号を指すので、シンボルを比べる前に `signal` で元の信号に直します。出力は、幅、符号、範囲がすべて同じときだけ親の信号と1つにまとめます。それ以外の接続は `assign` として扱います。 |
 | [Words](src/memory.cpp) | アドレスのビット列ごとにワードを並べ、読み出しは選択回路、書き込みはワードごとの条件付き代入に展開します。どのワードも選ばないアドレスがある場合は、添字を1つずつ比べ、読み出しの最後を不明な値にします。 ワードを持つのは、クロック付きの論理が駆動する配列だけです。それ以外の配列は、最初の式を読む前に `becomeWire` が1本のベクターに変えます。型ではなく `isMemory` で判別してください。 |
 | [Ranges](src/range.cpp) | 添字の上下限と刻みは、桁あふれで折り返す場合も含めて、式がとりうるすべての値で正しくなければなりません。読み出しが不明になりうるかをこれで決めるので、誤ると動作を見落とします。拒否は添字の型だけで判断します。必ず範囲外になる添字を計算する設計もあるからです。 |
 | [frontend](src/frontend.cpp) の `step`、`selection`、`destination` | 添字とメンバーは、その手前の値の中での位置を選びます。範囲を外れた添字が、読み書きのどちらでも、隣の要素に及んではいけません。1ビットの名前は、モデルの `bitName` だけで作ります。報告する不変条件は、そのままアサーションとして使えなければならないからです。 |

@@ -321,10 +321,10 @@ def rejected(exe):
     fails("sequence s; @(posedge a) b; endsequence "
           "p: assert property (@(posedge clk) a |=> s);", "only @(posedge clk) is supported")
     fails("p: assert property (a |=> q);", "explicit property clock required")
-    fails("default clocking cb @(negedge clk); endclocking" + goal,
+    fails("default clocking cb @(negedge clk); endclocking p: assert property (a |=> q);",
           "only @(posedge clk) is supported")
-    fails("default clocking cb @(posedge clk); input a; endclocking" + goal,
-          "a clocking block cannot have signals")
+    fails("default clocking cb @(posedge clk); input a; endclocking p: assert property (cb.a);",
+          "expected a signal in the top module or its instances: a")
     fails("sequence s; a ##[1:300] b; endsequence p: cover property (@(posedge clk) s);",
           "expected a delay or repetition count with an upper bound")
     fails("p: assert property (@(posedge clk) 1 |=> $past(d, 2) == d);",

@@ -217,7 +217,8 @@ struct Reader {
 
     string nameOf(const Expression &e, bool writing = false) const {
         Place place(e.sourceRange);
-        // Also the name of a signal in another module, such as "u.q", but only to read it.
+        // Also the name of a signal in another module, such as "u.q", but only to read it. All
+        // modules can assign the signals of an interface.
         auto n = e.as_if<ValueExpressionBase>();
         require(n != nullptr, "expected a signal");
         if (auto it = variables.find(&n->symbol); it != variables.end()) {
@@ -227,11 +228,13 @@ struct Reader {
         }
         require(!frame.function, "a function may use only its arguments and its own variables: " +
                                      string(n->symbol.name));
-        require(!writing || e.kind == ExpressionKind::NamedValue,
+        require(!writing || e.kind == ExpressionKind::NamedValue ||
+                    frontend::Hierarchy::shared(n->symbol),
                 "assignment to a signal of another module");
+        const auto &signal = frontend::Hierarchy::signal(n->symbol);
         if (writing)
-            require(!hierarchy.childOutputs.contains(&n->symbol) &&
-                        !hierarchy.childInputs.contains(&n->symbol),
+            require(!hierarchy.childOutputs.contains(&signal) &&
+                        !hierarchy.childInputs.contains(&signal),
                     "assignment to a connected port");
         return hierarchy.name(n->symbol);
     }
@@ -450,10 +453,11 @@ struct Reader {
     // are combinational or belong to a block, and each is one long vector.
     bool isMemory(const Expression &e) const {
         auto n = e.as_if<ValueExpressionBase>();
-        if (!n || !e.type->isUnpackedArray() || n->symbol.kind != SymbolKind::Variable)
-            return false;
+        if (!n || !e.type->isUnpackedArray()) return false;
+        const auto &signal = frontend::Hierarchy::signal(n->symbol);
+        if (signal.kind != SymbolKind::Variable) return false;
         // A block can declare an array with the name of a memory.
-        auto scope = n->symbol.getParentScope();
+        auto scope = signal.getParentScope();
         return !(scope && scope->asSymbol().kind == SymbolKind::StatementBlock) &&
                memories.contains(nameOf(e));
     }
@@ -554,9 +558,9 @@ struct Reader {
         if (const auto place = placeOf(e)) {
             // Only the selected bits need a value, and only their drivers are read.
             if (auto ref = root.as_if<ValueExpressionBase>())
-                if (ref->symbol.kind == SymbolKind::Variable ||
-                    ref->symbol.kind == SymbolKind::FormalArgument ||
-                    ref->symbol.kind == SymbolKind::Net)
+                if (const auto kind = frontend::Hierarchy::signal(ref->symbol).kind;
+                    kind == SymbolKind::Variable || kind == SymbolKind::FormalArgument ||
+                    kind == SymbolKind::Net)
                     if (!bindings || !bindings->findLocal(&ref->symbol))
                         if (auto value = combinationalBits(nameOf(*ref), type, *place))
                             return *value;
@@ -2645,11 +2649,9 @@ struct Reader {
                 s.kind == SymbolKind::Sequence || s.kind == SymbolKind::Property ||
                 s.kind == SymbolKind::EmptyMember)
                 continue;
-            if (auto clocking = s.as_if<ClockingBlockSymbol>()) {
-                clockOf(clocking->getEvent());
-                require(clocking->empty(), "a clocking block cannot have signals");
-                continue;
-            }
+            // The clock is checked where a property takes it from the block. The signals in it
+            // have no value here, so whatever reads or drives them is rejected.
+            if (s.kind == SymbolKind::ClockingBlock) continue;
             if (auto item = s.as_if<TransparentMemberSymbol>()) {
                 require(item->wrapped.kind == SymbolKind::EnumValue, "expected an enum item");
                 continue;

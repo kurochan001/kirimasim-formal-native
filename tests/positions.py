@@ -130,8 +130,9 @@ def main():
              "an always_ff block must be the only one that assigns q; use an initializer"),
             ("  sequence s(v);\n    v ##1 $past(/*^*/a ** b);\n  endsequence\n"
              "  c: cover property (@(posedge clk) s(b));", "unsupported binary operation"),
-            ("  default clocking /*^*/cb @(posedge clk);\n    input a;\n  endclocking",
-             "a clocking block cannot have signals"),
+            ("  default clocking cb @(posedge clk);\n    input a;\n  endclocking\n"
+             "  p1: assert property (/*^*/cb.a);",
+             "expected a signal in the top module or its instances: a"),
             ("  int /*^*/i;\n" + vector + "  always_comb begin\n    q = 0;\n"
              "    for (i = 0; i < 4; i++) q[i] = a;\n  end\n"
              "  always_ff @(posedge clk) i <= 0;", "assignment to a loop variable: i"),
