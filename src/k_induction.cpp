@@ -19,7 +19,7 @@ Property stepOf(const Model &model, const Property &p) {
     // reads the current frame. The base still starts at sample 1. A disable
     // condition also looks at the preceding frame.
     if (!p.disable && p.lhs.size() == 1 && p.triggerOffset() == 0 && p.rhs.size() == 1 &&
-        !model.usesPast(p.rhs.front().test)) {
+        !model.history(p.rhs.front().test)) {
         auto trigger = std::get_if<bool>(&model.expressions.at(p.lhs.front().test).value);
         if (trigger && *trigger) return {Property::Assert, p.id, {}, {{0, p.rhs.front().test}}};
     }

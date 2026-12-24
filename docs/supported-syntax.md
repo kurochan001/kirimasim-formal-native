@@ -18,7 +18,7 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | `logic [7:0] q`, `logic [0:7] q`, `logic [9:2] q` | Yes | Ascending or descending. The lower bound need not be 0 |
 | `logic [1:0][3:0] q`, `struct`, `union`, `real` | No | Split it into one-dimensional vectors |
 | Declaration initializer `logic q = 0;` | Yes | A constant expression. Without one, the register starts with any value |
-| `initial` | No | Use a declaration initializer |
+| `initial q = 0;`, `initial begin … end` | Yes | Constant values for registers of `always @(posedge clk)`. Every bit of a register must get a value. With `always_ff` the standard allows only a declaration initializer |
 | `enum` | Yes | `trace` holds the bits of the base type |
 | `typedef` | Yes | In a module, before it or in a package. The type itself must be one of this table |
 | `parameter`, `localparam` | Yes | Integral. Children can be overridden. No type parameters |
@@ -89,7 +89,8 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `if (i == 0) … else q[i] <= q[i-1];` in a loop | Yes | If loop variables alone decide an `if`, a `case` or a `? :`, only the chosen branch is read |
 | `logic t;` in a block, `t = …;` | Yes | As in combinational logic. Blocking assignments may write only such variables |
 | Loop variables | Yes | Declared in the loop or in the module. They cannot be read outside and are not in `trace` |
-| `while`, `repeat`, `foreach`, `#1`, `$display` | No | |
+| `$display`, `$write`, `$strobe`, `$monitor` | Yes | Ignored |
+| `while`, `repeat`, `foreach`, `#1` | No | |
 
 ## Asynchronous reset
 
@@ -114,7 +115,7 @@ The search includes pulses between clock edges. [Q28](faq.md#q28-how-does-the-ch
 | `mem[a] <= d;`, reading `mem[a]` | Yes | Addresses of any width. Reads see the old contents |
 | An address outside the range | Yes | A write does nothing and a read gives an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)) |
 | A constant index outside the range | No | |
-| An initial value for a memory | No | Each word starts with any value |
+| `logic [7:0] mem [4] = '{default: 0};`, `initial for (…) mem[i] = 0;` | Yes | Without an initial value a word starts with any value |
 | `mem <= '{default: 0};` | No | Assign word by word in a `for` loop |
 | Memories with two or more dimensions | No | |
 
@@ -139,16 +140,19 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Labelled `assert`, `assume` and `cover property` | Yes | At module level, with an explicit `@(posedge clk)` |
+| Labelled `assert`, `assume` and `cover property` | Yes | At module level, with `@(posedge clk)` or a default clock |
 | `a \|-> b`, `a \|=> b` | Yes | In `assert` and `assume` only |
 | `##2`, `a[*3]` | Yes | Fixed counts. Up to 256 conditions on each side and 256 samples in total |
 | `##[1:3]`, `[*1:3]`, `[->1]`, `throughout`, `until`, `s_eventually`, `not` | No | |
-| `$past(q)`, `$rose`, `$fell`, `$stable`, `$changed` | Depends | One argument, not nested, where a previous sample always exists |
+| `$past(q)`, `$rose`, `$fell`, `$stable`, `$changed` | Depends | Not nested, where a previous sample always exists |
+| `$past(q, 3)` | Depends | After as many samples, as in `1 ##3 1 \|-> …`. Not in immediate checks |
+| `sequence s(a); … endsequence`, `property p(a); … endproperty` | Yes | With arguments, a clock and `disable iff`. No variables, no recursion |
+| `default clocking @(posedge clk); endclocking` | Yes | Without signals in the block |
 | `disable iff`, `default disable iff` | Yes | The condition can read inputs and registers. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) for the rules |
 | `else $error("…");` | Yes | One string only. It is not executed |
 | Immediate `assert`, `assume`, `cover` | Yes | Only at `@(posedge clk)`. Checks the old values on the branch taken. The label includes the names of enclosing blocks |
 | Immediate assertions in `always_comb`, `assert #0`, `assert final` | No | |
-| Assertions without a label, `property` and `sequence` declarations, `default clocking` | No | |
+| Assertions without a label | No | |
 | `restrict`, pass actions | No | |
 
 `$rose` and `$fell` compare the least significant bit, `$stable` and `$changed` the whole value. An immediate check with `$past` must be inside a condition such as `if (past_valid)` that the initial values make false at sample 0.
@@ -197,17 +201,16 @@ The checker accepts every form in the right column.
 | `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
 | `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
-| `initial q = 0;` | `clocked RTL or labelled SVA required` | `logic q = 0;` |
+| `initial q = 0;` with `always_ff` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `mem <= '{default: 0};` | `expected a scalar or one packed dimension` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
 | A function that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument |
 | `while (…)`, `repeat (4)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
-| `$past(q, 2)` | `unsupported arguments of $past` | Add `q_d <= q;` and use `$past(q_d)` |
+| `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
 | `req \|-> ##[1:3] ack` | `expected a fixed delay …` | Add a register that counts the wait and check its limit |
-| `property p; … endproperty` | `unsupported module member: p` | Write the expression directly in `assert property (…)` |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
 

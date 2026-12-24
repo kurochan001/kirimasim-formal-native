@@ -111,7 +111,16 @@ def main():
              "of q"),
             # A declaration or another member of the module.
             ("  logic [1:0][1:0] /*^*/q;", "expected a scalar or one packed dimension"),
-            ("  /*^*/initial $display(\"hello\");", "clocked RTL or labelled SVA required"),
+            ("  /*^*/final $display(\"hello\");", "clocked RTL or labelled SVA required"),
+            # Initial blocks and named properties. The place is inside the declaration.
+            ("  logic q;\n  initial begin\n    /*^*/#1 q = 0;\n  end\n"
+             "  always @(posedge clk) q <= a;", "unsupported statement in an initial block"),
+            ("  logic q;\n  initial /*^*/q = 0;\n  always_ff @(posedge clk) q <= a;",
+             "an always_ff block must be the only one that assigns q; use an initializer"),
+            ("  sequence s(v);\n    v ##1 $past(/*^*/a ** b);\n  endsequence\n"
+             "  c: cover property (@(posedge clk) s(b));", "unsupported binary operation"),
+            ("  default clocking /*^*/cb @(posedge clk);\n    input a;\n  endclocking",
+             "a clocking block cannot have signals"),
             ("  int /*^*/i;\n" + vector + "  always_comb begin\n    q = 0;\n"
              "    for (i = 0; i < 4; i++) q[i] = a;\n  end\n"
              "  always_ff @(posedge clk) i <= 0;", "assignment to a loop variable: i"),

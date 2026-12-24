@@ -134,7 +134,7 @@ struct AsyncReset {
 struct OutsideRead {
     std::string memory;
     ExprId value, condition;
-    // 1 if the address contains $past, which has no sample to read at 0.
+    // With $past in the address there is nothing to read at earlier samples.
     int firstSample;
 };
 
@@ -186,7 +186,8 @@ struct Model {
     // Derived signals have no free initial value and never appear in state traces.
     std::map<std::string, ExprId> definitions;
     void checkDependencies() const;
-    bool usesPast(ExprId id) const;
+    // How many samples $past reaches back.
+    int history(ExprId id) const;
     bool readsState(ExprId id) const;
     // True if the value can depend on a memory read that selects no word.
     bool readsUnknown(ExprId id) const;

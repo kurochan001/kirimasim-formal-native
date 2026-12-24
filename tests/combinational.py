@@ -12,11 +12,11 @@ from pathlib import Path
 from random_diff import check
 
 
-def test(exe, source, code=0, options=(), message=""):
+def test(exe, source, code=0, options=(), message="", depth=3):
     with tempfile.TemporaryDirectory() as tmp:
         sv, out = Path(tmp) / "design.sv", Path(tmp) / "out"
         sv.write_text(source)
-        p = subprocess.run([exe, "m", "3", sv, out, *options], capture_output=True,
+        p = subprocess.run([exe, "m", str(depth), sv, out, *options], capture_output=True,
                            text=True, timeout=20)
         check(p.returncode == code, (source, p))
         if code == 2:
