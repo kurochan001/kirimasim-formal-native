@@ -57,6 +57,8 @@ The proofs ask questions of their own. Most of them need only a part of the desi
 | [frontend.cpp](../src/frontend.cpp) | Builds the `Model` from the slang tree. Most rejections are decided here |
 | [hierarchy.cpp](../src/hierarchy.cpp) | Instances and arrays of them, `bind`, port connections, `generate`, names relative to the top |
 | [sequence.cpp](../src/sequence.cpp) | Expands sequences into all their ways to match, each a list of conditions with sample numbers |
+| [automaton.cpp](../src/automaton.cpp) | Turns sequences without an upper bound into automata with one state per sample, combines them, and finds the sample at which one can no longer match |
+| [property.cpp](../src/property.cpp) | Turns properties into clauses, each with a condition and the ways to satisfy it |
 | [memory.cpp](../src/memory.cpp) | Turns memory accesses into a selection and an update of each word |
 | [range.cpp](../src/range.cpp) | Works out which values an index can take and which bits a selection can touch |
 | [bits.cpp](../src/bits.cpp) | Keeps the value of each bit of a combinational signal while its assignments are read |
@@ -68,6 +70,7 @@ The proofs ask questions of their own. Most of them need only a part of the desi
 | [search.cpp](../src/search.cpp) | The bounded check with a solver for each group, and its shortcut for depths of 32 or more |
 | [induction.cpp](../src/induction.cpp) | The three checks of an invariant, and the parser for `--invariant` |
 | [k_induction.cpp](../src/k_induction.cpp) | The step of k-induction. The base uses `search` |
+| [helper.cpp](../src/helper.cpp), [text.cpp](../src/text.cpp) | Add registers for what an attempt has to remember in a proof, and write their next values as SystemVerilog |
 | [invariant.cpp](../src/invariant.cpp) | The overall flow of the search for an invariant |
 | [relations.cpp](../src/relations.cpp) | Guesses relations between registers from random paths |
 | [pdr.cpp](../src/pdr.cpp) | Searches for clauses over single bits (PDR) |

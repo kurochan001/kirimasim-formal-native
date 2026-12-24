@@ -2,7 +2,7 @@
 
 [English](supported-syntax.md) · [README](../README.ja.md) · [リファレンス](reference.ja.md) · [FAQ](faq.ja.md)
 
-[モジュールと型](#モジュールと型) · [式](#式) · [組合せ論理](#組合せ論理) · [クロック付きの論理](#クロック付きの論理) · [非同期リセット](#非同期リセット) · [メモリー](#メモリー) · [階層](#階層) · [アサーション](#アサーション) · [検査ごとの制限](#検査ごとの制限) · [拒否されたときの書き換え方](#拒否されたときの書き換え方)
+[モジュールと型](#モジュールと型) · [式](#式) · [組合せ論理](#組合せ論理) · [クロック付きの論理](#クロック付きの論理) · [関数とタスク](#関数とタスク) · [非同期リセット](#非同期リセット) · [メモリー](#メモリー) · [階層](#階層) · [アサーション](#アサーション) · [検査ごとの制限](#検査ごとの制限) · [拒否されたときの書き換え方](#拒否されたときの書き換え方)
 
 検査器は、対応していない書き方を見つけると、解く前に終了値 2 で止まります。出力先は作りません。対応していない構文を無視して検査を続けることはありません。
 
@@ -12,7 +12,7 @@
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| トップモジュール | 可 | 1 個だけ。ANSI 形式のポートと、1 ビットの入力 `clk` が必要 |
+| トップモジュール | 可 | 1 個だけ。ANSI 形式のポートと、1 ビットの[クロック](#クロック付きの論理)が必要 |
 | 複数のファイル | 可 | 渡せるのは 1 ファイル。`` `include `` でまとめる（[Q32](faq.ja.md#q32-複数のファイルに分かれた設計はどう検査しますか)） |
 | `logic`、`bit`、`int` などの整数型 | 可 | 1〜4096 ビット。どれも 2 値で扱う |
 | `logic [7:0] q`、`logic [0:7] q`、`logic [9:2] q` | 可 | 昇順でも降順でもよく、下限は 0 でなくてもよい |
@@ -27,7 +27,7 @@
 | package や `$unit` の型、定数、列挙値 | 可 | `p::word_t`、`p::N`、`p::RUN` |
 | `import p::*;`、`import p::RUN;` | 可 | モジュールの手前、見出し、中のどこでもよい |
 | package や `$unit` の信号 | 不可 | |
-| `inout`、interface | 不可 | |
+| `inout` | 不可 | |
 | アンパックド配列のポート `input logic [7:0] a [4]` | 条件付き | 子のポートと、トップの出力に使える。トップの入力には使えない |
 
 ## 式
@@ -56,9 +56,8 @@
 | `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型とアンパックド配列に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
 | `===`、`!==`、`$isunknown`、`$countbits`、`{<<{a}}` | 不可 | |
 | `1'bx`、`'z` などの X と Z | 不可 | 例外は、上のように任意の値に一致させる場合と、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
-| `function` の呼び出し `f(a)` | 可 | 読めるのは引数、関数内の変数、定数だけ。どの経路でも値を返すこと。引数は `input` に限り、再帰は不可 |
-| `task` | 不可 | |
-| `clk` を値として読む | 不可 | |
+| `function` の呼び出し `f(a)` | 可 | [関数とタスク](#関数とタスク)を参照 |
+| クロックを値として読む | 不可 | |
 
 ## 組合せ論理
 
@@ -86,7 +85,8 @@
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
 | `always_ff @(posedge clk)`、`always @(posedge clk)` | 可 | クロックは `clk` の 1 つだけ |
-| `negedge clk`、複数のクロック、クロックゲート | 不可 | |
+| `@(negedge clk)`、`clk_i` のような別の名前のクロック | 可 | すべてのプロセスとプロパティが、トップの 1 つの入力の同じエッジを使う。検査器がそこから見つけるので、オプションは要らない |
+| 複数のクロック、両エッジ、クロックゲート | 不可 | |
 | `q <= d;`、`q[3:1] <= …;`、`q[i +: 4] <= …;`、`{q, r} <= …;` | 可 | ノンブロッキング代入だけ。右辺は更新前の値を読み、最後の有効な代入が優先される。連接では、添字がどの値でも同じビットに 2 回代入しないこと |
 | すべてのビットに駆動元があること | 必須 | 1 ビットでも残ると拒否する。別々のプロセスで駆動するビットは重ねられない |
 | `if`、`case`、`begin … end` | 可 | |
@@ -99,6 +99,23 @@
 | ループ変数 | 可 | ループの中でもモジュールでも宣言できる。ループの外では読めず、`trace` にも出ない |
 | `$display`、`$write`、`$strobe`、`$monitor` | 可 | 無視する |
 | `while`、`do`、`forever`、`#1` | 不可 | |
+
+## 関数とタスク
+
+関数とタスクの本体は、呼び出すたびに読み直します。
+
+| 書き方 | 扱い | 条件と補足 |
+|---|---|---|
+| `function logic [3:0] f(input logic [3:0] v);` | 可 | どの経路でも値を返すこと。引数は `input` だけ |
+| モジュールの信号を読む関数 | 条件付き | `always_comb` かクロック付きのプロセスから呼ぶときだけ。ほかの場所で使えるのは、引数、関数内の変数、定数に限る。`assign` と `always @*` では、引数でない信号が変わっても計算し直されず、アサーションではサンプルした値を読まないため |
+| `task t(input …, output …, inout …);`、`function void t(…);` | 可 | `always_comb`、クロック付きのプロセス、`initial` の中で、文として呼ぶ。出力は、`return` で抜けたときも含めて、最後に呼び出し元へ渡る |
+| タスクや `void` の関数から、モジュールの信号への代入 | 可 | 組合せ論理から呼ぶときは `=`、クロック付きのプロセスから呼ぶときは `<=` を使う。1 つのビットを駆動できるのは、ほかと同じく 1 つのプロセスだけ |
+| モジュールの信号を読むタスク | 条件付き | クロック付きのプロセスでは可。組合せ論理で読めるのは、そのブロックが先に代入した信号だけ。タスクの読む信号が変わっても、`always_comb` は動き直さないため。`void` の関数なら動き直す |
+| 出力の引数 | 可 | どの経路でも値を決めること。クロック付きのプロセスでは、ブロック内の変数で受け取る。受け取る側の添字は定数に限る |
+| `ones(a, 3)`、ループ内の `set(i, a[i]);` | 可 | 値の分かる引数は、本体で書き換えなければ、本体のループの回数、分岐、添字を決められる |
+| `void'(f(a));` | 可 | 何もしない |
+| package、子、interface の関数とタスク | 可 | modport の `import` を通してもよい |
+| `ref` の引数、再帰、本体の中の遅延とアサーション、`import "DPI-C"` | 不可 | |
 
 ## 非同期リセット
 
@@ -119,22 +136,23 @@
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| `logic [7:0] mem [0:3];`、`mem [4]` | 可 | 1 次元、256 ワードまで |
-| `mem[a] <= d;`、`mem[a]` の読み出し | 可 | アドレスの幅は自由。読み出しは更新前の値 |
+| `logic [7:0] mem [0:3];`、`mem [4]`、`mem [2][1:4]` | 可 | 何次元でもよく、合わせて 256 ワードまで |
+| `mem[a] <= d;`、`mem[i][j] <= d;`、`mem[a]` の読み出し | 可 | アドレスの幅は自由。読み出しは更新前の値 |
 | 範囲外のアドレス | 可 | 書き込みは無視し、読み出しは不明な値になる（[Q24](faq.ja.md#q24-メモリーの範囲外のアドレスはどう扱われますか)） |
 | 定数の添字が範囲外 | 不可 | |
+| `mem[i] <= row;`、`row = mem[i];` | 可 | 2 次元以上のメモリーの行。`i` は変数でもよい |
 | `logic [7:0] mem [4] = '{default: 0};`、`initial for (…) mem[i] = 0;` | 可 | 初期値がなければ、各ワードは任意の値から始まる |
 | `mem <= '{default: 0};`、`mem <= next;`、`mem[0:1] <= mem[2:3];` | 可 | 宣言した範囲が違っても、左端のワードから順に対応する |
 | `mem == other`、`en ? mem : other`、`$past(mem)`、`$stable(mem)` | 可 | 両側のワードの数と型をそろえる |
-| 2 次元以上のメモリー | 不可 | `logic [1:0][3:0][7:0] q` のようなパックド配列か、パックド型のワードを使う |
+| 256 ワードを超えるメモリー | 不可 | パラメーターを小さくする。`logic [511:0][7:0] mem` のような 4096 ビットまでのパックド配列でもよいが、検査は遅くなる |
 
-各ワードは `mem[0]` のような名前で `trace` に現れます。
+各ワードは `mem[0]` や `mem[1][3]` のような名前で `trace` に現れます。
 
 ## 階層
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| 子のインスタンス、`.clk`、`.*` | 可 | 子の `clk` はトップの `clk` に直接つなぐ |
+| 子のインスタンス、`.clk`、`.*` | 可 | 子のクロックはトップのクロックに直接つなぐ。`.aclk(clk)` のように、ポートの名前は違ってもよい。ただし `clk` という名前のポートは、クロックでなければならない |
 | 入力ポートへの式 `.d({a, b})` | 可 | |
 | 出力ポート `.q(w)` | 可 | `w` と幅、符号、範囲が同じなら 1 つの信号とみなし、親での名前で記録する |
 | `.q(bus[1:0])`、`.q({h, l})`、幅や符号の違う `.q(w)` | 可 | ポートからの `assign` と同じ。ポートは `u.q` の名前で記録する |
@@ -143,7 +161,18 @@
 | インスタンス配列 `leaf u[3:0](.a(bus), .q(w));` | 可 | 何次元でもよい。ポートと同じ幅の接続はすべての要素に渡り、それより広いベクターと配列は左端から順に分ける |
 | `bind leaf watch w(.clk, .q);` | 可 | `bind leaf : m.u …` のように、1 つのインスタンスにも付けられる。この形のパスはトップから始まるので、[再生ツール](../README.ja.md#反例と到達例を波形で確認する)のテストベンチの下では見つからない |
 | ほかのモジュールの信号の読み出し `u.q`、`u[2].mem[i]`、`m.a` | 可 | アサーションでも、子から上へも、パラメーターにも使える |
-| ほかのモジュールの信号への代入 | 不可 | ポートを使う |
+| ほかのモジュールの信号への代入 | 不可 | ポートか interface を使う |
+
+interface は、モジュールの間の信号をまとめたものです。
+
+| 書き方 | 扱い | 条件と補足 |
+|---|---|---|
+| `interface bus(input logic clk); … endinterface`、`bus b(.clk);` | 可 | パラメーター、論理、関数、タスク、アサーションを中に書ける。配列にも、ほかの interface の中にも置ける。レジスタは `b.valid` の名前で記録する |
+| 子のポート `bus.source b`、`bus b`、`interface b` | 可 | そのモジュールで `b.valid` の読み出しも代入もできる。1 つのビットを駆動できるのは、ほかと同じく 1 か所だけ |
+| インスタンス `b` を置いたモジュールでの `b.valid` | 可 | 読み出しも代入もできる |
+| `modport source(input ready, output valid);` | 可 | 信号、関数、タスクの名前だけを並べる。`.low(data[1:0])` の形は不可 |
+| トップモジュールのポートの interface | 不可 | インスタンスを置く小さなトップを書く |
+| 仮想 interface（`virtual`） | 不可 | |
 
 プロパティの名前は `left.ap_sample`、`lane[1].unit.u.copy` のように、トップからの相対名になります。
 
@@ -151,37 +180,45 @@
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| 名前付きの `assert`、`assume`、`cover property` | 可 | モジュール直下に置き、`@(posedge clk)` を書くか既定のクロックを使う |
-| `a \|-> b`、`a \|=> b` | 可 | `assert` と `assume` だけ |
+| 名前付きの `assert`、`assume`、`cover property`、`cover sequence`、`restrict property` | 可 | モジュール直下に置き、`@(posedge clk)` を書くか既定のクロックを使う。`restrict` は `assume` と同じ扱い |
+| `a \|-> b`、`a \|=> b` | 可 | `assert` と `assume` だけ。`b` は、別の含意も含めてどのプロパティでもよい |
 | `##2`、`a[*3]`、`(a ##1 b)[*2]` | 可 | 前件と後件は各 256 条件まで、全体で 256 サンプルまで |
-| `##[1:3]`、`a[*1:3]` | 可 | 上限が要る。反復は 1 回から。一致の仕方は、前件と後件で各 256 通りまで |
-| シーケンスどうしの `or`、`and`、`intersect`、`within`、`a throughout s` | 可 | 同じ上限に数える |
-| `not s` | 条件付き | `assert` と `assume` のプロパティ全体で、`s` がシーケンスのとき |
-| `##[1:$]`、`a[*0:2]`、`a[->1]`、`a[=1]`、`first_match` | 不可 | |
-| `until`、`s_eventually`、`nexttime`、`implies`、`iff`、`if`、プロパティどうしの演算 | 不可 | |
+| `##[1:3]`、`a[*0:3]` | 可 | 上限が要る。一致の仕方は、前件と後件で各 256 通りまで。0 回の反復はサンプルを使わず、それだけを `\|=>` の前には置けない |
+| シーケンスに使う `or`、`and`、`intersect`、`within`、`a throughout s`、`first_match(s)` | 可 | 同じ上限に数える |
+| `not p`、`p and q`、`p or q`、`p implies q`、`p iff q` | 可 | `assert` と `assume` だけ。中にはどのプロパティも書ける。場合分けは、プロパティ全体で 256 通りまで |
+| `if (a) p else q`、`case (d) 0: p; default: q; endcase` | 可 | 同上。条件はプロパティの始まりのサンプルで読む |
+| `nexttime p`、`nexttime[2] p`、`always [1:3] p`、`eventually [1:3] p`、`s_` の付いた形 | 可 | 同上 |
+| `always p`、`always [2:$] p`、`p until a`、`p until_with a` | 可 | 同上。`a` は 1 サンプルの条件 |
+| `s #-# p`、`s #=# p` | 可 | `cover` では `p` がシーケンスのときだけ |
+| `strong(s)`、`weak(s)` | 可 | クロックが止まることはないので、ここでは同じ意味になる。`strong` には、`not` の直後を除いて上限が要る |
+| `##[1:$]`、`a[*0:$]`、`a[->2]`、`a[=2]`、`##[+]` や `a[*]` などの短い形 | 条件付き | 有界検査で使える。後件では、`a[*1:$] ##1 b` のように、失敗することがありうる形だけ。1 つのシーケンスの状態は 256 個まで。覚えるサンプルごとに 1 個が必要で、`intersect` などで組み合わせると、その積まで増えることがある。`a[->2]` と `a[=2]` の `a` では、宣言した範囲の外を指しうる添字を使えない |
+| `s_until`、`s_eventually p`、`strong(##[1:$] a)`、`not always p` | 不可 | 終わりのない経路でしか反証できない |
+| `accept_on`、`reject_on` | 不可 | |
 | `$past(q)`、`$rose`、`$fell`、`$stable`、`$changed` | 条件付き | 入れ子は不可。前のサンプルが必ずある位置で使う |
 | `$past(q, 3)` | 条件付き | `1 ##3 1 \|-> …` のように、その数のサンプルの後で使う。即時の検査では不可 |
 | `sequence s(a); … endsequence`、`property p(a); … endproperty` | 可 | 引数、クロック、`disable iff` も書ける。変数と再帰は不可 |
-| `default clocking @(posedge clk); endclocking` | 可 | ブロックに信号を書かないこと |
+| `default clocking @(posedge clk); endclocking` | 可 | `cb.valid` のような、クロッキングブロックの信号は使えない |
 | `disable iff`、`default disable iff` | 可 | 条件は入力とレジスタを読める。細かい規則は [Q27](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) |
 | `else $error("…");` | 可 | 文字列 1 つだけ。実行はしない |
-| 即時の `assert`、`assume`、`cover` | 可 | `@(posedge clk)` の中だけ。選ばれた分岐で、更新前の値を調べる。名前付きブロックの名前はラベルに含まれる |
+| 即時の `assert`、`assume`、`cover` | 可 | クロックエッジで動くプロセスの中だけ。選ばれた分岐で、更新前の値を調べる。名前付きブロックの名前はラベルに含まれる |
 | `always_comb` の即時アサーション、`assert #0`、`assert final` | 不可 | |
 | 名前のないアサーション | 不可 | |
-| `restrict`、成功時の処理 | 不可 | |
+| 成功時の処理 | 不可 | |
 
 `$rose` と `$fell` は最下位ビットを、`$stable` と `$changed` は値全体を比べます。即時の検査で `$past` を使うときは、`if (past_valid)` のように、初期値からサンプル 0 で偽と分かる条件の中に置きます。
 
 `assert` と `assume` は、それぞれの条件を必要なサンプルで調べます。`cover` は、列全体が一致したサンプルで到達とします。
 
-何通りかの仕方で一致するシーケンスには、次の規則があります。
+何通りかの仕方で一致するシーケンスとプロパティには、次の規則があります。
 
 | 位置 | 規則 |
 |---|---|
 | 後件 | 1 通りでも一致すればよい。どの仕方でも一致できなくなった最初のサンプルで失敗する。`req \|-> ##[1:3] ack` なら `req` の 3 サンプル後 |
 | 前件 | 一致した仕方ごとに、後件を調べる |
 | `cover` | 最初に一致したサンプルで到達とする |
-| `--antecedents` | 後件の最も長い仕方が範囲内で終わるとき、前件に到達したと数える |
+| `not s` | `s` に上限がなくても、`s` が最初に一致したサンプルで失敗する |
+| そのほかのプロパティ | この後の値によらず偽と決まった、最初のサンプルで失敗する |
+| `--antecedents` | いちばん外側の含意の前件を数える。後件の最後の検査が範囲内にあるとき、到達したと数える |
 
 `disable iff` の条件には、次の規則があります。
 
@@ -189,7 +226,8 @@
 |---|---|
 | 同じサンプルで終わるプロパティ | 入力とレジスタを読む式なら自由に書ける |
 | 複数サンプルにわたる `assert` と `cover` | 入力かレジスタを 1 つだけ読む項の論理和。`always_comb` の信号は不可。レジスタは 1 回の代入で次の値になること |
-| `assume` | 1 サンプルで終わるものだけに付けられる |
+| 上限のないもの | 複数サンプルにわたるときと同じ |
+| 複数サンプルにわたる `assume` | 同じ。さらに、条件が読む入力は 1 ビットに限る。探索は、[これらの入力のパルス](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか)がサンプルの間にある場合も調べる |
 | `default disable iff` | 条件を明示していない並行プロパティに適用する。即時アサーションには影響しない |
 | `--antecedents` | 取り消されなかった検査の前件だけを数える |
 
@@ -202,8 +240,11 @@
 | 対象 | `assert` と `cover` のすべて | 指定した `assert` | 指定した `assert` か `cover` 1 つ |
 | ベクターとメモリー | 可 | 可 | 不可（信号もワードも 1 ビットだけ） |
 | `disable iff`、非同期リセット | 可 | 可 | 不可 |
-| 後のサンプルに及ぶ仮定 | 可 | 不可 | 不可 |
-| 前件の始まりから後件までの長さ | 256 サンプルまで | 1 通りだけ。後件の条件がすべて同じサンプルか、すべて次のサンプル | 1 通りだけで、同じサンプルか、次のサンプル |
+| 後のサンプルに及ぶ仮定 | 可 | 可 | 不可 |
+| 上限のないシーケンス、`until`、プロパティの中の `always p` | 可 | 可 | 不可 |
+| 前件の始まりから後件までの長さ | 256 サンプルまで | 256 サンプルまで | 1 通りだけで、同じサンプルか、次のサンプル |
+
+最後の 3 行の形では、証明のために[試行が見たことを覚えるレジスタ](unbounded-proofs.ja.md#覚えておくことが要る仮定とアサーション)を加えます。そのプロパティに `disable iff` があるとき、証明では、条件の各項が `rst`、`!ready`、`en == 0` のように入力を定数と比べる形でなければなりません。`{rst, 1'b0} == 2` のような式は `a proof cannot follow the inputs of this disable iff between samples` で拒否します。
 
 ## 拒否されたときの書き換え方
 
@@ -225,17 +266,21 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `assign y[0] = a;` と `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` と `assign y = {r, a};` |
 | 変数 `i` を使う `{c, q[i]} = …;` | `expected a constant index in a concatenation` | `t = …;`、`c = t[1];`、`q[i] = t[0];` |
 | 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |
+| `module sink(bus.sink b);` をトップにする | `expected no interface as a port of the top module` | `module top(input logic clk, valid);` に `bus b(.clk);`、`assign b.valid = valid;`、`sink s(b);` を書く |
 | `always_ff` のレジスタへの `initial q = 0;` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
-| `logic [7:0] mem [2][4];` への `mem[i][j] <= d;` | `expected a memory with one dimension` | `logic [3:0][7:0] mem [2];` |
-| 信号 `b` を読む関数 | `a function may use only its arguments …: b` | `b` を引数で渡す |
+| `logic [7:0] mem [512];` への `mem[a] <= d;` | `at most 256 memory words` | `logic [511:0][7:0] mem;` |
+| 信号 `b` を読む関数を `assign` で呼ぶ | `a function may use only its arguments …: b` | `b` を引数で渡すか、`always_comb` から呼ぶ |
+| 信号 `b` を読むタスクを `always_comb` で呼ぶ | `a task in combinational logic may read only …: b` | `task` を `function void` にするか、`b` を引数で渡す |
+| `always_ff` の `t(q);` で、レジスタ `q` に出力を受け取る | `in a clocked process a task can only return variables …` | タスクの中で `q <= v;` とするか、`logic v; t(v); q <= v;` と書く |
 | `while (…)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
-| `req \|-> ##[1:$] ack` | `expected a delay or repetition count with an upper bound …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
-| `a[*0:1] ##1 b` | `empty sequence is not supported` | `b or (a ##1 b)` |
+| `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
+| `req \|-> s_eventually ack`、`busy s_until ack` | `only a path without an end can break this property …` | 同上。有界検査で反証できる部分だけなら `busy until ack` |
+| `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | `rst` だけにするか、`rst \|\| flush` のような論理和にする |
 

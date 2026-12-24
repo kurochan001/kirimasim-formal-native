@@ -82,13 +82,27 @@ struct Mux {
 struct Unknown {
     std::size_t read;
 };
+// The value that the operand had "back" samples earlier, and false before sample "first".
+struct Since {
+    ExprId operand;
+    int back, first;
+};
+// The condition of a disable iff does not cancel an attempt at this sample, or between the
+// last one and this one if the attempt did not start here.
+struct Calm {
+    ExprId condition;
+    bool readsState, start;
+};
 struct Expr {
     BitType type;
-    std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux, Unknown> value;
+    std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux, Unknown, Since,
+                 Calm>
+        value;
 };
 
-// Calls the function with each direct operand.
-template <typename F> void eachOperand(const Expr &expr, F visit) {
+// Calls the function with each direct operand. It can change those of an expression that is
+// not constant.
+template <typename E, typename F> void eachOperand(E &expr, F visit) {
     if (auto u = std::get_if<Unary>(&expr.value)) {
         visit(u->operand);
     } else if (auto b = std::get_if<Binary>(&expr.value)) {
@@ -98,12 +112,16 @@ template <typename F> void eachOperand(const Expr &expr, F visit) {
         visit(s->operand);
         if (s->index) visit(s->index->selector);
     } else if (auto c = std::get_if<Concat>(&expr.value)) {
-        for (auto part : c->parts)
+        for (auto &part : c->parts)
             visit(part);
     } else if (auto m = std::get_if<Mux>(&expr.value)) {
         visit(m->condition);
         visit(m->yes);
         visit(m->no);
+    } else if (auto since = std::get_if<Since>(&expr.value)) {
+        visit(since->operand);
+    } else if (auto calm = std::get_if<Calm>(&expr.value)) {
+        visit(calm->condition);
     }
 }
 
@@ -159,6 +177,9 @@ struct Property {
     bool disableReadsState = false;
     // "file:line:column" of the label, for messages.
     std::string position = {};
+    // The first condition covers all samples before it, as in a ##[1:$] b |-> c. It already
+    // contains the disable condition.
+    bool open = false;
     // "not" of a sequence has the sequence as its left-hand side, which must never match.
     bool negated = false;
     // Attempts of other lengths under the same label. With a ##[1:3] b |-> c there are three
@@ -171,6 +192,21 @@ struct Property {
         for (const auto &other : others)
             result = std::min(result, other.firstCheck());
         return result;
+    }
+
+    // The first sample from which every attempt that started in time has all of its checks.
+    int lastDue() const {
+        int result = duration();
+        for (const auto &other : others)
+            result = std::max(result, other.duration());
+        return result;
+    }
+
+    // Whether some check depends on more than one sample.
+    bool isDelayed() const {
+        return std::ranges::any_of(attempts(), [](const Property *attempt) {
+            return attempt->open || attempt->duration() > 0;
+        });
     }
 
     // The property itself and the others.
@@ -202,6 +238,11 @@ struct CombinationalCycle : std::invalid_argument {
 
 struct Model {
     std::string top;
+    // The clock is no input of the model. Each sample is one of its edges.
+    struct Clock {
+        std::string name = "clk";
+        bool rising = true;
+    } clock;
     std::map<std::string, BitType> inputs, states;
     // The dimensions of a signal with several of them, from the left. "width" is the number
     // of bits that an index selects.
@@ -232,6 +273,11 @@ struct Model {
     // The bits of a constant, lowest first. Nothing for unusual constant expressions.
     std::optional<std::vector<bool>> constantBits(ExprId id) const;
     std::set<std::string> wiresOf(ExprId id) const;
+    // The inputs that the value depends on without a register in between.
+    std::set<std::string> inputsOf(ExprId id) const;
+    // The inputs that can change for a moment between two samples. Such a pulse can reset a
+    // register, and it can release the environment from an assumption over several samples.
+    std::set<std::string> pulsingInputs() const;
     // The levels of which at least one is present exactly if a one-bit expression
     // has the given value. Nothing if no such list exists.
     std::optional<std::vector<BitLevel>> levels(ExprId id, bool value) const;
@@ -244,6 +290,8 @@ struct Model {
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<AsyncReset> resets;
+    // Registers that only a proof has. No reset and no disable iff reads them.
+    std::set<std::string> helpers;
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
 
@@ -255,12 +303,10 @@ struct Model {
         auto it = inputs.find(name);
         return it == inputs.end() ? states.at(name) : it->second;
     }
-    // The first property of each kind, or null.
+    // The first property of each kind, or null. An open one reads all earlier samples.
     const Property *delayedAssumption() const {
         for (const auto &p : properties)
-            if (p.kind == Property::Assume)
-                for (auto attempt : p.attempts())
-                    if (attempt->duration() > 0) return &p;
+            if (p.kind == Property::Assume && p.isDelayed()) return &p;
         return nullptr;
     }
     const Property *disabled() const {

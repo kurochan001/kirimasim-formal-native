@@ -16,8 +16,8 @@ class Encoder {
     std::vector<Update> updates;
     std::vector<AsyncReset> resets;
     std::vector<const Property *> assumptions;
-    // Inputs that reset a register anywhere. Their pulses also cancel checks in a cone
-    // without such a register.
+    // Inputs with pulses anywhere in the design. These also cancel checks in a cone without
+    // the register that they reset.
     std::set<std::string> pulsing;
 
     // The terms of one sample. "users" counts the calls that are building terms for it.
@@ -31,6 +31,7 @@ class Encoder {
     z3::expr encode(ExprId id, int t) const;
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
     z3::expr matches(const Sequence &sequence, int last) const;
+    void addCalm(z3::expr &result, const Calm &calm, int t) const;
     using States = std::map<std::string, z3::expr>;
     // Register values after the edge at a sample. If registers drive resets, the
     // assigned values can differ from those once the resets have acted.
@@ -45,7 +46,7 @@ class Encoder {
     z3::expr written(const std::string &name, const std::vector<unsigned> &cuts, int t) const;
     void write(States &states, const Update &update, const z3::expr &guard, int t) const;
     void settle(States &states, int t) const;
-    Edge edge(int t) const;
+    Edge edge(int t, bool helpers = true) const;
     // The term for a sample with the registers at other values.
     z3::expr with(const States &states, const z3::expr &term, int t) const;
 
@@ -76,6 +77,9 @@ class Encoder {
     const std::set<std::string> &resetInputs() const { return pulsing; }
     // The input visits its other level and returns between samples t - 1 and t.
     z3::expr pulse(const std::string &input, int t) const;
+    // An attempt that starts at sample 0 fails, on a path that is legal up to that check.
+    // The path has to reach sample "lastDue" of the assertion.
+    z3::expr failsFrom(const Property &property) const;
     Trace trace(const z3::model &solution, int end) const;
     std::vector<Pulse> pulses(const z3::model &solution, int end) const;
     std::vector<UnknownRead> unknownReads(const z3::model &solution, int end) const;

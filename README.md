@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 45 local tests covering smoke cases, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, selections outside the declared range, packed structures and arrays, unpacked arrays, combinational logic, operators in nested expressions, functions, loops and variables of blocks, assignments to parts of a vector, the place named by a rejection, designs with several independent parts, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, sequences of several lengths, named sequences and properties, first values, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export, small benchmark circuits and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 51 local tests covering smoke cases, names and edges of the clock, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, selections outside the declared range, packed structures and arrays, unpacked arrays, combinational logic, operators in nested expressions, functions, tasks, loops and variables of blocks, assignments to parts of a vector, the place named by a rejection, designs with several independent parts, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, sequences of several lengths, named sequences and properties, first values, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export, small benchmark circuits and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -204,7 +204,7 @@ build/kirimasim-formal-native --k-induct ap_safe guard 2 ../kirimasim-formal-tes
 cat out-k/k-induction.json
 ```
 
-In `k-induction.json`, `checks.base` checks K observations from the initialized design starting at `first_sample` (0 or 1). The independent `checks.step` starts in an arbitrary state and looks for K successful observations followed by a failure. No state may repeat on this path up to the first frame that the failing check reads.
+In `k-induction.json`, `checks.base` checks K observations from the initialized design starting at `first_sample`, the first sample at which every assertion can have finished an attempt. The independent `checks.step` starts in an arbitrary state and looks for K successful observations followed by a failure. No state may repeat on this path up to the first frame that the failing check reads.
 
 An assertion is often true but not inductive by itself. Add the assertions that support it, as for the handbook's FIFO here. The base then checks all of them. The step assumes all of them at the K successful observations and looks for a failure of each one in turn.
 
@@ -214,7 +214,7 @@ build/kirimasim-formal-native --k-induct ap_flags --k-induct ap_count fifo_forma
 
 With several labels, `targets` holds the `id` and `checks` of each assertion in place of `target` and `checks`. An `UNSAT` step relies on the other assertions, so only `ALL_UNSAT` for the whole report counts. The assertion with a `SAT` step is the one to strengthen or support.
 
-The registers and memory words that the failing assertion depends on define a state, together with those of every assumption that shares a signal with it. Inputs, reset pulses, values read outside a memory and unrelated registers do not. For a check that uses history, `step_history_samples` is 1. The step trace then has K+2 frames, starting with one frame of history, and only its last frame may repeat a state. For `1'b1 |=> P` with a current-frame P, the step needs no history unless the assertion has a `disable iff` condition. `reset_pulses` and `unknown_reads` list the pulses and the reads outside a memory that a path needs.
+The registers and memory words that the failing assertion depends on define a state, together with those of every assumption that shares a signal with it. Inputs, reset pulses, values read outside a memory and unrelated registers do not. If the longest assertion spans D+1 samples, `step_history_samples` is D. The step trace then has D+K+1 frames, starting with D frames of history, and no state may repeat in its first K+1. For `1'b1 ##N P` with a current-frame P, the step needs no history unless the assertion has a `disable iff` condition. `reset_pulses` and `unknown_reads` list the pulses and the reads outside a memory that a path needs.
 
 | Result | Exit code | Meaning |
 | --- | --- | --- |
@@ -230,7 +230,7 @@ This experimental mode does not check certificates externally or issue the share
 
 ### Search for an invariant (experimental)
 
-`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` looks for a reason why an assertion holds at every sample. It needs neither K nor supporting assertions and accepts the same assertions as `--k-induct`. For the FIFO above, `ap_flags` alone has a `SAT` step for every K up to 8. The search proves it, because `count == reference_count` holds in every state after the reset.
+`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` looks for a reason why an assertion holds at every sample. It needs neither K nor supporting assertions and accepts the same assertions as `--k-induct`. Both add [registers](docs/unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory) for assumptions over several samples and for assertions without an upper bound, and list them in `helpers`. For the FIFO above, `ap_flags` alone has a `SAT` step for every K up to 8. The search proves it, because `count == reference_count` holds in every state after the reset.
 
 ```bash
 build/kirimasim-formal-native --find-invariant ap_flags fifo_formal fifo.sv out-inv
@@ -294,14 +294,15 @@ Unsupported syntax is rejected with exit code 2 before solving. It is never igno
 
 | Area | Accepted | Main limits |
 | --- | --- | --- |
-| [Types and ports](docs/supported-syntax.md#modules-and-types) | Integral types and packed arrays, structures and unions of 1–4096 bits, `enum`, integral parameters, packages | One top and one `clk`. No unpacked structures |
-| [Expressions](docs/supported-syntax.md#expressions) | Arithmetic, shifts, comparisons, `inside`, logical and bitwise operations, concatenation, bit and part selects with any index, functions | Division only by constants. No X or Z. A function reads only its arguments |
+| [Types and ports](docs/supported-syntax.md#modules-and-types) | Integral types and packed arrays, structures and unions of 1–4096 bits, `enum`, integral parameters, packages | One top and one clock, with any name and either edge. No unpacked structures |
+| [Expressions](docs/supported-syntax.md#expressions) | Arithmetic, shifts, comparisons, `inside`, logical and bitwise operations, concatenation, bit and part selects with any index | Division only by constants. No X or Z |
 | [Combinational logic](docs/supported-syntax.md#combinational-logic) | `assign`, `always_comb`, `if`, `case`, `casez`, `for`, `foreach`, `break`, variables of a block, arrays | One driver for each bit. No latches or loops |
 | [Clocked logic](docs/supported-syntax.md#clocked-logic) | Nonblocking assignments at `@(posedge clk)`, partial updates | Every bit needs a driver |
+| [Functions and tasks](docs/supported-syntax.md#functions-and-tasks) | Outputs, assignments to signals, calls in `always_comb`, clocked processes and assertions | In `assign` and in assertions a function reads only its arguments. No recursion |
 | [Asynchronous reset](docs/supported-syntax.md#asynchronous-reset) | One per process, from inputs and register bits | None that needs several signals at once |
-| [Memories](docs/supported-syntax.md#memories) | One dimension, up to 256 words, initial values, assignments to the whole array | No second dimension |
-| [Hierarchy](docs/supported-syntax.md#hierarchy) | Child instances and arrays of them with any connection, open outputs, `generate`, `bind`, reading `u.q` | No assignments to signals of another module |
-| [Assertions](docs/supported-syntax.md#assertions) | `\|->`, `\|=>`, `##N`, `##[1:3]`, `[*M]`, `throughout` and similar, `$past` and similar, named sequences and properties, `disable iff`, immediate assertions | No sequences without an upper bound, no `until`, no assertions without a label |
+| [Memories](docs/supported-syntax.md#memories) | Any number of dimensions, up to 256 words in all, initial values, assignments to rows and to the whole array | Larger ones only as packed arrays |
+| [Hierarchy](docs/supported-syntax.md#hierarchy) | Child instances and arrays of them with any connection, open outputs, `generate`, `bind`, reading `u.q`, interfaces with modports | No assignments to signals of another module, no interface as a port of the top |
+| [Assertions](docs/supported-syntax.md#assertions) | `\|->`, `\|=>`, `##N`, `##[1:$]`, `[*M]`, `[->2]`, `throughout` and similar, `not`, `if`, `until` and similar, `$past` and similar, named sequences and properties, `disable iff`, immediate assertions | No `s_eventually` and no consequent that can wait forever, no assertions without a label |
 
 Keep these points in mind when you read a verdict.
 

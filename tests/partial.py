@@ -367,9 +367,12 @@ def generated(exe, rng, sim):
 SKIPPED = []
 
 
-def simulate(sim, rng, source, width, table):
+def simulate(sim, rng, source, width, table, registers=None):
+    """Compare the outputs, and perhaps also the registers after a clock edge."""
     rows = rng.sample(list(table), len(table))
-    steps = "\n".join(f"    x = 3'd{x}; y = 2'd{y}; #1 $display(\"ROW %b\", all);" for x, y in rows)
+    edge = ' clk = 1; #1 $display("REG %b", dut.all_q); clk = 0;' if registers else ""
+    steps = "\n".join(f"    x = 3'd{x}; y = 2'd{y}; #1 $display(\"ROW %b\", all);{edge}"
+                      for x, y in rows)
     bench = f"""
 module tb;
   logic clk = 0;
@@ -395,6 +398,9 @@ endmodule
         # A value may be given as text if some of its bits are X.
         wanted = [v if isinstance(v, str) else f"{v:0{width}b}" for v in map(table.get, rows)]
         check(r.returncode == 0 and got == wanted, (source, r, got, wanted))
+        if registers:
+            got, wanted = re.findall(r"REG ([01xz]+)", r.stdout), [registers[row] for row in rows]
+            check(got == wanted, (source, r, got, wanted))
 
 
 ADDER = """module m(input logic clk, input logic [3:0] a, b, input logic ci);

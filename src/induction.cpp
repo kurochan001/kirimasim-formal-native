@@ -125,8 +125,8 @@ Candidate candidate(Model &model, std::string_view label,
         throw std::invalid_argument("induction does not support asynchronous reset");
     if (!model.outsideReads.empty())
         throw std::invalid_argument("induction requires addresses inside each memory");
-    if (!target->others.empty() || target->duration() > 1 || target->lhs.size() > 1 ||
-        target->rhs.size() != 1 ||
+    if (!target->others.empty() || target->open || target->duration() > 1 ||
+        target->lhs.size() > 1 || target->rhs.size() != 1 ||
         (target->duration() && target->lhs.empty()))
         target->reject("induction requires a simple assertion or cover");
     if (model.hasVectors()) throw std::invalid_argument("induction requires scalar signals");
@@ -181,16 +181,14 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
         solver.add(!encoder.eval(predicate, 1));
     });
     for (const auto *target : targets) {
-        const int end = target->duration();
+        const int end = target->lastDue();
         result.exclusions.push_back(check(end, [&](auto &solver) {
             solver.add(holds);
             encoder.startAnywhere(solver);
             encoder.assume(solver, 0);
-            if (end) {
-                encoder.transition(solver, 0);
-                encoder.assume(solver, 1);
-            }
-            solver.add(encoder.goal(*target, end));
+            for (int t = 0; t < end; ++t)
+                encoder.transition(solver, t);
+            solver.add(encoder.failsFrom(*target));
         }));
     }
     return result;
@@ -202,7 +200,7 @@ CheckedCandidate checkCandidate(const Model &model, const Candidate &candidate,
     result.checks = induct(model, {&candidate.target}, candidate.predicate, budget);
     if (!result.checks.allUnsat()) return result;
     const Property fact{Property::Assert, "", {}, {{0, candidate.predicate}}};
-    result.paths = legalPaths(model, {&fact}, budget);
+    result.paths = legalPaths(model, {&fact}, 0, budget);
     const int end = result.paths->firstIllegal;
     if (end < 0) return result;
 

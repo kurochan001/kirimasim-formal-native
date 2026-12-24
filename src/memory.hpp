@@ -15,27 +15,45 @@ ExprId selects(Model &model, ExprId address, std::int64_t index);
 // The word for each bit pattern of the address, as a balanced tree of multiplexers.
 ExprId choose(Model &model, ExprId address, std::vector<ExprId> words);
 
-// A constant selection contains a single word. Dynamic selections are indexed
-// by the raw address bits, including the sign bit for signed addresses.
-struct Words {
+// One index of a memory word.
+struct Subscript {
+    int lower, upper; // The declared range.
+    std::variant<int, ExprId> value;
+};
+
+// The words that the indices of an access can select. One word if all of them are constant.
+class Words {
+  public:
+    // The words in the order of the variable indices, the last of which changes first.
     std::vector<std::string> names;
-    std::optional<ExprId> address;
-    // The index of each name in "names". Empty if they follow the bit patterns of the address.
-    std::vector<int> indices = {};
-    // Set if some addresses select no word. Such a write has no effect and such a read
-    // returns an unknown value.
-    bool incomplete = false;
-    std::string memory = {};
-    BitType type = {1, false};
 
     static std::string name(const std::string &base, int index);
-    static Words indexed(const Model &model, const std::string &base, int lower, int upper,
-                         ExprId address);
+    static Words indexed(const Model &model, const std::string &base,
+                         const std::vector<Subscript> &subscripts);
     ExprId read(Model &model) const;
     ExprId enable(Model &model, ExprId guard, unsigned position) const;
 
   private:
-    ExprId selects(Model &model, unsigned position) const;
+    struct Choice {
+        ExprId address;
+        // The indices that the address can select, perhaps none. Not set if every bit pattern
+        // of the address, including the sign bit, selects a word. The words then follow the
+        // bit patterns.
+        std::optional<std::vector<int>> indices;
+        unsigned count;
+        // Set if some addresses select no word. Such a write has no effect and such a read
+        // returns an unknown value.
+        bool incomplete;
+        // How many words follow each other with the same index.
+        std::size_t stride = 1;
+    };
+    std::string memory;
+    BitType type;
+    std::vector<Choice> choices;
+
+    ExprId selects(Model &model, const Choice &choice, unsigned position) const;
+    ExprId pick(Model &model, std::size_t dimension, std::size_t first,
+                std::optional<ExprId> unknown) const;
 };
 
 } // namespace native::frontend

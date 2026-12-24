@@ -181,11 +181,10 @@ def directed(exe):
         invoke(exe, simple, 1, None, extra=extra)
     for k in (0, -1, 256, "1x"):
         invoke(exe, simple, k, None)
-    for text in (simple.replace("!q", "x |=> ##1 q"), simple.replace("!q", "q[*2]"),
-                 simple.replace("!q", "1'b1 ##1 !q"), simple.replace("assert", "cover"),
-                 simple.replace("endmodule",
-                                "a: assume property (@(posedge clk) x |=> q); endmodule")):
-        invoke(exe, text, 2, None)
+    for prop, status in (("x |=> ##1 q", "BASE_FAILED"), ("q[*2]", "BASE_FAILED"),
+                         ("x |=> ##1 !q", "ALL_UNSAT"), ("1'b1 ##1 !q", "ALL_UNSAT")):
+        invoke(exe, simple.replace("!q", prop), 1, status)
+    invoke(exe, simple.replace("assert", "cover"), 2, None)
     invoke(exe, simple, 1, None, label="unknown")
 
 

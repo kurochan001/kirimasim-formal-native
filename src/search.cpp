@@ -93,7 +93,9 @@ class BoundShortcut {
     bool staysClear(const Group &group) {
         auto late = [](const Target *target) {
             return std::ranges::any_of(target->p.attempts(),
-                                       [](auto attempt) { return attempt->duration() > 1; });
+                                       [](auto attempt) {
+                                           return attempt->open || attempt->duration() > 1;
+                                       });
         };
         if (std::ranges::any_of(group.open, late)) return false;
         Encoder encoder(model, ctx, &group.cone);
@@ -243,7 +245,7 @@ class Search {
             if (mode == SearchMode::Antecedents) {
                 due = target->p.duration();
                 for (auto attempt : target->p.attempts())
-                    due = std::min(due, attempt->duration());
+                    if (!attempt->lhs.empty()) due = std::min(due, attempt->duration());
             }
             auto reached = t < due ? false : reaches(group, *target, t);
             if (reached) {

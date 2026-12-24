@@ -321,11 +321,11 @@ def rejected(exe):
     fails("sequence s; @(posedge a) b; endsequence "
           "p: assert property (@(posedge clk) a |=> s);", "only @(posedge clk) is supported")
     fails("p: assert property (a |=> q);", "explicit property clock required")
-    fails("default clocking cb @(negedge clk); endclocking" + goal,
+    fails("default clocking cb @(negedge clk); endclocking p: assert property (a |=> q);",
           "only @(posedge clk) is supported")
-    fails("default clocking cb @(posedge clk); input a; endclocking" + goal,
-          "a clocking block cannot have signals")
-    fails("sequence s; a ##[1:$] b; endsequence p: cover property (@(posedge clk) s);",
+    fails("default clocking cb @(posedge clk); input a; endclocking p: assert property (cb.a);",
+          "expected a signal in the top module or its instances: a")
+    fails("sequence s; a ##[1:300] b; endsequence p: cover property (@(posedge clk) s);",
           "expected a delay or repetition count with an upper bound")
     fails("p: assert property (@(posedge clk) 1 |=> $past(d, 2) == d);",
           "$past requires 2 previous samples, but only 1 is certain here")
@@ -356,8 +356,7 @@ def rejected(exe):
     fails("logic t; initial t = 0;" + goal, "undriven state bit: t")
     fails("logic [3:0] t; integer i = 0; initial begin $display(\"%d\", i++); t = 0; end" + tail,
           "unsupported call of $display")
-    fails("task go; endtask logic t; always_comb begin t = a; go(); end" + goal,
-          "unsupported call of go")
+    fails("logic t; always_comb begin t = a; $finish; end" + goal, "unsupported call of $finish")
     fails("logic t [2] = '{1'b0, 1'bx}; always_ff @(posedge clk) t[a] <= b;" + goal, "X/Z")
 
 

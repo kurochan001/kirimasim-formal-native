@@ -255,6 +255,50 @@ endmodule
             check(f"sample 0 {name} " in error.stderr, error)
 
 
+def tables(args, tmp):
+    """Memories with two and three dimensions in an instance, with the paths of their words."""
+    source = tmp / "tables.sv"
+    source.write_text("""module table_of(input logic clk, input logic [1:0] i, input logic [2:0] j,
+                input logic go, input logic [3:0] d, output logic [3:0] o);
+  logic [3:0] mem [0:2][5:1];
+  logic [0:1] bits [-1:0][2][1];
+  wire [3:0] one = mem[2][5]; wire [1:0] two = bits[-1][0][0];
+  always @(posedge clk) begin
+    if (go) mem[i][j] <= d;
+    if (!go) mem[0][3:2] <= '{d, 4'd1};
+    mem[1] <= mem[0];
+    bits[-1] <= bits[0]; bits[0][i[0]][0] <= d[1:0];
+    o <= mem[i][2];
+  end
+endmodule
+module tables(input logic clk, input logic [1:0] i, input logic [2:0] j, input logic go,
+              input logic [3:0] d, output logic [3:0] o);
+  table_of u(.*);
+  wire [3:0] one = u.one; wire [1:0] two = u.two;
+  seen: cover property (@(posedge clk) one == 9 && two == 1 && o == 4 && go
+    ##1 one == 6 && two == 2 && o == 7 ##1 two == 2 && o == 11 && !go ##1 1 ##1 o == 1);
+endmodule
+""")
+    result = subprocess.run([args.native, "--details", "tables", "6", source, tmp / "tables"],
+                            text=True, capture_output=True, timeout=30)
+    check(result.returncode == 0, result)
+    report = tmp / "tables" / "report.json"
+    signals = json.loads(report.read_text())["signals"]
+    words = [name for name, meta in signals.items() if meta["kind"] == "state" and "[" in name]
+    check(len(words) == 19 and {"u.mem[0][1]", "u.mem[2][5]", "u.bits[-1][1][0]"} <= set(words),
+          signals)
+    deposit = [arg for name in [*words, "o"] for arg in ("--deposit", name)]
+    invoke(report, "seen", tmp / "tables" / "export", *deposit)
+    compiles(args.native, source, tmp / "tables" / "export")
+    if args.sim:
+        sim = ["--sim", args.sim, "--source", source]
+        invoke(report, "seen", tmp / "tables" / "simulation", *sim, *deposit)
+        others = [arg for name in [*words, "o"] if name != "u.mem[2][5]"
+                  for arg in ("--deposit", name)]
+        error = invoke(report, "seen", tmp / "tables" / "without", *sim, *others, code=1)
+        check("sample 0 u.mem[2][5] " in error.stderr, error)
+
+
 def packed_types(args, tmp):
     """Structures, unions and arrays of several dimensions as ports and registers.
 
@@ -380,6 +424,7 @@ def main():
         invariant_replay(args, tmp)
         deposit_types(args, tmp)
         packed_types(args, tmp)
+        tables(args, tmp)
         child_memory(args, tmp)
         instance_array(args, tmp)
         child = tmp / "child.sv"

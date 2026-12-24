@@ -88,7 +88,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `properties` | Always | One result per goal, see the next table |
 | `status` | Always | Overall verdict |
 | `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
-| `signals` | If a signal is wider than one bit, or details | [Signal table](#signal-table-limits-and-versions) |
+| `signals`, `clock` | If a signal is wider than one bit, or details | [Signal table](#signal-table-limits-and-versions) |
 | `budget`, `versions` | Details | [Limits and versions](#signal-table-limits-and-versions) |
 | `stop_reason` | If the search stopped early (details), or after a signal | [Reason](#reasons) |
 
@@ -136,11 +136,12 @@ The `schema` is `kirimasim-formal/k-induction/1`.
 | Entry | Meaning |
 |---|---|
 | `k` | The argument K |
-| `first_sample` | The first sample that is checked, 0 or 1 |
+| `first_sample` | The first sample that is checked. It is D if the longest assertion spans D+1 samples |
 | `simple_path` | Always `true`. Paths that visit a state twice are excluded |
-| `step_history_samples` | 1 if the step also reads one earlier sample |
+| `step_history_samples` | How many earlier samples the step also reads, 0 if every assertion looks at one sample |
 | `target`, `checks` | Name and results for a single label |
 | `targets[].id`, `targets[].checks` | Name and results of each assertion for several labels |
+| `helpers` | The [registers that the proof adds](#registers-that-a-proof-adds), if any. The `frames` of a step hold their values too |
 | `checks.base` | The check from the initial states. `status` and `checked_samples`, with `sample` and `frames` for `SAT` |
 | `checks.step` | The check from any state, with `frames` for `SAT` |
 | `legal_paths` | Evidence for a [path without an end](#paths-without-an-end) once the base and all steps are `UNSAT` |
@@ -151,6 +152,7 @@ The `schema` is `kirimasim-formal/invariant/1`.
 
 | Entry | Meaning |
 |---|---|
+| `helpers` | The [registers that the proof adds](#registers-that-a-proof-adds), if any. `invariant` can read them |
 | `depth` | Number of samples that the bounded search covered |
 | `targets[].id` | Name of the assertion |
 | `targets[].checks.base` | Result of the bounded search. With `SAT`, `sample` and `frames` are a real counterexample |
@@ -163,6 +165,17 @@ The `schema` is `kirimasim-formal/invariant/1`.
 
 A `formula` inside `checks` names the matching `.smt2` file.
 
+## Registers that a proof adds
+
+`helpers` in the last two files lists registers that [remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). They all start at 0.
+
+| Entry | Meaning |
+|---|---|
+| `name`, `width`, `signed` | A name that the design does not use, made from the label, and the type |
+| `label` | The assumption or assertion that needs the register |
+| `next` | The value after each clock edge as a SystemVerilog expression. It is missing if the expression would be very long, reads outside a declared range or needs the new value of a register |
+| `reset` | A condition that clears the register at once, also between two edges |
+
 ## Shared entries
 
 ### Evidence
@@ -173,7 +186,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 |---|---|
 | A one-bit value | The number `0` or `1` |
 | A wider value | A binary string of exactly that width, starting with the leftmost declared bit |
-| `reset_pulses[].input`, `.before_sample` | An asynchronous reset that was active only between samples, and the sample after it |
+| `reset_pulses[].input`, `.before_sample` | An asynchronous reset, or an input of the `disable iff` of an assumption over several samples, that changed for a moment between samples, and the sample after it |
 | `unknown_reads[].memory`, `.sample` | A read outside the declared range of a memory or a vector that the evidence needs. `memory` holds the name of either |
 
 ### Reasons
@@ -208,7 +221,8 @@ A proof says nothing about samples that no legal path reaches. The checker there
 
 | Entry | Meaning |
 |---|---|
-| `signals.<name>.kind` | `input` or `state`. `clk` and combinational signals are left out |
+| `clock.name`, `.edge` | Clock port of the top and `posedge` or `negedge`. Missing for the rising edge of `clk` |
+| `signals.<name>.kind` | `input` or `state`. The clock and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
 | `signals.<name>.storage` | Hierarchical name of a child's register that is recorded under the parent's signal (details) |
 | `budget.query_timeout_ms`, `.total_timeout_s` | Limits in use, `null` for none |

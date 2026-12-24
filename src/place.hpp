@@ -26,8 +26,10 @@ class Place {
     Place(const Place &) = delete;
     Place &operator=(const Place &) = delete;
     ~Place() {
-        // Nodes that slang adds itself have no location. Use that of an outer place then.
-        if (std::uncaught_exceptions() > exceptions && !rejected && location.valid())
+        // Nodes that slang adds itself have no location. Use that of an outer place then. Its
+        // constant "NoLocation" counts as valid.
+        if (std::uncaught_exceptions() > exceptions && !rejected && location.valid() &&
+            location != slang::SourceLocation::NoLocation)
             rejected = location;
     }
 };

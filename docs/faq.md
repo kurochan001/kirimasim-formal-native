@@ -151,7 +151,8 @@ First check the exit code and standard error. Common causes are the following.
 | `depth must be 2..256 samples` | The depth is an integer from 2 to 256. |
 | `expected exactly one matching top` | Check that the file has one top, and that the argument matches the module name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
-| `only @(posedge clk) is supported` | Check the clock name, the edge and the event condition. |
+| `only @(posedge clk) is supported` | All processes and properties must use the same edge of the same clock, without `iff`. The message names the clock and the edge that the checker found. |
+| `expected one input as the clock of all processes and properties` | No input of the top appears in every event. Look for a second clock, a clock from logic such as `clk && en`, or a clock that is also read as a value. |
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. `$past(q, 2)` needs two of them. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
 | `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |
@@ -160,7 +161,7 @@ First check the exit code and standard error. Common causes are the following.
 | `an asynchronous reset that starts active ...` | The register that drives the reset is active from its declaration on. Give the named register an initial value equal to its reset value, or none. |
 | `asynchronous reset values must be constant` | The reset branch reads a signal. Assign literals or parameters there. |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
-| `disable iff requires a same-cycle assumption` | An `assume` with a `##N` or `\|=>` cannot be disabled, including by `default disable iff`. Write `disable iff (1'b0)` if the assumption should hold during reset too. |
+| `disable iff of an assumption over several samples ...` | The condition reads a vector input. Use one-bit inputs or registers. Write `disable iff (1'b0)` if the assumption should hold during reset too. |
 | `disable iff across samples ...` | A property spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
 | `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
 
@@ -219,6 +220,16 @@ A request at sample 0 requires `ack` at samples 2 and 3. A low `ack` at sample 2
 
 With a range, the check stays open until its last chance. `req |-> ##[1:3] ack` fails only after `ack` was low at samples 1, 2 and 3, so it needs depth 4 as well. At a smaller depth `BOUNDED_SAFE` says nothing about a late `ack`.
 
+`req |-> ##[1:$] ack` allows any wait. However long `ack` stays low, it can still come later, so no counterexample has an end. A bounded check would always pass, and the checker rejects the assertion instead. Write the longest wait that the specification allows. Other questions about the time until `ack` do have such counterexamples:
+
+| Assertion | It fails |
+|---|---|
+| `req \|=> busy until ack` | When `busy` falls before the first `ack` |
+| `req ##1 (!ack)[*1:$] \|-> !req` | When a second request comes before `ack` |
+| `not (req ##1 (!ack)[*0:$] ##1 cancel)` | When `cancel` comes before `ack` or with it |
+
+A larger depth finds failures after a longer wait. The checker remembers what each attempt has seen so far, so such an assertion costs about the same at each sample.
+
 ### Q26. Why can a `STEP_SAT` path fail to reproduce after reset?
 
 The step starts in an arbitrary state. Even the control in the shared `guard.sv` example admits `10 → 11` at K=1. No path can reach `10` after reset, and K=2 gives `ALL_UNSAT`. With `ESCAPE` defined, K=3 finds a base path through `00 → 01 → 11` and reports `BASE_FAILED` at sample 3.
@@ -239,7 +250,7 @@ Take `p: assert property (@(posedge clk) disable iff (rst) req |=> ack);` with a
 
 SystemVerilog watches the current value of `rst`, not only its value at the edges. A pulse between two edges also cancels the check in simulation. The checker adds such pulses only to asynchronous resets, as described in [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset), and cancels the check there too. Each other input keeps its sampled value until the circuit settles after the edge, then changes once before the next edge. For `assert` and `cover`, a pulse on such an input could only cancel more checks, so it cannot add a failure or a hit.
 
-An assumption is different. Canceling it releases the inputs, and a pulse could allow a path that the checker never explores. Assumptions with `disable iff` must therefore finish in one sample.
+An assumption is different. Canceling it releases the inputs, so a pulse can allow a path that no other behavior shows. If an assumption spans several samples, each input in its `disable iff` can therefore have a pulse between two samples as well. With `assume property (@(posedge clk) disable iff (rst) req |=> req);` a request may go away after a pulse of `rst`, even if `rst` is 0 at every sample. The report then lists the pulse in `reset_pulses`. Write `disable iff (1'b0)` if the assumption should hold without exception.
 
 For properties spanning several samples, `rst && en` is rejected. If `rst` falls while `en` rises, the order of the two changes decides whether both are briefly high. A condition such as `rst || flush` has no such dependence.
 
@@ -399,7 +410,7 @@ SV
 | Add files | List more `` `include `` lines. Modules and packages can come in any order. Paths are relative to the file that contains the line. |
 | Define a macro | There is no option like `-D`. Write `` `define FORMAL `` or similar before the `` `include ``. |
 | Reduce widths and depths | Override parameters, as in `#(.W(4))`. The result then applies only to a design of that size. |
-| Check an internal signal | References such as `u.state` are not supported. Put the assertion inside the design or add an output port. |
+| Check an internal signal | Write its path in the assertion, such as `u.state`, or put the assertion into a module of its own and attach it with `bind`. |
 | Use only some of the outputs | Connect every output to a signal of the same width. Declare a signal for unused outputs too. |
 
 A file with only the top module stops with `slang rejected source`, because the child modules are missing.

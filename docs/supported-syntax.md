@@ -2,7 +2,7 @@
 
 [日本語](supported-syntax.ja.md) · [README](../README.md) · [Reference](reference.md) · [FAQ](faq.md)
 
-[Modules and types](#modules-and-types) · [Expressions](#expressions) · [Combinational logic](#combinational-logic) · [Clocked logic](#clocked-logic) · [Asynchronous reset](#asynchronous-reset) · [Memories](#memories) · [Hierarchy](#hierarchy) · [Assertions](#assertions) · [Limits of each check](#limits-of-each-check) · [Rewriting what is rejected](#rewriting-what-is-rejected)
+[Modules and types](#modules-and-types) · [Expressions](#expressions) · [Combinational logic](#combinational-logic) · [Clocked logic](#clocked-logic) · [Functions and tasks](#functions-and-tasks) · [Asynchronous reset](#asynchronous-reset) · [Memories](#memories) · [Hierarchy](#hierarchy) · [Assertions](#assertions) · [Limits of each check](#limits-of-each-check) · [Rewriting what is rejected](#rewriting-what-is-rejected)
 
 When the checker finds something that it does not support, it stops with exit code 2 before solving and creates no output directory. It never ignores such a construct and goes on.
 
@@ -12,7 +12,7 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Top module | Yes | Exactly one, with ANSI ports and a one-bit input `clk` |
+| Top module | Yes | Exactly one, with ANSI ports and a [clock](#clocked-logic) of one bit |
 | Several files | Yes | The checker takes one file. Combine others with `` `include `` ([Q32](faq.md#q32-how-do-i-check-a-design-that-is-split-over-several-files)) |
 | `logic`, `bit`, `int` and other integral types | Yes | 1 to 4096 bits, all two-valued |
 | `logic [7:0] q`, `logic [0:7] q`, `logic [9:2] q` | Yes | Ascending or descending. The lower bound need not be 0 |
@@ -27,7 +27,7 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | Types, constants and enum values of a package or `$unit` | Yes | `p::word_t`, `p::N`, `p::RUN` |
 | `import p::*;`, `import p::RUN;` | Yes | Before a module, in its header or inside it |
 | Signals of a package or `$unit` | No | |
-| `inout`, interfaces | No | |
+| `inout` | No | |
 | Unpacked arrays as ports, `input logic [7:0] a [4]` | Depends | On children and as outputs of the top, but not as inputs of the top |
 
 ## Expressions
@@ -56,9 +56,8 @@ Widths and signs follow the types and conversions that slang determines.
 | `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types and unpacked arrays. A `default` must fit the type of every member that it covers |
 | `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
 | X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
-| `f(a)` with a `function` | Yes | It may read only its arguments, its own variables and constants, and every path must give a value. `input` arguments only, no recursion |
-| `task` | No | |
-| Reading `clk` as a value | No | |
+| `f(a)` with a `function` | Yes | See [functions and tasks](#functions-and-tasks) |
+| Reading the clock as a value | No | |
 
 ## Combinational logic
 
@@ -86,7 +85,8 @@ The checker uses the values after all signals have settled. A simulator can fail
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
 | `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | One clock, named `clk` |
-| `negedge clk`, several clocks, clock gating | No | |
+| `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | All processes and properties use the same edge of one input of the top. The checker finds it there, so no option is needed |
+| Several clocks, both edges, clock gating | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | A driver for every bit | Required | One bit without a driver is rejected. Separate processes must drive different bits |
 | `if`, `case`, `begin … end` | Yes | |
@@ -99,6 +99,23 @@ The checker uses the values after all signals have settled. A simulator can fail
 | Loop variables | Yes | Declared in the loop or in the module. They cannot be read outside and are not in `trace` |
 | `$display`, `$write`, `$strobe`, `$monitor` | Yes | Ignored |
 | `while`, `do`, `forever`, `#1` | No | |
+
+## Functions and tasks
+
+The checker reads the body of a function or a task anew for each call.
+
+| Construct | Accepted | Conditions and notes |
+|---|---|---|
+| `function logic [3:0] f(input logic [3:0] v);` | Yes | Every path must give a value. `input` arguments only |
+| A function that reads signals of the module | Depends | Only when `always_comb` or a clocked process calls it. Elsewhere it may use only its arguments, its own variables and constants. In `assign` and `always @*`, a change of another signal would not evaluate it again, and in an assertion it would not read sampled values |
+| `task t(input …, output …, inout …);`, `function void t(…);` | Yes | Called as a statement of `always_comb`, of a clocked process or of an `initial` block. The caller gets the outputs at the end, also after a `return` |
+| Assignments to signals of the module in a task or a `void` function | Yes | `=` when combinational logic calls it, `<=` when a clocked process does. One process drives each bit, as everywhere |
+| A task that reads signals of the module | Depends | In a clocked process, yes. In combinational logic only what the block itself has assigned before, because a task does not start `always_comb` again. A `void` function does |
+| Outputs | Yes | Every path must give them a value. In a clocked process they go to variables of the block. An index at an output must be constant |
+| `ones(a, 3)`, `set(i, a[i]);` in a loop | Yes | An argument with a known value can decide loops, branches and indices of the body, unless the body changes it |
+| `void'(f(a));` | Yes | Does nothing |
+| Functions and tasks of a package, a child or an interface | Yes | Also through `import` in a modport |
+| `ref` arguments, recursion, delays and assertions in a body, `import "DPI-C"` | No | |
 
 ## Asynchronous reset
 
@@ -119,22 +136,23 @@ The search includes pulses between clock edges. [Q28](faq.md#q28-how-does-the-ch
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `logic [7:0] mem [0:3];`, `mem [4]` | Yes | One dimension, up to 256 words |
-| `mem[a] <= d;`, reading `mem[a]` | Yes | Addresses of any width. Reads see the old contents |
+| `logic [7:0] mem [0:3];`, `mem [4]`, `mem [2][1:4]` | Yes | Any number of dimensions, up to 256 words in all |
+| `mem[a] <= d;`, `mem[i][j] <= d;`, reading `mem[a]` | Yes | Addresses of any width. Reads see the old contents |
 | An address outside the range | Yes | A write does nothing and a read gives an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)) |
 | A constant index outside the range | No | |
+| `mem[i] <= row;`, `row = mem[i];` | Yes | A row of a memory with several dimensions, also with a variable `i` |
 | `logic [7:0] mem [4] = '{default: 0};`, `initial for (…) mem[i] = 0;` | Yes | Without an initial value a word starts with any value |
 | `mem <= '{default: 0};`, `mem <= next;`, `mem[0:1] <= mem[2:3];` | Yes | The leftmost words correspond to each other, also if the declared ranges differ |
 | `mem == other`, `en ? mem : other`, `$past(mem)`, `$stable(mem)` | Yes | Both sides need the same number of words of the same type |
-| Memories with two or more dimensions | No | Use a packed array such as `logic [1:0][3:0][7:0] q`, or packed words |
+| Memories with more than 256 words | No | Reduce a parameter. A packed array of up to 4096 bits, such as `logic [511:0][7:0] mem`, also works but is slower |
 
-Each word appears in `trace` under a name such as `mem[0]`.
+Each word appears in `trace` under a name such as `mem[0]` or `mem[1][3]`.
 
 ## Hierarchy
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Child instances, `.clk`, `.*` | Yes | Connect the `clk` of a child directly to the `clk` of the top |
+| Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to that of the top. The port can have another name, as in `.aclk(clk)`, but a port with the name `clk` must be the clock |
 | An expression at an input, `.d({a, b})` | Yes | |
 | `.q(w)` at an output | Yes | If `w` has the same width, sign and range, both are one signal, recorded under the name in the parent |
 | `.q(bus[1:0])`, `.q({h, l})`, `.q(w)` with another width or sign | Yes | Works like `assign` from the port. The port is recorded as `u.q` |
@@ -143,7 +161,18 @@ Each word appears in `trace` under a name such as `mem[0]`.
 | Instance arrays, `leaf u[3:0](.a(bus), .q(w));` | Yes | Also with several dimensions. A connection of the same width goes to every element, and a wider one or an array is split from the left |
 | `bind leaf watch w(.clk, .q);` | Yes | Also to single instances, as in `bind leaf : m.u …`. The path of an instance starts at the top, so [the replay tool](../README.md#view-and-replay-a-witness) cannot find it below its testbench |
 | Reading a signal of another module, `u.q`, `u[2].mem[i]`, `m.a` | Yes | Also in assertions, from a child upward and for parameters |
-| Assigning a signal of another module | No | Use a port |
+| Assigning a signal of another module | No | Use a port or an interface |
+
+An interface groups the signals between modules.
+
+| Construct | Accepted | Conditions and notes |
+|---|---|---|
+| `interface bus(input logic clk); … endinterface`, `bus b(.clk);` | Yes | With parameters, logic, functions, tasks and assertions inside. Also in arrays and in other interfaces. A register appears as `b.valid` |
+| `bus.source b`, `bus b` or `interface b` as a port of a child | Yes | The module can read and assign `b.valid`. As everywhere, each bit has one driver |
+| `b.valid` in the module that has the instance `b` | Yes | To read and to assign |
+| `modport source(input ready, output valid);` | Yes | Only names of signals, functions and tasks, not `.low(data[1:0])` |
+| An interface as a port of the top module | No | Write a small top that has the instance |
+| Virtual interfaces | No | |
 
 Property names are relative to the top, such as `left.ap_sample` or `lane[1].unit.u.copy`.
 
@@ -151,37 +180,45 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Labelled `assert`, `assume` and `cover property` | Yes | At module level, with `@(posedge clk)` or a default clock |
-| `a \|-> b`, `a \|=> b` | Yes | In `assert` and `assume` only |
+| Labelled `assert`, `assume` and `cover property`, `cover sequence`, `restrict property` | Yes | At module level, with `@(posedge clk)` or a default clock. `restrict` works like `assume` |
+| `a \|-> b`, `a \|=> b` | Yes | In `assert` and `assume` only. `b` can be any property, also another implication |
 | `##2`, `a[*3]`, `(a ##1 b)[*2]` | Yes | Up to 256 conditions on each side and 256 samples in total |
-| `##[1:3]`, `a[*1:3]` | Yes | With an upper bound, repetitions from 1. Up to 256 ways to match on each side |
-| `or`, `and`, `intersect`, `within`, `a throughout s` between sequences | Yes | Counts toward the same limits |
-| `not s` | Depends | The whole property of an `assert` or `assume`, where `s` is a sequence |
-| `##[1:$]`, `a[*0:2]`, `a[->1]`, `a[=1]`, `first_match` | No | |
-| `until`, `s_eventually`, `nexttime`, `implies`, `iff`, `if`, and operators between properties | No | |
+| `##[1:3]`, `a[*0:3]` | Yes | With an upper bound. Up to 256 ways to match on each side. A repetition of zero takes no sample and cannot stand alone before `\|=>` |
+| `or`, `and`, `intersect`, `within`, `a throughout s`, `first_match(s)` with sequences | Yes | Counts toward the same limits |
+| `not p`, `p and q`, `p or q`, `p implies q`, `p iff q` | Yes | In `assert` and `assume` only, with any properties inside. Up to 256 cases for the whole property |
+| `if (a) p else q`, `case (d) 0: p; default: q; endcase` | Yes | The same. The condition is read at the start of the property |
+| `nexttime p`, `nexttime[2] p`, `always [1:3] p`, `eventually [1:3] p`, also with `s_` | Yes | The same |
+| `always p`, `always [2:$] p`, `p until a`, `p until_with a` | Yes | The same. `a` is a condition on one sample |
+| `s #-# p`, `s #=# p` | Yes | In a `cover`, `p` must be a sequence |
+| `strong(s)`, `weak(s)` | Yes | Both mean the same here, because the clock never stops. `strong` needs an upper bound, except after `not` |
+| `##[1:$]`, `a[*0:$]`, `a[->2]`, `a[=2]`, also `##[+]`, `a[*]` and similar | Depends | In bounded checks. In a consequent only if something can break it, such as `a[*1:$] ##1 b`. Up to 256 states for each sequence. It needs one for each sample that it has to remember, and combinations such as `intersect` can need their product. In `a[->2]` and `a[=2]`, `a` cannot read with an index that may lie outside the declared range |
+| `s_until`, `s_eventually p`, `strong(##[1:$] a)`, `not always p` | No | Only a path without an end can break them |
+| `accept_on`, `reject_on` | No | |
 | `$past(q)`, `$rose`, `$fell`, `$stable`, `$changed` | Depends | Not nested, where a previous sample always exists |
 | `$past(q, 3)` | Depends | After as many samples, as in `1 ##3 1 \|-> …`. Not in immediate checks |
 | `sequence s(a); … endsequence`, `property p(a); … endproperty` | Yes | With arguments, a clock and `disable iff`. No variables, no recursion |
-| `default clocking @(posedge clk); endclocking` | Yes | Without signals in the block |
+| `default clocking @(posedge clk); endclocking` | Yes | The signals of a clocking block, such as `cb.valid`, cannot be used |
 | `disable iff`, `default disable iff` | Yes | The condition can read inputs and registers. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) for the rules |
 | `else $error("…");` | Yes | One string only. It is not executed |
-| Immediate `assert`, `assume`, `cover` | Yes | Only at `@(posedge clk)`. Checks the old values on the branch taken. The label includes the names of enclosing blocks |
+| Immediate `assert`, `assume`, `cover` | Yes | Only in a process at the clock edge. Checks the old values on the branch taken. The label includes the names of enclosing blocks |
 | Immediate assertions in `always_comb`, `assert #0`, `assert final` | No | |
 | Assertions without a label | No | |
-| `restrict`, pass actions | No | |
+| Pass actions | No | |
 
 `$rose` and `$fell` compare the least significant bit, `$stable` and `$changed` the whole value. An immediate check with `$past` must be inside a condition such as `if (past_valid)` that the initial values make false at sample 0.
 
 `assert` and `assume` check each condition at the sample where it is due. A `cover` is hit at the sample where the whole sequence has matched.
 
-These rules apply to sequences that can match in several ways.
+These rules apply to sequences that can match in several ways and to properties.
 
 | Where | Rule |
 |---|---|
 | Consequent | One way is enough. The check fails at the first sample at which no way is left, so `req \|-> ##[1:3] ack` fails three samples after `req` |
 | Antecedent | Every way that matches asks for its own check of the consequent |
 | `cover` | The first way to match is the hit |
-| `--antecedents` | The antecedent counts as reached once the longest way of the consequent has ended within the bound |
+| `not s` | The check fails at the first match of `s`, also if `s` has no upper bound |
+| Other properties | The check fails at the first sample at which the property is certain to be false, whatever follows |
+| `--antecedents` | Counts the antecedent of the outermost implication. It counts as reached once the last check of the consequent is within the bound |
 
 These rules apply to the condition of a `disable iff`.
 
@@ -189,7 +226,8 @@ These rules apply to the condition of a `disable iff`.
 |---|---|
 | Properties that end at the same sample | Any expression that reads inputs and registers |
 | `assert` and `cover` over several samples | An OR of terms that each read one input or one register. No `always_comb` signals. The register must take its next value in a single assignment |
-| `assume` | Only if it ends within one sample |
+| Without an upper bound | The same as over several samples |
+| `assume` over several samples | The same, and each input that it reads must have one bit. The search also tries [pulses of these inputs](faq.md#q27-when-does-disable-iff-cancel-a-check) between two samples |
 | `default disable iff` | Applies to concurrent properties without their own condition, not to immediate assertions |
 | `--antecedents` | Counts only antecedents whose check is not canceled |
 
@@ -202,8 +240,11 @@ These rules apply to the condition of a `disable iff`.
 | Targets | Every `assert` and `cover` | The `assert`s you name | One `assert` or `cover` you name |
 | Vectors and memories | Yes | Yes | No, only one-bit signals and words |
 | `disable iff`, asynchronous reset | Yes | Yes | No |
-| Assumptions that reach a later sample | Yes | No | No |
-| Length from the start of the antecedent to the consequent | Up to 256 samples | One length only. The consequent is due entirely at the same sample or entirely at the next one | One length only, the same sample or the next one |
+| Assumptions that reach a later sample | Yes | Yes | No |
+| Sequences without an upper bound, `until`, `always p` inside a property | Yes | Yes | No |
+| Length from the start of the antecedent to the consequent | Up to 256 samples | Up to 256 samples | One length only, the same sample or the next one |
+
+For the last three rows the proofs add [registers that remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). If a `disable iff` belongs to such a property, a proof needs each term to compare its input with a constant, as in `rst`, `!ready` or `en == 0`. An expression such as `{rst, 1'b0} == 2` is rejected with `a proof cannot follow the inputs of this disable iff between samples`.
 
 ## Rewriting what is rejected
 
@@ -225,17 +266,21 @@ The checker accepts every form in the right column.
 | `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
 | `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
+| `module sink(bus.sink b);` as the top | `expected no interface as a port of the top module` | `module top(input logic clk, valid);` with `bus b(.clk);`, `assign b.valid = valid;` and `sink s(b);` |
 | `initial q = 0;` with `always_ff` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
-| `logic [7:0] mem [2][4];` with `mem[i][j] <= d;` | `expected a memory with one dimension` | `logic [3:0][7:0] mem [2];` |
-| A function that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument |
+| `logic [7:0] mem [512];` with `mem[a] <= d;` | `at most 256 memory words` | `logic [511:0][7:0] mem;` |
+| A function in `assign` that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument, or call it from `always_comb` |
+| A task in `always_comb` that reads a signal `b` | `a task in combinational logic may read only …: b` | `function void` instead of `task`, or pass `b` as an argument |
+| `t(q);` in `always_ff` with an output `q` | `in a clocked process a task can only return variables …` | `q <= v;` in the task, or `logic v; t(v); q <= v;` |
 | `while (…)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
-| `req \|-> ##[1:$] ack` | `expected a delay or repetition count with an upper bound …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
-| `a[*0:1] ##1 b` | `empty sequence is not supported` | `b or (a ##1 b)` |
+| `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
+| `req \|-> s_eventually ack`, `busy s_until ack` | `only a path without an end can break this property …` | The same, or `busy until ack` for the part that a bounded check can break |
+| `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
 

@@ -74,8 +74,9 @@ else()
   add_library(kf_z3 ALIAS libz3)
 endif()
 add_executable(kirimasim-formal-native
-  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/range.cpp src/bits.cpp src/place.cpp src/sequence.cpp src/dependencies.cpp src/cone.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
+  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/range.cpp src/bits.cpp src/place.cpp src/sequence.cpp src/automaton.cpp src/property.cpp src/dependencies.cpp src/cone.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
   src/induction.cpp src/k_induction.cpp src/pdr.cpp src/paths.cpp src/relations.cpp src/invariant.cpp src/report.cpp
+  src/helper.cpp src/text.cpp
   src/budget.cpp src/signals.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
   KF_VERSION="${PROJECT_VERSION}" KF_SLANG_REV="${SLANG_REV}")
@@ -111,6 +112,10 @@ if(BUILD_TESTING)
   add_test(NAME native-invariants COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/invariants.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-relations COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/relations.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-long-proofs COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/long_proofs.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-helpers COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/helpers.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-k-resets COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_resets.py"
     $<TARGET_FILE:kirimasim-formal-native>)
@@ -149,6 +154,14 @@ if(BUILD_TESTING)
   add_test(NAME native-packed COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/packed.py"
     "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-arrays COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/arrays.py"
+    "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-properties COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/properties.py"
+    "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-unbounded COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/unbounded.py"
+    "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-clocks COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/clocks.py"
+    "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-interfaces COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/interfaces.py"
     "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-scopes COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/scopes.py"
     "$<TARGET_FILE:kirimasim-formal-native>")

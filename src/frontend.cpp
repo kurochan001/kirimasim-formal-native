@@ -5,8 +5,8 @@
 #include "hierarchy.hpp"
 #include "memory.hpp"
 #include "place.hpp"
+#include "property.hpp"
 #include "range.hpp"
-#include "sequence.hpp"
 #include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
@@ -146,9 +146,9 @@ struct Reader {
     std::function<string(slang::SourceLocation)> position;
     // The declaration of each signal and memory word, for problems found after reading.
     std::map<string, slang::SourceLocation> declared;
-    // The declared range of each memory, and the arrays that only combinational logic may
-    // assign because they have several dimensions.
-    std::map<string, slang::ConstantRange> memories;
+    // The declared ranges of each memory, the leftmost one first, and the arrays that only
+    // combinational logic may assign because they are too large.
+    std::map<string, std::vector<slang::ConstantRange>> memories;
     std::set<string> wireArrays;
     // The bits of each signal that one assignment or one block drives.
     using Drives = std::map<string, std::vector<bool>>;
@@ -174,6 +174,13 @@ struct Reader {
         // The clocked process, or null in always_comb and in functions.
         const Statement *process = nullptr;
         const SubroutineSymbol *function = nullptr;
+        // The body of a task or of a function without a value stands in place of its call, so
+        // it can assign what the caller can.
+        bool task = false;
+        // Simulation evaluates the block again when a signal changes that the body of a call
+        // reads, so it can read more than its arguments. That is so for functions in
+        // always_comb, but neither for tasks there nor in assign and always @*.
+        bool follows = false;
         // $past(t) would need the value that a variable t had one edge earlier.
         bool sampling = false;
         // An initial block, which gives registers their first values.
@@ -186,6 +193,8 @@ struct Reader {
     std::map<const Symbol *, string> variables;
     std::map<string, BitType> variableTypes;
     std::set<const Symbol *> calls;
+    // The arguments that the body of a function or of a task assigns.
+    std::map<const Symbol *, std::set<const Symbol *>> assigned;
     // Registers with a value from an initial block, and the bodies of always_ff.
     std::map<string, slang::SourceRange> initialized;
     std::set<const Statement *> exclusive;
@@ -203,8 +212,8 @@ struct Reader {
     // $past reads no sample before 0 if these guards are false there.
     std::vector<std::pair<ExprId, slang::SourceLocation>> sampledGuards;
     unsigned sampledCalls = 0;
-    // The output of a child whose connection is being read.
-    const Symbol *port = nullptr;
+    // The value of what slang leaves empty at the output of a child or of a task.
+    std::optional<ExprId> given;
     bool sampledBranch = false, resetBlock = false, resetBranch = false;
 
     // The name of a variable without the number that makes it unique.
@@ -217,7 +226,8 @@ struct Reader {
 
     string nameOf(const Expression &e, bool writing = false) const {
         Place place(e.sourceRange);
-        // Also the name of a signal in another module, such as "u.q", but only to read it.
+        // Also the name of a signal in another module, such as "u.q", but only to read it. All
+        // modules can assign the signals of an interface.
         auto n = e.as_if<ValueExpressionBase>();
         require(n != nullptr, "expected a signal");
         if (auto it = variables.find(&n->symbol); it != variables.end()) {
@@ -225,21 +235,40 @@ struct Reader {
                     "sampled functions cannot read a variable of a block: " + shown(it->second));
             return it->second;
         }
-        require(!frame.function, "a function may use only its arguments and its own variables: " +
-                                     string(n->symbol.name));
-        require(!writing || e.kind == ExpressionKind::NamedValue,
+        if (frame.function && !(writing ? frame.task : frame.follows || assignedHere(n->symbol)))
+            throw std::invalid_argument(
+                (frame.function->subroutineKind == SubroutineKind::Task
+                     ? "a task in combinational logic may read only its arguments and its own "
+                       "variables: "
+                     : "a function may use only its arguments and its own variables: ") +
+                string(n->symbol.name));
+        require(!writing || e.kind == ExpressionKind::NamedValue ||
+                    frontend::Hierarchy::shared(n->symbol),
                 "assignment to a signal of another module");
+        const auto &signal = frontend::Hierarchy::signal(n->symbol);
         if (writing)
-            require(!hierarchy.childOutputs.contains(&n->symbol) &&
-                        !hierarchy.childInputs.contains(&n->symbol),
+            require(!hierarchy.childOutputs.contains(&signal) &&
+                        !hierarchy.childInputs.contains(&signal),
                     "assignment to a connected port");
         return hierarchy.name(n->symbol);
     }
+    // Whether the block of combinational logic that is being read assigns all of a signal.
+    // Such a signal does not start the block again.
+    bool assignedHere(const Symbol &symbol) const {
+        if (frame.initial) return false;
+        const auto name = hierarchy.name(symbol);
+        auto own = drives.find(name);
+        return frame.path.locals.contains(name) && own != drives.end() &&
+               std::ranges::all_of(own->second, std::identity{});
+    }
+
     void clockOf(const TimingControl &tc) const {
         Place place(tc.sourceRange);
         auto c = tc.as_if<SignalEventControl>();
-        require(c && !c->iffCondition && c->edge == EdgeKind::PosEdge && nameOf(c->expr) == "clk",
-                "only @(posedge clk) is supported");
+        const auto edge = hierarchy.rising ? EdgeKind::PosEdge : EdgeKind::NegEdge;
+        require(c && !c->iffCondition && c->edge == edge && nameOf(c->expr) == hierarchy.clock,
+                "only @(" + string(hierarchy.rising ? "posedge " : "negedge ") + hierarchy.clock +
+                    ") is supported");
     }
 
     // Return the reset edge of "posedge clk or posedge rst", or null for the clock alone.
@@ -254,7 +283,7 @@ struct Reader {
         auto clock = list->events[0]->as_if<SignalEventControl>();
         auto reset = list->events[1]->as_if<SignalEventControl>();
         require(clock && reset, "expected a clock and one asynchronous reset");
-        if (!clock->expr.as_if<ValueExpressionBase>() || nameOf(clock->expr) != "clk")
+        if (!clock->expr.as_if<ValueExpressionBase>() || nameOf(clock->expr) != hierarchy.clock)
             std::swap(clock, reset);
         clockOf(*clock);
         require(!reset->iffCondition &&
@@ -424,14 +453,15 @@ struct Reader {
 
     // A simulator may assign the parts of a concatenation in any order.
     using Written = std::set<std::pair<string, unsigned>>;
-    static void once(Written &written, const string &name, const Destination &dest) {
+    static void once(Written &written, const string &name, const Destination &dest,
+                     const string &what = "a concatenation") {
         std::set<unsigned> bits;
         for (const auto &part : dest.parts)
             for (unsigned i = part.offset; i < part.offset + part.width; ++i)
                 bits.insert(i);
         for (auto i : bits)
             require(written.emplace(name, i).second,
-                    "a concatenation may assign one bit twice: " + name);
+                    what + " may assign one bit twice: " + shown(name));
     }
 
     // One selection or access to a member: what it takes from the value before it.
@@ -448,18 +478,29 @@ struct Reader {
 
     // Whether an expression names an array with one state signal for each word. Other arrays
     // are combinational or belong to a block, and each is one long vector.
+    // A variable of a block, a function or a task. It can have the name of a signal.
+    static bool isLocal(const Symbol &symbol) {
+        auto scope = symbol.getParentScope();
+        return scope && (scope->asSymbol().kind == SymbolKind::StatementBlock ||
+                         scope->asSymbol().kind == SymbolKind::Subroutine);
+    }
+
     bool isMemory(const Expression &e) const {
         auto n = e.as_if<ValueExpressionBase>();
-        if (!n || !e.type->isUnpackedArray() || n->symbol.kind != SymbolKind::Variable)
-            return false;
-        // A block can declare an array with the name of a memory.
-        auto scope = n->symbol.getParentScope();
-        return !(scope && scope->asSymbol().kind == SymbolKind::StatementBlock) &&
+        if (!n || !e.type->isUnpackedArray()) return false;
+        const auto &signal = frontend::Hierarchy::signal(n->symbol);
+        return signal.kind == SymbolKind::Variable && !isLocal(signal) &&
                memories.contains(nameOf(e));
     }
-    bool isWord(const Expression &e) const {
-        auto element = e.as_if<ElementSelectExpression>();
-        return element && isMemory(element->value());
+    // The memory of which this expression selects a word, with an index in each dimension.
+    const ValueExpressionBase *memoryOf(const Expression &e) const {
+        std::size_t indices = 0;
+        auto base = &e;
+        for (; auto element = base->as_if<ElementSelectExpression>(); ++indices)
+            base = &element->value();
+        if (!indices || !isMemory(*base) || memories.at(nameOf(*base)).size() != indices)
+            return nullptr;
+        return &base->as<ValueExpressionBase>();
     }
 
     // Nothing for the name of a signal, for a memory word and for all other values.
@@ -472,7 +513,7 @@ struct Reader {
         }
         auto element = e.as_if<ElementSelectExpression>();
         auto part = e.as_if<RangeSelectExpression>();
-        if (!part && (!element || isWord(e))) return std::nullopt;
+        if (!part && (!element || memoryOf(e))) return std::nullopt;
         const auto &value = element ? element->value() : part->value();
         typeOf(*value.type);
         const auto [range, scale] = elementsOf(*value.type);
@@ -524,7 +565,7 @@ struct Reader {
         if (auto access = e.as_if<MemberAccessExpression>()) return rootOf(access->value());
         if (auto part = e.as_if<RangeSelectExpression>()) return rootOf(part->value());
         auto element = e.as_if<ElementSelectExpression>();
-        if (element && !isWord(e)) return rootOf(element->value());
+        if (element && !memoryOf(e)) return rootOf(element->value());
         return e;
     }
     std::optional<unsigned> placeOf(const Expression &e) const {
@@ -554,9 +595,9 @@ struct Reader {
         if (const auto place = placeOf(e)) {
             // Only the selected bits need a value, and only their drivers are read.
             if (auto ref = root.as_if<ValueExpressionBase>())
-                if (ref->symbol.kind == SymbolKind::Variable ||
-                    ref->symbol.kind == SymbolKind::FormalArgument ||
-                    ref->symbol.kind == SymbolKind::Net)
+                if (const auto kind = frontend::Hierarchy::signal(ref->symbol).kind;
+                    kind == SymbolKind::Variable || kind == SymbolKind::FormalArgument ||
+                    kind == SymbolKind::Net)
                     if (!bindings || !bindings->findLocal(&ref->symbol))
                         if (auto value = combinationalBits(nameOf(*ref), type, *place))
                             return *value;
@@ -608,7 +649,7 @@ struct Reader {
     }
 
     string sourceName(const Expression &root) const {
-        if (auto word = root.as_if<ElementSelectExpression>()) return nameOf(word->value());
+        if (auto memory = memoryOf(root)) return nameOf(*memory);
         return shown(nameOf(root));
     }
 
@@ -650,43 +691,66 @@ struct Reader {
         return result;
     }
 
-    void declareMemory(const ValueSymbol &v, const FixedSizeUnpackedArrayType &array) {
-        require(array.range.fullWidth() <= 256, "at most 256 memory words");
-        auto type = typeOf(array.elementType);
-        auto base = hierarchy.name(v);
-        const auto path = hierarchy.path(v);
-        memories.emplace(base, array.range);
+    // Give each word of a memory a register. False if there are too many of them.
+    bool declareMemory(const ValueSymbol &v) {
+        std::vector<slang::ConstantRange> ranges;
+        std::uint64_t count = 1;
+        auto element = &v.getType();
+        while (auto array = element->getCanonicalType().as_if<FixedSizeUnpackedArrayType>()) {
+            ranges.push_back(array->range);
+            count *= array->range.fullWidth();
+            if (count > 256) return false;
+            element = &array->elementType;
+        }
+        const auto type = typeOf(*element);
+        const auto base = hierarchy.name(v), path = hierarchy.path(v);
         slang::ConstantValue start;
         if (auto init = v.getInitializer()) {
             start = constant(*init);
-            require(start.isUnpacked() && start.elements().size() == array.range.fullWidth(),
-                    "constant initializer required");
+            require(start.isUnpacked(), "constant initializer required");
         }
-        for (int i = array.range.lower();; ++i) {
-            auto name = frontend::Words::name(base, i);
-            require(model.states.emplace(name, type).second, "duplicate memory word: " + name);
-            shape(name, array.elementType);
-            declared.emplace(name, v.location);
-            driver[name].resize(type.width);
-            if (path != base) model.storage.emplace(name, frontend::Words::name(path, i));
-            if (start) {
-                const auto &word = start.elements()[static_cast<std::size_t>(
-                    std::abs(std::int64_t{i} - array.range.left))];
-                require(word.isInteger(), "constant initializer required");
-                model.initial.emplace(name, literal(type, word.integer()));
+        auto declare = [&](auto &self, const string &name, const string &stored,
+                           const slang::ConstantValue &value, std::size_t dimension) -> void {
+            if (dimension == ranges.size()) {
+                require(model.states.emplace(name, type).second, "duplicate memory word: " + name);
+                shape(name, *element);
+                declared.emplace(name, v.location);
+                driver[name].resize(type.width);
+                if (path != base) model.storage.emplace(name, stored);
+                if (!start) return;
+                require(value.isInteger(), "constant initializer required");
+                model.initial.emplace(name, literal(type, value.integer()));
+                return;
             }
-            if (i == array.range.upper()) break;
-        }
+            const auto range = ranges[dimension];
+            require(!start || (value.isUnpacked() && value.elements().size() == range.fullWidth()),
+                    "constant initializer required");
+            for (int i = range.lower();; ++i) {
+                const auto place =
+                    static_cast<std::size_t>(std::abs(std::int64_t{i} - range.left));
+                self(self, frontend::Words::name(name, i), frontend::Words::name(stored, i),
+                     start ? value.elements()[place] : value, dimension + 1);
+                if (i == range.upper()) return;
+            }
+        };
+        declare(declare, base, path, start, 0);
+        memories.emplace(base, std::move(ranges));
+        return true;
     }
 
     // The words of a memory from the right one on, so that the first holds the lowest bits.
     std::vector<string> wordsOf(const string &name) const {
-        const auto range = memories.at(name);
-        std::vector<string> words;
-        for (int i = range.right;; i += range.right <= range.left ? 1 : -1) {
-            words.push_back(frontend::Words::name(name, i));
-            if (i == range.left) return words;
+        std::vector<string> words{name};
+        for (const auto &range : memories.at(name)) {
+            std::vector<string> next;
+            for (const auto &prefix : words)
+                for (int i = range.right;; i += range.right <= range.left ? 1 : -1) {
+                    next.push_back(frontend::Words::name(prefix, i));
+                    if (i == range.left) break;
+                }
+            words = std::move(next);
         }
+        return words;
     }
 
     // The present value of a signal, with all words of a memory.
@@ -698,7 +762,8 @@ struct Reader {
             return model.add(type, std::move(all));
         }
         if (auto value = combinationalBits(name, type, 0)) return *value;
-        require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
+        require(name != hierarchy.clock &&
+                    (model.inputs.contains(name) || model.states.contains(name)),
                 "unknown signal or clock used as data: " + name);
         return model.add(type, name);
     }
@@ -738,17 +803,27 @@ struct Reader {
         }
     }
 
-    frontend::Words memory(const ElementSelectExpression &sel, int past) {
-        auto name = nameOf(sel.value());
-        auto range = sel.value().type->getFixedRange();
-        auto value = constant(sel.selector());
-        if (value.isInteger()) {
-            auto i = value.integer().as<int>();
-            require(i && range.containsPoint(*i), "selection outside memory: " + name);
-            return {{frontend::Words::name(name, *i)}, std::nullopt};
+    // The words that a selection with an index in each dimension can reach.
+    frontend::Words memory(const Expression &word, int past) {
+        const auto name = nameOf(*memoryOf(word));
+        std::vector<const Expression *> selectors;
+        for (auto e = &word; auto element = e->as_if<ElementSelectExpression>();
+             e = &element->value())
+            selectors.push_back(&element->selector());
+        std::vector<frontend::Subscript> subscripts;
+        for (const auto &range : memories.at(name)) {
+            const auto &selector = *selectors.back();
+            selectors.pop_back();
+            const auto value = constant(selector);
+            if (!value.isInteger()) {
+                subscripts.push_back({range.lower(), range.upper(), expression(selector, past)});
+                continue;
+            }
+            const auto i = value.integer().as<int>();
+            require(i.has_value(), "selection outside memory: " + name);
+            subscripts.push_back({range.lower(), range.upper(), *i});
         }
-        auto address = expression(sel.selector(), past);
-        return frontend::Words::indexed(model, name, range.lower(), range.upper(), address);
+        return frontend::Words::indexed(model, name, subscripts);
     }
 
     ExprId unary(const UnaryExpression &u, BitType type, int past) {
@@ -1024,27 +1099,84 @@ struct Reader {
         return orNone ? most : model.add(bit, Binary{Binary::And, some, most});
     }
 
-    // Read the body for these arguments. It can use nothing else, because a simulator would
-    // not evaluate the call again when another signal changes.
-    ExprId function(const CallExpression &e, int past) {
+    static const SubroutineSymbol &bodyOf(const CallExpression &e) {
         const auto &f = *std::get<const SubroutineSymbol *>(e.subroutine);
+        const bool task = f.subroutineKind == SubroutineKind::Task;
+        require(!e.thisClass() && !f.flags,
+                (task ? "unsupported task: " : "unsupported function: ") + string(f.name));
+        return f;
+    }
+
+    // Execute a body. Arguments with a known value that it does not change can decide loops,
+    // branches and indices, as the variables of loops do.
+    void body(const SubroutineSymbol &f,
+              const std::vector<std::pair<const Symbol *, slang::ConstantValue>> &known) {
+        auto run = [&] {
+            for (const auto &[argument, value] : known)
+                bindings->createLocal(argument->as_if<ValueSymbol>(), value);
+            execute(f.getBody());
+            for (const auto &[argument, value] : known)
+                bindings->deleteLocal(argument->as_if<ValueSymbol>());
+        };
+        known.empty() ? execute(f.getBody()) : withLocals(run);
+        join(Exit::Return);
+    }
+
+    std::vector<std::pair<const Symbol *, slang::ConstantValue>>
+    knownArguments(const CallExpression &e, const SubroutineSymbol &f) {
+        auto [entry, added] = assigned.try_emplace(&f);
+        auto &changed = entry->second;
+        if (added) {
+            auto change = [&](const Expression &left) {
+                for (const auto &target : targets(left))
+                    if (auto n = rootOf(target.expr).as_if<ValueExpressionBase>())
+                        changed.insert(&n->symbol);
+            };
+            auto visitor = makeVisitor(
+                [&](auto &self, const AssignmentExpression &a) {
+                    change(a.left());
+                    self.visitDefault(a);
+                },
+                [&](auto &self, const UnaryExpression &u) {
+                    if (auto step = increment(u)) change(step->operand());
+                    self.visitDefault(u);
+                });
+            f.getBody().visit(visitor);
+        }
+        std::vector<std::pair<const Symbol *, slang::ConstantValue>> known;
+        for (std::size_t i = 0; i < f.getArguments().size(); ++i) {
+            const auto &formal = *f.getArguments()[i];
+            if (formal.direction != ArgumentDirection::In || changed.contains(&formal)) continue;
+            auto value = constant(*e.arguments()[i]);
+            if (!value.isInteger() || value.integer().hasUnknown()) continue;
+            known.emplace_back(&formal, std::move(value));
+        }
+        return known;
+    }
+
+    // Read the body for these arguments.
+    ExprId function(const CallExpression &e, int past) {
+        const auto &f = bodyOf(e);
         const auto name = string(f.name);
-        require(f.subroutineKind == SubroutineKind::Function && f.returnValVar && !e.thisClass() &&
-                    !f.flags && !f.hasOutputArgs(),
+        require(f.subroutineKind == SubroutineKind::Function && f.returnValVar &&
+                    !f.hasOutputArgs(),
                 "unsupported function: " + name);
         std::vector<ExprId> values;
         for (auto argument : e.arguments())
             values.push_back(expression(*argument, past));
+        const auto known = knownArguments(e, f);
         require(calls.insert(&f).second, "recursive function: " + name);
         Place place(f.location);
         auto caller = std::exchange(frame, {});
         frame.function = &f;
+        // In $past the signals would need their earlier values.
+        frame.follows = caller.follows && !caller.sampling;
+        if (!caller.sampling) frame.path.locals = caller.path.locals;
         frame.path.guard = model.add({1, false}, true);
         for (std::size_t i = 0; i < values.size(); ++i)
             declare(*f.getArguments()[i], values[i]);
         declare(*f.returnValVar, std::nullopt);
-        execute(f.getBody());
-        join(Exit::Return);
+        body(f, known);
         const auto type = typeOf(f.getReturnType());
         const auto &result = frame.path.locals.at(variables.at(f.returnValVar));
         require(result.known(0, type.width), "a path of the function gives no value: " + name);
@@ -1052,6 +1184,86 @@ struct Reader {
         frame = std::move(caller);
         calls.erase(&f);
         return value;
+    }
+
+    // Execute the body of a task or of a function without a value in place of the call. The
+    // caller gets the outputs at the end.
+    void call(const CallExpression &e) {
+        const auto &f = bodyOf(e);
+        const auto name = string(f.name);
+        const auto formals = f.getArguments();
+        std::vector<std::optional<ExprId>> values;
+        Written written;
+        for (std::size_t i = 0; i < formals.size(); ++i) {
+            const auto direction = formals[i]->direction;
+            const auto &argument = *e.arguments()[i];
+            Place place(argument.sourceRange);
+            require(direction != ArgumentDirection::Ref, "unsupported ref argument: " + name);
+            if (direction == ArgumentDirection::In) {
+                values.push_back(expression(argument));
+                continue;
+            }
+            const auto &actual = argument.as<AssignmentExpression>().left();
+            require(!frame.process || writesVariables(actual),
+                    "in a clocked process a task can only return variables of the block: " + name);
+            for (const auto &target : targets(actual)) {
+                const auto dest = destination(target.expr);
+                require(dest.fixed, "expected a constant index at an output of " + name);
+                once(written, nameOf(dest.base, true), dest, "the outputs of " + name);
+            }
+            if (direction == ArgumentDirection::Out) {
+                values.push_back(std::nullopt);
+                continue;
+            }
+            const auto kind = actual.type->isSigned() ? Unary::SignExtend : Unary::Convert;
+            values.push_back(
+                model.add(typeOf(formals[i]->getType()), Unary{kind, expression(actual)}));
+        }
+
+        const auto known = knownArguments(e, f);
+        require(calls.insert(&f).second, "recursive task: " + name);
+        const auto guard = frame.path.guard;
+        const bool left = frame.path.left;
+        std::set<string> outer;
+        for (const auto &[variable, bits] : frame.path.locals)
+            outer.insert(variable);
+        auto returns = std::exchange(frame.exits[Exit::Return], {});
+        const auto function = std::exchange(frame.function, &f);
+        const bool task = std::exchange(frame.task, true);
+        const bool follows = frame.follows;
+        if (f.subroutineKind == SubroutineKind::Task && !frame.process) frame.follows = false;
+        {
+            Place place(f.location);
+            for (std::size_t i = 0; i < formals.size(); ++i)
+                declare(*formals[i], values[i]);
+            body(f, known);
+        }
+        // Every path comes back.
+        frame.path.guard = guard;
+        frame.path.left = left;
+        frame.function = function;
+        frame.task = task;
+        frame.follows = follows;
+        frame.exits[Exit::Return] = std::move(returns);
+        calls.erase(&f);
+
+        for (std::size_t i = 0; i < formals.size(); ++i) {
+            if (formals[i]->direction == ArgumentDirection::In) continue;
+            const auto &argument = e.arguments()[i]->as<AssignmentExpression>();
+            Place place(argument.sourceRange);
+            const auto type = typeOf(formals[i]->getType());
+            const auto &result = frame.path.locals.at(variables.at(formals[i]));
+            require(result.known(0, type.width), "a path of the task gives no value: " +
+                                                     string(formals[i]->name));
+            blocking(argument.left(), [&] {
+                given = result.read(model, type, 0);
+                const auto value = expression(argument.right());
+                given.reset();
+                return value;
+            });
+        }
+        std::erase_if(frame.path.locals,
+                      [&](const auto &local) { return !outer.contains(local.first); });
     }
 
     void declare(const VariableSymbol &symbol, std::optional<ExprId> value) {
@@ -1210,7 +1422,7 @@ struct Reader {
             return model.add(type,
                              Concat{{expression(r->concat(), past)}, static_cast<unsigned>(count)});
         }
-        if (isWord(e)) return memory(e.as<ElementSelectExpression>(), past).read(model);
+        if (memoryOf(e)) return memory(e, past).read(model);
         if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>() ||
             e.as_if<MemberAccessExpression>())
             return selection(e, type, past);
@@ -1221,9 +1433,8 @@ struct Reader {
         if (auto p = e.as_if<ReplicatedAssignmentPatternExpression>())
             return pattern(p->elements(), index(p->count()), type, past);
         if (e.kind == ExpressionKind::EmptyArgument) {
-            // slang leaves the value of a connected output empty.
-            require(port, "expected an argument");
-            return valueOf(hierarchy.name(*port), type);
+            require(given.has_value(), "expected an argument");
+            return *given;
         }
         if (e.kind == ExpressionKind::LValueReference) {
             // The left operand of "y += a" is the present value of y.
@@ -1286,9 +1497,11 @@ struct Reader {
             require(places.back().fixed, "expected a constant index in a continuous assignment");
             once(written, nameOf(places.back().base), places.back());
         }
-        port = one.output;
+        if (one.output)
+            given = valueOf(hierarchy.name(*one.output),
+                            typeOf(one.output->as<ValueSymbol>().getType()));
         auto rhs = expression(a.right());
-        port = nullptr;
+        given.reset();
         for (std::size_t i = 0; i < parts.size(); ++i) {
             auto value = valueFor(parts[i], rhs, parts.size() > 1);
             require(model.expressions.at(value).type.width == places[i].width,
@@ -1311,14 +1524,11 @@ struct Reader {
     void claimPart(const Expression &target) {
         Place place(target.sourceRange);
         const auto &root = rootOf(target);
-        const auto word = root.as_if<ElementSelectExpression>();
-        const auto &base = word ? word->value() : root;
+        const auto word = memoryOf(root);
+        const auto &base = word ? *word : root;
         if (isMemory(base)) becomeWire(nameOf(base, true));
-        // Nothing outside the block reads its variables.
-        if (auto n = base.as_if<NamedValueExpression>())
-            if (auto scope = n->symbol.getParentScope();
-                scope && scope->asSymbol().kind == SymbolKind::StatementBlock)
-                return;
+        // Nothing outside a block or a task reads its variables.
+        if (auto n = base.as_if<NamedValueExpression>(); n && isLocal(n->symbol)) return;
         auto name = nameOf(base, true);
         require(model.states.contains(name), "invalid combinational assignment target");
         const auto width = model.states.at(name).width;
@@ -1683,6 +1893,18 @@ struct Reader {
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             if (auto a = st->expr.as_if<AssignmentExpression>()) claim(a->left());
             if (auto step = increment(st->expr)) claim(step->operand());
+            if (auto call = st->expr.as_if<CallExpression>(); call && !call->isSystemCall()) {
+                const auto &f = bodyOf(*call);
+                for (auto argument : call->arguments())
+                    if (auto a = argument->as_if<AssignmentExpression>()) claim(a->left());
+                require(calls.insert(&f).second, "recursive task: " + string(f.name));
+                const auto function = std::exchange(frame.function, &f);
+                const bool task = std::exchange(frame.task, true);
+                outputs(f.getBody());
+                frame.function = function;
+                frame.task = task;
+                calls.erase(&f);
+            }
         }
     }
 
@@ -1692,7 +1914,8 @@ struct Reader {
         Place place(s.sourceRange);
         if (auto block = s.as_if<BlockStatement>()) {
             require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
-            if (auto a = block->body.as_if<ImmediateAssertionStatement>(); a && frame.process)
+            if (auto a = block->body.as_if<ImmediateAssertionStatement>();
+                a && frame.process && !frame.function)
                 immediate(*block, *a);
             else
                 execute(block->body);
@@ -1718,7 +1941,9 @@ struct Reader {
             leave(Exit::Break);
         } else if (s.kind == StatementKind::Continue) {
             leave(Exit::Continue);
-        } else if (auto end = s.as_if<ReturnStatement>()) {
+        } else if (auto end = s.as_if<ReturnStatement>(); end && frame.task) {
+            leave(Exit::Return);
+        } else if (end) {
             require(frame.function && end->expr, "expected a return with a value");
             const auto value = expression(*end->expr);
             const auto &name = variables.at(frame.function->returnValVar);
@@ -1728,7 +1953,8 @@ struct Reader {
             assignment(st->expr);
         } else
             require(s.kind == StatementKind::Empty,
-                    frame.function  ? "unsupported statement in a function"
+                    frame.task       ? "unsupported statement in a task"
+                    : frame.function ? "unsupported statement in a function"
                     : frame.initial ? "unsupported statement in an initial block"
                     : frame.process ? "unsupported sequential statement"
                                     : "unsupported combinational statement");
@@ -1747,7 +1973,7 @@ struct Reader {
         }
         // Checks under this branch may use $past. Registers may not depend on it.
         const auto count = sampledCalls;
-        const auto condition = expression(test, frame.process != nullptr);
+        const auto condition = expression(test, frame.process && !frame.function);
         const bool outer = std::exchange(sampledBranch, sampledBranch || sampledCalls != count);
         const auto start = frame.path;
         auto yes = alternative(start, both(start.guard, condition),
@@ -1831,9 +2057,14 @@ struct Reader {
 
     void assignment(const Expression &e) {
         if (prints(e)) return;
-        if (auto called = e.as_if<CallExpression>())
-            throw std::invalid_argument("unsupported call of " +
-                                        string(called->getSubroutineName()));
+        if (auto called = e.as_if<CallExpression>()) {
+            require(!called->isSystemCall(),
+                    "unsupported call of " + string(called->getSubroutineName()));
+            if (called->type->isVoid()) return call(*called);
+            // Nothing uses the value, and a function with one changes nothing else.
+            function(*called, false);
+            return;
+        }
         auto a = e.as_if<AssignmentExpression>();
         auto step = increment(e);
         if (frame.process) {
@@ -1879,11 +2110,11 @@ struct Reader {
         for (const auto &target : parts) {
             Place part(target.expr.sourceRange);
             auto dest = destination(target.expr);
-            auto word = dest.base.as_if<ElementSelectExpression>();
+            const bool word = memoryOf(dest.base) != nullptr;
             string name;
             if (word) {
                 require(frame.initial, "invalid combinational assignment target");
-                auto words = memory(*word, 0);
+                auto words = memory(dest.base, 0);
                 require(words.names.size() == 1, "expected a constant index in an initial block");
                 name = std::move(words.names.front());
             } else
@@ -1891,7 +2122,7 @@ struct Reader {
             require((isMemory(dest.base) ? frame.initial : frame.path.locals.contains(name)) &&
                         !loopVariables.contains(name) &&
                         (word || !bindings ||
-                         !bindings->findLocal(&dest.base.as<NamedValueExpression>().symbol)),
+                         !bindings->findLocal(&dest.base.as<ValueExpressionBase>().symbol)),
                     frame.initial ? "an initial block can only assign registers"
                                   : "invalid combinational assignment target");
             if (parts.size() > 1) {
@@ -1985,10 +2216,11 @@ struct Reader {
         return slang::SVInt(static_cast<slang::bitwidth_t>(bits.size()), bytes, false);
     }
 
-    void lowerCombinational(const Statement &block, const Drives &driven) {
+    void lowerCombinational(const Statement &block, bool follows, const Drives &driven) {
         Place place(block.sourceRange);
         drives = driven;
         begin(nullptr, model.add({1, false}, true));
+        frame.follows = follows;
         for (const auto &[name, bits] : drives)
             frame.path.locals.emplace(name, static_cast<unsigned>(bits.size()));
         execute(block);
@@ -2006,12 +2238,13 @@ struct Reader {
     void begin(const Statement *process, ExprId guard) {
         frame = {};
         frame.process = process;
+        frame.follows = process != nullptr;
         frame.path.guard = guard;
     }
 
     void write(const string &key, unsigned offset, unsigned width, ExprId guard, ExprId rhs,
                std::optional<BitIndex> index = std::nullopt) {
-        require(!wireArrays.contains(key), "expected a memory with one dimension");
+        require(!wireArrays.contains(key), "at most 256 memory words");
         require(model.states.contains(key) && !model.definitions.contains(key),
                 "assignment to non-state signal");
         auto &drivers = driver.at(key);
@@ -2083,8 +2316,8 @@ struct Reader {
                 for (const auto &place : dest.parts)
                     write(name, place, enabled, value);
             };
-            if (auto sel = dest.base.as_if<ElementSelectExpression>()) {
-                auto words = memory(*sel, false);
+            if (memoryOf(dest.base)) {
+                auto words = memory(dest.base, false);
                 for (unsigned j = 0; j < words.names.size(); ++j)
                     put(words.names[j], words.enable(model, guard, j));
             } else if (isMemory(dest.base)) {
@@ -2256,8 +2489,10 @@ struct Reader {
             case AssertionKind::Assert:
                 return {Property::Assert, id};
             case AssertionKind::Assume:
+            case AssertionKind::Restrict:
                 return {Property::Assume, id};
             case AssertionKind::CoverProperty:
+            case AssertionKind::CoverSequence:
                 return {Property::Cover, id};
             default:
                 throw std::invalid_argument("unsupported property kind");
@@ -2291,74 +2526,162 @@ struct Reader {
         model.properties.back().position = position(block.sourceRange.start());
     }
 
-    std::vector<frontend::Alternative> alternatives(const AssertionExpr &expr) const {
-        return frontend::sequence(expr, [this](const TimingControl &tc) { clockOf(tc); });
+    // The conditions of one property. Terms can share an expression. It is read once, with the
+    // history that it has in all of them.
+    struct Conditions {
+        std::map<const Expression *, int> history;
+        std::map<const Expression *, ExprId> read;
+        std::map<std::pair<ExprId, int>, ExprId> earlier;
+    };
+
+    // Every attempt has at least "origin" samples before the start of these terms.
+    static void collect(Conditions &all, const std::vector<frontend::SequenceTerm> &terms,
+                        int origin) {
+        for (const auto &term : terms) {
+            for (auto e : {term.expression, term.item}) {
+                if (!e) continue;
+                auto known = all.history.try_emplace(e, origin + term.offset).first;
+                known->second = std::min(known->second, origin + term.offset);
+            }
+            collect(all, term.unless, origin);
+        }
     }
 
-    // Read the terms of each alternative, "delay" samples after the end of what precedes
-    // them. At least "origin" samples lie before that end. A term that several alternatives
-    // share is read once, with the history that it has in all of them.
-    std::vector<Sequence> tests(const std::vector<frontend::Alternative> &alternatives, int delay,
-                                int origin, int latest) {
-        std::map<const Expression *, int> history;
-        for (const auto &one : alternatives)
-            for (const auto &term : one) {
-                const int before = origin + delay + term.offset;
-                auto known = history.try_emplace(term.expression, before).first;
-                known->second = std::min(known->second, before);
-            }
-        std::map<const Expression *, ExprId> read;
+    static void collect(Conditions &all, const std::vector<frontend::Clause> &clauses, int origin) {
+        for (const auto &clause : clauses) {
+            collect(all, clause.before.terms, origin);
+            for (const auto &way : clause.ways)
+                collect(all, way.terms, origin);
+        }
+    }
+
+    static void collect(Conditions &all, const frontend::Automaton &sequence) {
+        const auto distances = sequence.distances();
+        for (std::size_t i = 0; i < distances.size(); ++i)
+            collect(all, sequence.states[i].terms, distances[i]);
+    }
+
+    // Whether some attempt matches the whole sequence at the current sample. Each state gets a
+    // value that depends on the previous sample, in the way of a register.
+    ExprId matchesNow(Conditions &all, const frontend::Automaton &sequence, const Property &p) {
+        const BitType bit{1, false};
+        const auto distances = sequence.distances();
+        const auto base = model.definitions.size();
+        auto name = [&](std::size_t i) { return "!" + p.id + "!" + std::to_string(base + i); };
+        auto any = [&](std::optional<ExprId> &some, ExprId id) {
+            some = some ? model.add(bit, Binary{Binary::Or, *some, id}) : id;
+        };
+        auto calm = [&](ExprId id, bool start) {
+            if (!p.disable) return id;
+            return both(id, model.add(bit, Calm{*p.disable, p.disableReadsState, start}));
+        };
+        std::vector<std::optional<ExprId>> before(distances.size());
+        for (std::size_t i = 0; i < distances.size(); ++i)
+            for (auto next : sequence.states[i].next)
+                any(before[next], model.add(bit, Since{model.add(bit, name(i)), 1, 1}));
+        std::optional<ExprId> result;
+        for (std::size_t i = 0; i < distances.size(); ++i) {
+            const auto &state = sequence.states[i];
+            std::optional<ExprId> here;
+            if (before[i]) here = calm(*before[i], false);
+            if (state.first) any(here, calm(model.add(bit, true), true));
+            const auto now = both(matched(all, state.terms, 0), here.value());
+            // Its conditions can read that many samples back.
+            model.definitions.emplace(name(i), model.add(bit, Since{now, 0, distances[i]}));
+            if (state.last) any(result, model.add(bit, name(i)));
+        }
+        return result.value();
+    }
+
+    ExprId conditionOf(Conditions &all, const frontend::SequenceTerm &term) {
+        if (!term.expression) return negated(matched(all, term.unless, term.offset));
+        auto read = [&](const Expression &e) {
+            auto known = all.read.find(&e);
+            if (known == all.read.end())
+                known = all.read.emplace(&e, expression(e, all.history.at(&e))).first;
+            return known->second;
+        };
+        const auto id = read(*term.expression);
+        Place place(term.expression->sourceRange);
+        require(!term.counted || !model.readsUnknown(id),
+                "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
+                "declared range");
+        if (!term.item) return id;
+        return model.add({1, false}, Binary{Binary::Equal, id, read(*term.item)});
+    }
+
+    // Whether all terms up to the sample "now" hold, seen from there.
+    ExprId matched(Conditions &all, const std::vector<frontend::SequenceTerm> &terms, int now) {
+        std::optional<ExprId> result;
+        for (const auto &term : terms) {
+            if (term.offset > now) break;
+            const auto id = past(all, truth(conditionOf(all, term)), now - term.offset);
+            result = result ? both(*result, id) : id;
+        }
+        return result ? *result : model.add({1, false}, true);
+    }
+
+    ExprId past(Conditions &all, ExprId id, int count) {
+        if (count == 0) return id;
+        auto known = all.earlier.find({id, count});
+        if (known == all.earlier.end()) {
+            const auto next = model.add({1, false}, Unary{Unary::Past, past(all, id, count - 1)});
+            known = all.earlier.emplace(std::pair{id, count}, next).first;
+        }
+        return known->second;
+    }
+
+    // Matches from the start of an attempt.
+    std::vector<Sequence> sequencesOf(Conditions &all, const frontend::Matches &ways) {
+        for (const auto &way : ways)
+            collect(all, way.terms, 0);
         std::vector<Sequence> result;
-        for (const auto &one : alternatives) {
-            require(latest + delay + one.back().offset < 256,
-                    "property spans more than 256 samples");
+        for (const auto &way : ways) {
             auto &sequence = result.emplace_back();
-            for (const auto &term : one) {
-                if (!read.contains(term.expression))
-                    read.emplace(term.expression,
-                                 expression(*term.expression, history.at(term.expression)));
-                sequence.push_back({delay + term.offset, read.at(term.expression)});
-            }
+            for (const auto &term : way.terms)
+                sequence.push_back({term.offset, conditionOf(all, term)});
+            // The last term is at the end of the match.
+            if (sequence.empty() || sequence.back().offset < way.end)
+                sequence.push_back({way.end, model.add({1, false}, true)});
         }
         return result;
     }
 
-    // One list of checks for a consequent that can match in several ways. It has failed at
-    // the first sample at which each way has broken a term, so at each sample some way must
-    // have all of its terms so far.
-    Sequence consequent(const std::vector<Sequence> &ways) {
-        if (ways.size() == 1) return ways.front();
-        std::set<int> samples;
-        for (const auto &way : ways)
-            for (const auto &term : way)
-                samples.insert(term.offset);
+    // What must hold at which sample. A clause has failed at the first sample at which its
+    // condition has matched and each way has broken a term, so at each sample from the end of
+    // the condition on some way must have all of its terms so far.
+    Sequence checks(Conditions &all, const std::vector<frontend::Clause> &clauses) {
         const BitType bit{1, false};
-        std::map<std::pair<ExprId, int>, ExprId> earlier;
-        auto before = [&](auto &self, ExprId id, int count) -> ExprId {
-            if (count == 0) return id;
-            auto [it, added] = earlier.try_emplace({id, count});
-            if (added) {
-                const auto next = self(self, id, count - 1);
-                earlier[{id, count}] = model.add(bit, Unary{Unary::Past, next});
-            }
-            return earlier.at({id, count});
-        };
         Sequence result;
-        for (int now : samples) {
-            std::optional<ExprId> some;
-            bool open = false;
-            for (const auto &way : ways) {
-                std::optional<ExprId> all;
-                for (const auto &term : way) {
-                    if (term.offset > now) break;
-                    const auto past = before(before, truth(term.test), now - term.offset);
-                    all = all ? both(*all, past) : past;
-                }
-                open = open || !all;
-                if (all) some = some ? model.add(bit, Binary{Binary::Or, *some, *all}) : *all;
+        for (const auto &clause : clauses) {
+            if (clause.open) continue;
+            const auto &[before, ways] = std::tie(clause.before, clause.ways);
+            if (before.end < 0 && ways.size() == 1) {
+                for (const auto &term : ways.front().terms)
+                    result.push_back({term.offset, conditionOf(all, term)});
+                continue;
             }
-            if (!open) result.push_back({now, *some});
+            std::set<int> samples;
+            if (ways.empty()) samples.insert(before.end);
+            for (const auto &way : ways)
+                for (const auto &term : way.terms)
+                    samples.insert(std::max(term.offset, before.end));
+            for (int now : samples) {
+                if (std::ranges::any_of(ways, [&](const frontend::Match &way) {
+                        return way.terms.empty() || way.terms.front().offset > now;
+                    }))
+                    continue;
+                std::optional<ExprId> some;
+                if (before.end >= 0) some = negated(matched(all, before.terms, now));
+                for (const auto &way : ways) {
+                    const auto id = matched(all, way.terms, now);
+                    some = some ? model.add(bit, Binary{Binary::Or, *some, id}) : id;
+                }
+                result.push_back({now, *some});
+            }
         }
+        if (result.empty()) result.push_back({0, model.add(bit, true)});
+        std::ranges::stable_sort(result, {}, &TimedTest::offset);
         return result;
     }
 
@@ -2377,10 +2700,13 @@ struct Reader {
         // has one unknown value per read and sample.
         require(!model.readsUnknown(id),
                 "disable iff cannot read with an index that may lie outside the declared range");
-        // A pulse between edges releases the environment from a pending
-        // obligation. Without it the search would miss legal input histories.
-        require(kind != Property::Assume || duration == 0,
-                "disable iff requires a same-cycle assumption");
+        // A pulse between edges releases the environment from a pending obligation. Without
+        // it the search would miss legal input histories, so every input here has pulses.
+        if (kind == Property::Assume && duration)
+            for (const auto &name : model.inputsOf(id))
+                require(model.inputs.at(name).width == 1,
+                        "disable iff of an assumption over several samples can read only one-bit "
+                        "inputs");
         // Inputs reach the design one at a time. With rst && x a step from
         // (0, 1) to (1, 0) may pass through (1, 1) and cancel, depending on the
         // order. An OR of single-input terms that is false before and after the
@@ -2418,6 +2744,11 @@ struct Reader {
             } else if (auto use = frontend::instance(*body);
                        use && !body->as<SimpleAssertionExpr>().repetition)
                 body = &use->body;
+            // An attempt starts at each sample, so this asks for the same at all of them.
+            else if (auto every = body->as_if<UnaryAssertionExpr>();
+                     every && every->op == UnaryAssertionOperator::Always && !every->range &&
+                     kind != Property::Cover)
+                body = &every->expr;
             else
                 break;
         }
@@ -2428,46 +2759,102 @@ struct Reader {
         }
         Property result{kind, id, {}, {}};
         result.position = position(block.sourceRange.start());
-        auto spans = [](const std::vector<Sequence> &ways, int first, int last) {
-            for (const auto &way : ways) {
-                first = std::min(first, way.back().offset);
-                last = std::max(last, way.back().offset);
-            }
-            return std::pair(first, last);
-        };
+        const frontend::CheckClock clock = [this](const TimingControl &tc) { clockOf(tc); };
+        Conditions conditions;
         std::vector<Sequence> lhs(1), rhs;
         auto negation = body->as_if<UnaryAssertionExpr>();
         auto b = body->as_if<BinaryAssertionExpr>();
         const bool next = b && b->op == BinaryAssertionOperator::NonOverlappedImplication;
-        if (next || (b && b->op == BinaryAssertionOperator::OverlappedImplication)) {
-            require(kind != Property::Cover, "unsupported temporal operator");
-            lhs = tests(alternatives(b->left), 0, 0, 0);
-            const auto [first, last] = spans(lhs, 256, 0);
-            rhs = {consequent(tests(alternatives(b->right), next ? 1 : 0, first, last))};
-        } else if (negation && negation->op == UnaryAssertionOperator::Not) {
-            require(kind != Property::Cover, "unsupported temporal operator");
-            lhs = tests(alternatives(negation->expr), 0, 0, 0);
+        // What has no upper bound: the antecedent of all checks in "rhs", the sequence of a cover,
+        // or sequences that must never match.
+        std::optional<frontend::Automaton> open;
+        int first = 0; // Samples that every attempt has behind it at the end of "open".
+        std::vector<frontend::Automaton> never;
+        auto addNever = [&](const std::vector<frontend::Clause> &clauses, auto change) {
+            for (const auto &clause : clauses)
+                if (clause.open) {
+                    Place place(clause.place);
+                    never.push_back(change(failure(clause)));
+                    require(never.back().matches(), "no number of samples can break this "
+                                                    "property, so it needs an upper bound");
+                    collect(conditions, never.back());
+                }
+        };
+        if (kind == Property::Cover && frontend::isOpen(*body)) {
+            open = frontend::openCover(*body, clock);
+            collect(conditions, *open);
+            rhs.emplace_back();
+        } else if (kind == Property::Cover) {
+            rhs = sequencesOf(conditions, frontend::cover(*body, clock));
+        } else if ((next || (b && b->op == BinaryAssertionOperator::OverlappedImplication)) &&
+                   frontend::isOpen(b->left)) {
+            open = frontend::openSequence(b->left, clock, next);
+            const auto clauses = frontend::property(b->right, clock);
+            collect(conditions, *open);
+            const auto distances = open->distances();
+            first = frontend::maxSamples;
+            for (std::size_t i = 0; i < distances.size(); ++i)
+                if (open->states[i].last) first = std::min(first, distances[i]);
+            collect(conditions, clauses, first + next);
+            addNever(clauses, [&](const auto &rest) {
+                return frontend::follow(*open, {next, next}, rest);
+            });
+            rhs = {checks(conditions, clauses)};
+            for (auto &check : rhs.front())
+                check.offset += next;
+        } else if (next || (b && b->op == BinaryAssertionOperator::OverlappedImplication)) {
+            const auto ways = frontend::sequence(b->left, clock, next);
+            const auto clauses = frontend::property(b->right, clock);
+            addNever(clauses, [&](const auto &rest) {
+                return frontend::follow(frontend::automaton(ways), {next, next}, rest);
+            });
+            const auto [first, last] = std::ranges::minmax(
+                ways | std::views::transform([](const auto &way) { return way.end; }));
+            collect(conditions, clauses, first + next);
+            lhs = sequencesOf(conditions, ways);
+            auto due = checks(conditions, clauses);
+            for (auto &check : due)
+                check.offset += next;
+            require(last + due.back().offset < frontend::maxSamples,
+                    "property spans more than 256 samples");
+            rhs = {std::move(due)};
+        } else if (negation && negation->op == UnaryAssertionOperator::Not &&
+                   frontend::isSequence(negation->expr) && !frontend::isOpen(negation->expr)) {
+            lhs = sequencesOf(conditions, frontend::sequence(negation->expr, clock));
             rhs = {{{0, model.add({1, false}, false)}}};
             result.negated = true;
         } else {
-            rhs = tests(alternatives(*body), 0, 0, 0);
-            if (kind != Property::Cover) rhs = {consequent(rhs)};
+            const auto clauses = frontend::property(*body, clock);
+            addNever(clauses, std::identity{});
+            collect(conditions, clauses, 0);
+            rhs = {checks(conditions, clauses)};
         }
         result.lhs = lhs.front();
         result.rhs = rhs.front();
-        int duration = 0;
+        int duration = open || !never.empty();
         std::vector<Property> others;
         for (const auto &left : lhs)
             for (const auto &right : rhs) {
                 others.push_back(result);
                 others.back().lhs = left;
                 others.back().rhs = right;
-                duration = std::max(duration, others.back().duration());
+                if (!right.empty()) duration = std::max(duration, others.back().duration());
             }
         // An explicit condition replaces the default of the enclosing scope.
         auto disable = condition ? condition : scope.getCompilation().getDefaultDisable(scope);
         if (disable) result.disable = disableOf(*disable, kind, duration);
         result.disableReadsState = result.disable && model.readsState(*result.disable);
+        if (open) {
+            result.open = true;
+            (kind == Property::Cover ? result.rhs : result.lhs) =
+                Sequence{{first, matchesNow(conditions, *open, result)}};
+        }
+        for (const auto &sequence : never) {
+            others.push_back(result);
+            others.back().open = true;
+            others.back().lhs.clear();
+            others.back().rhs = {{0, negated(matchesNow(conditions, sequence, result))}};
+        }
         for (auto &other : others | std::views::drop(1)) {
             other.disable = result.disable;
             other.disableReadsState = result.disableReadsState;
@@ -2479,7 +2866,10 @@ struct Reader {
     void read(const InstanceBodySymbol &body) {
         top = &body;
         hierarchy.read(body);
-        std::vector<const Statement *> comb, initials;
+        model.clock = {hierarchy.clock, hierarchy.rising};
+        std::vector<const Statement *> initials;
+        // Only always_comb runs again when a signal changes that a function in it reads.
+        std::vector<std::pair<const Statement *, bool>> comb;
         std::vector<std::pair<const Statement *, const SignalEventControl *>> blocks;
         std::vector<Continuous> assigns;
         std::map<string, const Expression *> nets;
@@ -2494,11 +2884,9 @@ struct Reader {
                 s.kind == SymbolKind::Sequence || s.kind == SymbolKind::Property ||
                 s.kind == SymbolKind::EmptyMember)
                 continue;
-            if (auto clocking = s.as_if<ClockingBlockSymbol>()) {
-                clockOf(clocking->getEvent());
-                require(clocking->empty(), "a clocking block cannot have signals");
-                continue;
-            }
+            // The clock is checked where a property takes it from the block. The signals in it
+            // have no value here, so whatever reads or drives them is rejected.
+            if (s.kind == SymbolKind::ClockingBlock) continue;
             if (auto item = s.as_if<TransparentMemberSymbol>()) {
                 require(item->wrapped.kind == SymbolKind::EnumValue, "expected an enum item");
                 continue;
@@ -2518,14 +2906,10 @@ struct Reader {
                         "expected no array as an input of the top module");
                 if (array && s.kind == SymbolKind::Variable &&
                     !hierarchy.childInputs.contains(&s) && !hierarchy.childOutputs.contains(&s)) {
-                    if (array->elementType.isUnpackedArray()) {
-                        // Only combinational logic can use several dimensions.
-                        require(!v.getInitializer(), "expected a memory with one dimension");
-                        wireArrays.insert(hierarchy.name(s));
-                    } else {
-                        declareMemory(v, *array);
-                        continue;
-                    }
+                    if (declareMemory(v)) continue;
+                    // Only combinational logic can use more words.
+                    require(!v.getInitializer(), "at most 256 memory words");
+                    wireArrays.insert(hierarchy.name(s));
                 }
                 auto type = typeOf(v.getType());
                 auto n = hierarchy.name(s);
@@ -2546,7 +2930,7 @@ struct Reader {
                 }
                 if (hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
-                    if (n == "clk")
+                    if (n == hierarchy.clock)
                         require(type.width == 1, "expected scalar clock");
                     else
                         model.inputs.emplace(n, type);
@@ -2578,13 +2962,13 @@ struct Reader {
             require(p, "unsupported module member: " + string(s.name));
             auto &b = p->getBody();
             if (p->procedureKind == ProceduralBlockKind::AlwaysComb) {
-                comb.push_back(&b);
+                comb.emplace_back(&b, true);
             } else if (p->procedureKind == ProceduralBlockKind::Initial) {
                 initials.push_back(&b);
             } else if (auto st = b.as_if<TimedStatement>()) {
                 if (p->procedureKind == ProceduralBlockKind::Always &&
                     st->timing.kind == TimingControlKind::ImplicitEvent) {
-                    comb.push_back(&st->stmt);
+                    comb.emplace_back(&st->stmt, false);
                     continue;
                 }
                 require(p->procedureKind == ProceduralBlockKind::AlwaysFF ||
@@ -2614,7 +2998,7 @@ struct Reader {
             assigns.push_back({*assignment, symbol});
         for (const auto &one : assigns)
             record(one.assignment.sourceRange, [&] { claim(one.assignment.left()); });
-        for (auto block : comb)
+        for (auto [block, follows] : comb)
             record(block->sourceRange, [&] { outputs(*block); });
         for (auto &[name, init] : nets)
             if (init)
@@ -2629,7 +3013,8 @@ struct Reader {
             continuous(assigns[i], driven[i].drives);
         auto netlist = model.definitions;
         for (std::size_t i = 0; i < comb.size(); ++i)
-            lowerCombinational(*comb[i], driven[assigns.size() + i].drives);
+            lowerCombinational(*comb[i].first, comb[i].second,
+                               driven[assigns.size() + i].drives);
         for (auto &[name, id] : model.definitions)
             if (!netlist.contains(name)) procedural.insert(name);
         for (auto &[name, init] : nets) {

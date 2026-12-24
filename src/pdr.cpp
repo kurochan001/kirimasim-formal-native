@@ -45,6 +45,8 @@ class Search {
     // The step also depends on inputs, pulses and values from outside a memory.
     z3::expr_vector inputs;
     z3::expr legal, failure, atFailure, atStart;
+    // The steps after the first one that the longest assertion needs.
+    z3::expr later;
     // Known facts exclude states from the search. A cube may still contain such states.
     std::vector<ExprId> relations;
     z3::solver initial, forward, backward;
@@ -52,6 +54,8 @@ class Search {
     std::optional<z3::model> counterexample;
     unsigned temporary = 0, queries = 0;
     int steps = 0;
+    // The samples after the first one that a failing attempt can read.
+    int length = 0;
     // Runs only during the search. It is the last member, so it stops first.
     std::optional<Watchdog> watchdog;
 
@@ -74,10 +78,10 @@ class Search {
     void collectInputs() {
         std::unordered_set<std::string> registers;
         for (const auto &[state, bit] : bits)
-            for (int t : {0, 1})
+            for (int t = 0; t <= std::max(length, 1); ++t)
                 registers.insert(encoder.value(state, t).decl().name().str());
         auto step = formula(ctx, [&](auto &s) { encoder.transition(s, 0); });
-        for (const auto &term : constantsOf(step && legal && failure))
+        for (const auto &term : constantsOf(step && later && legal && failure))
             if (!registers.contains(term.decl().name().str())) inputs.push_back(term);
     }
 
@@ -88,7 +92,7 @@ class Search {
         forward.add(legal);
         for (auto relation : relations)
             forward.add(encoder.eval(relation, 0));
-        forward.add(z3::implies(atFailure, failure));
+        forward.add(z3::implies(atFailure, later && failure));
         forward.add(z3::implies(atStart, formula(ctx, [&](auto &s) { encoder.initialize(s); })));
         for (unsigned i = 1; i < frames.size(); ++i)
             for (const auto &cube : frames[i])
@@ -272,7 +276,7 @@ class Search {
         auto checker = solver();
         addStep(checker);
         checker.add(legal);
-        checker.add(z3::implies(atFailure, failure));
+        checker.add(z3::implies(atFailure, later && failure));
         const auto total = relations.size() + cubes.size();
         z3::expr_vector assumptions(ctx);
         std::unordered_map<unsigned, std::size_t> ids;
@@ -345,7 +349,7 @@ class Search {
     Search(const Model &model, const Cone &cone, const std::vector<const Property *> &targets,
            const std::vector<ExprId> &known)
         : encoder(model, ctx, &cone), now(ctx), next(ctx), inputs(ctx), legal(ctx), failure(ctx),
-          atFailure(ctx.bool_const("failure!")), atStart(ctx.bool_const("start!")),
+          atFailure(ctx.bool_const("failure!")), atStart(ctx.bool_const("start!")), later(ctx),
           relations(known), initial(solver()), forward(solver()), backward(solver()), frames(2) {
         for (const auto &[state, type] : encoder.allRegisters())
             for (unsigned bit = 0; bit < type.width; ++bit) {
@@ -360,16 +364,20 @@ class Search {
         });
         z3::expr_vector failures(ctx);
         for (const auto *target : targets) {
-            const int end = target->duration();
-            auto goal = encoder.goal(*target, end);
-            if (end) goal = goal && formula(ctx, [&](auto &s) { encoder.assume(s, 1); });
-            failures.push_back(goal);
+            length = std::max(length, target->lastDue());
+            failures.push_back(encoder.failsFrom(*target));
         }
         failure = z3::mk_or(failures);
+        later = formula(ctx, [&](auto &s) {
+            for (int t = 1; t < length; ++t)
+                encoder.transition(s, t);
+        });
         collectInputs();
         encoder.initialize(initial);
         define(initial, now, 0);
         addStep(backward);
+        // They have a solution from every state, so they do not restrict the first step.
+        backward.add(later);
         restart();
     }
 

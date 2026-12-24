@@ -126,9 +126,9 @@ def directed(exe):
       failed: assert property (@(posedge clk) 1'b1 |-> ##3 (!x)[*3]);
     endmodule""", 40, 2)
     check(r["first_illegal"] == 4 and r["properties"][0]["sample"] == 3, r)
-    for term in ("x ##[1:257] x", "x ##[1:$] x", "x[*0]", "x[*0:2]", "x[->2]", "x[=2]",
+    for term in ("x ##[1:257] x", "x[*0]", "x[*0:2]",
                  "x[*257]", "x ##256 x", "x ##200 x ##56 x", "x |=> ##255 x",
-                 "$rose(x) ##1 x", "first_match(x ##1 x)", "x ##1 $past(x, 2)"):
+                 "$rose(x) ##1 x", "x s_until x", "x ##1 $past(x, 2)"):
         run_case(exe, f"module m(input logic clk, x); goal: assert property (@(posedge clk) "
                  f"{term}); endmodule", 3, 2, reject=True)
     with tempfile.TemporaryDirectory() as tmp:

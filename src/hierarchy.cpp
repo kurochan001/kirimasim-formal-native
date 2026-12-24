@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "hierarchy.hpp"
 #include "place.hpp"
+#include <algorithm>
+#include <slang/ast/ASTVisitor.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/BlockSymbols.h>
+#include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
+#include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/types/Type.h>
 #include <stdexcept>
@@ -25,9 +29,27 @@ string ident(std::string_view s) {
     return string(s);
 }
 
+const Symbol &Hierarchy::signal(const Symbol &symbol) {
+    auto entry = symbol.as_if<ModportPortSymbol>();
+    if (!entry) return symbol;
+    require(entry->internalSymbol,
+            "expected a modport that lists signals by name: " + string(symbol.name));
+    return *entry->internalSymbol;
+}
+
+bool Hierarchy::shared(const Symbol &symbol) {
+    auto scope = signal(symbol).getParentScope();
+    while (scope && (scope->asSymbol().kind == SymbolKind::GenerateBlock ||
+                     scope->asSymbol().kind == SymbolKind::GenerateBlockArray))
+        scope = scope->asSymbol().getParentScope();
+    auto body = scope ? scope->asSymbol().as_if<InstanceBodySymbol>() : nullptr;
+    return body && body->getDefinition().definitionKind == DefinitionKind::Interface;
+}
+
 string Hierarchy::name(const Symbol &symbol) const {
-    if (auto it = aliases.find(&symbol); it != aliases.end()) return it->second;
-    return path(symbol);
+    const auto &found = signal(symbol);
+    if (auto it = aliases.find(&found); it != aliases.end()) return it->second;
+    return path(found);
 }
 
 string Hierarchy::path(const Symbol &symbol) const {
@@ -50,6 +72,113 @@ string Hierarchy::label(const Symbol &symbol) const {
     return it->second + id;
 }
 
+bool Hierarchy::isClock(const Symbol &symbol) const {
+    const auto &found = signal(symbol);
+    auto it = aliases.find(&found);
+    return it != aliases.end() ? it->second == clock
+                               : found.name == clock && inputs.contains(&found);
+}
+
+namespace {
+// Collects the events with an edge and the signals that are read as values, in all modules.
+struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
+    struct Event {
+        const Symbol *signal;
+        bool rising;
+    };
+    struct Control {
+        std::vector<Event> events;
+        slang::SourceRange place;
+    };
+    std::vector<Control> controls;
+    std::set<const Symbol *> read;
+    // The signal of the parent that an input port stands for.
+    std::map<const Symbol *, const Symbol *> outer;
+
+    void add(const SignalEventControl &event, Control &control) {
+        auto value = event.expr.as_if<ValueExpressionBase>();
+        if (value && (event.edge == EdgeKind::PosEdge || event.edge == EdgeKind::NegEdge))
+            control.events.push_back({&value->symbol, event.edge == EdgeKind::PosEdge});
+    }
+    void handle(const SignalEventControl &event) {
+        if (event.edge == EdgeKind::None) return;
+        add(event, controls.emplace_back(Control{{}, event.sourceRange}));
+    }
+    void handle(const EventListControl &list) {
+        Control control{{}, list.sourceRange};
+        for (auto event : list.events)
+            if (auto one = event->as_if<SignalEventControl>()) add(*one, control);
+        if (!control.events.empty()) controls.push_back(std::move(control));
+    }
+    // A generate block that is not taken stays in the tree.
+    void handle(const GenerateBlockSymbol &block) {
+        if (!block.isUninstantiated) visitDefault(block);
+    }
+    void handle(const ClockingBlockSymbol &block) { block.getEvent().visit(*this); }
+    void handle(const NamedValueExpression &value) { read.insert(&value.symbol); }
+    void handle(const HierarchicalValueExpression &value) { read.insert(&value.symbol); }
+    void handle(const InstanceSymbol &child) {
+        for (auto symbol : child.body.getPortList()) {
+            auto port = symbol->as_if<PortSymbol>();
+            auto connection = port ? child.getPortConnection(*port) : nullptr;
+            auto e = connection ? connection->getExpression() : nullptr;
+            if (!e) continue;
+            auto value = e->as_if<ValueExpressionBase>();
+            if (value && port->direction == ArgumentDirection::In && port->internalSymbol)
+                outer.emplace(port->internalSymbol, &value->symbol);
+            else
+                e->visit(*this);
+        }
+        child.body.visit(*this);
+    }
+
+    const Symbol *outermost(const Symbol *symbol) const {
+        while (true) {
+            symbol = &Hierarchy::signal(*symbol);
+            auto it = outer.find(symbol);
+            if (it == outer.end()) return symbol;
+            symbol = it->second;
+        }
+    }
+};
+} // namespace
+
+// The clock is the input that appears in every event with an edge. An asynchronous reset can
+// do so as well, but some process also reads its value.
+void Hierarchy::findClock(const Scope &top) {
+    Events events;
+    top.asSymbol().visit(events);
+    auto common = inputs;
+    for (const auto &control : events.controls) {
+        std::set<const Symbol *> here;
+        for (const auto &event : control.events)
+            here.insert(events.outermost(event.signal));
+        std::erase_if(common, [&](auto symbol) { return !here.contains(symbol); });
+    }
+    auto named = [&](const std::set<const Symbol *> &symbols) {
+        return std::ranges::find(symbols, "clk", &Symbol::name);
+    };
+    if (common.size() > 1 && !events.controls.empty() && named(common) == common.end())
+        for (auto symbol : events.read)
+            common.erase(events.outermost(symbol));
+    const Symbol *found = nullptr;
+    if (auto it = named(common); it != common.end())
+        found = *it;
+    else if (common.size() == 1 && !events.controls.empty())
+        found = *common.begin();
+    else if (it = named(inputs); it != inputs.end())
+        found = *it;
+    require(found, events.controls.empty() || inputs.empty()
+                       ? "missing input clk"
+                       : "expected one input as the clock of all processes and properties");
+    clock = found->name;
+    bool falling = false, rises = false;
+    for (const auto &control : events.controls)
+        for (const auto &event : control.events)
+            if (events.outermost(event.signal) == found) (event.rising ? rises : falling) = true;
+    rising = rises || !falling;
+}
+
 static void checkPort(const PortSymbol &p) {
     Place place(p.location);
     require(p.isAnsiPort && !p.hasInitializer() && p.internalSymbol &&
@@ -68,8 +197,11 @@ static bool sameBits(const Type &a, const Type &b) {
 
 void Hierarchy::connect(const InstanceSymbol &child) {
     Place place(child.location);
-    require(child.isModule(), "expected a module instance");
+    require(child.isModule() || child.isInterface(), "expected an instance of a module or an "
+                                                     "interface");
     for (auto symbol : child.body.getPortList()) {
+        // slang resolves each name that goes through such a port, such as "bus.valid".
+        if (symbol->kind == SymbolKind::InterfacePort) continue;
         auto p = symbol->as_if<PortSymbol>();
         require(p, "expected a simple module port");
         checkPort(*p);
@@ -83,11 +215,12 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         }
         Place connected(e->sourceRange);
         if (p->direction == ArgumentDirection::In) {
-            if (p->name == "clk") {
-                auto n = e->as_if<NamedValueExpression>();
-                require(n && name(n->symbol) == "clk" && p->getType().getBitWidth() == 1,
-                        "child clock must be connected to clk");
-                aliases.emplace(p->internalSymbol, "clk");
+            auto n = e->as_if<ValueExpressionBase>();
+            const bool ticks = n && isClock(n->symbol);
+            if (ticks || p->name == "clk") {
+                require(ticks && p->getType().getBitWidth() == 1,
+                        "child clock must be connected to " + clock);
+                aliases.emplace(p->internalSymbol, clock);
                 inputs.insert(p->internalSymbol);
             } else {
                 childInputs.emplace(p->internalSymbol, e);
@@ -127,7 +260,8 @@ void Hierarchy::instances(const Symbol &symbol, const string &path) {
 void Hierarchy::collect(const Scope &scope, const string &path) {
     require(paths.emplace(&scope, path).second, "repeated elaborated scope");
     for (const auto &s : scope.members()) {
-        if (s.kind == SymbolKind::Port || s.kind == SymbolKind::StatementBlock ||
+        if (s.kind == SymbolKind::Port || s.kind == SymbolKind::InterfacePort ||
+            s.kind == SymbolKind::Modport || s.kind == SymbolKind::StatementBlock ||
             s.kind == SymbolKind::Genvar)
             continue;
         if (s.kind == SymbolKind::Instance || s.kind == SymbolKind::InstanceArray) {
@@ -150,17 +284,16 @@ void Hierarchy::collect(const Scope &scope, const string &path) {
 }
 
 void Hierarchy::read(const Scope &top) {
-    bool clock = false;
     for (const auto &s : top.members()) {
+        Place place(s.location);
+        require(s.kind != SymbolKind::InterfacePort,
+                "expected no interface as a port of the top module");
         if (auto p = s.as_if<PortSymbol>()) {
             checkPort(*p);
-            if (p->direction == ArgumentDirection::In) {
-                inputs.insert(p->internalSymbol);
-                if (p->name == "clk") clock = true;
-            }
+            if (p->direction == ArgumentDirection::In) inputs.insert(p->internalSymbol);
         }
     }
-    require(clock, "missing input clk");
+    findClock(top);
     collect(top, "");
 }
 } // namespace native::frontend

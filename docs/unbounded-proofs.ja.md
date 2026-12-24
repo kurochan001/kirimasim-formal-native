@@ -93,7 +93,7 @@ INVARIANT_FOUND
 | `closure` | 成り立つ状態から 1 回進んでも成り立つか | 2 つとも 1 増えるか、2 つとも変わらない |
 | `exclusion` | 成り立つ状態で、違反は起こらないか | `a` と `b` が同じなら、最上位ビットも同じ |
 
-3 つとも、調べるのは 1 遷移だけです。それでも、初期状態から何回進んでも条件は崩れないので、すべてのサンプルについての証明になります。
+3 つとも、調べるのは 1 遷移か、アサーションが及ぶサンプルの分だけです。それでも、初期状態から何回進んでも条件は崩れないので、すべてのサンプルについての証明になります。
 
 ## 3. k 帰納法で示す
 
@@ -139,6 +139,41 @@ sed 's/^  ap_same/  ap_equal: assert property (@(posedge clk) a == b);\
 
 > **`assume` で書いてはいけません。** `assume` は確かめずに信じるという指示です。`a == b` が誤っていても、証明は通ってしまいます。`assert` なら、支えの側も検査されます。
 
+## 覚えておくことが要る仮定とアサーション
+
+証明は 1 遷移ずつ調べます。一方、「要求は応答があるまで下げない」という仮定は 2 つのサンプルにまたがり、`until` はいくつものサンプルにまたがります。そこで検査器は、試行が覚えておくべきことごとにレジスタを加え、証明では設計のレジスタと同じように扱います。
+
+```bash
+cat > "$work/hold.sv" <<'SV'
+module hold(input logic clk, rst, req, input logic [7:0] data);
+  logic [1:0] n = 0;
+  logic [7:0] first = 0;
+  wire ack = req && n == 3;
+  always_ff @(posedge clk or posedge rst)
+    if (rst) begin n <= 0; first <= 0; end
+    else if (req && !ack) begin n <= n + 1; if (n == 0) first <= data; end
+    else n <= 0;
+  default clocking @(posedge clk); endclocking
+  default disable iff (rst);
+  stay: assume property (req && !ack |=> req && $stable(data));
+  kept: assert property (ack |-> data == first);
+  waits: assert property (req && !ack |-> req until_with ack);
+endmodule
+SV
+"$exe" --find-invariant kept --find-invariant waits hold "$work/hold.sv" "$work/hold"
+python3 -c 'import json, sys
+report = json.load(open(sys.argv[1]))
+for h in report["helpers"]: print(h["name"], h["width"], "<=", h["next"], "| reset", h.get("reset"))
+print(*report["invariant"], sep="\n")' "$work/hold/invariant.json"
+```
+
+結果は `INVARIANT_FOUND` です。加えたレジスタは、レポートの `helpers` に並びます。`stay_past1` は 1 つ前のサンプルの `data` の値、`stay_past2` はそこで要求が待っていたことを表します。不変条件は `!stay_past2 || first == stay_past1` のように、これらを設計のレジスタと結び付けます。節の細かい形は、版によって変わることがあります。
+
+- どのレジスタも 0 から始まり、クロックのエッジごとに `next` の値になります。`reset` があれば、非同期リセットと同じように、その条件ですぐに 0 に戻ります。設計に書き写せば、不変条件をそのまま検査できます。
+- 上限のあるアサーションには、レジスタを加えません。証明では、そのすべてのサンプルをまとめて調べます。
+- サンプルごとのレジスタには費用がかかります。仮定の `##[1:200]` は 200 個を加えますが、`##[1:$]` や `until` なら数個です。
+- 最初の有界検査と、報告する違反は、レジスタを加えない設計で調べます。
+
 ## 5. 結果を別のソルバーで確かめる
 
 `--find-invariant` は、3 つの検査の問い合わせを SMT-LIB 2 のファイルに書き出します。[Yices](https://yices.csl.sri.com/) などの別のソルバーで `unsat` になれば、Z3 の誤りではないと確かめられます。
@@ -166,7 +201,7 @@ initiation.smt2 unsat
 | `INCONCLUSIVE`、`legal_paths` の理由が `bound_exhausted` | 仮定が、終わりのない経路を許すか決まらない | [Q30](faq.ja.md#q30-不変条件があるのに-inconclusive-になるのはなぜですか) |
 | `STEP_SAT` が続く | 到達しない状態から始まっている | `frames` の最初の状態を除くアサーションを加える |
 | `INCONSISTENT` | 仮定が、どこかのサンプルで設計と矛盾する | `first_illegal` のサンプルで、どの仮定が破れるかを調べる |
-| `invalid or unsupported: induction requires same-cycle assumptions` | 仮定に `\|=>` や `##N` がある | 同じサンプルだけの仮定に書き換える。前のサンプルの値はレジスタに保存する |
-| `invalid or unsupported: expected all assertion clauses due together …` | 後件が 2 サンプル以上先か、複数のサンプルに分かれている | 途中の状態を覚えるレジスタを加え、`\|->` か `\|=>` で書く |
+| `invalid or unsupported: induction requires same-cycle assumptions` | `--induct` で、仮定に `\|=>` や `##N` がある | `--find-invariant` か `--k-induct` を使う。または、前のサンプルの値を自分でレジスタに保存する |
+| `invalid or unsupported: a proof cannot follow the inputs of this disable iff between samples` | 複数サンプルにわたる仮定か、上限のないアサーションに、特殊な `disable iff` がある | `rst` や `!ready` のように、入力を定数と比べる形にする |
 
 読み方の詳しい例は、[Q26](faq.ja.md#q26-step_sat-の経路を再生しても失敗しないのはなぜですか)、[Q29](faq.ja.md#q29---find-invariant-が報告する不変条件はどう読みますか) にあります。すべての項目の意味は[リファレンス](reference.ja.md)を参照してください。

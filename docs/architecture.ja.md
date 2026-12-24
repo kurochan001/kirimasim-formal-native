@@ -57,6 +57,8 @@
 | [frontend.cpp](../src/frontend.cpp) | slang の構文木から `Model` を作る。拒否のほとんどはここで決まる |
 | [hierarchy.cpp](../src/hierarchy.cpp) | インスタンスとその配列、`bind`、ポートの接続、`generate`、トップからの相対名 |
 | [sequence.cpp](../src/sequence.cpp) | シーケンスを一致の仕方ごとに分け、それぞれをサンプルの番号付きの条件に展開する |
+| [automaton.cpp](../src/automaton.cpp) | 上限のないシーケンスを、1 サンプルごとの状態を持つオートマトンに変換して組み合わせる。もう一致できなくなるサンプルも求める |
+| [property.cpp](../src/property.cpp) | プロパティを節に分ける。節は、条件と、それが成り立ったときに満たすべき一致の仕方からなる |
 | [memory.cpp](../src/memory.cpp) | メモリーの読み書きを、ワードごとの選択と更新に変える |
 | [range.cpp](../src/range.cpp) | 添字がとりうる値と、選択が触れうるビットを求める |
 | [bits.cpp](../src/bits.cpp) | 組合せ論理の代入を読む間、信号の値を 1 ビットずつ保持する |
@@ -68,6 +70,7 @@
 | [search.cpp](../src/search.cpp) | 有界検査。組ごとにソルバーを使う。深さ 32 以上の短縮も含む |
 | [induction.cpp](../src/induction.cpp) | 不変条件の 3 つの検査と、`--invariant` の式の読み取り |
 | [k_induction.cpp](../src/k_induction.cpp) | k 帰納法の帰納段階。基底は `search` を使う |
+| [helper.cpp](../src/helper.cpp)、[text.cpp](../src/text.cpp) | 証明のために、試行が覚えておくことを持つレジスタを加え、その次の値を SystemVerilog の式で書く |
 | [invariant.cpp](../src/invariant.cpp) | 不変条件の探索の全体の流れ |
 | [relations.cpp](../src/relations.cpp) | 乱択した経路から、レジスタ間の関係を推測する |
 | [pdr.cpp](../src/pdr.cpp) | 1 ビットごとの節を探す（PDR） |

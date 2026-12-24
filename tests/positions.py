@@ -68,7 +68,18 @@ def main():
             ("  localparam logic [1:0] P = 1 ? 2'b01 : 2'b /*^*/0z;", "explicit X/Z literal"),
             ("  localparam logic [1:0] /*^*/P = 2'b0z;", "expected a known integral parameter"),
             ("  p1: assert property (@(posedge clk) a ##1 b |-> /*^*/a [->2]);",
-             "expected a consecutive repetition"),
+             "no number of samples can break this property, so it needs an upper bound"),
+            ("  p1: assert property (@(posedge clk)\n    b and (a or /*^*/(a s_until b)));",
+             "only a path without an end can break this property, so it needs an upper bound"),
+            ("  p1: assert property (@(posedge clk) a |->\n"
+             "    /*^*/(a[*1:2] ##1 b[*1:120]) or always b);",
+             "a sequence without an upper bound needs more than 256 states"),
+            ("  p1: assert property (@(posedge clk) a |->\n    x[0] until_with /*^*/(a |=> b));",
+             "expected a condition after until"),
+            ("  logic [2:0] v;\n  assign v = {x, a};\n"
+             "  p1: cover property (@(posedge clk) a ##1 /*^*/v[x][->1]);",
+             "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
+             "declared range"),
             ("  logic r = 0;\n  always_ff @(posedge clk) r <= !r;\n"
              "  p1: assert property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
              "disable iff across samples requires an OR of terms that each follow one input or "
@@ -119,8 +130,9 @@ def main():
              "an always_ff block must be the only one that assigns q; use an initializer"),
             ("  sequence s(v);\n    v ##1 $past(/*^*/a ** b);\n  endsequence\n"
              "  c: cover property (@(posedge clk) s(b));", "unsupported binary operation"),
-            ("  default clocking /*^*/cb @(posedge clk);\n    input a;\n  endclocking",
-             "a clocking block cannot have signals"),
+            ("  default clocking cb @(posedge clk);\n    input a;\n  endclocking\n"
+             "  p1: assert property (/*^*/cb.a);",
+             "expected a signal in the top module or its instances: a"),
             ("  int /*^*/i;\n" + vector + "  always_comb begin\n    q = 0;\n"
              "    for (i = 0; i < 4; i++) q[i] = a;\n  end\n"
              "  always_ff @(posedge clk) i <= 0;", "assignment to a loop variable: i"),
@@ -220,6 +232,8 @@ def main():
                "if (r) /*^*/i: cover ($past(a) == a); end")
     cancelled = "/*^*/c: cover property (@(posedge clk) disable iff (a) b);"
     far = "/*^*/f: assert property (@(posedge clk) a |-> ##2 b);"
+    hidden = "/*^*/h: assume property (@(posedge clk) disable iff ({a, 1'b0} == 2) b |=> b);"
+    between = "a proof cannot follow the inputs of this disable iff between samples"
     for args, body, message in (
             (("--induct", "p", "m", "m.sv", "out"), delayed, same),
             (("--induct", "p", "m", "m.sv", "out"), cancelled,
@@ -228,10 +242,8 @@ def main():
              "induction requires a simple assertion or cover"),
             (("--induct", "i", "m", "m.sv", "out"), sampled,
              "induction requires a simple assertion or cover"),
-            (("--k-induct", "p", "m", "2", "m.sv", "out"), delayed, same),
-            (("--k-induct", "f", "m", "2", "m.sv", "out"), far,
-             "expected all assertion clauses due together at sample 0 or 1"),
-            (("--find-invariant", "p", "m", "m.sv", "out"), delayed, same)):
+            (("--k-induct", "p", "m", "2", "m.sv", "out"), hidden, between),
+            (("--find-invariant", "p", "m", "m.sv", "out"), hidden, between)):
         text = late.format(body)
         line, column = place(text)
         got = rejection(exe, {"m.sv": text}, *args)

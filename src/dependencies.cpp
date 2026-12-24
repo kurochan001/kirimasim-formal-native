@@ -17,6 +17,8 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
     Uses uses;
     enum Mark { Unseen, Active, Done };
     std::vector<Mark> marks(expressions.size());
+    // The value at an earlier sample can depend on itself.
+    std::vector<ExprId> earlier;
     auto visit = [&](auto &self, ExprId id) -> void {
         auto &mark = marks.at(id);
         if (mark == Done) return;
@@ -37,7 +39,10 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
             ++uses.reads;
             uses.unknown = true;
         }
-        eachOperand(expressions.at(id), [&](ExprId operand) { self(self, operand); });
+        if (auto since = std::get_if<Since>(&value); since && since->back)
+            earlier.push_back(since->operand);
+        else
+            eachOperand(expressions.at(id), [&](ExprId operand) { self(self, operand); });
         mark = Done;
     };
     if (root)
@@ -45,6 +50,11 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
     else
         for (const auto &[name, id] : definitions)
             visit(visit, id);
+    while (!earlier.empty()) {
+        const auto id = earlier.back();
+        earlier.pop_back();
+        visit(visit, id);
+    }
     return uses;
 }
 } // namespace
@@ -300,6 +310,19 @@ std::string Model::bitName(const std::string &signal, unsigned offset) const {
 }
 
 std::set<std::string> Model::wiresOf(ExprId id) const { return walk(*this, id).wires; }
+
+std::set<std::string> Model::inputsOf(ExprId id) const { return walk(*this, id).inputs; }
+
+std::set<std::string> Model::pulsingInputs() const {
+    std::set<std::string> result;
+    for (const auto &reset : resets)
+        for (const auto &source : reset.sources)
+            if (inputs.contains(source.signal)) result.insert(source.signal);
+    for (const auto &p : properties)
+        if (p.kind == Property::Assume && p.disable && p.isDelayed())
+            result.merge(inputsOf(*p.disable));
+    return result;
+}
 
 bool Model::writtenOnce(const std::string &state, std::optional<BitLevel> level) const {
     struct Write {

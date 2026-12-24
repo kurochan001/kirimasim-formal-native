@@ -27,11 +27,24 @@ class Hierarchy {
     std::map<const Scope *, std::string> paths;
     std::map<const Symbol *, std::string> aliases;
 
+    void findClock(const Scope &top);
+    bool isClock(const Symbol &symbol) const;
     void connect(const slang::ast::InstanceSymbol &child);
     void instances(const Symbol &symbol, const std::string &path);
     void collect(const Scope &scope, const std::string &path);
 
   public:
+    // The signal that an entry of a modport stands for, and any other symbol itself.
+    static const Symbol &signal(const Symbol &symbol);
+    // Whether a signal belongs to an interface. Every module that has the interface may
+    // assign it.
+    static bool shared(const Symbol &symbol);
+
+    // The input of the top that is the clock, and the edge that all processes and properties
+    // use. Every port of a child that connects to it has the same name here.
+    std::string clock = "clk";
+    bool rising = true;
+
     std::vector<const Symbol *> members;
     std::set<const Symbol *> inputs;
     std::set<const Symbol *> childOutputs;

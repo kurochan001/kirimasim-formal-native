@@ -88,6 +88,10 @@ void writeAssumptions(std::ostream &out, const Model &model) {
 }
 
 void writeSignals(std::ostream &out, const Model &model, bool details = false) {
+    // Most designs use the rising edge of "clk", which needs no entry.
+    if (const auto &[name, rising] = model.clock; name != "clk" || !rising)
+        out << R"(,"clock":{"name":")" << name << R"(","edge":")"
+            << (rising ? "posedge" : "negedge") << R"("})";
     out << R"(,"signals":{)";
     bool first = true;
     for (const auto *group : {&model.inputs, &model.states}) {
@@ -264,6 +268,25 @@ static void writeLegalPaths(std::ostream &out, const Model &model, const LegalPa
     out << '}';
 }
 
+// Registers that the checker added. The invariant and the frames of a step can contain them.
+static void writeHelpers(std::ostream &out, const KPlan &plan) {
+    if (plan.helpers.empty()) return;
+    out << R"(,"helpers":[)";
+    for (std::size_t i = 0; i < plan.helpers.size(); ++i) {
+        const auto &helper = plan.helpers[i];
+        const auto &type = plan.proof.states.at(helper.name);
+        out << (i ? "," : "") << R"({"name":")" << helper.name << R"(","label":")" << helper.label
+            << R"(","width":)" << type.width << R"(,"signed":)"
+            << (type.isSigned ? "true" : "false");
+        if (auto next = textOf(plan.proof, helper.next)) out << R"(,"next":")" << *next << '"';
+        for (std::size_t j = 0; j < helper.resets.size(); ++j)
+            out << (j ? " || " : R"(,"reset":")") << (helper.resets[j].level ? "" : "!")
+                << helper.resets[j].signal;
+        out << (helper.resets.empty() ? "}" : "\"}");
+    }
+    out << ']';
+}
+
 int reportInduction(const Model &model, const Candidate &candidate, const CheckedCandidate &result,
                     const Budget &budget, const std::filesystem::path &dir) {
     NewFile file(dir / "induction.json");
@@ -335,11 +358,12 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
     out << R"(,"assumptions":[)";
     writeAssumptions(out, model);
     out << ']';
+    writeHelpers(out, plan);
     auto writeChecks = [&](std::size_t i) {
         out << R"("checks":{)";
         writeBase(out, model, base, plan.targets[i].index, result.depth);
         out << R"(,"step":)";
-        writeObligation(out, model, result.steps.at(i));
+        writeObligation(out, plan.proof, result.steps.at(i));
         out << '}';
     };
     if (single) {
@@ -354,7 +378,7 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
         }
         out << ']';
     }
-    if (result.paths) writeLegalPaths(out, model, *result.paths, dir);
+    if (result.paths) writeLegalPaths(out, plan.proof, *result.paths, dir);
     out << R"(,"status":")" << status << '"';
     if (inconsistent) out << R"(,"first_illegal":)" << base.firstIllegal;
     if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';
@@ -395,7 +419,9 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
     out << R"({"schema":"kirimasim-formal/invariant/1","backend":"native","top":")" << model.top
         << R"(","assumptions":[)";
     writeAssumptions(out, model);
-    out << R"(],"depth":)" << result.depth << R"(,"targets":[)";
+    out << ']';
+    writeHelpers(out, plan);
+    out << R"(,"depth":)" << result.depth << R"(,"targets":[)";
     for (std::size_t i = 0; i < plan.targets.size(); ++i) {
         const auto index = plan.targets[i].index;
         out << (i ? "," : "") << R"({"id":")" << model.properties.at(index).id
@@ -427,7 +453,7 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
         writeCheck("closure", result.checks->closure);
         out << '}';
     }
-    if (result.paths) writeLegalPaths(out, model, *result.paths, dir);
+    if (result.paths) writeLegalPaths(out, plan.proof, *result.paths, dir);
     out << R"(,"status":")" << status << '"';
     if (inconsistent) out << R"(,"first_illegal":)" << base.firstIllegal;
     if (base.pathStop) out << R"(,"stop_reason":")" << nameOf(*base.pathStop) << '"';

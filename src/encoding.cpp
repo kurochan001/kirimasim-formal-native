@@ -110,9 +110,8 @@ Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone)
         std::erase_if(inputs, outside);
         std::erase_if(registers, outside);
     }
-    for (const auto &reset : resets)
-        for (const auto &source : reset.sources)
-            if (inputs.contains(source.signal)) pulsing.insert(source.signal);
+    for (const auto &name : model.pulsingInputs())
+        if (inputs.contains(name)) pulsing.insert(name);
     findPieces();
     if (!cone) return;
     auto foreign = [&](const Update &update) { return !registers.contains(update.state); };
@@ -233,6 +232,13 @@ z3::expr Encoder::encode(ExprId id, int t) const {
         auto word = parts.size() == 1 ? parts[0] : z3::concat(parts);
         return nativeValue(concat->repeat == 1 ? word : word.repeat(concat->repeat));
     }
+    if (auto since = std::get_if<Since>(&expr.value))
+        return t < since->first ? ctx.bool_val(false) : eval(since->operand, t - since->back);
+    if (auto calm = std::get_if<Calm>(&expr.value)) {
+        auto result = ctx.bool_val(true);
+        addCalm(result, *calm, t);
+        return result;
+    }
     const auto &mux = std::get<Mux>(expr.value);
     return z3::ite(truth(eval(mux.condition, t)), eval(mux.yes, t), eval(mux.no, t));
 }
@@ -325,16 +331,19 @@ void Encoder::settle(States &states, int t) const {
 
 // Every register takes its new value at once. One that drives a reset then acts
 // before the inputs change, even if its own reset takes the level back.
-Encoder::Edge Encoder::edge(int t) const {
+Encoder::Edge Encoder::edge(int t, bool helpers) const {
     Edge result;
     auto &next = result.settled;
     for (const auto &[name, type] : registers)
-        if (auto cuts = pieces.find(name); cuts != pieces.end())
+        if (!helpers && model.helpers.contains(name))
+            continue;
+        else if (auto cuts = pieces.find(name); cuts != pieces.end())
             next.emplace(name, written(name, cuts->second, t));
         else
             next.emplace(name, value(name, t));
     for (const auto &update : updates)
-        if (!pieces.contains(update.state)) write(next, update, eval(update.guard, t), t);
+        if (!pieces.contains(update.state) && next.contains(update.state))
+            write(next, update, eval(update.guard, t), t);
     for (const auto &reset : resets) {
         auto active = ctx.bool_val(false);
         for (const auto &source : reset.sources) {
@@ -345,7 +354,7 @@ Encoder::Edge Encoder::edge(int t) const {
         }
         if (!active.is_false())
             for (const auto &update : reset.updates)
-                write(next, update, active, t);
+                if (next.contains(update.state)) write(next, update, active, t);
     }
     return result;
 }
@@ -411,34 +420,39 @@ z3::expr Encoder::matches(const Sequence &sequence, int last) const {
 z3::expr Encoder::active(const Property &p, int start, int end) const {
     auto result = ctx.bool_val(true);
     if (!p.disable) return result;
-    for (int t = start; t <= end; ++t) {
-        auto condition = truth(eval(*p.disable, t));
-        if (t > start || !p.disableReadsState) result = result && !condition;
-        if (p.disableReadsState) {
-            auto known = edges.find(t);
-            if (known == edges.end()) known = edges.emplace(t, edge(t)).first;
-            const auto &[assigned, settled] = known->second;
-            result = result && !with(settled, condition, t);
-            if (t > start && assigned) result = result && !with(*assigned, condition, t);
-        }
-        if (t == start) continue;
-        // A reset pulse in the gap also cancels if the condition reads that input.
-        for (const auto &name : resetInputs()) {
-            z3::expr_vector from(ctx), to(ctx);
-            from.push_back(value(name, t));
-            to.push_back(!value(name, t));
-            auto during = condition;
-            during = during.substitute(from, to);
-            if (!z3::eq(during, condition)) result = result && !(pulse(name, t) && during);
-        }
-    }
+    // The first condition of an open attempt has checked all samples up to its own.
+    for (int t = p.open ? start + p.triggerOffset() + 1 : start; t <= end; ++t)
+        addCalm(result, {*p.disable, p.disableReadsState, t == start}, t);
     return result;
+}
+
+void Encoder::addCalm(z3::expr &result, const Calm &calm, int t) const {
+    auto condition = truth(eval(calm.condition, t));
+    if (!calm.start || !calm.readsState) result = result && !condition;
+    if (calm.readsState) {
+        auto known = edges.find(t);
+        // The next value of a helper can depend on this condition itself.
+        if (known == edges.end()) known = edges.emplace(t, edge(t, false)).first;
+        const auto &[assigned, settled] = known->second;
+        result = result && !with(settled, condition, t);
+        if (!calm.start && assigned) result = result && !with(*assigned, condition, t);
+    }
+    if (calm.start) return;
+    // A reset pulse in the gap also cancels if the condition reads that input.
+    for (const auto &name : resetInputs()) {
+        z3::expr_vector from(ctx), to(ctx);
+        from.push_back(value(name, t));
+        to.push_back(!value(name, t));
+        auto during = condition;
+        during = during.substitute(from, to);
+        if (!z3::eq(during, condition)) result = result && !(pulse(name, t) && during);
+    }
 }
 
 z3::expr Encoder::antecedent(const Property &property, int t) const {
     std::optional<z3::expr> result;
     for (auto p : property.attempts()) {
-        if (t < p->duration()) continue;
+        if (p->lhs.empty() || t < p->duration()) continue;
         auto match = matches(p->lhs, t - p->rhs.back().offset);
         if (p->disable) match = match && active(*p, t - p->duration(), t);
         result = result ? *result || match : match;
@@ -514,6 +528,29 @@ z3::expr_vector constantsOf(const z3::expr &formula) {
             self(self, term.arg(i));
     };
     visit(visit, formula);
+    return result;
+}
+
+z3::expr Encoder::failsFrom(const Property &property) const {
+    // Attempts and their checks can end at different samples.
+    std::map<int, z3::expr> failures;
+    for (auto p : property.attempts())
+        for (const auto &step : p->rhs) {
+            const int due = p->triggerOffset() + step.offset;
+            auto one = *p;
+            one.others.clear();
+            one.rhs.assign(1, step);
+            auto [entry, added] = failures.try_emplace(due, goal(one, due));
+            if (!added) entry->second = entry->second || goal(one, due);
+        }
+    auto result = ctx.bool_val(false);
+    auto legal = ctx.bool_val(true);
+    int t = 0;
+    for (const auto &[due, failure] : failures) {
+        for (; t < due; ++t)
+            legal = legal && formula(ctx, [&](auto &solver) { assume(solver, t + 1); });
+        result = result || (legal && failure);
+    }
     return result;
 }
 
