@@ -2,7 +2,9 @@
 #include "memory.hpp"
 #include "hierarchy.hpp"
 #include "range.hpp"
+#include <algorithm>
 #include <cstdint>
+#include <ranges>
 
 namespace native::frontend {
 
@@ -10,56 +12,93 @@ std::string Words::name(const std::string &base, int index) {
     return base + "[" + std::to_string(index) + "]";
 }
 
-Words Words::indexed(const Model &model, const std::string &base, int lower, int upper,
-                     ExprId address) {
-    const auto type = model.expressions.at(address).type;
-    const auto all = rangeOf(type);
-    if (lower > all.low || upper < all.high) {
-        require(!all.within(lower, upper).empty(), "no address selects a word of memory: " + base);
-        const auto values = rangeOf(model, address);
-        const bool incomplete = lower > values.low || upper < values.high;
-        Words words{{},   address, values.within(lower, upper), incomplete,
-                    base, model.states.at(name(base, lower))};
-        for (int index : words.indices)
-            words.names.push_back(name(base, index));
-        return words;
+Words Words::indexed(const Model &model, const std::string &base,
+                     const std::vector<Subscript> &subscripts) {
+    Words words;
+    words.memory = words.names.emplace_back(base);
+    std::string first = base;
+    for (const auto &[lower, upper, value] : subscripts) {
+        first = name(first, lower);
+        std::vector<int> selected;
+        if (auto index = std::get_if<int>(&value)) {
+            require(lower <= *index && *index <= upper, "selection outside memory: " + base);
+            selected = {*index};
+        } else {
+            const auto address = std::get<ExprId>(value);
+            const auto type = model.expressions.at(address).type;
+            const auto all = rangeOf(type);
+            Choice choice{address, std::nullopt, 0, false};
+            if (lower > all.low || upper < all.high) {
+                require(!all.within(lower, upper).empty(),
+                        "no address selects a word of memory: " + base);
+                const auto values = rangeOf(model, address);
+                choice.incomplete = lower > values.low || upper < values.high;
+                choice.indices = selected = values.within(lower, upper);
+            } else {
+                const int count = static_cast<int>(all.high - all.low + 1);
+                for (int pos = 0; pos < count; ++pos)
+                    selected.push_back(type.isSigned && pos >= count / 2 ? pos - count : pos);
+            }
+            choice.count = static_cast<unsigned>(selected.size());
+            words.choices.push_back(std::move(choice));
+        }
+        std::vector<std::string> names;
+        for (const auto &prefix : words.names)
+            for (int index : selected)
+                names.push_back(name(prefix, index));
+        words.names = std::move(names);
     }
-    const int count = static_cast<int>(all.high - all.low + 1);
-    Words words{{}, address};
-    for (int pos = 0; pos < count; ++pos) {
-        int index = type.isSigned && pos >= count / 2 ? pos - count : pos;
-        words.names.push_back(name(base, index));
+    std::size_t stride = 1;
+    for (auto &choice : words.choices | std::views::reverse) {
+        choice.stride = stride;
+        stride *= choice.count;
     }
+    require(model.states.contains(first), "unknown memory word: " + first);
+    words.type = model.states.at(first);
     return words;
 }
 
+// The value for the indices from this dimension on. The words start at "first".
+ExprId Words::pick(Model &model, std::size_t dimension, std::size_t first,
+                   std::optional<ExprId> unknown) const {
+    if (dimension == choices.size()) return model.add(type, names.at(first));
+    const auto &choice = choices[dimension];
+    auto at = [&](unsigned i) {
+        return pick(model, dimension + 1, first + i * choice.stride, unknown);
+    };
+    if (!choice.indices) {
+        std::vector<ExprId> words;
+        for (unsigned i = 0; i < choice.count; ++i)
+            words.push_back(at(i));
+        return choose(model, choice.address, std::move(words));
+    }
+    auto i = choice.count;
+    auto value = choice.incomplete ? *unknown : at(--i);
+    while (i--) {
+        const auto selected = selects(model, choice, i);
+        value = model.add(type, Mux{selected, at(i), value});
+    }
+    return value;
+}
+
 ExprId Words::read(Model &model) const {
-    if (incomplete || !indices.empty()) {
-        auto i = static_cast<unsigned>(names.size());
-        if (!incomplete) {
-            auto value = model.add(type, names[--i]);
-            while (i--)
-                value = model.add(type, Mux{selects(model, i), model.add(type, names[i]), value});
-            return value;
+    if (std::ranges::none_of(choices, &Choice::incomplete)) return pick(model, 0, 0, {});
+    const auto unknown = model.add(type, Unknown{model.outsideReads.size()});
+    const auto value = pick(model, 0, 0, unknown);
+    std::optional<ExprId> outside;
+    int history = 0;
+    for (const auto &choice : choices) {
+        history = std::max(history, model.history(choice.address));
+        if (!choice.incomplete) continue;
+        auto missed = model.add({1, false}, true);
+        for (auto i = choice.count; i--;) {
+            const auto other = model.add({1, false}, Unary{Unary::Not, selects(model, choice, i)});
+            missed = model.add({1, false}, Binary{Binary::And, missed, other});
         }
-        auto unknown = model.add(type, Unknown{model.outsideReads.size()});
-        auto value = unknown;
-        auto outside = model.add({1, false}, true);
-        while (i--) {
-            auto selected = selects(model, i);
-            value = model.add(type, Mux{selected, model.add(type, names[i]), value});
-            auto missed = model.add({1, false}, Unary{Unary::Not, selected});
-            outside = model.add({1, false}, Binary{Binary::And, outside, missed});
-        }
-        model.outsideReads.push_back({memory, unknown, outside, model.history(*address)});
-        return value;
+        outside = outside ? model.add({1, false}, Binary{Binary::Or, *outside, missed}) : missed;
     }
-    std::vector<ExprId> words;
-    for (const auto &word : names) {
-        require(model.states.contains(word), "unknown memory word: " + word);
-        words.push_back(model.add(model.states.at(word), word));
-    }
-    return words.size() == 1 ? words.front() : choose(model, address.value(), std::move(words));
+    model.outsideReads.push_back({memory, unknown, *outside, history});
+    return value;
 }
 
 ExprId choose(Model &model, ExprId address, std::vector<ExprId> words) {
@@ -91,13 +130,17 @@ ExprId selects(Model &model, ExprId address, std::int64_t index) {
     return model.add({1, false}, Binary{Binary::Equal, address, value});
 }
 
-ExprId Words::selects(Model &model, unsigned position) const {
-    return frontend::selects(model, *address, indices.empty() ? position : indices.at(position));
+ExprId Words::selects(Model &model, const Choice &choice, unsigned position) const {
+    const auto index = choice.indices ? choice.indices->at(position) : static_cast<int>(position);
+    return frontend::selects(model, choice.address, index);
 }
 
 ExprId Words::enable(Model &model, ExprId guard, unsigned position) const {
-    if (!address) return guard;
-    return model.add({1, false}, Binary{Binary::And, guard, selects(model, position)});
+    for (const auto &choice : choices) {
+        const auto index = static_cast<unsigned>(position / choice.stride) % choice.count;
+        guard = model.add({1, false}, Binary{Binary::And, guard, selects(model, choice, index)});
+    }
+    return guard;
 }
 
 } // namespace native::frontend

@@ -135,16 +135,17 @@ The search includes pulses between clock edges. [Q28](faq.md#q28-how-does-the-ch
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `logic [7:0] mem [0:3];`, `mem [4]` | Yes | One dimension, up to 256 words |
-| `mem[a] <= d;`, reading `mem[a]` | Yes | Addresses of any width. Reads see the old contents |
+| `logic [7:0] mem [0:3];`, `mem [4]`, `mem [2][1:4]` | Yes | Any number of dimensions, up to 256 words in all |
+| `mem[a] <= d;`, `mem[i][j] <= d;`, reading `mem[a]` | Yes | Addresses of any width. Reads see the old contents |
 | An address outside the range | Yes | A write does nothing and a read gives an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)) |
 | A constant index outside the range | No | |
+| `mem[i] <= row;`, `row = mem[i];` | Yes | A row of a memory with several dimensions, also with a variable `i` |
 | `logic [7:0] mem [4] = '{default: 0};`, `initial for (…) mem[i] = 0;` | Yes | Without an initial value a word starts with any value |
 | `mem <= '{default: 0};`, `mem <= next;`, `mem[0:1] <= mem[2:3];` | Yes | The leftmost words correspond to each other, also if the declared ranges differ |
 | `mem == other`, `en ? mem : other`, `$past(mem)`, `$stable(mem)` | Yes | Both sides need the same number of words of the same type |
-| Memories with two or more dimensions | No | Use a packed array such as `logic [1:0][3:0][7:0] q`, or packed words |
+| Memories with more than 256 words | No | Reduce a parameter. A packed array of up to 4096 bits, such as `logic [511:0][7:0] mem`, also works but is slower |
 
-Each word appears in `trace` under a name such as `mem[0]`.
+Each word appears in `trace` under a name such as `mem[0]` or `mem[1][3]`.
 
 ## Hierarchy
 
@@ -268,7 +269,7 @@ The checker accepts every form in the right column.
 | `initial q = 0;` with `always_ff` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
-| `logic [7:0] mem [2][4];` with `mem[i][j] <= d;` | `expected a memory with one dimension` | `logic [3:0][7:0] mem [2];` |
+| `logic [7:0] mem [512];` with `mem[a] <= d;` | `at most 256 memory words` | `logic [511:0][7:0] mem;` |
 | A function in `assign` that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument, or call it from `always_comb` |
 | A task in `always_comb` that reads a signal `b` | `a task in combinational logic may read only …: b` | `function void` instead of `task`, or pass `b` as an argument |
 | `t(q);` in `always_ff` with an output `q` | `in a clocked process a task can only return variables …` | `q <= v;` in the task, or `logic v; t(v); q <= v;` |

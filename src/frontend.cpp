@@ -146,9 +146,9 @@ struct Reader {
     std::function<string(slang::SourceLocation)> position;
     // The declaration of each signal and memory word, for problems found after reading.
     std::map<string, slang::SourceLocation> declared;
-    // The declared range of each memory, and the arrays that only combinational logic may
-    // assign because they have several dimensions.
-    std::map<string, slang::ConstantRange> memories;
+    // The declared ranges of each memory, the leftmost one first, and the arrays that only
+    // combinational logic may assign because they are too large.
+    std::map<string, std::vector<slang::ConstantRange>> memories;
     std::set<string> wireArrays;
     // The bits of each signal that one assignment or one block drives.
     using Drives = std::map<string, std::vector<bool>>;
@@ -490,9 +490,15 @@ struct Reader {
         return signal.kind == SymbolKind::Variable && !isLocal(signal) &&
                memories.contains(nameOf(e));
     }
-    bool isWord(const Expression &e) const {
-        auto element = e.as_if<ElementSelectExpression>();
-        return element && isMemory(element->value());
+    // The memory of which this expression selects a word, with an index in each dimension.
+    const ValueExpressionBase *memoryOf(const Expression &e) const {
+        std::size_t indices = 0;
+        auto base = &e;
+        for (; auto element = base->as_if<ElementSelectExpression>(); ++indices)
+            base = &element->value();
+        if (!indices || !isMemory(*base) || memories.at(nameOf(*base)).size() != indices)
+            return nullptr;
+        return &base->as<ValueExpressionBase>();
     }
 
     // Nothing for the name of a signal, for a memory word and for all other values.
@@ -505,7 +511,7 @@ struct Reader {
         }
         auto element = e.as_if<ElementSelectExpression>();
         auto part = e.as_if<RangeSelectExpression>();
-        if (!part && (!element || isWord(e))) return std::nullopt;
+        if (!part && (!element || memoryOf(e))) return std::nullopt;
         const auto &value = element ? element->value() : part->value();
         typeOf(*value.type);
         const auto [range, scale] = elementsOf(*value.type);
@@ -557,7 +563,7 @@ struct Reader {
         if (auto access = e.as_if<MemberAccessExpression>()) return rootOf(access->value());
         if (auto part = e.as_if<RangeSelectExpression>()) return rootOf(part->value());
         auto element = e.as_if<ElementSelectExpression>();
-        if (element && !isWord(e)) return rootOf(element->value());
+        if (element && !memoryOf(e)) return rootOf(element->value());
         return e;
     }
     std::optional<unsigned> placeOf(const Expression &e) const {
@@ -641,7 +647,7 @@ struct Reader {
     }
 
     string sourceName(const Expression &root) const {
-        if (auto word = root.as_if<ElementSelectExpression>()) return nameOf(word->value());
+        if (auto memory = memoryOf(root)) return nameOf(*memory);
         return shown(nameOf(root));
     }
 
@@ -683,43 +689,66 @@ struct Reader {
         return result;
     }
 
-    void declareMemory(const ValueSymbol &v, const FixedSizeUnpackedArrayType &array) {
-        require(array.range.fullWidth() <= 256, "at most 256 memory words");
-        auto type = typeOf(array.elementType);
-        auto base = hierarchy.name(v);
-        const auto path = hierarchy.path(v);
-        memories.emplace(base, array.range);
+    // Give each word of a memory a register. False if there are too many of them.
+    bool declareMemory(const ValueSymbol &v) {
+        std::vector<slang::ConstantRange> ranges;
+        std::uint64_t count = 1;
+        auto element = &v.getType();
+        while (auto array = element->getCanonicalType().as_if<FixedSizeUnpackedArrayType>()) {
+            ranges.push_back(array->range);
+            count *= array->range.fullWidth();
+            if (count > 256) return false;
+            element = &array->elementType;
+        }
+        const auto type = typeOf(*element);
+        const auto base = hierarchy.name(v), path = hierarchy.path(v);
         slang::ConstantValue start;
         if (auto init = v.getInitializer()) {
             start = constant(*init);
-            require(start.isUnpacked() && start.elements().size() == array.range.fullWidth(),
-                    "constant initializer required");
+            require(start.isUnpacked(), "constant initializer required");
         }
-        for (int i = array.range.lower();; ++i) {
-            auto name = frontend::Words::name(base, i);
-            require(model.states.emplace(name, type).second, "duplicate memory word: " + name);
-            shape(name, array.elementType);
-            declared.emplace(name, v.location);
-            driver[name].resize(type.width);
-            if (path != base) model.storage.emplace(name, frontend::Words::name(path, i));
-            if (start) {
-                const auto &word = start.elements()[static_cast<std::size_t>(
-                    std::abs(std::int64_t{i} - array.range.left))];
-                require(word.isInteger(), "constant initializer required");
-                model.initial.emplace(name, literal(type, word.integer()));
+        auto declare = [&](auto &self, const string &name, const string &stored,
+                           const slang::ConstantValue &value, std::size_t dimension) -> void {
+            if (dimension == ranges.size()) {
+                require(model.states.emplace(name, type).second, "duplicate memory word: " + name);
+                shape(name, *element);
+                declared.emplace(name, v.location);
+                driver[name].resize(type.width);
+                if (path != base) model.storage.emplace(name, stored);
+                if (!start) return;
+                require(value.isInteger(), "constant initializer required");
+                model.initial.emplace(name, literal(type, value.integer()));
+                return;
             }
-            if (i == array.range.upper()) break;
-        }
+            const auto range = ranges[dimension];
+            require(!start || (value.isUnpacked() && value.elements().size() == range.fullWidth()),
+                    "constant initializer required");
+            for (int i = range.lower();; ++i) {
+                const auto place =
+                    static_cast<std::size_t>(std::abs(std::int64_t{i} - range.left));
+                self(self, frontend::Words::name(name, i), frontend::Words::name(stored, i),
+                     start ? value.elements()[place] : value, dimension + 1);
+                if (i == range.upper()) return;
+            }
+        };
+        declare(declare, base, path, start, 0);
+        memories.emplace(base, std::move(ranges));
+        return true;
     }
 
     // The words of a memory from the right one on, so that the first holds the lowest bits.
     std::vector<string> wordsOf(const string &name) const {
-        const auto range = memories.at(name);
-        std::vector<string> words;
-        for (int i = range.right;; i += range.right <= range.left ? 1 : -1) {
-            words.push_back(frontend::Words::name(name, i));
-            if (i == range.left) return words;
+        std::vector<string> words{name};
+        for (const auto &range : memories.at(name)) {
+            std::vector<string> next;
+            for (const auto &prefix : words)
+                for (int i = range.right;; i += range.right <= range.left ? 1 : -1) {
+                    next.push_back(frontend::Words::name(prefix, i));
+                    if (i == range.left) break;
+                }
+            words = std::move(next);
         }
+        return words;
     }
 
     // The present value of a signal, with all words of a memory.
@@ -771,17 +800,27 @@ struct Reader {
         }
     }
 
-    frontend::Words memory(const ElementSelectExpression &sel, int past) {
-        auto name = nameOf(sel.value());
-        auto range = sel.value().type->getFixedRange();
-        auto value = constant(sel.selector());
-        if (value.isInteger()) {
-            auto i = value.integer().as<int>();
-            require(i && range.containsPoint(*i), "selection outside memory: " + name);
-            return {{frontend::Words::name(name, *i)}, std::nullopt};
+    // The words that a selection with an index in each dimension can reach.
+    frontend::Words memory(const Expression &word, int past) {
+        const auto name = nameOf(*memoryOf(word));
+        std::vector<const Expression *> selectors;
+        for (auto e = &word; auto element = e->as_if<ElementSelectExpression>();
+             e = &element->value())
+            selectors.push_back(&element->selector());
+        std::vector<frontend::Subscript> subscripts;
+        for (const auto &range : memories.at(name)) {
+            const auto &selector = *selectors.back();
+            selectors.pop_back();
+            const auto value = constant(selector);
+            if (!value.isInteger()) {
+                subscripts.push_back({range.lower(), range.upper(), expression(selector, past)});
+                continue;
+            }
+            const auto i = value.integer().as<int>();
+            require(i.has_value(), "selection outside memory: " + name);
+            subscripts.push_back({range.lower(), range.upper(), *i});
         }
-        auto address = expression(sel.selector(), past);
-        return frontend::Words::indexed(model, name, range.lower(), range.upper(), address);
+        return frontend::Words::indexed(model, name, subscripts);
     }
 
     ExprId unary(const UnaryExpression &u, BitType type, int past) {
@@ -1380,7 +1419,7 @@ struct Reader {
             return model.add(type,
                              Concat{{expression(r->concat(), past)}, static_cast<unsigned>(count)});
         }
-        if (isWord(e)) return memory(e.as<ElementSelectExpression>(), past).read(model);
+        if (memoryOf(e)) return memory(e, past).read(model);
         if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>() ||
             e.as_if<MemberAccessExpression>())
             return selection(e, type, past);
@@ -1482,8 +1521,8 @@ struct Reader {
     void claimPart(const Expression &target) {
         Place place(target.sourceRange);
         const auto &root = rootOf(target);
-        const auto word = root.as_if<ElementSelectExpression>();
-        const auto &base = word ? word->value() : root;
+        const auto word = memoryOf(root);
+        const auto &base = word ? *word : root;
         if (isMemory(base)) becomeWire(nameOf(base, true));
         // Nothing outside a block or a task reads its variables.
         if (auto n = base.as_if<NamedValueExpression>(); n && isLocal(n->symbol)) return;
@@ -2068,11 +2107,11 @@ struct Reader {
         for (const auto &target : parts) {
             Place part(target.expr.sourceRange);
             auto dest = destination(target.expr);
-            auto word = dest.base.as_if<ElementSelectExpression>();
+            const bool word = memoryOf(dest.base) != nullptr;
             string name;
             if (word) {
                 require(frame.initial, "invalid combinational assignment target");
-                auto words = memory(*word, 0);
+                auto words = memory(dest.base, 0);
                 require(words.names.size() == 1, "expected a constant index in an initial block");
                 name = std::move(words.names.front());
             } else
@@ -2202,7 +2241,7 @@ struct Reader {
 
     void write(const string &key, unsigned offset, unsigned width, ExprId guard, ExprId rhs,
                std::optional<BitIndex> index = std::nullopt) {
-        require(!wireArrays.contains(key), "expected a memory with one dimension");
+        require(!wireArrays.contains(key), "at most 256 memory words");
         require(model.states.contains(key) && !model.definitions.contains(key),
                 "assignment to non-state signal");
         auto &drivers = driver.at(key);
@@ -2274,8 +2313,8 @@ struct Reader {
                 for (const auto &place : dest.parts)
                     write(name, place, enabled, value);
             };
-            if (auto sel = dest.base.as_if<ElementSelectExpression>()) {
-                auto words = memory(*sel, false);
+            if (memoryOf(dest.base)) {
+                auto words = memory(dest.base, false);
                 for (unsigned j = 0; j < words.names.size(); ++j)
                     put(words.names[j], words.enable(model, guard, j));
             } else if (isMemory(dest.base)) {
@@ -2863,14 +2902,10 @@ struct Reader {
                         "expected no array as an input of the top module");
                 if (array && s.kind == SymbolKind::Variable &&
                     !hierarchy.childInputs.contains(&s) && !hierarchy.childOutputs.contains(&s)) {
-                    if (array->elementType.isUnpackedArray()) {
-                        // Only combinational logic can use several dimensions.
-                        require(!v.getInitializer(), "expected a memory with one dimension");
-                        wireArrays.insert(hierarchy.name(s));
-                    } else {
-                        declareMemory(v, *array);
-                        continue;
-                    }
+                    if (declareMemory(v)) continue;
+                    // Only combinational logic can use more words.
+                    require(!v.getInitializer(), "at most 256 memory words");
+                    wireArrays.insert(hierarchy.name(s));
                 }
                 auto type = typeOf(v.getType());
                 auto n = hierarchy.name(s);

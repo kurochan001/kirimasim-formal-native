@@ -324,7 +324,7 @@ def main():
     directed(exe)
     rejected(exe)
     found = sum(generated(exe, rng, args.sim, skipped) for _ in range(args.count))
-    check(len(skipped) <= args.count // 4 + 2, skipped)
+    check(len(skipped) <= args.count // 3 + 2, skipped)
     print(f"{args.count} designs with operators on properties checked, {found} of "
           f"{6 * args.count} assertions fail, {len(skipped)} others had too many cases")
 

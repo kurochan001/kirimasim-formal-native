@@ -104,6 +104,9 @@ def joined(rng, first, position, deep):
                 ends, first.ways * second.ways * (high - low + 1))
 
 
+COMBINED = []  # All combinations of two sequences in the design that is being drawn.
+
+
 def combined(rng, position, deep):
     one, two = sequence(rng, position, deep - 1), sequence(rng, position, deep - 1)
     kind = rng.choice(["or", "or", "and", "intersect", "throughout", "within"])
@@ -138,12 +141,26 @@ def combined(rng, position, deep):
     ways = one.ways + two.ways + one.ways * two.ways * (two.longest + 1)
     result = Node(f"({one.text} {kind} {two.text})", shortest, longest, ends, ways)
     # The lengths may never fit.
-    return result if lengths(result) else combined(rng, position, deep)
+    if not lengths(result):
+        return combined(rng, position, deep)
+    COMBINED.append(result)
+    return result
 
 
 def lengths(node):
     """All ends of a match from sample 0, before any condition is known."""
     return node.ends([], 0, -1)
+
+
+def impossible(node):
+    """Whether a sequence never matches. A first_match can end so early that a longer match,
+    which "lengths" still counts, is never the first one."""
+    rng = random.Random(1)
+    for _ in range(2000):
+        h = [{name: rng.getrandbits(1) for name in "xy"} for _ in range(20)]
+        if node.ends(h, 5, len(h) - 1):
+            return False
+    return True
 
 
 def sequence(rng, position, deep):
@@ -162,6 +179,7 @@ def sequence(rng, position, deep):
 
 def generated(exe, rng, sim):
     depth = 6
+    COMBINED.clear()
     cancel = rng.random() < 0.3
     restrict = not cancel and rng.random() < 0.3
     while True:
@@ -229,7 +247,13 @@ def generated(exe, rng, sim):
         if len(earliest) == 4:
             break
     code = 1 if earliest.keys() & {"p", "n"} else 0 if "c" in earliest else 4
-    data = test(exe, source, code, ("--antecedents",), depth=depth)
+    try:
+        data = test(exe, source, code, ("--antecedents",), depth=depth)
+    except RuntimeError as error:
+        if "lengths of the two sequences never fit" in str(error) and \
+                any(impossible(node) for node in COMBINED):
+            return generated(exe, rng, sim)
+        raise
     for goal in data["properties"]:
         label = goal["id"]
         check(goal.get("sample") == earliest.get(label), (source, earliest, goal))

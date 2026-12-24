@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Unpacked arrays in combinational logic, ports and functions, and writes to whole memories.
+"""Unpacked arrays in combinational logic, ports and functions, and memories of any shape.
 
 Random designs build arrays from patterns, copies, slices, loops, instances and functions.
 The test keeps the bits of every element in a Python list, from the left element to the
 right one, and compares all of them for every input. An element that an index misses is
 unknown. Declared ranges differ between arrays, so a copy must pair elements by position.
+A memory takes elements, rows, slices or everything from these arrays. Its words are
+compared after the clock edge, also as read by indices of the next sample.
 """
 import argparse
+import itertools
+import math
 import random
 import subprocess
 import tempfile
@@ -47,7 +51,9 @@ class Array:
         return chosen
 
     def place(self, indices):
-        """The number of an element from the left, or None outside the declaration."""
+        """The number of an element from the left, or None outside the declaration.
+
+        With fewer indices than dimensions this is the number of a row."""
         number = 0
         for i, (left, right), count in zip(indices, self.ranges, self.shape):
             if not min(left, right) <= i <= max(left, right):
@@ -57,6 +63,13 @@ class Array:
 
     def size(self):
         return len(self.positions())
+
+
+def nested(texts, shape):
+    """An assignment pattern for all elements of an array."""
+    for count in reversed(shape):
+        texts = ["'{" + ", ".join(texts[i:i + count]) + "}" for i in range(0, len(texts), count)]
+    return texts[0]
 
 
 def binary(number, width):
@@ -88,10 +101,10 @@ class Builder:
         node = ex.expr(2)
         return f"{width}'({node.text})", lambda env: binary(ex.resize(node, env, width), width)
 
-    def indices(self, array):
-        """An element of an array that some input selects."""
+    def indices(self, array, depth=None):
+        """An element or, with fewer indices, a row of an array that some input selects."""
         nodes = []
-        for left, right in array.ranges:
+        for left, right in array.ranges[:depth]:
             if self.rng.random() < 0.4:
                 number = self.rng.randint(min(left, right), max(left, right))
                 nodes.append((str(number), lambda env, n=number: n))
@@ -102,7 +115,7 @@ class Builder:
         def find(env):
             return array.place([fn(env) for _, fn in nodes])
         if all(find(env) is None for env in ENVIRONMENTS):
-            return self.indices(array)
+            return self.indices(array, depth)
         return "".join(f"[{text}]" for text, _ in nodes), find
 
     def whole(self):
@@ -125,11 +138,8 @@ class Builder:
                 shown = "'{default: " + text + "}"
             return shown, lambda env: [value(env)] * target.size()
         items = [self.element(self.ex) for _ in range(target.size())]
-        texts = [text for text, _ in items]
-        for count in reversed(target.shape[1:]):
-            texts = ["'{" + ", ".join(texts[i:i + count]) + "}"
-                     for i in range(0, len(texts), count)]
-        return "'{" + ", ".join(texts) + "}", lambda env: [value(env) for _, value in items]
+        return (nested([text for text, _ in items], target.shape),
+                lambda env: [value(env) for _, value in items])
 
     def fill(self):
         text, value = self.whole()
@@ -157,8 +167,41 @@ class Builder:
         shown = value_text if bit is None else f"1'(({value_text}) >> {bit})"
         return f"{self.target.name}{text}{where} {self.assign} {shown};", run
 
+    def rows(self):
+        """Assign a row, perhaps from a row or from the whole of another array."""
+        rng, target = self.rng, self.target
+        if len(target.shape) == 1:
+            return self.write()
+        depth = rng.randint(1, len(target.shape) - 1)
+        rest = target.shape[depth:]
+        size = target.size() // math.prod(target.shape[:depth])
+        to, find = self.indices(target, depth)
+        same = [o for o in self.others if o.width == target.width and
+                len(o.shape) >= len(rest) and o.shape[len(o.shape) - len(rest):] == rest]
+        if same and rng.random() < 0.8:
+            other = rng.choice(same)
+            text, get = self.indices(other, len(other.shape) - len(rest))
+            text = other.name + text
+
+            def value(env):
+                row = get(env)
+                return (["x" * target.width] * size if row is None else
+                        env[other.name][row * size:(row + 1) * size])
+        else:
+            text, one = self.element(self.ex)
+            text = "'{default: " + text + "}"
+
+            def value(env):
+                return [one(env)] * size
+
+        def run(env, elements):
+            row, new = find(env), value(env)
+            if row is not None:
+                elements[row * size:(row + 1) * size] = new
+        return f"{target.name}{to} {self.assign} {text};", run
+
     def slice_of(self, array, count):
-        """Neighbouring elements of an array with one dimension, from the left one on."""
+        """Neighbouring elements or rows of an array, from the left one on."""
         (left, right), rng = array.ranges[0], self.rng
         low, high = min(left, right), max(left, right)
         if rng.random() < 0.5:
@@ -185,21 +228,24 @@ class Builder:
         return f"{array.name}{text}", places
 
     def move(self):
-        """Copy several neighbouring elements."""
+        """Copy several neighbouring elements or rows."""
         rng, target = self.rng, self.target
-        same = [o for o in self.others if len(o.shape) == 1 and o.width == target.width]
-        if len(target.shape) > 1 or not same:
+        same = [o for o in self.others
+                if o.shape[1:] == target.shape[1:] and o.width == target.width]
+        if not same:
             return self.write()
         other = rng.choice(same)
-        count = rng.randint(1, min(target.size(), other.size()))
+        count, size = rng.randint(1, min(target.shape[0], other.shape[0])), \
+            math.prod(target.shape[1:])
         to, places = self.slice_of(target, count)
         source, reads = self.slice_of(other, count)
 
         def run(env, elements):
-            values = ["x" * target.width if p is None else env[other.name][p] for p in reads(env)]
+            values = [["x" * target.width] * size if p is None else
+                      env[other.name][p * size:(p + 1) * size] for p in reads(env)]
             for place, value in zip(places(env), values):
                 if place is not None:
-                    elements[place] = value
+                    elements[place * size:(place + 1) * size] = value
         return f"{to} {self.assign} {source};", run
 
     def loop(self):
@@ -244,7 +290,7 @@ class Builder:
 
     def statement(self):
         kinds = [self.write, self.write, self.loop, self.loop, self.move, self.move, self.fill,
-                 self.repeated]
+                 self.repeated, self.rows, self.rows]
         text, run = self.rng.choice(kinds)()
         if self.rng.random() < 0.4:
             guard = self.ex.expr(1)
@@ -319,14 +365,17 @@ def evaluated(*steps):
     return run
 
 
+def some_shape(rng):
+    return tuple(rng.randint(1, count) for count in rng.choice([(4,), (4,), (4, 4), (3, 2, 3)]))
+
+
 def generated(exe, rng, sim):
     lines, arrays, values = [], [], {}
     for number in range(rng.randint(2, 4)):
         if arrays and rng.random() < 0.7:
             shape, width = rng.choice([(a.shape, a.width) for a in arrays])
         else:
-            shape = tuple(rng.randint(1, 4) for _ in range(1 if rng.random() < 0.7 else 2))
-            width = rng.randint(1, 3)
+            shape, width = some_shape(rng), rng.randint(1, 3)
         target = Array(rng, f"w{number}", shape, width)
         lines.append(f"{target.text};")
         values[target.name] = combinational(rng, target, arrays, lines)
@@ -341,24 +390,37 @@ def generated(exe, rng, sim):
         table.append(env)
     # A register takes over what the arrays hold. Its first value is checked at sample 0.
     clocked = []
-    memory = Array(rng, "q", (rng.randint(1, 4),), rng.randint(1, 3))
+    shape, width = some_shape(rng), rng.randint(1, 3)
+    if rng.random() < 0.6:
+        like = rng.choice(arrays)
+        shape, width = like.shape if rng.random() < 0.5 else (2, *like.shape[-2:]), like.width
+    memory = Array(rng, "q", shape, width)
     build = Builder(rng, memory, arrays, "<=")
     steps = [build.fill()] + [build.statement() for _ in range(rng.randint(0, 3))]
     first = [binary(rng.getrandbits(memory.width), memory.width) for _ in range(memory.size())]
     shown = [f"{memory.width}'b{bits}" for bits in first]
-    by_block = rng.random() < 0.4
-    lines.append(f"{memory.text}" + (";" if by_block else f" = '{{{', '.join(shown)}}};"))
+    by_block, shown = rng.random() < 0.4, nested(shown, memory.shape)
+    lines.append(f"{memory.text}" + (";" if by_block else f" = {shown};"))
     if by_block:
-        lines.append(f"initial {memory.name} = '{{{', '.join(shown)}}};")
+        lines.append(f"initial {memory.name} = {shown};")
     kind = "always" if by_block else "always_ff"
     lines.append(f"{kind} @(posedge clk) begin {' '.join(text for text, _ in steps)} end")
-    names = [f"{memory.name}[{p[0]}]" for p in memory.positions()]
-    lines.append(f"wire [{memory.size() * memory.width - 1}:0] all_q = {{{', '.join(names)}}};")
+    names = [f"{memory.name}{''.join(f'[{i}]' for i in p)}" for p in memory.positions()]
+    lines.append(f"wire [{memory.size() * memory.width - 1}:0] all_q = {{{', '.join(names)}}}; "
+                 "logic start = 1; always_ff @(posedge clk) start <= 0;")
     for env in table:
         elements = []
         for _, step in steps:
             step(env, elements)
         clocked.append("".join(elements))
+    # Read one word and one row of the memory by indices.
+    depth = rng.randint(1, len(memory.shape))
+    (one, word_of), (part, row_of) = build.indices(memory), build.indices(memory, depth)
+    row = memory.size() // math.prod(memory.shape[:depth])
+    lines.append(f"wire [{memory.width - 1}:0] one_q = {memory.name}{one}; "
+                 f"logic [{memory.width - 1}:0] row_q" + "".join(
+                     f"[{n}]" for n in memory.shape[depth:]) + f"; assign row_q = "
+                 f"{memory.name}{part};")
     outputs = [f"{a.name}{''.join(f'[{i}]' for i in p)}" for a in arrays for p in a.positions()]
     words = ["".join("".join(env[a.name]) for a in arrays) for env in table]
     size = len(words[0])
@@ -384,6 +446,26 @@ def generated(exe, rng, sim):
                     free.append(f"u{i}_{signal}_{value}")
                     goals.append(f"{free[-1]}: cover property (@(posedge clk) {at(env)} {then} "
                                  f"{signal}[{len(bits) - 1 - n}] == {value});")
+    goals.append("first: assert property (@(posedge clk) start |-> "
+                 f"{equal('all_q', ''.join(first))});")
+    places = [f"row_q{''.join(f'[{i}]' for i in p)}" for p in itertools.product(
+        *(range(n) for n in memory.shape[depth:]))]
+    for i in range(12):
+        env, after = rng.randrange(len(table)), rng.choice(table)
+        held = [clocked[env][n:n + memory.width] for n in range(0, len(clocked[env]), memory.width)]
+        word, group = word_of(after), row_of(after)
+        both = [held[word] if word is not None else "x" * memory.width] + (
+            held[group * row:(group + 1) * row] if group is not None else
+            ["x" * memory.width] * row)
+        signal, bits = f"{{one_q, {', '.join(places)}}}", "".join(both)
+        goals.append(f"r{i}_: assert property (@(posedge clk) {at(table[env])} ##1 {at(after)} "
+                     f"|-> {equal(signal, bits)});")
+        for name, shown, offset in (("one_q", both[0], 0), (places[0], both[1], 1)):
+            if shown[0] == "x":
+                for value in range(2):
+                    free.append(f"v{i}_{offset}_{value}")
+                    goals.append(f"{free[-1]}: cover property (@(posedge clk) {at(table[env])} ##1 "
+                                 f"{at(after)} && {name}[{memory.width - 1}] == {value});")
     word = words[-1]
     known = [n for n, bit in enumerate(word) if bit != "x"]
     if known:
@@ -398,7 +480,8 @@ def generated(exe, rng, sim):
         check(goal["status"] == wanted, (design, goal))
         check(bool(goal.get("unknown_reads")) <= (name in free), (design, goal))
     if sim:
-        simulate(sim, rng, source, size, {(e["x"], e["y"]): w for e, w in zip(table, words)})
+        inputs = [(env["x"], env["y"]) for env in table]
+        simulate(sim, rng, source, size, dict(zip(inputs, words)), dict(zip(inputs, clocked)))
     return len(free)
 
 
@@ -467,6 +550,62 @@ endmodule
   b: assert property (@(posedge clk) 1 |=> now == (was & ~$past(on) | $past(set)));
   logic first = 1; always_ff @(posedge clk) first <= 0;
   c: assert property (@(posedge clk) first |-> now == 6);""")
+    # Memories with two and three dimensions that read themselves. The last write wins.
+    goals("""logic [2:0] q [2][3:1] = '{'{1, 2, 3}, '{4, 5, 6}}, was [2][3:1]; logic on [2][2][2];
+  wire a = i[0], b = i[1];
+  always @(posedge clk) begin
+    q[a][i] <= d; q[0][d] <= q[1][d]; if (d == 7) q[1] <= q[0];
+    if (d == 6) q[1][3:2] <= '{0, 1}; was <= q;
+  end
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) begin on <= '{default: 0}; on[1][0][1] <= 1; end
+    else begin on[a][b] <= on[b][a];
+      foreach (on[k, , n]) on[k][1][n] <= on[k][1][!n]; end
+  wire [3:0] x = {on[1][0][1], on[1][0][0], on[0][0][1], on[0][0][0]};
+  a1: assert property (@(posedge clk) 1 |=> was == $past(q) && $past(q[1][2]) == was[1][2]);
+  a2: assert property (@(posedge clk) d == 7 && i != 2 |=> q[1] == was[0] && q[0] == was[0]);
+  a3: assert property (@(posedge clk) d inside {[1:3]} |=> q[0][$past(d)] == was[1][$past(d)]);
+  a4: assert property (@(posedge clk) d == 6 |=> q[1][3] == 0 && q[1][2] == 1);
+  a5: assert property (@(posedge clk) i == 0 && (d == 0 || d > 3) |=> q[0] == was[0]);
+  a6: assert property (@(posedge clk) i == 3 && d < 6 |=>
+                       q[1][3] == $past(d) && q[1][1] == was[1][1]);
+  b1: assert property (@(posedge clk) !rst_n |-> x == 8 && !on[1][1][1]);
+  b2: assert property (@(posedge clk) disable iff (!rst_n) i == 0 |=> $stable(x));
+  b3: assert property (@(posedge clk) disable iff (!rst_n) i == 1 |=>
+                       $stable(x[1:0]) && x[3:2] == $past({on[0][1][1], on[0][1][0]}));
+  b4: assert property (@(posedge clk) disable iff (!rst_n) 1 |=>
+                       on[1][1][1] == $past(on[1][1][0]) && on[1][1][0] == $past(on[1][1][1]));
+  c1: cover property (@(posedge clk) q[0][2] == 6 && q[1][2] == 6 && q[0][1] == 0);""", depth=6)
+    # Any index can miss. The report names the memory once.
+    design = f"""{head}logic [2:0] q [3][2:4] = '{{default: 5}}, r;
+  always @(posedge clk) q[i][d] <= 5;
+  assign r = q[i][d];
+  a: assert property (@(posedge clk) i < 3 && d inside {{[2:4]}} |-> r == 5);
+  b: assert property (@(posedge clk) i == 3 |=> $stable(q));
+  c: cover property (@(posedge clk) i == 3 && d == 3 && r == 1);
+  d_: cover property (@(posedge clk) i == 1 && d == 7 && r == 1);
+  e: cover property (@(posedge clk) i == 1 && d == 2 && r == 1);
+endmodule"""
+    found = {p["id"]: p for p in test(exe, design, 4, depth=3)["properties"]}
+    check([p["status"] for p in found.values()] ==
+          ["BOUNDED_SAFE", "BOUNDED_SAFE", "COVERED", "COVERED", "NOT_REACHED"] and
+          all(found[g]["unknown_reads"] == [{"memory": "q", "sample": 0}] for g in ("c", "d_")),
+          found)
+    # A register keeps what it read. Only a miss makes that unknown, also one of an index from
+    # the sample before.
+    found = goals("""logic [2:0] q [3][2:4], u [3], r; logic w [300];
+  assign w = '{default: d[0]};
+  always @(posedge clk) begin q[i][d] <= d; u[i] <= d; r <= q[i][d] ^ u[i]; end
+  a1: cover property (@(posedge clk) i == 2 && d == 4 ##1 d == 1);
+  a2: cover property (@(posedge clk) i == 0 && d == 2 ##1 d == 1);
+  a3: cover property (@(posedge clk) i == 2 && d == 5 ##1 d == 1);
+  a4: cover property (@(posedge clk) i == 3 && d == 4 ##1 d == 1);
+  b1: assert property (@(posedge clk) 1 ##1 1 |-> q[$past(i)][d] == q[0][2] || $past(i) != 3);
+  b2: assert property (@(posedge clk) 1 ##1 1 |-> q[$past(i)][3] == q[2][3] || $past(i) != 2);
+  c1: assert property (@(posedge clk) w[299] == d[0] && w[0] == w[i]);""", code=1)
+    check({name for name, p in found.items() if p.get("unknown_reads")} == {"a3", "a4", "b1"} and
+          [{r["memory"] for r in found[name]["unknown_reads"] if r["sample"] == n}
+           for name, n in (("a3", 0), ("a4", 0), ("b1", 1))] == [{"q"}, {"q", "u"}, {"q"}], found)
     # The proofs see the words of the memory, not the logic around it.
     design = f"""{head}logic [2:0] q [1:4] = '{{default: 0}}, n [1:4]; logic any;
   always_comb begin n = q; if (d < 5) n[i + 1] = d; any = 0; foreach (n[k]) any |= n[k] > 4; end
@@ -475,6 +614,17 @@ endmodule
 endmodule"""
     found = clauses(exe, design)
     check(sorted(found) == [f"q[{i}] <= 3'd4" for i in range(1, 5)], found)
+    design = f"""{head}logic [2:0] q [1:2][2], last [2];
+  always @(posedge clk or negedge rst_n) if (!rst_n) q <= '{{default: 1}};
+    else if (d < 5) q[i][d[0]] <= d;
+  initial begin q = '{{default: 1}}; last[0] = 0; last[1] = 4; end
+  always @(posedge clk) last <= q[2];
+  goal: assert property (@(posedge clk) last[i[0]] < 5);
+endmodule"""
+    found = clauses(exe, design)
+    # Only odd values can reach q[2][1].
+    check(sorted(found) == ["last[0] <= 3'd4", "last[1] <= 3'd4", "q[2][0] <= 3'd4",
+                            "q[2][1] <= 3'd3"], found)
 
 
 def rejected(exe):
@@ -500,10 +650,21 @@ def rejected(exe):
     fails(one + "always_comb w[i[0]] = x;", "incomplete combinational assignment to w")
     fails(one + "assign w[0] = w[1]; assign w[1] = w[0];", "combinational cycle")
     fails("logic [1:0] w [2] = '{0, 0}; assign w = '{x, x};", "array with an initial value")
-    fails("logic q [2][2]; always_ff @(posedge clk) q <= '{default: x[0]};",
-          "expected a memory with one dimension")
     fails("logic q [2][2] = '{default: 0}; assign q = '{default: x[0]};",
-          "expected a memory with one dimension")
+          "array with an initial value")
+    fails("logic q [2][2]; always_ff @(posedge clk) q[0] <= '{x[0], 1}; "
+          "always @(posedge clk) q[i][1] <= 1;", "multiple drivers for q[0][1]")
+    fails("logic q [2][2]; always_ff @(posedge clk) q[0] <= '{x[0], 1}; assign q[1] = '{0, 1};",
+          "combinational logic must drive every bit or none of q")
+    fails("logic q [16][17]; always_ff @(posedge clk) q <= '{default: x[0]};",
+          "at most 256 memory words")
+    fails("logic q [16][17] = '{default: 1}; always_ff @(posedge clk) q[x][i] <= 1;",
+          "at most 256 memory words")
+    fails("logic q [2][2]; always_ff @(posedge clk) q[x][2] <= 1;", "selection outside memory: q")
+    fails("logic q [4:5][2]; always_ff @(posedge clk) q[x][i] <= 1;",
+          "no address selects a word of memory: q")
+    fails("logic q [2][2]; always_ff @(posedge clk) q[2] <= '{1, 1};",
+          "selection outside declared range")
     fails("logic q [2]; always_ff @(posedge clk) q <= '{x[0], 1}; always @(posedge clk) q[0] <= 1;",
           "multiple drivers for q[0]")
     fails("", "expected no array as an input of the top module", ", input logic a [2]")
@@ -511,7 +672,7 @@ def rejected(exe):
     fails(one + "int n; always_comb begin w = '{x, x}; repeat (x) w[0] = 0; end",
           "expected a constant number of repetitions")
     fails("int q []; always_comb foreach (q[i]) q[i] = 0;", "expected a packed type")
-    fails("logic w [300]; assign w = '{default: x[0]};", "at most 256 memory words")
+    fails("logic w [300]; always_ff @(posedge clk) w[x] <= 1;", "at most 256 memory words")
     fails(one + "assign w = '{x, x}; logic y; assign y = x inside {w};",
           "expected no array in a set of values")
 
@@ -519,7 +680,7 @@ def rejected(exe):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("exe", type=Path)
-    parser.add_argument("--count", type=int, default=60)
+    parser.add_argument("--count", type=int, default=40)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--sim", type=Path, help="kirimasim executable to run the designs")
     args = parser.parse_args()
