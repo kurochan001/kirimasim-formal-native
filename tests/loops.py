@@ -226,9 +226,9 @@ def directed(exe):
         "logic [1:0] q; always @(posedge clk) q <= a[1 +: 2];",
         "logic [1:0] q; always @(posedge clk) q <= a % a;",
         "localparam P = 1 || 1'bx; logic q; always @(posedge clk) q <= P;",
-        "logic q; always @(posedge clk) if (x || 1'bx) q <= x;",
-        "logic q; always @(posedge clk) if (1'b0 || 1'bx) q <= x;",
-        "logic q; always @(posedge clk) if (1'bx || 1'b1) q <= x;",
+        "logic q; always @(posedge clk) if (x || 1'bz) q <= x;",
+        "logic q; always @(posedge clk) if (1'b0 || 1'bz) q <= x;",
+        "logic q; always @(posedge clk) if (1'bz || 1'b1) q <= x;",
         "logic [1:0] q = 1 / 0; always @(posedge clk) q <= a;",
         "logic q = x; always @(posedge clk) q <= x;",
     ]:

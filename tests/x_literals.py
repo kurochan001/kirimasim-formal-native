@@ -1,0 +1,468 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+"""Literals with X bits, which have any value at each sample.
+
+A second version of each random design has a free input for every X bit, so both must give the
+same verdicts and samples. Witnesses that name no literal must not depend on any of these
+values. An evaluator that shares no code with the checker shows that."""
+import argparse
+import json
+import random
+import re
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+from combinational import test
+from random_diff import check
+
+ROOT = Path(__file__).resolve().parents[1]
+DEPTH = 5
+# The inputs of the design and the wires in the order in which they are computed.
+INPUTS = dict(a=1, s=2, d=3)
+STATES = dict(q=3, r=2)
+
+
+class Node:
+    """An expression, its twin with inputs instead of X bits, and its value."""
+
+    def __init__(self, width, text, twin, value):
+        self.width, self.text, self.twin = width, text, twin
+        self.value = lambda env: value(env) & ((1 << width) - 1)
+
+
+class Design:
+    def __init__(self, rng):
+        self.rng, self.free = rng, 0
+        self.widths = {**INPUTS, **STATES}
+        self.steps, self.declared, self.lines = [], [], []
+        body = [self.block, self.wire, self.function, self.loop]
+        for form in rng.sample(body, rng.randint(2, 4)):
+            form()
+        self.clocked()
+        self.goals = [self.goal(i) for i in range(6)]
+
+    # Expressions. Both operands have the width of the result, so that no context extends one.
+    def literal(self, width, place="{u}"):
+        """Some X bits. Each of them has its own input in the twin."""
+        rng = self.rng
+        digits = "".join(rng.choice("xx01") for _ in range(width))
+        if rng.randrange(3) == 0 or "x" not in digits:
+            digits = "x" * width
+        first = self.free
+        parts, places = [], []
+        for i, digit in enumerate(digits):
+            if digit == "x":
+                bit = self.free
+                self.free += 1
+                parts.append(place.format(u=f"u[{bit}]"))
+                places.append((width - 1 - i, bit))
+            else:
+                parts.append(f"1'b{digit}")
+        known = int(digits.replace("x", "0"), 2)
+        text = f"{width}'b{digits}"
+        if digits == "x" * width and rng.randrange(2):
+            text = f"{{{width}{{1'bx}}}}"
+        check(self.free > first, digits)
+        return Node(width, text, "{" + ", ".join(parts) + "}", lambda env: known | sum(
+            (env["u"] >> bit & 1) << at for at, bit in places))
+
+    def expr(self, width, depth=2, x=True):
+        rng = self.rng
+        if depth == 0 or rng.randrange(5) == 0:
+            if x and rng.randrange(3) == 0:
+                return self.literal(width)
+            names = [n for n, w in self.widths.items() if w >= width]
+            if rng.randrange(5) and names:
+                name = rng.choice(names)
+                if self.widths[name] == 1:
+                    return Node(1, name, name, lambda env: env[name])
+                low = rng.randint(0, self.widths[name] - width)
+                text = f"{name}[{low + width - 1}:{low}]"
+                return Node(width, text, text, lambda env: env[name] >> low)
+            value = rng.randrange(1 << width)
+            text = f"{width}'d{value}"
+            return Node(width, text, text, lambda env: value)
+        form = rng.randrange(7)
+        if form == 0:
+            c = self.expr(1, depth - 1, x)
+            left, right = self.expr(width, depth - 1, x), self.expr(width, depth - 1, x)
+            return Node(width, f"({c.text} ? {left.text} : {right.text})",
+                        f"({c.twin} ? {left.twin} : {right.twin})",
+                        lambda env: left.value(env) if c.value(env) else right.value(env))
+        if form == 1:
+            one = self.expr(width, depth - 1, x)
+            return Node(width, f"(~{one.text})", f"(~{one.twin})", lambda env: ~one.value(env))
+        if form == 2 and width > 1:
+            cut = rng.randint(1, width - 1)
+            high, low = self.expr(width - cut, depth - 1, x), self.expr(cut, depth - 1, x)
+            return Node(width, f"{{{high.text}, {low.text}}}", f"{{{high.twin}, {low.twin}}}",
+                        lambda env: high.value(env) << cut | low.value(env))
+        if form == 3 and width == 1:
+            wide = rng.randint(1, 3)
+            left, right = self.expr(wide, depth - 1, x), self.expr(wide, depth - 1, x)
+            op, compute = rng.choice([("==", lambda p, q: p == q), ("!=", lambda p, q: p != q),
+                                      ("<", lambda p, q: p < q), ("||", lambda p, q: p or q),
+                                      ("&&", lambda p, q: p and q)])
+            return Node(1, f"({left.text} {op} {right.text})", f"({left.twin} {op} {right.twin})",
+                        lambda env: bool(compute(left.value(env), right.value(env))))
+        left, right = self.expr(width, depth - 1, x), self.expr(width, depth - 1, x)
+        op, compute = rng.choice([("&", lambda p, q: p & q), ("|", lambda p, q: p | q),
+                                  ("^", lambda p, q: p ^ q), ("+", lambda p, q: p + q)])
+        return Node(width, f"({left.text} {op} {right.text})", f"({left.twin} {op} {right.twin})",
+                    lambda env: compute(left.value(env), right.value(env)))
+
+    # Parts of the design. Each adds a wire and a step that computes it.
+    def add(self, name, width, text, twin, step):
+        kind = "logic" + (f" [{width - 1}:0]" if width > 1 else "")
+        self.declared.append((f"  {kind} {name};",) * 2)
+        self.lines.append((text, twin))
+        self.steps.append(step)
+        self.widths[name] = width
+
+    def wire(self):
+        node = self.expr(2)
+        self.add("w", 2, f"  assign w = {node.text};", f"  assign w = {node.twin};",
+                 lambda env: env.update(w=node.value(env)))
+
+    def block(self):
+        """An X as the default of a case, the most common form."""
+        rng = self.rng
+        items = {i: self.expr(3, 1) for i in rng.sample(range(4), rng.randint(1, 3))}
+        other = self.literal(3)
+        early = rng.randrange(2)
+
+        def lines(key):
+            rows = "".join(f"      2'd{i}: y = {getattr(e, key)};\n" for i, e in items.items())
+            first = f"    y = {getattr(other, key)};\n" if early else ""
+            last = "      default: ;\n" if early else f"      default: y = {getattr(other, key)};\n"
+            return f"  always_comb begin\n{first}    case (s)\n{rows}{last}    endcase\n  end"
+
+        self.add("y", 3, lines("text"), lines("twin"), lambda env: env.update(
+            y=items.get(env["s"], other).value(env)))
+
+    def function(self):
+        """Each call has X bits of its own."""
+        rng = self.rng
+        known, start = rng.randrange(8), self.free
+        self.free += 8
+        head = "  function automatic logic [2:0] f(logic [1:0] v{});\n"
+        body = "    if (v == 2'd{}) return 3'd{};\n    if (v[1]) return {};\n    return {};\n"
+        when = rng.randrange(4)
+        text = (head.format("") + body.format(when, known, "3'b1xx", "{3{1'bx}}") +
+                "  endfunction\n  assign f1 = {f(s), f({d[0], a})};")
+        twin = (head.format(", logic [4:0] k") +
+                body.format(when, known, "{1'b1, k[1:0]}", "k[2:0]") + "  endfunction\n"
+                f"  assign f1 = {{f(s, u[{start} +: 5]), f({{d[0], a}}, u[{start + 3} +: 5])}};")
+
+        def call(v, k):
+            return known if v == when else 4 | k & 3 if v & 2 else k & 7
+
+        self.add("f1", 6, text, twin, lambda env: env.update(
+            f1=call(env["s"], env["u"] >> start) << 3 |
+            call((env["d"] & 1) << 1 | env["a"], env["u"] >> start + 3)))
+
+    def loop(self):
+        """Each iteration has X bits of its own."""
+        start = self.free
+        self.free += 3
+        text = "  always_comb for (int i = 0; i < 3; i++) l[i] = d[i] ? {} : (a ^ (i == 1));"
+        self.add("l", 3, text.format("1'bx"), text.format(f"u[{start} + i]"),
+                 lambda env: env.update(l=sum(
+                     (env["u"] >> start + i & 1 if env["d"] >> i & 1 else env["a"] ^ (i == 1)) << i
+                     for i in range(3))))
+
+    def clocked(self):
+        rng = self.rng
+        guard, one, two = self.expr(1, 1), self.expr(3), self.expr(2)
+        # A first value of X is like none.
+        self.first = rng.choice([None, "x", rng.randrange(8)])
+        first = {None: "", "x": " = 'x"}.get(self.first, f" = 3'd{self.first}")
+        self.clears = rng.randrange(2)
+
+        def lines(key):
+            clear = "if (rst) r <= 2'd2; else " if self.clears else ""
+            return ("  always_ff @(posedge clk) begin\n"
+                    f"    if ({getattr(guard, key)}) q <= {getattr(one, key)};\n"
+                    f"    {clear}r <= {getattr(two, key)};\n  end")
+
+        self.declared.append(tuple(f"  logic [2:0] q{start}; logic [1:0] r;"
+                                   for start in (first, first.replace(" = 'x", ""))))
+        self.lines.append((lines("text"), lines("twin")))
+
+        def step(env):
+            q = one.value(env) if guard.value(env) else env["q"]
+            return dict(q=q, r=2 if self.clears and env["rst"] else two.value(env))
+
+        self.next = step
+
+    def goal(self, i):
+        """Properties have no X themselves."""
+        rng = self.rng
+        name = rng.choice([n for n in self.widths if n not in INPUTS])
+        width = self.widths[name]
+        value, then = rng.randrange(1 << width), self.expr(1, 1, x=False)
+        when = self.expr(1, 1, x=False)
+        kind = rng.randrange(4)
+
+        def now(env):
+            return env[name] == value
+
+        if kind == 0:
+            text = f"cover property (@(posedge clk) {name} == {width}'d{value} && {when.text})"
+            return text, lambda run: now(run[-1]) and when.value(run[-1])
+        if kind == 1:
+            text = f"cover property (@(posedge clk) {name} == {width}'d{value} ##1 {then.text})"
+            return text, lambda run: len(run) > 1 and now(run[-2]) and then.value(run[-1])
+        if kind == 2:
+            text = f"assert property (@(posedge clk) {when.text} |-> {name} != {width}'d{value})"
+            return text, lambda run: when.value(run[-1]) and now(run[-1])
+        text = f"assert property (@(posedge clk) {when.text} |=> {name} != {width}'d{value})"
+        return text, lambda run: len(run) > 1 and when.value(run[-2]) and now(run[-1])
+
+    def source(self, twin):
+        ports = [f"input logic [{w - 1}:0] {n}" for n, w in INPUTS.items() if w > 1]
+        ports += ["input logic a", "input logic rst"]
+        ports += [f"input logic [{self.free - 1}:0] u"] if twin else []
+        rows = [line[twin] for line in self.declared + self.lines]
+        rows += [f"  g{i}: {text};" for i, (text, _) in enumerate(self.goals)]
+        return "\n".join([f"module m(input logic clk, {', '.join(ports)});", *rows, "endmodule\n"])
+
+    def follows(self, trace, hit, rng):
+        """Whether the trace and its end are the same for other values of the X bits."""
+        run = []
+        for t, row in enumerate(trace):
+            env = {name: int(row[name], 2) if isinstance(row[name], str) else row[name]
+                   for name in (*INPUTS, *STATES, "rst")}
+            if t and self.next(run[-1]) != {n: env[n] for n in STATES}:
+                return False
+            env["u"] = rng.getrandbits(max(self.free, 1))
+            for step in self.steps:
+                step(env)
+            run.append(env)
+        return bool(hit(run))
+
+
+def run(exe, source, tmp, name):
+    sv, out = Path(tmp) / f"{name}.sv", Path(tmp) / name
+    sv.write_text(source)
+    r = subprocess.run([exe, "--details", "m", str(DEPTH), sv, out], capture_output=True,
+                       text=True, timeout=60)
+    check(r.returncode in (0, 1, 4), (source, r))
+    return json.loads((out / "report.json").read_text())
+
+
+def generated(exe, rng, sim, count):
+    design = Design(rng)
+    source = design.source(False)
+    with tempfile.TemporaryDirectory() as tmp:
+        report = run(exe, source, tmp, "x")
+        twin = run(exe, design.source(True), tmp, "twin")
+        found = [[(p["id"], p["status"], p.get("sample")) for p in r["properties"]]
+                 for r in (report, twin)]
+        check(found[0] == found[1], (source, design.source(True), found))
+        goals = {f"g{i}": hit for i, (_, hit) in enumerate(design.goals)}
+        for p in report["properties"]:
+            count[p["status"]] += 1
+            if "trace" not in p:
+                continue
+            reads = p.get("unknown_reads", [])
+            for read in reads:
+                # The place is where a literal with X bits starts.
+                path, line, column = read["literal"].rsplit(":", 2)
+                text = source.splitlines()[int(line) - 1][int(column) - 1:]
+                check(read.keys() == {"literal", "sample"} and path == str(Path(tmp) / "x.sv")
+                      and re.match(r"\d'b[01x]*x", text)
+                      and 0 <= read["sample"] <= p["sample"], (source, read))
+            if reads:
+                count["needs an X"] += 1
+                continue
+            check(all(design.follows(p["trace"], goals[p["id"]], rng) for _ in range(12)),
+                  (source, p))
+            count["any X"] += 1
+            if sim:
+                states = [arg for name in STATES for arg in ("--deposit", name)]
+                r = subprocess.run([sys.executable, "-B", ROOT / "tools/replay.py",
+                                    Path(tmp) / "x/report.json", p["id"], Path(tmp) / p["id"],
+                                    "--sim", sim, "--source", Path(tmp) / "x.sv", *states],
+                                   capture_output=True, text=True, timeout=60)
+                # Simulation gives X for w ^ w, although no value changes the result.
+                count["replayed" if r.returncode == 0 else "X in simulation"] += 1
+
+
+HEAD = "module m(input logic clk, input logic a, input logic [1:0] s, input logic [3:0] d);\n"
+
+
+def goals(exe, body, code=0, options=()):
+    report = test(exe, HEAD + body + "\nendmodule\n", code, options)
+    return {p["id"]: p for p in report["properties"]}
+
+
+def directed(exe):
+    # Every bit of a copied X is an X of its own, also in an assignment pattern.
+    for value in ("{4{1'bx}}", "'x", "4'bx", "4'hx", "{2{2'bxx}}", "'{4{1'bx}}",
+                  "'{default: 1'bx}"):
+        found = goals(exe, f"logic [3:0] y; assign y = {value};\n" + "".join(
+            f"c{i}: cover property (@(posedge clk) y == 4'd{i});\n" for i in range(16)))
+        check(all(p["status"] == "COVERED" and p["sample"] == 0 and len(p["unknown_reads"]) == 1
+                  for p in found.values()), (value, found))
+    # One value of a signal is the same wherever it is read, and new at each sample.
+    found = goals(exe, """logic y, z; assign y = 1'bx; assign z = y;
+      same: assert property (@(posedge clk) y == z);
+      moves: cover property (@(posedge clk) y ##1 !y ##1 y);
+      apart: cover property (@(posedge clk) f(a) != f(a));
+      function automatic logic f(logic v); return v ? 1'bx : 1'b0; endfunction""")
+    check([found[n]["status"] for n in ("same", "moves", "apart")] ==
+          ["BOUNDED_SAFE", "COVERED", "COVERED"] and
+          [r["sample"] for r in found["moves"]["unknown_reads"]] == [0, 1, 2] and
+          found["apart"]["unknown_reads"] == [{**found["apart"]["unknown_reads"][0], "sample": 0}],
+          found)
+    # A cast to a two-state type keeps every value. slang alone would compute 0 for all.
+    for value in ("bit'(1'bx)", "$countones(2'bx1) == 2", "f(1'bx)", "4'(2'bxx) > 4'd2",
+                  "a ? 1'bx : 1'bx", "(4'd1 << 2'b1x) == 4'd8", "d[2'b1x]", "a == 1'bx",
+                  "bit'(g(1'b1))", "(2'd1 << bit'(g(1'b1))) == 2'd2"):
+        found = goals(exe, f"""logic y; always_comb y = {value};
+          function automatic logic f(bit v); if (v) return 1'b1; else return 1'b0; endfunction
+          function automatic logic g(logic v); return v ? 1'bx : 1'b0; endfunction
+          one: cover property (@(posedge clk) y); zero: cover property (@(posedge clk) !y);""")
+        check({p["status"] for p in found.values()} == {"COVERED"}, (value, found))
+    # Values that no X changes, and patterns, which are no X at all.
+    for value in ("1'bx || 1'b1", "1'b1 || 1'bx", "!(1'bx & 1'b0)", "s inside {2'b0x, 2'b1x}",
+                  "4'b1x00 ==? 4'b1x0x || 1'b1", "4'd12 ==? (4'b1x00 | 4'b0100)"):
+        found = goals(exe, f"wire y = {value}; p: assert property (@(posedge clk) y);")
+        check(found["p"]["status"] == "BOUNDED_SAFE", (value, found))
+    found = goals(exe, """logic y; always_comb casex (d) 4'b1x00: y = 1; default: y = 0; endcase
+      p: assert property (@(posedge clk) y == (d[3] && d[1:0] == 0));""")
+    check(found["p"]["status"] == "BOUNDED_SAFE", found)
+    # These patterns cover every value, and one in a loop protects d[i - 1]. The X in z shows
+    # that they are no X even if the source has one.
+    found = goals(exe, """wire z = 1'bx;
+      logic y; always_comb casex (s) 2'b0x: y = 0; 2'b1x: y = 1; endcase
+      logic [3:0] l; always_comb for (int i = 0; i < 4; i++)
+        if (i ==? 32'b1x || i ==? 1) l[i] = d[i - 1]; else l[i] = 0;
+      logic [3:0] c; always_comb for (int i = 0; i < 4; i++)
+        case (i) inside 32'b1x, 1: c[i] = d[i - 1]; default: c[i] = 0; endcase
+      p: assert property (@(posedge clk) y == s[1] && l == d << 1 && c == l);""")
+    check(found["p"]["status"] == "BOUNDED_SAFE", found)
+    # In a loop an X decides nothing, so both branches remain.
+    found = goals(exe, """logic [2:0] y; always_comb for (int i = 0; i < 3; i++)
+        if (i == 1 || bit'(1'bx)) y[i] = 1; else y[i] = 0;
+      p: assert property (@(posedge clk) y[1]);
+      c: cover property (@(posedge clk) y[0] && !y[2]);""")
+    check([p["status"] for p in found.values()] == ["BOUNDED_SAFE", "COVERED"], found)
+    # A register that starts with X has no first value. The path that avoids X comes first.
+    for first in ("logic [1:0] q = 'x;", "logic [1:0] q; initial q = 2'bxx;",
+                  "logic [1:0] q = 2'd1; initial q = {2{1'bx}};"):
+        found = goals(exe, first + """ always @(posedge clk) q <= a ? s : 'x;
+          c: cover property (@(posedge clk) q == 2 ##1 q == 3);
+          p: assert property (@(posedge clk) q != 3);""", 1)
+        check([(p["status"], p["sample"], "unknown_reads" in p) for p in found.values()] ==
+              [("COVERED", 1, False), ("FAILED", 0, False)] and found["c"]["trace"][0]["a"] == 1,
+              found)
+    # Reset values, memories and the proofs.
+    body = """logic [1:0] mem [0:3]; logic [1:0] q; logic ok = 1;
+      always_ff @(posedge clk) begin mem[s] <= a ? d[1:0] : 'x; q <= mem[d[1:0]]; ok <= 1; end
+      logic v; assign v = ok || 1'bx;
+      p: assert property (@(posedge clk) v);"""
+    source = HEAD + body + "\nc: cover property (@(posedge clk) q == 2 ##1 q == 1);\nendmodule\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        sv = Path(tmp) / "design.sv"
+        sv.write_text(source)
+        for name, args in (("bounded", ["m", "4"]), ("k", ["--k-induct", "p", "m", "1"]),
+                           ("find", ["--find-invariant", "p", "m"])):
+            r = subprocess.run([exe, *args, sv, Path(tmp) / name], capture_output=True, text=True,
+                               timeout=60)
+            check(r.returncode == 0, (name, r))
+        sv.write_text(HEAD + "logic q = 0, r; always_ff @(posedge clk) begin q <= 0; r <= 'x; end\n"
+                      "p: assert property (@(posedge clk) !q);\nendmodule\n")
+        r = subprocess.run([exe, "--induct", "p", "m", sv, Path(tmp) / "one"],
+                           capture_output=True, text=True, timeout=60)
+        check(r.returncode == 2 and "no X literal" in r.stderr, r)
+    # A step can need the value of an X, and the base as well.
+    with tempfile.TemporaryDirectory() as tmp:
+        # The name of a file can contain any character.
+        sv = Path(tmp) / 'a "b" \\c.sv'
+        sv.write_text("module m(input logic clk, input logic a);\n  logic q = 0;\n"
+                      "  always_ff @(posedge clk) q <= a ? 1'bx : 1'b0;\n"
+                      "  p: assert property (@(posedge clk) !q);\nendmodule\n")
+        r = subprocess.run([exe, "--k-induct", "p", "m", "2", sv, Path(tmp) / "out"],
+                           capture_output=True, text=True, timeout=60)
+        data = json.loads((Path(tmp) / "out/k-induction.json").read_text())
+        base = data["checks"]["base"] if "base" in data["checks"] else data["checks"]["p"]["base"]
+        check(r.returncode == 1 and base["unknown_reads"] == [
+            {"literal": f"{sv}:3:37", "sample": 0}], (r, data))
+        r = subprocess.run([sys.executable, "-B", ROOT / "tools/replay.py",
+                            Path(tmp) / "out/k-induction.json", "p", Path(tmp) / "wave"],
+                           capture_output=True, text=True, timeout=60)
+        check(r.returncode and "the witness needs a value for an X literal: " in r.stderr, r)
+
+
+def rejected(exe):
+    def fails(body, message, goal="p: assert property (@(posedge clk) a);"):
+        test(exe, f"{HEAD}{body}\n{goal}\nendmodule\n", 2, message=message)
+
+    # Comparisons in which an X matches only an X.
+    for value in ("a === 1'bx", "a !== 1'bx", "1'bx === 1'bx", "(^d) === 1'bx"):
+        fails(f"wire y = {value};", "unsupported binary operation")
+    fails("wire y = $isunknown(d);", "unsupported call of $isunknown")
+    fails("logic y; always_comb case (s) 2'b1x: y = 1; default: y = 0; endcase",
+          "X/Z bits in an item of case")
+    fails("logic y; always_comb case (s) {a, 1'bx}: y = 1; default: y = 0; endcase",
+          "X/Z bits in an item of case")
+    fails("logic y; always_comb casez (s) 2'b1x: y = 1; default: y = 0; endcase",
+          "X bits in an item of casez")
+    fails("wire y = d ==? {a, 3'b1x0};", "X bits in a pattern that is not constant")
+    # What slang computes while it builds the design.
+    explicit = "explicit X/Z literal"
+    fails("localparam bit K = 1'bx; wire y = K;", explicit)
+    fails("localparam bit K = 1'bx === 1'bx; wire y = K;", explicit)
+    fails("if (1'bx) wire y = a; else wire z = a;", explicit)
+    fails("typedef enum logic [1:0] {A = 0, B = 2'bx1} e; e v; assign v = A;", explicit)
+    fails("wire [bit'(1'bx):0] y = a;", explicit)
+    fails("function automatic logic f(logic v); return v ? 1'b1 : g(v); endfunction\n"
+          "function automatic logic g(logic v); return v ? 1'b0 : 1'bx; endfunction\n"
+          "localparam bit K = f(1'b0); wire y = K;",
+          "a constant cannot call a function with an X/Z literal: f")
+    fails("logic [3:0] y; always_comb begin y = 0; for (int i = 0; i < 3'b0x1; i++) y[i] = a; end",
+          "expected a constant loop condition")
+    fails("logic y; always_comb begin y = 0; repeat (2'b1x) y = a; end",
+          "expected a constant number of repetitions")
+    fails("wire [1:0] y = d[1'bx:0];", "slang rejected source")
+    # Properties compare values, so an X in one is most likely a mistake.
+    fails("logic q; always_ff @(posedge clk) q <= a;", explicit,
+          "p: assert property (@(posedge clk) q != 1'bx);")
+    fails("always_ff @(posedge clk) p: assert (a != 1'bx);", explicit, "")
+    # Z is not supported.
+    fails("wire y = a ? 1'b1 : 1'bz;", "X/Z bits in a constant")
+    fails("wire [3:0] y = 'z;", "X/Z bits in a constant")
+    fails("logic q; always_ff @(posedge clk or posedge a) if (a) q <= 1'bx; else q <= s[0];",
+          "asynchronous reset values must be constant")
+    fails("logic [1:0] q = 2'b1x; always_ff @(posedge clk) q <= s;",
+          "constant initializer required")
+    # A two-state register starts with 0 in simulation, so an X is most likely a mistake.
+    fails("bit q = 1'bx; always_ff @(posedge clk) q <= a;", "constant initializer required")
+    fails("bit q; initial q = 1'bx; always @(posedge clk) q <= a;",
+          "an initial block can only assign constants")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("--count", type=int, default=60)
+    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--sim", type=Path, help="kirimasim executable to replay witnesses")
+    args = parser.parse_args()
+    exe, rng, count = args.exe.resolve(), random.Random(args.seed), Counter()
+    directed(exe)
+    rejected(exe)
+    for _ in range(args.count):
+        generated(exe, rng, args.sim, count)
+    check(args.count < 40 or min(count["needs an X"], count["any X"], count["BOUNDED_SAFE"]) > 5,
+          count)
+    print(f"{args.count} designs with X literals compared with free inputs: "
+          f"{json.dumps(dict(sorted(count.items())))}")
+
+
+if __name__ == "__main__":
+    main()

@@ -104,7 +104,7 @@ This result alone cannot decide a coverage exclusion. `NOT_REACHED` shows only t
 
 ### Q10. Why is `q=1` from the start when I gave no initial value?
 
-The current version treats `logic` as two-valued too, and allows both 0 and 1 for an uninitialized register. The `X` of four-valued simulation never appears in the output. Explicit X/Z literals are also out of scope, except in an operand of `&&` or `||` that a constant left operand makes irrelevant. If you fix an initial value, check that the design guarantees that value.
+The current version treats `logic` as two-valued too, and allows both 0 and 1 for an uninitialized register. The `X` of four-valued simulation never appears in the output. An initial value of `'x` is the same as none, and [Q35](#q35-what-does-the-checker-do-with-1bx) describes an X anywhere else in the design. If you fix an initial value, check that the design guarantees that value.
 
 ### Q11. How do I require a synchronous reset only the first time?
 
@@ -432,3 +432,36 @@ The [performance record](notes/performance-2026-12-24.md) has the measurements a
 ### Q34. How do I use it in CI?
 
 Accept only exit code 0 and set `--total-timeout-s`. Exit code 4 means undecided, so do not count it as a pass. The reference has a script and further advice under [use in scripts and CI](reference.md#use-in-scripts-and-ci).
+
+### Q35. What does the checker do with `1'bx`?
+
+In hardware an X is a don't-care. The circuit has some value there, and the source does not say which. The checker therefore lets every X bit have any value, and a new one at each sample.
+
+```systemverilog
+always_comb case (state)
+  IDLE: grant = 2'b00;
+  BUSY: grant = 2'b01;
+  default: grant = 'x;
+endcase
+
+ap_onehot0: assert property (@(posedge clk) $onehot0(grant));
+```
+
+If `state` can never leave the two values, the X is never used and the assertion holds. If an error leads to `state == 2`, the assertion fails, because `grant` can then be `2'b11`:
+
+```json
+"unknown_reads":[{"literal":"arbiter.sv:12:20","sample":2}]
+```
+
+| Result | Meaning |
+|---|---|
+| `BOUNDED_SAFE` | Holds for all values of every X |
+| A witness without `unknown_reads` | The path is the same whatever the X bits are. The checker looks for such a path first |
+| A witness with `unknown_reads` | At this sample the goal, an assumption or a register in `trace` needs a certain value of the X at that line and column |
+
+The [replay tool](../tools/replay.py) refuses a witness of the last kind, because simulation has an X there instead of the value. Look at how the design gets to that line.
+
+- Simulation can hide such an error. With an X as its condition, `if` takes the `else` branch. The checker tries both.
+- The value of `bit'(1'bx)` is 0 in simulation. For the checker it is any value as well, because the circuit has no X that it could turn into 0.
+- `===` and `$isunknown` ask whether a value is X. Without an X in the model the answer would always be no, so the checker rejects them. An item of `case` compares in the same way.
+- In a property an X is most likely a mistake, since `y != 1'bx` is never true in simulation. The checker rejects it there.

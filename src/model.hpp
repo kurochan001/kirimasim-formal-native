@@ -79,7 +79,8 @@ struct Concat {
 struct Mux {
     ExprId condition, yes, no;
 };
-// Any value at each sample, for the read at this position in Model::outsideReads.
+// Any value at each sample, for the read or the literal at this position in
+// Model::outsideReads.
 struct Unknown {
     std::size_t read;
 };
@@ -176,7 +177,8 @@ struct AsyncReset {
 // A read whose index can select no word of a memory or no bit of a signal. Simulation then
 // returns X.
 struct OutsideRead {
-    std::string memory;
+    // The memory or the vector, or else the place of a literal with X bits in the source.
+    std::string memory, literal;
     ExprId value, condition;
     // With $past in the address there is nothing to read at earlier samples.
     int firstSample;

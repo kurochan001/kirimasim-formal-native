@@ -127,17 +127,12 @@ class BoundShortcut {
 
 // Prefer a path that is the same for every value read outside a memory, as
 // simulation shows X there. Otherwise list the values that the witness needs.
-void refine(const Model &model, const Encoder &encoder, Queries &queries, const Target &target,
-            Finding &finding, int t, const Budget &budget) {
+void refine(const Model &model, const Encoder &encoder, Known &known, Queries &queries,
+            const Target &target, Finding &finding, int t, const Budget &budget) {
     if (!finding.unknownReads.empty()) {
         auto &solver = queries.solver;
-        Known known(model, encoder, solver.ctx());
         solver.push();
-        solver.add(known.goal(target.p, t, target.mode == SearchMode::Antecedents));
-        for (int i = 0; i <= t; ++i) {
-            solver.add(known.assumptions(i));
-            if (i < t) solver.add(known.transition(i));
-        }
+        solver.add(known.path(target.p, t, target.mode == SearchMode::Antecedents));
         auto answer = queries.check();
         bool found = answer && *answer == z3::sat;
         if (found) {
@@ -180,6 +175,7 @@ class Search {
     std::optional<Witness> rest;
     // The whole design, once there is a witness, with its constraints for each sample.
     std::optional<Encoder> encoder;
+    std::optional<Known> known;
     std::vector<z3::expr> path;
     std::optional<Queries> whole;
     int wholeSamples = 0;
@@ -232,7 +228,14 @@ class Search {
         if (!answer) return std::unexpected(answer.error());
         if (*answer != z3::sat) throw std::logic_error("witness does not fit the design");
         Witness witness;
-        record(*encoder, solver.get_model(), witness, t);
+        const auto solution = solver.get_model();
+        record(*encoder, solution, witness, t);
+        // Often the path is already the same for all of these values.
+        if (!witness.unknownReads.empty()) {
+            if (!known) known.emplace(model, *encoder, ctx);
+            const auto same = known->path(target.p, t, mode == SearchMode::Antecedents);
+            if (solution.eval(same, true).is_true()) witness.unknownReads.clear();
+        }
         return witness;
     }
 
@@ -269,7 +272,7 @@ class Search {
             solver.add(path[static_cast<std::size_t>(wholeSamples)]);
         solver.push();
         solver.add(target.event(*encoder, t));
-        refine(model, *encoder, *whole, target, finding, t, budget);
+        refine(model, *encoder, *known, *whole, target, finding, t, budget);
         solver.pop();
     }
 

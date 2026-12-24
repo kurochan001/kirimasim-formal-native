@@ -340,14 +340,15 @@ def rejected(exe):
     fails("assign y = 4'd7 / 4'd0;", "expected a constant divisor other than 0")
     fails("assign y = a ** b;", "unsupported binary operation")
     fails("assign y = a === b;", "unsupported binary operation")
-    fails("assign y = a << 2'b1x;", "X/Z bits in a constant")
+    fails("assign y = a << 2'b1z;", "X/Z bits in a constant")
     fails("assign y = a == 4'b1?00;", "X/Z bits in a constant")
     fails("assign y = 4'b1?00 ==? a;", "X/Z bits in a constant")
-    fails("assign y = a ==? (b | 4'b1x00);", "X/Z bits in a constant")
+    fails("assign y = a ==? (b | 4'b1x00);", "X bits in a pattern that is not constant")
     fails("assign y = $isunknown(a);", "unsupported call of $isunknown")
     fails("assign y = $countbits(a, 1'b1);", "unsupported call of $countbits")
     fails("assign y = $past(a);", "sampled functions require a previous sample")
-    fails("always_comb case (a) 4'b1?00: y = 1; default: y = 0; endcase", "X/Z bits in a constant")
+    fails("always_comb case (a) 4'b1?00: y = 1; default: y = 0; endcase",
+          "X/Z bits in an item of case")
     fails("always_comb casez (a) 4'b1x00: y = 1; default: y = 0; endcase",
           "X bits in an item of casez")
     fails("always_comb casez (a) 4'b1?00: y = 1; endcase", "incomplete combinational assignment")
@@ -355,8 +356,8 @@ def rejected(exe):
     fails("localparam bit A = 4'b1?0? ==? 4'b1000; assign y = A;", "explicit X/Z literal")
     fails("localparam bit A = 4'd8 ==? (4'b1x00 & 4'b1000); assign y = A;", "explicit X/Z literal")
     fails("localparam bit A = 4'd8 inside {[4'b1?0?:4'd9]}; assign y = A;", "explicit X/Z literal")
-    fails("always_comb casex (a) 4'b1?00: y = a << (1'bx & 1'b0); default: y = 0; endcase",
-          "explicit X/Z literal")
+    fails("always_comb casex (a) 4'b1?00: y = a << (1'bz & 1'b0); default: y = 0; endcase",
+          "X/Z bits in a constant")
     fails("always_comb casez (a) 4'b1?00: y = 4'bz; default: y = 0; endcase", "X/Z bits")
     fails("localparam logic [3:0] K = 4'b1?00; always_comb casez (a) K: y = 1; default: y = 0; "
           "endcase", "expected a known integral parameter")

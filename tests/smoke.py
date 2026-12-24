@@ -30,7 +30,8 @@ cases = [
     ("c: cover property (@(posedge clk) x && !x);", 4, "INCONCLUSIVE"),
     (stop, 2, "INCONSISTENT"),
     (block, 2, None),
-    (block.replace("1'b0", "1'bx") + prop, 2, None),
+    (block.replace("1'b0", "1'bx") + prop, 0, "BOUNDED_SAFE"),
+    (block.replace("1'b0", "1'bz") + prop, 2, None),
     (block.replace("posedge clk", "negedge clk") + prop, 2, None),
     (block.replace("posedge clk", "posedge y") + prop, 2, None),
     (block.replace("q <=", "q =") + prop, 2, None),
@@ -70,7 +71,7 @@ strict = [
     ('`include "missing.svh"\n' + block + prop, "missing.svh"),
     ("logic q = 0; always_ff @(posedge clk) q <= x; default disable iff (q && y);\n"
      "c: cover property (@(posedge clk) x ##1 x);", "disable iff across samples requires"),
-    ("logic q = 1'bx; always_ff @(posedge clk) q <= x;" + prop, "X/Z"),
+    ("logic q = 1'bz; always_ff @(posedge clk) q <= x;" + prop, "X/Z bits in a constant"),
     # A third item precedes the module. The outer g is 0 and the local g becomes 1.
     ("logic g; always_ff @(posedge clk) g <= 1'b1;\n"
      "p: assert property (@(posedge clk) pk::g == g);", "top module",

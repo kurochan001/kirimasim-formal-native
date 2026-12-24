@@ -5,6 +5,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace native {
@@ -48,24 +49,48 @@ void writeTrace(std::ostream &out, const Trace &trace) {
     out << ']';
 }
 
+// The name of a file can contain any character.
+std::string escaped(std::string_view text) {
+    std::string result;
+    for (const char c : text) {
+        if (static_cast<unsigned char>(c) < 0x20) {
+            constexpr std::string_view digits = "0123456789abcdef";
+            result += "\\u00";
+            result += digits[static_cast<unsigned char>(c) / 16];
+            result += digits[static_cast<unsigned char>(c) % 16];
+            continue;
+        }
+        if (c == '"' || c == '\\') result += '\\';
+        result += c;
+    }
+    return result;
+}
+
 void writeUnknownReads(std::ostream &out, const Model &model,
                        const std::vector<UnknownRead> &unknown) {
     if (unknown.empty()) return;
-    std::set<std::pair<int, std::string>> reads;
-    for (const auto &read : unknown)
-        reads.emplace(read.sample, model.outsideReads.at(read.read).memory);
+    // One literal can stand for several values, as in a loop or a function.
+    std::set<std::tuple<int, std::string, std::string>> reads;
+    for (const auto &read : unknown) {
+        const auto &[memory, literal, value, condition, first] = model.outsideReads.at(read.read);
+        reads.emplace(read.sample, memory, literal);
+    }
     out << R"(,"unknown_reads":[)";
     bool first = true;
-    for (const auto &[sample, memory] : reads) {
-        out << (first ? "" : ",") << R"({"memory":")" << memory << R"(","sample":)" << sample
-            << '}';
+    for (const auto &[sample, memory, literal] : reads) {
+        out << (first ? "" : ",");
+        if (literal.empty())
+            out << R"({"memory":")" << memory;
+        else
+            out << R"({"literal":")" << escaped(literal);
+        out << R"(","sample":)" << sample << '}';
         first = false;
     }
     out << ']';
 }
 
 // Samples show only the settled level of a reset, so list the pulses separately.
-// Also list the memory reads outside the declared range that the witness needs.
+// Also list the reads outside the declared range and the X literals that the witness needs.
 void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
                   std::string_view key = "trace") {
     out << ",\"" << key << "\":";

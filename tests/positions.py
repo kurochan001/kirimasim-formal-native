@@ -64,7 +64,12 @@ def main():
              "only @(posedge clk) is supported"),
             ("  logic q;\n  always_ff @(posedge clk)\n    casez (x)\n      /*^*/2'b1x: q <= a;\n"
              "    endcase", "X bits in an item of casez"),
-            ("  logic q;\n  always_ff @(posedge clk) q <= /*^*/1'bx;", "X/Z bits in a constant"),
+            ("  logic q;\n  always_ff @(posedge clk) q <= /*^*/1'bz;", "X/Z bits in a constant"),
+            ("  logic q;\n  always_ff @(posedge clk)\n    case (x)\n      /*^*/2'b1x: q <= a;\n"
+             "    endcase", "X/Z bits in an item of case"),
+            ("  function logic f(logic v);\n    return v ? 1'b1 : 1'bx;\n  endfunction\n"
+             "  localparam bit P = /*^*/f(1'b0);", "a constant cannot call a function with an X/Z "
+             "literal: f"),
             ("  localparam logic [1:0] P = 1 ? 2'b01 : 2'b /*^*/0z;", "explicit X/Z literal"),
             ("  localparam logic [1:0] /*^*/P = 2'b0z;", "expected a known integral parameter"),
             ("  p1: assert property (@(posedge clk) a ##1 b |-> /*^*/a [->2]);",
@@ -79,7 +84,7 @@ def main():
             ("  logic [2:0] v;\n  assign v = {x, a};\n"
              "  p1: cover property (@(posedge clk) a ##1 /*^*/v[x][->1]);",
              "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
-             "declared range"),
+             "declared range, or an X literal"),
             ("  logic r = 0;\n  always_ff @(posedge clk) r <= !r;\n"
              "  p1: assert property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
              "disable iff across samples requires an OR of terms that each follow one input or "

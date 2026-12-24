@@ -2,6 +2,7 @@
 #include "unknown.hpp"
 #include "queries.hpp"
 #include <algorithm>
+#include <set>
 
 namespace native {
 namespace {
@@ -146,6 +147,15 @@ z3::expr Known::attempt(const Property &p, int t, bool antecedent) {
     return decided && result;
 }
 
+z3::expr Known::path(const Property &property, int t, bool antecedent) {
+    auto result = goal(property, t, antecedent);
+    for (int i = 0; i <= t; ++i) {
+        result = result && assumptions(i);
+        if (i < t) result = result && transition(i);
+    }
+    return result;
+}
+
 // Replay the inputs, first state and pulses of the path, and ask whether another
 // value changes a later state, breaks an assumption or loses the event. An
 // inconclusive query keeps the value.
@@ -178,23 +188,41 @@ std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
                 same = same && encoder.holds(p, t);
     }
     solver.add(!same);
-    auto holdsWith = [&](const std::vector<UnknownRead> &fixed) {
-        solver.push();
-        for (const auto &read : fixed)
-            solver.add(encoder.matches(read));
-        auto answer = queries.check();
-        solver.pop();
-        return answer && *answer == z3::unsat;
-    };
-    if (holdsWith({})) return {};
-    for (std::size_t i = 0; i < reads.size();) {
-        auto rest = reads;
-        rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(i));
-        if (holdsWith(rest))
-            reads = std::move(rest);
-        else
-            ++i;
+    using Chosen = std::set<std::size_t>;
+    std::vector<z3::expr> names;
+    for (const auto &read : reads) {
+        names.push_back(ctx.bool_const(("read!" + std::to_string(names.size())).c_str()));
+        solver.add(z3::implies(names.back(), encoder.matches(read)));
     }
-    return reads;
+    // Those of the chosen values that are enough, or nothing if they may not be.
+    auto enough = [&](const Chosen &chosen) -> std::optional<Chosen> {
+        z3::expr_vector fixed(ctx);
+        for (auto i : chosen)
+            fixed.push_back(names[i]);
+        auto answer = queries.check(fixed);
+        if (!answer || *answer != z3::unsat) return std::nullopt;
+        std::set<unsigned> core;
+        for (const auto &name : solver.unsat_core())
+            core.insert(name.id());
+        Chosen result;
+        for (auto i : chosen)
+            if (core.contains(names[i].id())) result.insert(i);
+        return result;
+    };
+    if (enough({})) return {};
+    Chosen chosen;
+    for (std::size_t i = 0; i < reads.size(); ++i)
+        chosen.insert(i);
+    if (auto some = enough(chosen)) chosen = std::move(*some);
+    for (auto i : Chosen(chosen)) {
+        if (!chosen.contains(i)) continue;
+        auto rest = chosen;
+        rest.erase(i);
+        if (auto some = enough(rest)) chosen = std::move(*some);
+    }
+    std::vector<UnknownRead> result;
+    for (auto i : chosen)
+        result.push_back(std::move(reads[i]));
+    return result;
 }
 } // namespace native
