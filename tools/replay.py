@@ -13,7 +13,8 @@ from pathlib import Path
 from native_wave import check_wave, probes, require, witness_vcd
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
-PATH = rf"(?:{IDENT}(?:\[-?[0-9]+\])?\.)*{IDENT}"
+# An array of instances can have several dimensions.
+PATH = rf"(?:{IDENT}(?:\[-?[0-9]+\])*\.)*{IDENT}"
 
 
 def unique(pairs):

@@ -55,7 +55,7 @@ The proofs ask questions of their own. Most of them need only a part of the desi
 |---|---|
 | [main.cpp](../src/main.cpp) | Arguments, order of the work, exit code |
 | [frontend.cpp](../src/frontend.cpp) | Builds the `Model` from the slang tree. Most rejections are decided here |
-| [hierarchy.cpp](../src/hierarchy.cpp) | Instances, port connections, `generate`, names relative to the top |
+| [hierarchy.cpp](../src/hierarchy.cpp) | Instances and arrays of them, `bind`, port connections, `generate`, names relative to the top |
 | [sequence.cpp](../src/sequence.cpp) | Expands sequences into all their ways to match, each a list of conditions with sample numbers |
 | [memory.cpp](../src/memory.cpp) | Turns memory accesses into a selection and an update of each word |
 | [range.cpp](../src/range.cpp) | Works out which values an index can take and which bits a selection can touch |

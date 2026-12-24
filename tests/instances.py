@@ -170,8 +170,8 @@ def main():
         ("logic [1:0] z = 0; leaf u(clk, x, z[1:0]);", "expected an uninitialized"),
         ("wire [1:0] z; leaf u(clk, , z);", "unconnected input: d"),
         ("wire [1:0] z; leaf u(.clk(clk), .q(z));", "unconnected input: d"),
-        ("wire [1:0] z; leaf u(clk, x, z); a: cover property (@(posedge clk) u.q != 0);",
-         "unsupported RTL expression"),
+        ("wire [1:0] z; leaf u(clk, x, z); assign u.q[0] = x[0];",
+         "assignment to a signal of another module"),
     ]:
         # Every module is used. A second top would be rejected for another reason.
         test(exe, LEAF[:LEAF.index("module wrap")] +

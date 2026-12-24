@@ -217,7 +217,8 @@ struct Reader {
 
     string nameOf(const Expression &e, bool writing = false) const {
         Place place(e.sourceRange);
-        auto n = e.as_if<NamedValueExpression>();
+        // Also the name of a signal in another module, such as "u.q", but only to read it.
+        auto n = e.as_if<ValueExpressionBase>();
         require(n != nullptr, "expected a signal");
         if (auto it = variables.find(&n->symbol); it != variables.end()) {
             require(!frame.sampling,
@@ -226,6 +227,8 @@ struct Reader {
         }
         require(!frame.function, "a function may use only its arguments and its own variables: " +
                                      string(n->symbol.name));
+        require(!writing || e.kind == ExpressionKind::NamedValue,
+                "assignment to a signal of another module");
         if (writing)
             require(!hierarchy.childOutputs.contains(&n->symbol) &&
                         !hierarchy.childInputs.contains(&n->symbol),
@@ -251,7 +254,7 @@ struct Reader {
         auto clock = list->events[0]->as_if<SignalEventControl>();
         auto reset = list->events[1]->as_if<SignalEventControl>();
         require(clock && reset, "expected a clock and one asynchronous reset");
-        if (!clock->expr.as_if<NamedValueExpression>() || nameOf(clock->expr) != "clk")
+        if (!clock->expr.as_if<ValueExpressionBase>() || nameOf(clock->expr) != "clk")
             std::swap(clock, reset);
         clockOf(*clock);
         require(!reset->iffCondition &&
@@ -446,7 +449,7 @@ struct Reader {
     // Whether an expression names an array with one state signal for each word. Other arrays
     // are combinational or belong to a block, and each is one long vector.
     bool isMemory(const Expression &e) const {
-        auto n = e.as_if<NamedValueExpression>();
+        auto n = e.as_if<ValueExpressionBase>();
         if (!n || !e.type->isUnpackedArray() || n->symbol.kind != SymbolKind::Variable)
             return false;
         // A block can declare an array with the name of a memory.
@@ -550,7 +553,7 @@ struct Reader {
         const auto &root = rootOf(e);
         if (const auto place = placeOf(e)) {
             // Only the selected bits need a value, and only their drivers are read.
-            if (auto ref = root.as_if<NamedValueExpression>())
+            if (auto ref = root.as_if<ValueExpressionBase>())
                 if (ref->symbol.kind == SymbolKind::Variable ||
                     ref->symbol.kind == SymbolKind::FormalArgument ||
                     ref->symbol.kind == SymbolKind::Net)
@@ -1164,7 +1167,7 @@ struct Reader {
         auto type = typeOf(*e.type);
         if (auto n = e.as_if<IntegerLiteral>()) return literal(type, n->getValue());
         if (auto n = e.as_if<UnbasedUnsizedIntegerLiteral>()) return literal(type, n->getValue());
-        if (auto ref = e.as_if<NamedValueExpression>()) {
+        if (auto ref = e.as_if<ValueExpressionBase>()) {
             // Constants may come from a package. Signals may not, see Hierarchy::path.
             if (auto item = ref->symbol.as_if<EnumValueSymbol>())
                 return literal(type, item->getValue().integer());

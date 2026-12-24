@@ -303,6 +303,12 @@ An array as an input of the top module, a register with two or more unpacked dim
 
 A [new test](../tests/arrays.py) compares random designs with lists of elements in Python for every input. It covers different ranges and directions, slices, instances and functions. All 800 designs agreed (seeds 1201 to 1204), and kirimasim 0.7.1 replayed the witnesses of another 40 designs (seed 1205). All 25 kinds of deliberate errors were detected. The first version of the test missed some of them, such as errors in slices with a variable start, so fixed cases for these were added. The verdicts of the 429 shared reports did not change.
 
+**`bind`, arrays of instances and `u.q`, 2026-12-24.** Properties can now stay in a module of their own and be attached with `bind`, to every instance of a module or to chosen ones. Instances can form arrays with any number of dimensions, and expressions can read signals and parameters of other modules, such as `u[2].q` or `m.u.count`, downward and upward. Assignments to such signals are rejected.
+
+slang resolves the names and the connection of each element, so the model did not change. The reader now walks through arrays of instances and accepts names of signals in other modules when it reads. Labels and registers in the report have the same names as in the source, such as `u[1][-1].props.full`. An invariant for a design with several modules can therefore be added to the top module as an assertion.
+
+A [new test](../tests/scopes.py) puts random modules alone, in arrays and in generate blocks, binds a second module to each and compares all connections with the signals inside. All 600 designs with 3,281 instances agreed (seeds 1301 to 1304), and kirimasim 0.7.1 replayed a failure of another 40 designs (seed 1305). A FIFO with bound properties is checked in all modes. Of 7 kinds of deliberate errors, 6 were detected. The other one cannot change a verdict. The replay tool rejected names with two indices, such as `u[1][0].q`, and now accepts them. The verdicts of the 429 shared reports did not change.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

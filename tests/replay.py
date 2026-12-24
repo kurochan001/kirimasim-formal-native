@@ -334,6 +334,39 @@ endmodule
                *deposit)
 
 
+def instance_array(args, tmp):
+    """Registers in an array of instances with two dimensions and in modules bound to it."""
+    source = tmp / "cells.sv"
+    source.write_text("""module cell_(input logic clk, d, output logic q);
+  always_ff @(posedge clk) q <= d;
+endmodule
+module last(input logic clk, d);
+  logic was; always_ff @(posedge clk) was <= d;
+endmodule
+module cells(input logic clk, input logic [3:0] d);
+  wire [3:0] q;
+  cell_ u[1:0][-1:0](.clk, .d(d), .q(q));
+  seen: cover property (@(posedge clk) q == 5 ##1 u[1][0].q && !u[0][-1].q && u[0][0].l.was);
+endmodule
+bind cell_ last l(.clk, .d(q));
+""")
+    result = subprocess.run([args.native, "--details", "cells", "4", source, tmp / "cells"],
+                            text=True, capture_output=True, timeout=15)
+    check(result.returncode == 0, result)
+    report = tmp / "cells" / "report.json"
+    signals = json.loads(report.read_text())["signals"]
+    states = [name for name, meta in signals.items() if meta["kind"] == "state"]
+    paths = [f"u[{i}][{j}]" for i in (0, 1) for j in (-1, 0)]
+    check(sorted(states) == sorted(f"{path}.{name}" for path in paths for name in ("q", "l.was")),
+          states)
+    deposit = [arg for name in states for arg in ("--deposit", name)]
+    invoke(report, "seen", tmp / "cells" / "export", *deposit)
+    compiles(args.native, source, tmp / "cells" / "export")
+    if args.sim:
+        invoke(report, "seen", tmp / "cells" / "simulation", "--sim", args.sim, "--source", source,
+               *deposit)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -348,6 +381,7 @@ def main():
         deposit_types(args, tmp)
         packed_types(args, tmp)
         child_memory(args, tmp)
+        instance_array(args, tmp)
         child = tmp / "child.sv"
         child.write_text("""module branch(input logic clk, x, output logic q);
   always_ff @(posedge clk) q <= !x;

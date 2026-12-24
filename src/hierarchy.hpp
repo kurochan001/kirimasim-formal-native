@@ -28,6 +28,7 @@ class Hierarchy {
     std::map<const Symbol *, std::string> aliases;
 
     void connect(const slang::ast::InstanceSymbol &child);
+    void instances(const Symbol &symbol, const std::string &path);
     void collect(const Scope &scope, const std::string &path);
 
   public:

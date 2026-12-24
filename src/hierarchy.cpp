@@ -68,8 +68,7 @@ static bool sameBits(const Type &a, const Type &b) {
 
 void Hierarchy::connect(const InstanceSymbol &child) {
     Place place(child.location);
-    require(child.isModule() && !child.body.flags.has(InstanceFlags::FromBind),
-            "expected a module instance");
+    require(child.isModule(), "expected a module instance");
     for (auto symbol : child.body.getPortList()) {
         auto p = symbol->as_if<PortSymbol>();
         require(p, "expected a simple module port");
@@ -112,15 +111,27 @@ void Hierarchy::connect(const InstanceSymbol &child) {
     }
 }
 
+void Hierarchy::instances(const Symbol &symbol, const string &path) {
+    if (auto child = symbol.as_if<InstanceSymbol>()) {
+        connect(*child);
+        collect(child->body, path + ".");
+        return;
+    }
+    // slang lists the elements from the lowest index on, whatever the declaration says.
+    const auto &array = symbol.as<InstanceArraySymbol>();
+    auto index = array.range.lower();
+    for (auto element : array.elements)
+        instances(*element, path + "[" + std::to_string(index++) + "]");
+}
+
 void Hierarchy::collect(const Scope &scope, const string &path) {
     require(paths.emplace(&scope, path).second, "repeated elaborated scope");
     for (const auto &s : scope.members()) {
         if (s.kind == SymbolKind::Port || s.kind == SymbolKind::StatementBlock ||
             s.kind == SymbolKind::Genvar)
             continue;
-        if (auto child = s.as_if<InstanceSymbol>()) {
-            connect(*child);
-            collect(child->body, path + ident(child->name) + ".");
+        if (s.kind == SymbolKind::Instance || s.kind == SymbolKind::InstanceArray) {
+            instances(s, path + ident(s.name));
         } else if (auto block = s.as_if<GenerateBlockSymbol>()) {
             if (!block->isUninstantiated)
                 collect(*block, path + ident(block->getExternalName()) + ".");
