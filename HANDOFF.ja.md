@@ -47,8 +47,7 @@
 | [#44](https://github.com/kurochan001/kirimasim-formal-native/pull/44) | トップのクロックの名前を自由にし、立ち下がりエッジの設計にも対応 |
 | [#45](https://github.com/kurochan001/kirimasim-formal-native/pull/45) | 感度リスト、トップの入力になる配列、複数のモジュールを含むファイルなど、古い設計や大きな設計の書き方。[時刻0に実行されない `always @*` のブロック](docs/development-plan.ja.md#p3配列リセットsva反例の再生)を `always_comb` と同じように読んでいた、これまでのすべての版の誤りも修正 |
 | [#46](https://github.com/kurochan001/kirimasim-formal-native/pull/46) | 16384ワードまでのメモリー。証拠を仕上げるときに設計全体を探索しないようにし、到達が `INCONCLUSIVE` になることがある問題を解消 |
-
-`feature/memory-ports` では、有界検査がメモリーのワードではなく、書き込みと読み出しを追うようにしました。
+| [#47](https://github.com/kurochan001/kirimasim-formal-native/pull/47) | 有界検査で、メモリーのワードではなく書き込みと読み出しを追い、大きなメモリーを読む目標も判定 |
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題には D6 の判断が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 

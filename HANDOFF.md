@@ -47,8 +47,7 @@
 | [#44](https://github.com/kurochan001/kirimasim-formal-native/pull/44) | Any name for the clock of the top, designs on its falling edge |
 | [#45](https://github.com/kurochan001/kirimasim-formal-native/pull/45) | Forms of older and of large designs, such as event lists, arrays as inputs of the top and files with several modules. Corrects an error in every version so far: an `always @*` block that [nothing starts at time 0](docs/development-plan.md#p3-arrays-reset-sva-counterexample-replay) was read like `always_comb` |
 | [#46](https://github.com/kurochan001/kirimasim-formal-native/pull/46) | Memories with up to 16,384 words. Witnesses no longer need a search over the whole design, which could turn a hit into `INCONCLUSIVE` |
-
-On `feature/memory-ports`, the bounded search follows the writes and reads of a memory instead of its words.
+| [#47](https://github.com/kurochan001/kirimasim-formal-native/pull/47) | The bounded search follows the writes and reads of a memory instead of its words, so goals about large memories are decided |
 
 **36 of the 38 handbook exercises now run as bounded checks and match the fork.** The other two need decision D6. The eight exercises that ask for a proof pass with `--k-induct` over all of their assertions. `--find-invariant` proves each of their 62 assertions alone. It guesses relations between registers, searches with our own PDR, as decided in D9, and reports only [what passes separate checks](docs/development-plan.md#p5-ic3pdr-and-unbounded-verdicts). See [next steps](#next-steps).
 
