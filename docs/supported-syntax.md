@@ -141,7 +141,7 @@ The search includes pulses between clock edges. [Q28](faq.md#q28-how-does-the-ch
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `logic [7:0] mem [0:3];`, `mem [4]`, `mem [2][1:4]` | Yes | Any number of dimensions, up to 16,384 words in all. Goals that read a memory with more than about 1,000 words often end as `INCONCLUSIVE` |
+| `logic [7:0] mem [0:3];`, `mem [4]`, `mem [2][1:4]` | Yes | Any number of dimensions, up to 16,384 words in all. Proofs use a register for each word and often end as `INCONCLUSIVE` with more than about 100 words |
 | `mem[a] <= d;`, `mem[i][j] <= d;`, reading `mem[a]` | Yes | Addresses of any width. Reads see the old contents |
 | An address outside the range | Yes | A write does nothing and a read gives an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)) |
 | A constant index outside the range | No | |

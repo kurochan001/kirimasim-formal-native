@@ -15,10 +15,11 @@ std::string Words::name(const std::string &base, int index) {
 Words Words::indexed(const Model &model, const std::string &base,
                      const std::vector<Subscript> &subscripts) {
     Words words;
-    words.memory = words.names.emplace_back(base);
+    words.access.memory = words.names.emplace_back(base);
     std::string first = base;
     for (const auto &[lower, upper, value] : subscripts) {
         first = name(first, lower);
+        words.access.indices.push_back(value);
         std::vector<int> selected;
         if (auto index = std::get_if<int>(&value)) {
             require(lower <= *index && *index <= upper, "selection outside memory: " + base);
@@ -84,7 +85,11 @@ ExprId Words::pick(Model &model, std::size_t dimension, std::size_t first,
 }
 
 ExprId Words::read(Model &model) const {
-    if (std::ranges::none_of(choices, &Choice::incomplete)) return pick(model, 0, 0, {});
+    if (std::ranges::none_of(choices, &Choice::incomplete)) {
+        const auto value = pick(model, 0, 0, {});
+        if (!choices.empty()) model.reads.emplace(value, MemoryRead{access, {}});
+        return value;
+    }
     const auto unknown = model.add(type, Unknown{model.outsideReads.size()});
     const auto value = pick(model, 0, 0, unknown);
     std::optional<ExprId> outside;
@@ -99,7 +104,8 @@ ExprId Words::read(Model &model) const {
         }
         outside = outside ? model.add({1, false}, Binary{Binary::Or, *outside, missed}) : missed;
     }
-    model.outsideReads.push_back({memory, unknown, *outside, history});
+    model.outsideReads.push_back({access.memory, unknown, *outside, history});
+    if (value != unknown) model.reads.emplace(value, MemoryRead{access, unknown});
     return value;
 }
 

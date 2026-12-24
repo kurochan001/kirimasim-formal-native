@@ -11,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -130,6 +131,28 @@ struct Update {
     ExprId guard, rhs;
     unsigned offset;
     std::optional<BitIndex> index = std::nullopt;
+};
+
+// Reads and writes with the index in each dimension of a memory. The model also has the
+// words as separate registers, and these expressions and updates say the same.
+struct Access {
+    std::string memory;
+    std::vector<std::variant<int, ExprId>> indices;
+};
+struct MemoryRead : Access {
+    // The value if the indices select no word.
+    std::optional<ExprId> unknown;
+};
+struct MemoryWrite : Access {
+    // Names the memory instead of a word. The guard does not depend on the indices.
+    Update update;
+};
+struct Memory {
+    // The lowest and the highest index in each dimension.
+    std::vector<std::pair<int, int>> ranges;
+    // All words. The last index changes first.
+    std::vector<std::string> words;
+    std::vector<MemoryWrite> writes;
 };
 
 // One bit of an input or a register that has the given value.
@@ -275,6 +298,8 @@ struct Model {
     // The bits of a constant, lowest first. Nothing for unusual constant expressions.
     std::optional<std::vector<bool>> constantBits(ExprId id) const;
     std::set<std::string> wiresOf(ExprId id) const;
+    // The registers that the value depends on without another one in between.
+    std::set<std::string> statesOf(ExprId id) const;
     // The inputs that the value depends on without a register in between.
     std::set<std::string> inputsOf(ExprId id) const;
     // The inputs that can change for a moment between two samples. Such a pulse can reset a
@@ -296,6 +321,9 @@ struct Model {
     std::set<std::string> helpers;
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
+    // Memories whose accesses are all known. A search can follow these instead of the words.
+    std::map<std::string, Memory> memories;
+    std::unordered_map<ExprId, MemoryRead> reads;
 
     template <typename T> ExprId add(BitType type, T value) {
         expressions.emplace_back(type, std::move(value));

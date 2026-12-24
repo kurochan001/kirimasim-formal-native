@@ -45,6 +45,8 @@ WORDS = """module m(input logic clk, we, input logic [7:0] w, r, input logic [63
   logic [63:0] a [0:255], b [0:255]; logic q = 0, p = 0;
   always_ff @(posedge clk) begin
     if (we) a[w] <= d; if (!we) b[r] <= d; q <= we; p <= we;
+    // With such an assignment the checker needs all words and more memory.
+    if (&w && &r) begin a <= b; b <= a; end
   end
   hit: cover property (@(posedge clk) q);
   slow: assert property (@(posedge clk) q == p || a[r] == b[w]);

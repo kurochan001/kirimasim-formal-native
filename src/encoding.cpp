@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "encoding.hpp"
 #include <algorithm>
+#include <bit>
 #include <memory>
 #include <ranges>
 #include <stdexcept>
@@ -98,7 +99,7 @@ z3::expr hasLevel(const z3::expr &word, const BitLevel &source) {
 }
 } // namespace
 
-Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone)
+Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone, bool follow)
     : model(model), ctx(ctx), inputs(model.inputs), registers(model.states), updates(model.updates),
       resets(model.resets) {
     for (std::size_t i = 0; i < model.properties.size(); ++i)
@@ -112,13 +113,100 @@ Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone)
     }
     for (const auto &name : model.pulsingInputs())
         if (inputs.contains(name)) pulsing.insert(name);
+    if (follow) findMemories();
     findPieces();
-    if (!cone) return;
+    if (!cone && !follow) return;
     auto foreign = [&](const Update &update) { return !registers.contains(update.state); };
     std::erase_if(updates, foreign);
     for (auto &reset : resets)
         std::erase_if(reset.updates, foreign);
     std::erase_if(resets, [](const AsyncReset &reset) { return reset.updates.empty(); });
+}
+
+void Encoder::findMemories() {
+    for (const auto &[name, memory] : model.memories) {
+        // A read compares its address with those of all earlier writes. With many writes, such
+        // as one to each word in a reset, the words are cheaper.
+        if (memory.writes.size() > 8) continue;
+        // The design may use only some of the words.
+        const auto used = std::ranges::find_if(
+            memory.words, [&](const auto &word) { return registers.contains(word); });
+        if (used == memory.words.end()) continue;
+        unsigned width = 0;
+        for (const auto &[low, high] : memory.ranges)
+            width += std::max(std::bit_width(static_cast<unsigned>(high - low)), 1);
+        const auto type = registers.at(*used);
+        auto initial = model.initial.find(*used);
+        const auto word = type.width == 1 ? ctx.bool_sort() : ctx.bv_sort(type.width);
+        const auto &accesses =
+            memories
+                .emplace(name, Accesses{&memory, type,
+                                        initial == model.initial.end()
+                                            ? std::nullopt
+                                            : std::optional(initial->second),
+                                        ctx.function((name + "!first").c_str(),
+                                                     ctx.bv_sort(width), word)})
+                .first->second;
+        for (std::size_t i = 0; i < memory.words.size(); ++i)
+            if (registers.erase(memory.words[i]))
+                wordPlaces.emplace(memory.words[i], std::pair{&accesses, i});
+    }
+}
+
+Encoder::Port Encoder::portOf(const Memory &memory, const Access &access, int t) const {
+    auto enabled = ctx.bool_val(true);
+    z3::expr_vector parts(ctx);
+    for (std::size_t i = 0; i < memory.ranges.size(); ++i) {
+        const auto [low, high] = memory.ranges[i];
+        const auto last = static_cast<unsigned>(high - low);
+        const auto bitsHere = static_cast<unsigned>(std::max(std::bit_width(last), 1));
+        if (auto index = std::get_if<int>(&access.indices[i])) {
+            parts.push_back(ctx.bv_val(static_cast<unsigned>(*index - low), bitsHere));
+            continue;
+        }
+        const auto id = std::get<ExprId>(access.indices[i]);
+        const auto type = model.expressions.at(id).type;
+        // Wide enough for the distance from the lowest index, also if that is negative.
+        const auto wide = std::max(type.width + 1, 34u);
+        const auto distance = resize(bits(eval(id, t)), wide, type.isSigned) -
+                              ctx.bv_val(static_cast<std::int64_t>(low), wide);
+        parts.push_back(distance.extract(bitsHere - 1, 0));
+        const bool fits = !type.isSigned && low == 0 && type.width < 32 &&
+                          (1u << type.width) - 1 <= last;
+        if (!fits) enabled = enabled && z3::ule(distance, ctx.bv_val(last, wide));
+    }
+    return {enabled, parts.size() == 1 ? parts[0] : z3::concat(parts)};
+}
+
+z3::expr Encoder::addressOf(const Memory &memory, std::size_t place) const {
+    Access access;
+    for (const auto &[low, high] : memory.ranges | std::views::reverse) {
+        const auto count = static_cast<std::size_t>(high - low) + 1;
+        access.indices.insert(access.indices.begin(), low + static_cast<int>(place % count));
+        place /= count;
+    }
+    return portOf(memory, access, 0).address;
+}
+
+z3::expr Encoder::stored(const Accesses &accesses, const z3::expr &address, int t) const {
+    const std::tuple key{&accesses, address.id(), t};
+    if (auto it = reads.find(key); it != reads.end()) return it->second.second;
+    auto word = accesses.initial ? eval(*accesses.initial, 0) : accesses.first(address);
+    for (int s = 0; s < t; ++s)
+        for (const auto &write : accesses.memory->writes) {
+            auto port = ports.find({&write, s});
+            if (port == ports.end()) {
+                auto here = portOf(*accesses.memory, write, s);
+                here.enabled = truth(eval(write.update.guard, s)) && here.enabled;
+                port = ports.emplace(std::pair{&write, s}, here).first;
+            }
+            const auto &[enabled, target] = port->second;
+            const auto next = updated(word, write.update, eval(write.update.rhs, s),
+                                      accesses.type.width, s);
+            word = z3::ite(enabled && target == address, next, word);
+        }
+    reads.emplace(key, std::pair{address, word});
+    return word;
 }
 
 z3::expr Encoder::value(const std::string &name, int t) const {
@@ -135,6 +223,19 @@ z3::expr Encoder::unknown(std::size_t read, int t) const {
 }
 
 z3::expr Encoder::eval(ExprId id, int t) const {
+    if (!memories.empty()) {
+        auto read = model.reads.find(id);
+        auto memory = read == model.reads.end() ? memories.end()
+                                                : memories.find(read->second.memory);
+        if (memory != memories.end()) {
+            const auto &accesses = memory->second;
+            const auto [enabled, address] = portOf(*accesses.memory, read->second, t);
+            auto word = stored(accesses, address, t);
+            if (auto other = read->second.unknown)
+                word = z3::ite(enabled, word, eval(*other, t));
+            return word;
+        }
+    }
     if (model.definitions.empty() && model.outsideReads.empty() && !model.sharesTerms)
         return encode(id, t);
     if (t < 0) throw std::logic_error("expression before sample zero");
@@ -179,6 +280,10 @@ z3::expr Encoder::encode(ExprId id, int t) const {
     if (auto n = std::get_if<Literal>(&expr.value))
         return ctx.bv_val(n->decimal.c_str(), expr.type.width);
     if (auto name = std::get_if<std::string>(&expr.value)) {
+        if (auto word = wordPlaces.find(*name); word != wordPlaces.end()) {
+            const auto &[accesses, place] = word->second;
+            return stored(*accesses, addressOf(*accesses->memory, place), t);
+        }
         auto wire = model.definitions.find(*name);
         return wire == model.definitions.end() ? value(*name, t) : eval(wire->second, t);
     }
@@ -247,24 +352,26 @@ z3::expr Encoder::pulse(const std::string &input, int t) const {
     return ctx.bool_const((input + "!pulse@" + std::to_string(t)).c_str());
 }
 
+z3::expr Encoder::updated(const z3::expr &word, const Update &update, const z3::expr &rhs,
+                          unsigned size, int t) const {
+    const auto width = model.expressions.at(update.rhs).type.width;
+    if (!update.index) return replace(word, rhs, update.offset, width, size);
+    // The index and RHS come from the old frame. Apply the mask to
+    // the accumulated destination, including any earlier writes.
+    const auto offset = bitOffset(*update.index, size, t);
+    if (width == 1) {
+        auto mask = z3::shl(ctx.bv_val(1, size), offset);
+        return z3::ite(rhs, word | mask, word & ~mask);
+    }
+    auto mask = z3::shl(resize(ctx.bv_val(-1, width), size, false), offset);
+    return (word & ~mask) | z3::shl(resize(rhs, size, false), offset);
+}
+
 void Encoder::write(States &states, const Update &update, const z3::expr &guard, int t) const {
     auto &dest = states.at(update.state);
-    auto rhs = eval(update.rhs, t);
-    auto width = model.expressions.at(update.rhs).type.width;
-    auto size = model.states.at(update.state).width;
-    auto updated = [&] {
-        if (!update.index) return replace(dest, rhs, update.offset, width, size);
-        // The index and RHS come from the old frame. Apply the mask to
-        // the accumulated destination, including any earlier writes.
-        const auto offset = bitOffset(*update.index, size, t);
-        if (width == 1) {
-            auto mask = z3::shl(ctx.bv_val(1, size), offset);
-            return z3::ite(rhs, dest | mask, dest & ~mask);
-        }
-        auto mask = z3::shl(resize(ctx.bv_val(-1, width), size, false), offset);
-        return (dest & ~mask) | z3::shl(resize(rhs, size, false), offset);
-    }();
-    dest = z3::ite(guard, updated, dest);
+    const auto next = updated(dest, update, eval(update.rhs, t),
+                              model.states.at(update.state).width, t);
+    dest = z3::ite(guard, next, dest);
 }
 
 // Writes to single elements of a large array would each copy the whole vector.
@@ -604,6 +711,12 @@ Trace Encoder::trace(const z3::model &solution, int end) const {
                 auto term = solution.eval(value(name, t), true);
                 frame.emplace_back(name, digits(term, type.width));
             }
+        }
+        if (t) continue;
+        for (const auto &[name, word] : wordPlaces) {
+            const auto &[accesses, place] = word;
+            const auto start = stored(*accesses, addressOf(*accesses->memory, place), 0);
+            frame.emplace_back(name, digits(solution.eval(start, true), accesses->type.width));
         }
     }
     return frames;

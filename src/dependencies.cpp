@@ -87,6 +87,7 @@ bool Model::readsState(ExprId id) const {
     return uses.unknown || !uses.states.empty();
 }
 bool Model::readsUnknown(ExprId id) const { return walk(*this, id).unknown; }
+std::set<std::string> Model::statesOf(ExprId id) const { return walk(*this, id).states; }
 
 bool Model::isConstant(ExprId id) const { return walk(*this, id).reads == 0; }
 
