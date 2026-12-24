@@ -168,7 +168,7 @@ Look for any other `invalid or unsupported: …` in the [rewrites of the list of
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The checker accepts only constructs that it is known to translate correctly. If it skipped the rest silently, it would report behavior as safe that it never checked. The [list of supported syntax](supported-syntax.md) gives the conditions, with [rewrites](supported-syntax.md#rewriting-what-is-rejected) for common cases. For example, move an `import` outside the module and turn `inside` into an OR of `==`. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The checker accepts only constructs that it is known to translate correctly. If it skipped the rest silently, it would report behavior as safe that it never checked. The [list of supported syntax](supported-syntax.md) gives the conditions, with [rewrites](supported-syntax.md#rewriting-what-is-rejected) for common cases. For example, replace `initial q = 0;` with a declaration initializer and give each assertion a label. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -186,7 +186,7 @@ Parts of a vector work too. A register block can start with `rdata = 32'h0;` and
 
 ### Q19. What if several `case` items match?
 
-Ordinary `case` selects the first match and uses `default` only if none match. The checker rejects `casex`, `casez`, `unique case` and `priority case`. In combinational blocks provide a default value with a preceding assignment or a `default` branch.
+Ordinary `case` selects the first match and uses `default` only if none match. `casez`, `casex` and `case … inside` follow the same order. `unique` and `priority` change nothing, and the checker does not report their violations. To check that at most one item can match, write an assertion. In combinational blocks provide a default value with a preceding assignment or a `default` branch.
 
 ### Q20. How do I tell which instance of the same assertion failed?
 

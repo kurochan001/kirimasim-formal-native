@@ -3,8 +3,8 @@
 
 Assignments also write to concatenations, and outputs of child instances connect to such
 parts, possibly with another width or sign. The interpreter runs the statements on lists of
-bits, where None is a bit without a value. It shares no code with the checker. With --sim the same designs also run in
-kirimasim, with the inputs in random order.
+bits, where None is a bit without a value. It shares no code with the checker. With --sim
+the same designs also run in kirimasim, with the inputs in random order.
 """
 import argparse
 import random
@@ -321,7 +321,8 @@ class Design:
 
     def source(self, processes=None):
         width = sum(self.words[name].width for name in self.targets)
-        lines = [f"{RELAY if self.children else ''}module m(input logic clk, input {self.words['x'].declaration()} x,",
+        x = self.words["x"].declaration()
+        lines = [f"{RELAY if self.children else ''}module m(input logic clk, input {x} x,",
                  f"         input {self.words['y'].declaration()} y,",
                  f"         output logic [{width - 1}:0] all);"]
         for name in self.targets:
@@ -560,7 +561,9 @@ def rejected(exe):
     fails(mixed + "always_ff @(posedge clk or posedge r[0]) if (r[0]) n <= 0; else n <= !n;",
           "cannot come from always_comb logic")
     fails(vector + "always_comb begin q = 4'd0; q[x +: 2] = x; end", "expected a constant index")
-    fails(vector + "always_comb begin q = 4'd0; q[1] ^= a; end", "expected a blocking assignment")
+    fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] ^= a; end", early)
+    fails(vector + "always_comb begin q[2:0] = 3'd0; q++; end", early)
+    fails("logic [2:0] q; always_comb begin q[1:0] = 2'd0; if (a) q[2:1]--; end", early)
     fails(vector + "integer i; always_comb begin q = 4'd0; for (i = 0; i < 2; i = i + 1) "
           "i[0] = 1'b1; end", "must drive every bit or none of i")
 

@@ -6,7 +6,7 @@
 
 検査器は、対応していない書き方を見つけると、解く前に終了値 2 で止まります。出力先は作りません。対応していない構文を無視して検査を続けることはありません。
 
-表の「可」と「不可」は、2026年12月23日に小さい回路で 1 つずつ確かめました。急いでいる場合は、[書き換え方の表](#拒否されたときの書き換え方)で表示されたメッセージを探してください。
+表の「可」と「不可」は、小さい回路で 1 つずつ確かめました（最終確認は 2026年12月24日）。急いでいる場合は、[書き換え方の表](#拒否されたときの書き換え方)で表示されたメッセージを探してください。
 
 ## モジュールと型
 
@@ -37,13 +37,21 @@
 | `!`、`&&`、`\|\|`、`~`、`&`、`\|`、`^`、リダクション | 可 | |
 | `{a, b}`、`{4{a}}`、`c ? a : b` | 可 | |
 | `4'(a)`、`int'(a)`、`$signed`、`$unsigned` | 可 | |
-| `*`、`/`、`%`、`**`、`<<`、`>>` | 条件付き | 定数どうしに限る |
+| `*` | 可 | 幅の広い積では、ソルバーの時間が長くなることがある |
+| `/`、`%` | 条件付き | 割る数は 0 以外の定数に限る |
+| `<<`、`>>`、`<<<`、`>>>` | 可 | ずらす量は定数でも信号でもよく、符号なしとして読む。`>>>` が符号を複製するのは、符号付きの値だけ |
+| `**` | 条件付き | 定数どうしに限る |
+| `a -> b`、`a <-> b` | 可 | 式の中での、2 つの条件の含意と同値 |
+| `a ==? 4'b1?0?`、`a !=? b` | 可 | 右辺の定数にある `?`、Z、X は、0 と 1 のどちらにも一致する |
+| `a inside {1, [4:7], [12:$], 4'b1??0}` | 可 | 値、範囲、`?` を含む定数を並べられる。配列は不可 |
+| `$countones`、`$onehot`、`$onehot0` | 可 | |
+| `$bits`、`$size`、`$left`、`$right`、`$low`、`$high` | 可 | |
 | `$clog2` | 条件付き | 引数は定数に限る |
 | `q[3]`、`q[6:4]`、`q[2 +: 4]`、`q[5 -: 4]` | 可 | 範囲の開始位置は定数に限る |
 | `q[i]` | 条件付き | `i` の型のすべての値が、宣言した範囲に収まる場合に可 |
-| `===`、`==?`、`inside`、`->`、`{<<{a}}` | 不可 | |
-| `1'bx`、`'z` などの X と Z | 不可 | 例外は、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
-| `function`、`task`、`$countones`、`$onehot` | 不可 | |
+| `===`、`!==`、`$isunknown`、`$countbits`、`{<<{a}}` | 不可 | |
+| `1'bx`、`'z` などの X と Z | 不可 | 例外は、上のように任意の値に一致させる場合と、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
+| `function`、`task` | 不可 | |
 | `clk` を値として読む | 不可 | |
 
 ## 組合せ論理
@@ -53,13 +61,16 @@
 | `assign y = …;`、`wire y = …;` | 可 | 遅延と強度は不可 |
 | `always_comb`、`always @*` | 可 | ブロッキング代入を使う。どの経路でも、すべてのビットの値を決める |
 | `if`、`case`、`for` | 可 | `case` は最初に一致した項目を選ぶ |
+| `casez`、`casex`、`case (a) inside` | 可 | 項目の `?` と Z は、0 と 1 のどちらにも一致する。X も同じ扱いになるのは `casex` と `inside` だけで、`casez` では拒否する |
+| `unique`、`unique0`、`priority` | 可 | 付いていないものとして扱う。違反は検査しない。値の決まらない経路は、付いていてもラッチとみなす |
+| `y += a;`、`y <<= 1;`、`y++;` | 可 | `always_comb` の中で、独立した文として使う。それより前に `y` の値が決まっていること |
 | `y[0] = a;`、`y[3:1] = b;`、`assign y[0] = a;` | 可 | 1 つのビットを駆動できるのは 1 か所だけ。別々のビットなら、別々の `assign` やブロックで駆動できる。1 つのベクトルに、レジスタのビットと組合せ論理のビットは混ぜられない |
 | 変数 `i` を使う `y[i] = a;` | 可 | `always_comb` の中に限る。`i` のどの値も `y` の範囲に入ること。`i` がループ変数の場合も含めて、ほかの場所で `y` を駆動しないこと |
 | 代入先の連接 `{c, s} = …;`、`assign {c, q[1:0]} = …;` | 可 | 右辺を先に読む。同じビットは 1 回だけ書ける。添字は定数に限る |
 | 値が決まらない経路（ラッチ）、`always_latch` | 不可 | 先に既定値を代入する |
 | 代入より前に、同じブロックの出力を読む | 不可 | |
 | 組合せループ | 不可 | `y[1]` が `y[0]` に依存する形は、別々の `assign` で駆動する場合と、1 つのブロックの中だけで完結する場合に使える。ブロックの外を通って同じベクトルの別のビットに戻る経路は、ループとみなす |
-| ブロック内の変数宣言、`y += a;` | 不可 | |
+| ブロック内の変数宣言 | 不可 | |
 
 検査器は、すべての信号が落ち着いた後の値を使います。2 つのブロックが互いの出力を読み、どちらも先に既定値を代入する回路では、シミュレーターの値が落ち着かないことがあります。最終的な値が同じでも、途中の変化が相手のブロックを起こし続けるためです。
 
@@ -69,11 +80,10 @@
 |---|---|---|
 | `always_ff @(posedge clk)`、`always @(posedge clk)` | 可 | クロックは `clk` の 1 つだけ |
 | `negedge clk`、複数のクロック、クロックゲート | 不可 | |
-| `q <= d;`、`q[3:1] <= …;`、`q[i] <= …;` | 可 | ノンブロッキング代入だけ。右辺は更新前の値を読み、最後の有効な代入が優先される |
+| `q <= d;`、`q[3:1] <= …;`、`q[i] <= …;`、`{q, r} <= …;` | 可 | ノンブロッキング代入だけ。右辺は更新前の値を読み、最後の有効な代入が優先される。連接では、添字がどの値でも同じビットに 2 回代入しないこと |
 | すべてのビットに駆動元があること | 必須 | 1 ビットでも残ると拒否する。別々のプロセスで駆動するビットは重ねられない |
 | `if`、`case`、`begin … end` | 可 | |
-| `unique if`、`priority if` | 可 | 通常の `if` として扱う。修飾子の違反は検査しない |
-| `casez`、`casex`、`unique case`、`priority case` | 不可 | |
+| `casez`、`casex`、`case (a) inside`、`unique`、`priority` | 可 | 組合せ論理と同じ |
 | `for` | 可 | 開始値、条件、更新が定数で決まれば展開する。合計 65,536 回まで |
 | ループ変数 | 可 | ループの中でもモジュールでも宣言できる。ループの外では読めず、`trace` にも出ない |
 | `while`、ブロック内の変数宣言、`#1`、`$display` | 不可 | |
@@ -185,17 +195,12 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 変数 `i` を使う `{c, q[i]} = …;` | `expected a constant index in a concatenation` | `t = …;`、`c = t[1];`、`q[i] = t[0];` |
 | 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |
 | `initial q = 0;` | `clocked RTL or labelled SVA required` | `logic q = 0;` |
-| `a << 1` | `unsupported binary operand widths` | `{a[2:0], 1'b0}` |
-| `a << b` | `unsupported binary operation` | `case (b)` で値ごとに連接を選ぶ |
-| `a inside {1, 2}` | `unsupported RTL expression` | `a == 1 \|\| a == 2` |
-| `en -> ok` | `unsupported binary operation` | `!en \|\| ok` |
-| `casez (a) 4'b1???: …` | `expected a plain case statement` | `if (a[3]) …` |
-| `$countones(q)` | `sampled functions require a previous sample` | `3'(q[0]) + 3'(q[1]) + …` |
-| `$onehot(q)` | `sampled functions require a previous sample` | `q != 0 && (q & (q - 4'd1)) == 0` |
+| 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
+| `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `mem <= '{default: 0};` | `expected a scalar or one packed dimension` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
 | ブロック内の `logic [3:0] t;` | `unsupported sequential statement` | ブロックの外で `wire [3:0] t = …;` |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
-| `$past(q, 2)` | `unsupported call` | `q_d <= q;` を加え、`$past(q_d)` を使う |
+| `$past(q, 2)` | `unsupported arguments of $past` | `q_d <= q;` を加え、`$past(q_d)` を使う |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
 | `req \|-> ##[1:3] ack` | `expected a fixed delay …` | 待った時間を数えるレジスタを加え、上限を調べる |
 | `property p; … endproperty` | `unsupported module member: p` | 式を `assert property (…)` に直接書く |

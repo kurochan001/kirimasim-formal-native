@@ -225,7 +225,7 @@ def directed(exe):
         "always @(posedge clk) for (int i = 0; i < 2; i++) begin p: assert (x || i == 0); end",
         "logic [3:0] q; always @(posedge clk) q <= {2'd0, a[x +: 2]};",
         "logic [1:0] q; always @(posedge clk) q <= a[1 +: 2];",
-        "logic [1:0] q; always @(posedge clk) q <= a % 2'd2;",
+        "logic [1:0] q; always @(posedge clk) q <= a % a;",
         "localparam P = 1 || 1'bx; logic q; always @(posedge clk) q <= P;",
         "logic q; always @(posedge clk) if (x || 1'bx) q <= x;",
         "logic q; always @(posedge clk) if (1'b0 || 1'bx) q <= x;",

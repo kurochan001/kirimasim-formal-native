@@ -57,21 +57,67 @@ using frontend::require;
 
 using SyntaxNodes = std::set<const slang::syntax::SyntaxNode *>;
 
+// Digits of a constant that match any value: none, z and ? as in casez, or x as well.
+enum class Wildcards { None, Z, XZ };
+
+// Where a literal is written decides whether its digits x, z and ? are a pattern.
+Wildcards wildcardsOf(const slang::syntax::SyntaxNode &parent,
+                      const slang::syntax::SyntaxNode &child, Wildcards outer) {
+    using slang::parsing::TokenKind;
+    using slang::syntax::SyntaxKind;
+    switch (parent.kind) {
+        case SyntaxKind::ParenthesizedExpression:
+            return outer;
+        case SyntaxKind::RangeList:
+            return Wildcards::XZ;
+        case SyntaxKind::WildcardEqualityExpression:
+        case SyntaxKind::WildcardInequalityExpression:
+            return &child == parent.as<slang::syntax::BinaryExpressionSyntax>().right
+                       ? Wildcards::XZ
+                       : Wildcards::None;
+        case SyntaxKind::StandardCaseItem: {
+            // The other child is the statement of the item, which is no literal.
+            auto statement = parent.parent;
+            if (!statement || statement->kind != SyntaxKind::CaseStatement) return Wildcards::None;
+            const auto &s = statement->as<slang::syntax::CaseStatementSyntax>();
+            if (s.matchesOrInside.kind == TokenKind::InsideKeyword ||
+                s.caseKeyword.kind == TokenKind::CaseXKeyword)
+                return Wildcards::XZ;
+            return s.caseKeyword.kind == TokenKind::CaseZKeyword ? Wildcards::Z : Wildcards::None;
+        }
+        default:
+            return Wildcards::None;
+    }
+}
+
 // Constant folding and casts to two-state types can erase X/Z bits before
 // elaboration exposes a parameter value, range bound or selection index.
-// Skip only operands that no instance or loop iteration evaluates.
-void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unused) {
+// Skip only patterns and operands that no instance or loop iteration evaluates.
+void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unused,
+                   Wildcards wildcards = Wildcards::None) {
     using slang::parsing::TokenKind;
     if (unused.contains(&node)) return;
+    auto known = [&](slang::logic_t digit) {
+        return !digit.isUnknown() || wildcards == Wildcards::XZ ||
+               (wildcards == Wildcards::Z && digit.value == slang::logic_t::Z_VALUE);
+    };
+    // A sum or a concatenation of literals is no pattern.
+    const bool literal = node.kind == slang::syntax::SyntaxKind::IntegerVectorExpression ||
+                         slang::syntax::LiteralExpressionSyntax::isKind(node.kind);
     for (uint32_t i = 0; i < node.getChildCount(); ++i) {
         if (auto child = node.childNode(i)) {
-            checkLiterals(*child, unused);
+            checkLiterals(*child, unused, wildcardsOf(node, *child, wildcards));
         } else if (auto token = node.childToken(i)) {
             Place place(token.location());
-            if (token.kind == TokenKind::IntegerLiteral)
-                require(!token.intValue().hasUnknown(), "explicit X/Z literal");
+            if (token.kind == TokenKind::IntegerLiteral && token.intValue().hasUnknown()) {
+                const auto value = token.intValue();
+                bool pattern = literal;
+                for (unsigned bit = 0; bit < value.getBitWidth(); ++bit)
+                    pattern = pattern && known(value[static_cast<int>(bit)]);
+                require(pattern, "explicit X/Z literal");
+            }
             if (token.kind == TokenKind::UnbasedUnsizedLiteral)
-                require(!token.bitValue().isUnknown(), "explicit X/Z literal");
+                require(known(token.bitValue()), "explicit X/Z literal");
         }
     }
 }
@@ -119,6 +165,8 @@ struct Reader {
     unsigned sampledCalls = 0;
     // The output of a child whose connection is being read.
     const Symbol *port = nullptr;
+    // The target of "y += a" while its value is being read.
+    const Expression *modified = nullptr;
     bool sampledBranch = false, resetBlock = false, resetBranch = false;
 
     string nameOf(const Expression &e, bool writing = false) const {
@@ -393,15 +441,83 @@ struct Reader {
         return result;
     }
 
+    ExprId negated(ExprId id) { return model.add({1, false}, Unary{Unary::Not, id}); }
+
+    ExprId number(unsigned width, std::uint64_t value) {
+        return literal({width, false, static_cast<int>(width) - 1, 0},
+                       slang::SVInt(width, value, false));
+    }
+
+    // Move the bits of a constant amount directly. Otherwise the solver shifts.
+    ExprId shift(const BinaryExpression &b, BitType type, bool past) {
+        const bool up =
+            b.op == BinaryOperator::LogicalShiftLeft || b.op == BinaryOperator::ArithmeticShiftLeft;
+        const bool sign = b.op == BinaryOperator::ArithmeticShiftRight && type.isSigned;
+        const auto left = expression(b.left(), past);
+        const auto constantAmount = constant(b.right());
+        if (!constantAmount.isInteger())
+            return model.add(type, Binary{up     ? Binary::ShiftLeft
+                                          : sign ? Binary::ShiftRightSigned
+                                                 : Binary::ShiftRight,
+                                          left, expression(b.right(), past)});
+        auto value = constantAmount.integer();
+        require(!value.hasUnknown(), "X/Z bits in a constant");
+        value.setSigned(false);
+        const auto amount = std::min(value.as<unsigned>().value_or(type.width), type.width);
+        const auto rest = type.width - amount;
+        if (up && amount && rest)
+            return model.add(type, Concat{{part(left, 0, rest), number(amount, 0)}});
+        if (up && rest) return left;
+        // Keep the sign of the type, which decides how a comparison reads the result.
+        if (!rest && !sign) return literal(type, slang::SVInt(type.width, 0, false));
+        const auto kept = part(left, std::min(amount, type.width - 1), std::max(rest, 1u));
+        return model.add(type, Unary{sign ? Unary::SignExtend : Unary::Convert, kept});
+    }
+
+    // Shifts, products, quotients and remainders. Division by 0 would give X.
+    std::optional<ExprId> arithmetic(const BinaryExpression &b, BitType type, bool past) {
+        static const std::map<BinaryOperator, Binary::Op> known{
+            {BinaryOperator::Multiply, Binary::Multiply},
+            {BinaryOperator::Divide, Binary::Divide},
+            {BinaryOperator::Mod, Binary::Remainder}};
+        const bool shifts = b.op == BinaryOperator::LogicalShiftLeft ||
+                            b.op == BinaryOperator::LogicalShiftRight ||
+                            b.op == BinaryOperator::ArithmeticShiftLeft ||
+                            b.op == BinaryOperator::ArithmeticShiftRight;
+        const auto op = known.find(b.op);
+        if (!shifts && op == known.end()) return std::nullopt;
+        if (auto value = constant(b); value.isInteger() && !value.integer().hasUnknown())
+            return literal(type, value.integer());
+        if (shifts) return shift(b, type, past);
+        if (b.op != BinaryOperator::Multiply) {
+            Place divisor(b.right().sourceRange);
+            auto value = constant(b.right());
+            require(value.isInteger() && !value.integer().hasUnknown() && value.isTrue(),
+                    "expected a constant divisor other than 0");
+        }
+        const auto left = expression(b.left(), past);
+        return model.add(type, Binary{op->second, left, expression(b.right(), past)});
+    }
+
     ExprId binary(const BinaryExpression &b, BitType type, bool past) {
         if (auto result = decided(b, type)) return *result;
+        if (auto result = arithmetic(b, type, past)) return *result;
+        if (b.op == BinaryOperator::WildcardEquality ||
+            b.op == BinaryOperator::WildcardInequality) {
+            const auto same = matches(expression(b.left(), past), b.right(), Wildcards::XZ, past);
+            return b.op == BinaryOperator::WildcardEquality ? same : negated(same);
+        }
         auto left = expression(b.left(), past);
         auto right = expression(b.right(), past);
         auto apply = [&](Binary::Op op) { return model.add(type, Binary{op, left, right}); };
         if (b.op == BinaryOperator::LogicalAnd) return apply(Binary::And);
         if (b.op == BinaryOperator::LogicalOr) return apply(Binary::Or);
-        // slang inserts the conversions required by each context. Only shifts and
-        // powers keep operands of different widths.
+        if (b.op == BinaryOperator::LogicalImplication)
+            return model.add(type, Binary{Binary::Or, negated(left), right});
+        if (b.op == BinaryOperator::LogicalEquivalence)
+            return model.add(type, Binary{Binary::Equal, negated(left), negated(right)});
+        // slang inserts the conversions required by each context. Only powers keep
+        // operands of different widths here.
         if (b.left().type->getBitWidth() != b.right().type->getBitWidth())
             return fold(b, type, "unsupported binary operand widths");
         bool scalar = type.width == 1;
@@ -436,10 +552,137 @@ struct Reader {
         }
     }
 
+    // Compare a value with a constant that may contain wildcards, or with an expression.
+    ExprId matches(ExprId value, const Expression &item, Wildcards wildcards, bool past) {
+        Place place(item.sourceRange);
+        const auto type = model.expressions.at(value).type;
+        require(type.width == typeOf(*item.type).width, "unsupported item width");
+        const BitType bit{1, false};
+        auto known = wildcards == Wildcards::None ? slang::ConstantValue() : constant(item);
+        if (!known.isInteger() || !known.integer().hasUnknown())
+            return model.add(bit, Binary{Binary::Equal, value, expression(item, past)});
+        // checkLiterals accepts a plain literal here. This constant may also be a concatenation.
+        auto &source = item.unwrapImplicitConversions();
+        require(source.syntax, "X/Z bits in a constant");
+        skipped.insert(source.syntax);
+        std::optional<ExprId> all;
+        const auto &word = known.integer();
+        for (unsigned i = 0; i < type.width;) {
+            const auto digit = word[static_cast<int>(i)];
+            if (digit.isUnknown()) {
+                require(wildcards == Wildcards::XZ || digit.value == slang::logic_t::Z_VALUE,
+                        "X bits in an item of casez");
+                ++i;
+                continue;
+            }
+            auto end = i + 1;
+            while (end < type.width && !word[static_cast<int>(end)].isUnknown())
+                ++end;
+            const auto width = end - i;
+            auto expected = word.slice(static_cast<int>(end) - 1, static_cast<int>(i));
+            const auto same =
+                model.add(bit, Binary{Binary::Equal, part(value, i, width),
+                                      literal({width, false, static_cast<int>(width) - 1, 0},
+                                              std::move(expected))});
+            all = all ? model.add(bit, Binary{Binary::And, *all, same}) : same;
+            i = end;
+        }
+        return all ? *all : model.add(bit, true);
+    }
+
+    // One item of "inside": a value, or a range in which $ leaves a side open.
+    ExprId member(ExprId value, const Expression &item, bool past) {
+        auto range = item.as_if<ValueRangeExpression>();
+        if (!range) return matches(value, item, Wildcards::XZ, past);
+        Place place(item.sourceRange);
+        require(range->rangeKind == ValueRangeKind::Simple, "unsupported range of values");
+        const auto type = model.expressions.at(value).type;
+        auto side = [&](const Expression &bound, Binary::Op op) {
+            if (bound.unwrapImplicitConversions().kind == ExpressionKind::UnboundedLiteral)
+                return model.add({1, false}, true);
+            const auto other = typeOf(*bound.type);
+            require(other.width == type.width && other.isSigned == type.isSigned,
+                    "unsupported range of values");
+            return model.add({1, false}, Binary{op, value, expression(bound, past)});
+        };
+        const auto low = side(range->left(), Binary::GreaterEqual);
+        return model.add({1, false},
+                         Binary{Binary::And, low, side(range->right(), Binary::LessEqual)});
+    }
+
+    ExprId inside(const InsideExpression &e, bool past) {
+        const auto value = expression(e.left(), past);
+        std::optional<ExprId> any;
+        for (auto item : e.rangeList()) {
+            const auto match = member(value, *item, past);
+            any = any ? model.add({1, false}, Binary{Binary::Or, *any, match}) : match;
+        }
+        require(any.has_value(), "empty set of values");
+        return *any;
+    }
+
+    // Add the bits in pairs, so that the sums stay as short as possible.
+    ExprId countOnes(ExprId value, unsigned width) {
+        std::vector<ExprId> sums;
+        for (unsigned i = 0; i < width; ++i)
+            sums.push_back(part(value, i, 1));
+        for (unsigned size = 1; sums.size() > 1; ++size) {
+            const BitType type{size + 1, false, static_cast<int>(size), 0};
+            std::vector<ExprId> next;
+            for (std::size_t i = 0; i < sums.size(); i += 2) {
+                auto wide = [&](ExprId id) { return model.add(type, Unary{Unary::Convert, id}); };
+                next.push_back(i + 1 == sums.size()
+                                   ? wide(sums[i])
+                                   : model.add(type, Binary{Binary::Add, wide(sums[i]),
+                                                            wide(sums[i + 1])}));
+            }
+            sums = std::move(next);
+        }
+        return sums.front();
+    }
+
+    // At most one bit is set if x & (x - 1) is 0.
+    ExprId oneHot(ExprId value, bool orNone) {
+        const auto type = model.expressions.at(value).type;
+        const BitType bit{1, false};
+        const auto some = model.add(bit, Unary{Unary::ReduceOr, value});
+        if (type.width == 1) return orNone ? model.add(bit, true) : some;
+        const auto less = model.add(type, Binary{Binary::Subtract, value, number(type.width, 1)});
+        const auto common = model.add(type, Binary{Binary::BitAnd, value, less});
+        const auto most = negated(model.add(bit, Unary{Unary::ReduceOr, common}));
+        return orNone ? most : model.add(bit, Binary{Binary::And, some, most});
+    }
+
+    ExprId call(const CallExpression &e, BitType type, bool past) {
+        require(e.isSystemCall(), "unsupported call");
+        const auto function = e.getSubroutineName();
+        static const std::set<std::string_view> constants{
+            "$clog2", "$bits", "$size", "$left", "$right", "$low", "$high", "$increment",
+            "$dimensions", "$unpacked_dimensions"};
+        if (constants.contains(function))
+            return fold(e, type, "expected a constant argument to " + string(function));
+        static const std::set<std::string_view> samples{"$past", "$stable", "$changed", "$rose",
+                                                        "$fell"};
+        const auto arguments = e.arguments();
+        const bool sample = samples.contains(function);
+        require(sample || function == "$signed" || function == "$unsigned" ||
+                    function == "$countones" || function == "$onehot" || function == "$onehot0",
+                "unsupported call of " + string(function));
+        require(arguments.size() == 1, "unsupported arguments of " + string(function));
+        if (sample) {
+            require(past, "sampled functions require a previous sample");
+            return sampled(function, *arguments[0], type);
+        }
+        const auto value = expression(*arguments[0], past);
+        if (function == "$countones")
+            return model.add(type, Unary{Unary::Convert,
+                                         countOnes(value, model.expressions.at(value).type.width)});
+        if (function == "$onehot" || function == "$onehot0")
+            return oneHot(value, function == "$onehot0");
+        return model.add(type, Unary{Unary::Convert, value});
+    }
+
     ExprId sampled(std::string_view function, const Expression &arg, BitType result) {
-        require(function == "$past" || function == "$stable" || function == "$changed" ||
-                    function == "$rose" || function == "$fell",
-                "unsupported sampled value function");
         ++sampledCalls;
         // Read only the preceding frame. Recurse without allowing
         // sampled calls in the argument so no negative time is ever read.
@@ -551,18 +794,13 @@ struct Reader {
             if (auto value = combinationalBits(name, type, 0)) return *value;
             return model.add(type, name);
         }
-        if (auto call = e.as_if<CallExpression>()) {
-            require(call->isSystemCall() && call->arguments().size() == 1, "unsupported call");
-            auto function = call->getSubroutineName();
-            if (function == "$clog2") {
-                return fold(e, type, "expected a constant argument to $clog2");
-            }
-            if (function == "$signed" || function == "$unsigned")
-                return model.add(type,
-                                 Unary{Unary::Convert, expression(*call->arguments()[0], past)});
-            require(past, "sampled functions require a previous sample");
-            return sampled(function, *call->arguments()[0], type);
+        if (e.kind == ExpressionKind::LValueReference) {
+            // The left operand of "y += a" is the present value of y.
+            require(modified, "expected an assignment with an operator");
+            return expression(*modified, past);
         }
+        if (auto in = e.as_if<InsideExpression>()) return inside(*in, past);
+        if (auto c = e.as_if<CallExpression>()) return call(*c, type, past);
         throw std::invalid_argument("unsupported RTL expression");
     }
 
@@ -712,19 +950,18 @@ struct Reader {
     // wins even when expressions overlap or multiple items share one body.
     using Arm = std::pair<ExprId, const Statement *>;
     std::vector<Arm> cases(const CaseStatement &s) {
-        require(s.condition == CaseStatementCondition::Normal &&
-                    s.check == UniquePriorityCheck::None,
-                "expected a plain case statement");
+        const auto wildcards = s.condition == CaseStatementCondition::WildcardJustZ ? Wildcards::Z
+                               : s.condition == CaseStatementCondition::WildcardXOrZ
+                                   ? Wildcards::XZ
+                                   : Wildcards::None;
         std::vector<Arm> arms;
         auto selector = expression(s.expr);
         for (const auto &item : s.items) {
             std::optional<ExprId> any;
             for (auto value : item.expressions) {
-                auto choice = expression(*value);
-                require(model.expressions.at(selector).type.width ==
-                            model.expressions.at(choice).type.width,
-                        "unsupported case widths");
-                auto match = model.add({1, false}, Binary{Binary::Equal, selector, choice});
+                auto match = s.condition == CaseStatementCondition::Inside
+                                 ? member(selector, *value, false)
+                                 : matches(selector, *value, wildcards, false);
                 any = any ? model.add({1, false}, Binary{Binary::Or, *any, match}) : match;
             }
             require(any.has_value(), "empty case item");
@@ -810,6 +1047,7 @@ struct Reader {
             outputs(loop->body);
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             if (auto a = st->expr.as_if<AssignmentExpression>()) claim(a->left());
+            if (auto step = increment(st->expr)) claim(step->operand());
         }
     }
 
@@ -844,42 +1082,70 @@ struct Reader {
         } else if (auto loop = s.as_if<ForLoopStatement>()) {
             unroll(*loop, [&](const Statement &body) { combinational(body); });
         } else if (auto st = s.as_if<ExpressionStatement>()) {
+            if (auto step = increment(st->expr)) {
+                return blocking(step->operand(), [&] {
+                    const auto type = typeOf(*step->type);
+                    const bool up = step->op == UnaryOperator::Preincrement ||
+                                    step->op == UnaryOperator::Postincrement;
+                    return model.add(type, Binary{up ? Binary::Add : Binary::Subtract,
+                                                  expression(step->operand()),
+                                                  number(type.width, 1)});
+                });
+            }
             auto a = st->expr.as_if<AssignmentExpression>();
-            require(a && !a->isNonBlocking() && !a->timingControl && !a->isCompound(),
+            require(a && !a->isNonBlocking() && !a->timingControl,
                     "expected a blocking assignment without delay");
-            const auto parts = targets(a->left());
-            std::vector<std::pair<string, Slice>> places;
-            Written written;
-            for (const auto &target : parts) {
-                Place part(target.expr.sourceRange);
-                auto dest = slice(target.expr);
-                auto name = nameOf(dest.base, true);
-                require(locals.contains(name) && !loopVariables.contains(name),
-                        "invalid combinational assignment target");
-                if (parts.size() > 1) {
-                    // The other parts could change the index.
-                    require(!dest.bit, "expected a constant index in a concatenation");
-                    once(written, name, dest);
-                }
-                places.emplace_back(std::move(name), std::move(dest));
-            }
-            const auto rhs = expression(a->right());
-            for (std::size_t i = 0; i < parts.size(); ++i) {
-                const auto &[name, dest] = places[i];
-                auto part = valueFor(parts[i], rhs, parts.size() > 1);
-                require(model.expressions.at(part).type.width == (dest.bit ? 1u : dest.width),
-                        "blocking assignment width mismatch");
-                auto &value = locals.at(name);
-                if (dest.bit) {
-                    value.assign(model, dest.offset, dest.width, *dest.bit, part);
-                    continue;
-                }
-                if (&dest.base == &parts[i].expr)
-                    part = model.add(model.states.at(name), Unary{Unary::Convert, part});
-                value.assign(dest.offset, dest.width, part);
-            }
+            blocking(a->left(), [&] {
+                auto outer = std::exchange(modified, a->isCompound() ? &a->left() : nullptr);
+                const auto value = expression(a->right());
+                modified = outer;
+                return value;
+            });
         } else
             throw std::invalid_argument("unsupported combinational statement");
+    }
+
+    // The statements y++, ++y, y-- and --y.
+    static const UnaryExpression *increment(const Expression &e) {
+        auto u = e.as_if<UnaryExpression>();
+        if (!u || (u->op != UnaryOperator::Preincrement && u->op != UnaryOperator::Postincrement &&
+                   u->op != UnaryOperator::Predecrement && u->op != UnaryOperator::Postdecrement))
+            return nullptr;
+        return u;
+    }
+
+    template <typename Value> void blocking(const Expression &left, Value value) {
+        const auto parts = targets(left);
+        std::vector<std::pair<string, Slice>> places;
+        Written written;
+        for (const auto &target : parts) {
+            Place part(target.expr.sourceRange);
+            auto dest = slice(target.expr);
+            auto name = nameOf(dest.base, true);
+            require(locals.contains(name) && !loopVariables.contains(name),
+                    "invalid combinational assignment target");
+            if (parts.size() > 1) {
+                // The other parts could change the index.
+                require(!dest.bit, "expected a constant index in a concatenation");
+                once(written, name, dest);
+            }
+            places.emplace_back(std::move(name), std::move(dest));
+        }
+        const auto rhs = value();
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const auto &[name, dest] = places[i];
+            auto part = valueFor(parts[i], rhs, parts.size() > 1);
+            require(model.expressions.at(part).type.width == (dest.bit ? 1u : dest.width),
+                    "blocking assignment width mismatch");
+            auto &bits = locals.at(name);
+            if (dest.bit) {
+                bits.assign(model, dest.offset, dest.width, *dest.bit, part);
+                continue;
+            }
+            if (&dest.base == &parts[i].expr)
+                part = model.add(model.states.at(name), Unary{Unary::Convert, part});
+            bits.assign(dest.offset, dest.width, part);
+        }
     }
 
     void lowerCombinational(const Statement &block, const Drives &driven) {

@@ -6,7 +6,7 @@
 
 When the checker finds something that it does not support, it stops with exit code 2 before solving and creates no output directory. It never ignores such a construct and goes on.
 
-Each "yes" and "no" below was confirmed with a small design on 2026-12-23. If you are in a hurry, look for your message in the [table of rewrites](#rewriting-what-is-rejected).
+Each "yes" and "no" below was confirmed with a small design, most recently on 2026-12-24. If you are in a hurry, look for your message in the [table of rewrites](#rewriting-what-is-rejected).
 
 ## Modules and types
 
@@ -37,13 +37,21 @@ Widths and signs follow the types and conversions that slang determines.
 | `!`, `&&`, `\|\|`, `~`, `&`, `\|`, `^`, reductions | Yes | |
 | `{a, b}`, `{4{a}}`, `c ? a : b` | Yes | |
 | `4'(a)`, `int'(a)`, `$signed`, `$unsigned` | Yes | |
-| `*`, `/`, `%`, `**`, `<<`, `>>` | Depends | Only between constants |
+| `*` | Yes | Wide products can take the solver a long time |
+| `/`, `%` | Depends | The divisor must be a constant other than 0 |
+| `<<`, `>>`, `<<<`, `>>>` | Yes | By a constant or a signal. The amount is unsigned, and `>>>` copies the sign only of a signed value |
+| `**` | Depends | Only between constants |
+| `a -> b`, `a <-> b` | Yes | Implication and equivalence of two conditions within an expression |
+| `a ==? 4'b1?0?`, `a !=? b` | Yes | `?`, Z and X in a constant on the right match either value |
+| `a inside {1, [4:7], [12:$], 4'b1??0}` | Yes | Values, ranges and constants with `?`. No arrays in the set |
+| `$countones`, `$onehot`, `$onehot0` | Yes | |
+| `$bits`, `$size`, `$left`, `$right`, `$low`, `$high` | Yes | |
 | `$clog2` | Depends | Only with a constant argument |
 | `q[3]`, `q[6:4]`, `q[2 +: 4]`, `q[5 -: 4]` | Yes | The base of a range must be constant |
 | `q[i]` | Depends | Yes if every value of the type of `i` lies in the declared range |
-| `===`, `==?`, `inside`, `->`, `{<<{a}}` | No | |
-| X and Z, as in `1'bx` or `'z` | No | Except in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
-| `function`, `task`, `$countones`, `$onehot` | No | |
+| `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
+| X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
+| `function`, `task` | No | |
 | Reading `clk` as a value | No | |
 
 ## Combinational logic
@@ -53,13 +61,16 @@ Widths and signs follow the types and conversions that slang determines.
 | `assign y = …;`, `wire y = …;` | Yes | No delay or strength |
 | `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value |
 | `if`, `case`, `for` | Yes | A `case` takes the first matching item |
+| `casez`, `casex`, `case (a) inside` | Yes | `?` and Z in an item match either value. X does so only with `casex` and `inside`, and `casez` rejects it |
+| `unique`, `unique0`, `priority` | Yes | Treated as if the word were absent. Violations are not checked, and a path without a value is still a latch |
+| `y += a;`, `y <<= 1;`, `y++;` | Yes | In `always_comb`, as a statement of its own. `y` must have a value before it |
 | `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector |
 | `y[i] = a;` with a variable `i` | Yes | In `always_comb` only. Every value of `i` must be an index of `y`. No other process may drive `y`, also if `i` is a loop variable |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice, and an index must be constant |
 | A path that leaves a value open (a latch), `always_latch` | No | Assign a default first |
 | Reading an output of a block before assigning it there | No | |
 | Combinational loops | No | `y[1]` may depend on `y[0]` if separate `assign` statements drive them, or within one block. A path that leaves a block and returns to another bit of the same vector counts as a loop |
-| Variables declared in a block, `y += a;` | No | |
+| Variables declared in a block | No | |
 
 The checker uses the values after all signals have settled. A simulator can fail to settle where two blocks read each other's outputs and first assign a default. Each run then wakes the other block, although the values stay the same in the end.
 
@@ -72,8 +83,7 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `q <= d;`, `q[3:1] <= …;`, `q[i] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | A driver for every bit | Required | One bit without a driver is rejected. Separate processes must drive different bits |
 | `if`, `case`, `begin … end` | Yes | |
-| `unique if`, `priority if` | Yes | Treated as a plain `if`. Violations of the qualifier are not checked |
-| `casez`, `casex`, `unique case`, `priority case` | No | |
+| `casez`, `casex`, `case (a) inside`, `unique`, `priority` | Yes | As in combinational logic |
 | `for` | Yes | Unrolled if the start, condition and step are constant, up to 65,536 iterations in total |
 | Loop variables | Yes | Declared in the loop or in the module. They cannot be read outside and are not in `trace` |
 | `while`, variables declared in a block, `#1`, `$display` | No | |
@@ -185,17 +195,12 @@ The checker accepts every form in the right column.
 | `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
 | `initial q = 0;` | `clocked RTL or labelled SVA required` | `logic q = 0;` |
-| `a << 1` | `unsupported binary operand widths` | `{a[2:0], 1'b0}` |
-| `a << b` | `unsupported binary operation` | Select a concatenation for each value with `case (b)` |
-| `a inside {1, 2}` | `unsupported RTL expression` | `a == 1 \|\| a == 2` |
-| `en -> ok` | `unsupported binary operation` | `!en \|\| ok` |
-| `casez (a) 4'b1???: …` | `expected a plain case statement` | `if (a[3]) …` |
-| `$countones(q)` | `sampled functions require a previous sample` | `3'(q[0]) + 3'(q[1]) + …` |
-| `$onehot(q)` | `sampled functions require a previous sample` | `q != 0 && (q & (q - 4'd1)) == 0` |
+| `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
+| `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `mem <= '{default: 0};` | `expected a scalar or one packed dimension` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
 | `logic [3:0] t;` inside a block | `unsupported sequential statement` | `wire [3:0] t = …;` outside the block |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
-| `$past(q, 2)` | `unsupported call` | Add `q_d <= q;` and use `$past(q_d)` |
+| `$past(q, 2)` | `unsupported arguments of $past` | Add `q_d <= q;` and use `$past(q_d)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
 | `req \|-> ##[1:3] ack` | `expected a fixed delay …` | Add a register that counts the wait and check its limit |
 | `property p; … endproperty` | `unsupported module member: p` | Write the expression directly in `assert property (…)` |

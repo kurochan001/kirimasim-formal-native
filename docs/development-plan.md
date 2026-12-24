@@ -244,6 +244,17 @@ A vector that mixes bits of registers and of combinational logic is still reject
 
 The [random designs](../tests/partial.py) now assign to concatenations and connect outputs of children with other widths and signs. 1,600 of them (seeds 303 to 306, 400 each) matched the interpreter on all 32 inputs, and another 180 also matched simulation with kirimasim 0.7.1. Tests detected 21 deliberate errors. The [tests of instances](../tests/instances.py) had expected only that a design is rejected. A second top module was the actual reason in all nine cases, so they now name the reason that they expect.
 
+**Operators, 2026-12-24.** Expressions may use most of the operators that the checker used to reject.
+
+- **Shifts.** A constant amount only moves bits. For a variable amount the solver shifts, with both operands extended so that a large amount moves out every bit. The amount is unsigned, and `>>>` copies the sign only if the result is signed.
+- **Products and quotients.** `*` takes any operands. `/` and `%` need a constant divisor other than 0, because a division by 0 gives X.
+- **Patterns.** In `casez`, `casex`, `inside` and `==?` the digits `?`, Z and X can match either value. The place in the source decides this. The same digits are still rejected everywhere else, also where constant folding would hide them.
+- **`unique` and `priority`** change nothing. The checker does not report their violations, and it still rejects a path without a value.
+- **`y += a` and `y++`** work in `always_comb`, also for parts of a vector and for concatenations.
+- `===` and `$isunknown` are still rejected (D6).
+
+The [new test](../tests/operators.py) nests all operators at random and compares each design with an evaluator that applies the rules for widths and signs on its own. 9,600 expressions (seeds 402 and 502 to 504, 200 designs each) matched on all 32 inputs, and so did 800 random `case` statements. Another 1,440 expressions (seeds 405 and 406) also matched simulation with kirimasim 0.7.1. Tests detected 33 deliberate errors.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
