@@ -40,6 +40,28 @@ def clock_of(report):
     return Clock(clock["name"], clock["edge"] == "posedge")
 
 
+def arrays_of(report, signals):
+    """The elements of each array among the inputs, by their names, with the declared ranges."""
+    arrays = report.get("arrays", {})
+    require(isinstance(arrays, dict), "invalid arrays")
+    elements = {}
+    for name, ranges in arrays.items():
+        require(re.fullmatch(IDENT, name) and isinstance(ranges, list) and ranges and all(
+            isinstance(one, list) and len(one) == 2 and all(type(x) is int for x in one)
+            and abs(one[0] - one[1]) < 256 for one in ranges), f"invalid array {name}")
+        found = [name]
+        for left, right in ranges:
+            found = [f"{one}[{i}]" for one in found
+                     for i in range(min(left, right), max(left, right) + 1)]
+            require(len(found) <= 256, f"invalid array {name}")
+        types = {tuple(signals[one][key] for key in ("kind", "width", "signed", "left", "right"))
+                 for one in found if one in signals}
+        require(all(one in signals for one in found) and len(types) == 1
+                and next(iter(types))[0] == "input", f"invalid elements of {name}")
+        elements |= dict.fromkeys(found, name)
+    return elements
+
+
 def select_goal(report, target):
     require(report["backend"] == "native" and re.fullmatch(PATH, target),
             "expected a native report and a valid label")
@@ -95,7 +117,7 @@ def read_witness(path, target, deposits):
     for name, meta in signals.items():
         kind = meta["kind"]
         register = PATH + r"(?:\[-?[0-9]+\])*"
-        pattern = IDENT if kind == "input" else register
+        pattern = IDENT + r"(?:\[-?[0-9]+\])*" if kind == "input" else register
         require(kind in ("input", "state") and name != clock.name and re.fullmatch(pattern, name),
                 f"invalid signal {name}")
         if "storage" in meta:
@@ -105,6 +127,10 @@ def read_witness(path, target, deposits):
         require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))
                 and 1 <= width <= 4096 and width == abs(left - right) + 1
                 and all(-(2**31) <= x < 2**31 for x in (left, right)), f"invalid type of {name}")
+    elements = arrays_of(report, signals)
+    require(all(name in elements for name, meta in signals.items()
+                if meta["kind"] == "input" and "[" in name), "missing array")
+    goal["arrays"] = report.get("arrays", {})
     require(len(set(deposits)) == len(deposits) and
             all(name in signals and signals[name]["kind"] == "state" for name in deposits),
             "each --deposit must name a distinct state signal")
@@ -136,25 +162,33 @@ def read_witness(path, target, deposits):
     return top, signals, goal
 
 
-def bench(top, signals, rows, deposits, pulses=(), clock=Clock()):
+def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
     before, after = (0, 1) if clock.rising else (1, 0)
     inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
     lines = ["`timescale 1ns/1ps", "module kf_tb;", f"  logic clock = {before};"]
     ports = [f".{clock.name}(clock)"]
+    drives = {}
     for i, name in enumerate(inputs):
         meta = signals[name]
+        array, bracket, place = name.partition("[")
+        variable = f"array_{sorted(arrays).index(array)}" if bracket else f"drive_{i}"
+        drives[name] = variable + bracket + place
+        if f".{array}({variable})" in ports:
+            continue
         signed = " signed" if meta["signed"] else ""
-        lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] drive_{i};")
-        ports.append(f".{name}(drive_{i})")
+        ranges = "".join(f" [{left}:{right}]" for left, right in arrays[array]) if bracket else ""
+        lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] {variable}{ranges};")
+        # Such a stream also fits an enumeration, whose name the report does not have.
+        ports.append(f".{array}({variable})" if bracket else f".{name}({{>>{{{variable}}}}})")
     lines.append(f"  {top} dut({', '.join(ports)});")
     for probe, name in probes(signals).items():
         lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = dut.{name};")
     lines.append("  initial begin")
     for t, row in enumerate(rows):
-        for i, name in enumerate(inputs):
-            lines.append(f"    drive_{i} = {signals[name]['width']}'b{row[name]};")
+        for name in inputs:
+            lines.append(f"    {drives[name]} = {signals[name]['width']}'b{row[name]};")
         # A pulse leaves the sampled level and returns to it before the clock edge.
-        flips = [f"drive_{inputs.index(p['input'])}" for p in pulses if p["before_sample"] == t]
+        flips = [drives[p["input"]] for p in pulses if p["before_sample"] == t]
         if flips:
             flip = " ".join(f"{name} = ~{name};" for name in flips)
             lines.append(f"    #1; {flip} #1; {flip}")
@@ -251,7 +285,7 @@ def main():
             source = args.source.read_bytes()
         pulses, clock = goal["reset_pulses"], goal["clock"]
         wave = witness_vcd(top, signals, rows, clock)
-        stimulus = bench(top, signals, rows, args.deposit, pulses, clock)
+        stimulus = bench(top, signals, rows, args.deposit, pulses, clock, goal["arrays"])
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
         (root / "stimulus.sv").write_text(stimulus)
@@ -274,7 +308,7 @@ def main():
                 prefix.mkdir()
                 (prefix / "design.sv").write_bytes(source)
                 (prefix / "stimulus.sv").write_text(
-                    bench(top, signals, rows[:-1], args.deposit, pulses, clock))
+                    bench(top, signals, rows[:-1], args.deposit, pulses, clock, goal["arrays"]))
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)

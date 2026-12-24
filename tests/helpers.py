@@ -697,12 +697,14 @@ def texts(args, rng):
     found = {h["name"]: h for h in r["helpers"]}
     for i, node in enumerate(nodes):
         h = found[f"e{i}_past1"]
-        check((h["width"], h["signed"]) == (node.width, node.signed), (node.text, h))
+        # A condition without its constant terms can be a single signed bit. Only its value counts.
+        same_type = (h["width"], h["signed"]) == (node.width, node.signed)
+        check(same_type or h["width"] == node.width == 1, (node.text, h))
         if "next" not in h:  # Each $countones adds 32 numbers, all with the text of the inner one.
             check(node.text.count("$countones") > 1, node.text)
             continue
         # The wider target shows the sign.
-        width = node.width + 3
+        width = node.width + (3 if same_type else 0)
         same = " && ".join(
             f"(x != 3'd{x} || y != 2'd{y} || t == {width}'d"
             f"{value(node.alone({'x': x, 'y': y}), width, False)})"

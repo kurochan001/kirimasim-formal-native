@@ -255,6 +255,36 @@ endmodule
             check(f"sample 0 {name} " in error.stderr, error)
 
 
+def input_types(args, tmp):
+    """Drive an input port of each kind. Some types have no name outside of the module."""
+    source = tmp / "ports.sv"
+    source.write_text("""package types;
+  typedef enum logic [1:0] {IDLE, RUN = 2, WAIT} state_t;
+  typedef struct packed { state_t state; logic [1:0] n; } item_t;
+endpackage
+module ports import types::*; #(parameter type T = enum logic [2:0] {LOW, HIGH = 5}) (
+    input logic clk, input state_t state, input enum logic {OFF, ON} flag, input T level,
+    input item_t item, input item_t [1:0] items, input wire signed [4:0] number,
+    input bit [2:5] rising, input int count, input logic single, rst_n);
+  logic up = 1; always_ff @(posedge clk or negedge rst_n) if (!rst_n) up <= 0; else up <= 1;
+  seen: cover property (@(posedge clk) up && rst_n && state == RUN && flag == ON &&
+    level == HIGH && item == 4'b1101 && items[1].state == RUN && items[0].n == 2 &&
+    number == -5'sd3 && rising == 4'b1010 && count == -7 && single
+    ##1 !up && rst_n && int'(state) == 1 && flag == OFF && !single);
+endmodule
+""")
+    result = subprocess.run([args.native, "--details", "ports", "3", source, tmp / "ports"],
+                            text=True, capture_output=True, timeout=15)
+    check(result.returncode == 0, result)
+    report, dest = tmp / "ports" / "report.json", tmp / "ports" / "export"
+    goal, = json.loads(report.read_text())["properties"]
+    check([p["input"] for p in goal["reset_pulses"]] == ["rst_n"], goal)
+    invoke(report, "seen", dest)
+    compiles(args.native, source, dest)
+    if args.sim:
+        invoke(report, "seen", tmp / "ports" / "simulation", "--sim", args.sim, "--source", source)
+
+
 def tables(args, tmp):
     """Memories with two and three dimensions in an instance, with the paths of their words."""
     source = tmp / "tables.sv"
@@ -423,6 +453,7 @@ def main():
         induction_replay(args, tmp)
         invariant_replay(args, tmp)
         deposit_types(args, tmp)
+        input_types(args, tmp)
         packed_types(args, tmp)
         tables(args, tmp)
         child_memory(args, tmp)

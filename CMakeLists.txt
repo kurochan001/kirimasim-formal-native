@@ -159,6 +159,8 @@ if(BUILD_TESTING)
     "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-unbounded COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/unbounded.py"
     "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-styles COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/styles.py"
+    "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-clocks COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/clocks.py"
     "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-interfaces COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/interfaces.py"

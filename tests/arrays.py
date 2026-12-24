@@ -640,7 +640,7 @@ def rejected(exe):
                   not (Path(tmp) / "out").exists(), (design, message, r))
 
     one = "logic [1:0] w [2]; "
-    fails(one + "assign w[0] = x;", "combinational logic must drive every bit or none of w")
+    fails(one + "assign w[0] = x; wire r = ^w[i[0]];", "read of undriven bits of w")
     fails(one + "always_comb w[0] = x; always_ff @(posedge clk) w[1] <= x;",
           "combinational logic must drive every bit or none of w")
     fails(one + "assign w = '{x, x}; always_ff @(posedge clk) w[1] <= x;",
@@ -667,7 +667,9 @@ def rejected(exe):
           "selection outside declared range")
     fails("logic q [2]; always_ff @(posedge clk) q <= '{x[0], 1}; always @(posedge clk) q[0] <= 1;",
           "multiple drivers for q[0]")
-    fails("", "expected no array as an input of the top module", ", input logic a [2]")
+    fails("", "at most 256 words in an input", ", input logic a [257]")
+    fails("always_ff @(posedge clk) a[0] <= x[0];", "slang rejected source",
+          ", input logic a [2]")
     fails("struct { logic a; } s [2]; assign s[0].a = x[0];", "expected a packed type")
     fails(one + "int n; always_comb begin w = '{x, x}; repeat (x) w[0] = 0; end",
           "expected a constant number of repetitions")

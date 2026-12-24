@@ -270,7 +270,8 @@ def rejected(exe):
     fails("wire z = u.missing;", "slang rejected source")
     fails("wire z = w[2].q; leaf w[0:1](.clk, .a(x), .q());", "slang rejected source")
     fails("leaf w[0:1](.clk(x), .a(x), .q());", "child clock must be connected to clk")
-    fails("wire z = u.clk;", "unknown signal or clock used as data: clk")
+    fails("wire z = u.clk; c: cover property (@(posedge clk) z);",
+          "unknown signal or clock used as data: ")
     fails("function logic f(input logic i); return i ^ u.n; endfunction\nwire z = f(x);",
           "a function may use only its arguments and its own variables: n")
     fails("", "combinational cycle", "module loop(input logic clk, output logic o);\n"

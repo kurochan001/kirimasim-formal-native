@@ -12,7 +12,8 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Top module | Yes | Exactly one, with ANSI ports and a [clock](#clocked-logic) of one bit |
+| Top module | Yes | The module that you name on the command line, with a [clock](#clocked-logic) of one bit. The file may contain other modules. What the top does not use is ignored |
+| `module m(clk, d, q); input clk; …` | Yes | The older style works as well. A port must have the name of its signal, so `.a(x)` and `{a, b}` in a header are rejected |
 | Several files | Yes | The checker takes one file. Combine others with `` `include `` ([Q32](faq.md#q32-how-do-i-check-a-design-that-is-split-over-several-files)) |
 | `logic`, `bit`, `int` and other integral types | Yes | 1 to 4096 bits, all two-valued |
 | `logic [7:0] q`, `logic [0:7] q`, `logic [9:2] q` | Yes | Ascending or descending. The lower bound need not be 0 |
@@ -23,12 +24,12 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | `initial q = 0;`, `initial begin … end` | Yes | Constant values for registers of `always @(posedge clk)`. Every bit of a register must get a value. With `always_ff` the standard allows only a declaration initializer |
 | `enum` | Yes | `trace` holds the bits of the base type |
 | `typedef` | Yes | In a module, before it or in a package. The type itself must be one of this table |
-| `parameter`, `localparam` | Yes | Integral. Children can be overridden. No type parameters |
+| `parameter`, `localparam`, `parameter type T = …` | Yes | Children can be overridden. Expressions can use integral parameters only. Others, such as a `string`, may exist and be passed to a child |
 | Types, constants and enum values of a package or `$unit` | Yes | `p::word_t`, `p::N`, `p::RUN` |
 | `import p::*;`, `import p::RUN;` | Yes | Before a module, in its header or inside it |
 | Signals of a package or `$unit` | No | |
 | `inout` | No | |
-| Unpacked arrays as ports, `input logic [7:0] a [4]` | Depends | On children and as outputs of the top, but not as inputs of the top |
+| Unpacked arrays as ports, `input logic [7:0] a [4]` | Yes | As an input of the top, up to 256 elements. Each one appears in `trace` under a name such as `a[2]` |
 
 ## Expressions
 
@@ -54,10 +55,11 @@ Widths and signs follow the types and conversions that slang determines.
 | `q[i]`, `q[i * 4 +: 4]`, `mem[a][i -: 2]` | Yes | Any index and a constant width. A bit outside the declared range reads as an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)). Rejected if no value of the type of the index lies in the range |
 | `s.valid`, `q[i].data[3:0]`, `q[i][j +: 2]` | Yes | Members and indices in any order. An index outside its own dimension reads an unknown value and never reaches the next element |
 | `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types and unpacked arrays. A `default` must fit the type of every member that it covers |
-| `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
+| `y = {<<{a}};`, `y = {<<8{a, b}};`, `y = {>>{a, b}};` | Yes | Only as a whole right-hand side. A wider `y` gets zeros on the right |
+| `===`, `!==`, `$isunknown`, `$countbits` | No | |
 | X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
 | `f(a)` with a `function` | Yes | See [functions and tasks](#functions-and-tasks) |
-| Reading the clock as a value | No | |
+| Reading the clock as a value | No | An assignment such as `assign unused = ^{clk, en};` is allowed if nothing reads `unused` |
 
 ## Combinational logic
 
@@ -65,13 +67,14 @@ Widths and signs follow the types and conversions that slang determines.
 |---|---|---|
 | `assign y = …;`, `wire y = …;` | Yes | No delay or strength |
 | `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value |
+| `always @(a or b[3:0])`, `always @(a, b)` | Yes | The list must have every bit that the block reads, also in indices. Otherwise simulation would keep an old value. Entries are signals or parts of them with constant indices. The block cannot read a memory |
 | `if`, `case`, `for`, `foreach`, `repeat (4)` | Yes | A `case` takes the first matching item. [Loops](#clocked-logic) are unrolled |
 | `casez`, `casex`, `case (a) inside` | Yes | `?` and Z in an item match either value. X does so only with `casex` and `inside`, and `casez` rejects it |
 | `unique`, `unique0`, `priority` | Yes | Treated as if the word were absent. Violations are not checked, and a path without a value is still a latch |
 | `y += a;`, `y <<= 1;`, `y++;` | Yes | As a statement of its own. `y` must have a value before it |
 | `logic t;`, `automatic logic t = a;` in a block | Yes | Every path must assign `t` before it is read. `t` does not appear in `trace` |
-| `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector |
-| `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable |
+| `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector. Bits may stay without a driver if nothing reads them |
+| `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable. For a part such as `s.data[i]` this holds for `s.data` only |
 | `logic [7:0] w [4];`, also `w [2][3]` | Yes | An array that only combinational logic drives. It may have several dimensions and is not in `trace`. Assign it as a whole, in slices or by element |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice, and an index must be constant |
 | A path that leaves a value open (a latch), `always_latch` | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
@@ -84,11 +87,13 @@ The checker uses the values after all signals have settled. A simulator can fail
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | One clock, named `clk` |
+| `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | One clock for the whole design |
 | `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | All processes and properties use the same edge of one input of the top. The checker finds it there, so no option is needed |
+| `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
 | Several clocks, both edges, clock gating | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
-| A driver for every bit | Required | One bit without a driver is rejected. Separate processes must drive different bits |
+| A driver for every bit | Required | A register with a driver for some bits only is rejected. A register or a word of a memory without any driver is rejected if something reads it. Separate processes must drive different bits |
+| Checks of parameters in `initial`, `initial assert (W > 1);` | Yes | Also inside `if` with a constant condition. They are ignored if they hold, and otherwise the design is rejected |
 | `if`, `case`, `begin … end` | Yes | |
 | `casez`, `casex`, `case (a) inside`, `unique`, `priority` | Yes | As in combinational logic |
 | `for`, `break`, `continue` | Yes | Unrolled if the start, condition and step are constant, up to 65,536 iterations in total |
@@ -264,6 +269,8 @@ The checker accepts every form in the right column.
 | Rejected | Message | Write instead |
 |---|---|---|
 | `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
+| `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` or `always_comb` |
+| `wire w;` that is read, but has no driver | `undriven signal: w` | `assign w = …;`, or an input of the top if every value is possible |
 | `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
 | `module sink(bus.sink b);` as the top | `expected no interface as a port of the top module` | `module top(input logic clk, valid);` with `bus b(.clk);`, `assign b.valid = valid;` and `sink s(b);` |
