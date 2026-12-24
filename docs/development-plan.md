@@ -17,7 +17,7 @@ The two checkers are built from separate parts, as follows.
 
 | | Fork (kirimasim-formal) | Native checker (this repository) |
 |---|---|---|
-| Reading SV | svlang (Rust) | slang (C++, the same pinned version as kirimasim) |
+| Reading SV | svlang (Rust) | slang (C++, a pinned version of the same fork as kirimasim) |
 | Solver | CaDiCaL | Z3 |
 | Features | Inherits the features of upstream InFormal: induction, IC3, certificate output | Bounded model checking of one-bit synchronous circuits |
 | Use in the series | Gives results first. Produces witnesses and candidate proofs | Confirms results with a separate elaboration and a separate solver. As it uses the same slang as kirimasim itself, it is also a candidate place to handle coverage points (N3) |
@@ -97,7 +97,8 @@ On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64
 - [x] Document shared test pin updates in the [handoff](../HANDOFF.md#using-the-shared-tests).
 - [x] Verify both jobs on main and record cold cache timings.
 - [x] Verify both jobs on a PR and compare warm cache timings with the first run. Build time fell from several minutes to [under 20 seconds](../HANDOFF.md#ci-on-main).
-- [ ] Coordinate registration in kirima-meta (R12). The proposal is to pin both checkers and the shared tests by commit in `manifest.toml`. The tests depend on both checkers and kirimasim. Align each build command with its dependency pins.
+- [x] Register with kirima-meta (R12). [kirima-meta#9](https://github.com/kurochan001/kirima-meta/pull/9) pins both checkers and the shared tests by commit in `manifest.toml`. The tests depend on both checkers and kirimasim.
+- [ ] Decide whether to align the slang pin with kirimasim. This checker pins `1340a98f`, and kirimasim `main` on December 24, 2026 pins `56f69139`. kirima-meta records the difference in its [list of pinned versions](https://github.com/kurochan001/kirima-meta/blob/main/docs/repositories.en.md#versions-pinned-by-each-repository).
 
 ### P1.3 Time budgets, reasons a goal is not reached, signal table (N1)
 
@@ -280,6 +281,8 @@ A [new test](../tests/declarations.py) nests random named sequences with argumen
 The reader expands a sequence into all its ways to match, at most 256. Each is a list of conditions with sample numbers. For an antecedent and for a cover, each way is an attempt of its own. For a consequent, one way is enough, so a check fails at the first sample at which no way is left. The reader writes this as one condition for each sample, which refers to the earlier conditions with `$past`. Sequences without an upper bound stay rejected, because a bounded search cannot show that they never match. The proofs accept only properties of one length.
 
 A [new test](../tests/ranges.py) nests random sequences and compares them with all input histories up to six samples. For each start it keeps the set of samples at which a match can still end, which is a different method from the checker's. All 1,200 designs agreed (seeds 901 to 904, 300 each). kirimasim 0.7.1 replayed the failures of another 180 designs (seeds 905 to 907). All 31 kinds of deliberate errors were detected. The first version of the test missed nine of them. For example, its `disable iff` read an input that no other condition used. The verdicts of the 429 shared reports did not change.
+
+**Correction to terms from earlier samples, 2026-12-24.** The encoder keeps computed terms for the present and the preceding sample if a design has wires. A condition that looks back two samples or more, such as `y == $past(w, 3)`, took the place of one of them while terms for it were still being built. A term was then stored under the wrong sample. If a sequence such as `[*1:3]` read the same condition at several samples, one of them could be checked at the wrong sample. An unreachable `cover` could then be reported as `COVERED`, and a failure could be missed. This was possible from [PR #30](https://github.com/kurochan001/kirimasim-formal-native/pull/30), which added `$past(x, n)`, until this correction. A sample now keeps its terms as long as they are in use. The existing random tests had no wires in such designs. The [test of sequences](../tests/ranges.py) now uses wires everywhere and has designs in which each match would need a wrong sample. These found the error in 18 of 160 designs with the old version and in none with the new one.
 
 **Selections with any index, 2026-12-24.** Bit and part selects accept any expression as an index, such as `q[i + 1]`, `q[i * 4 +: 4]` and `mem[a][i -: 2]`. Before, every value that the type of the index can have had to select bits of the vector. As in simulation, a read gives unknown values for bits outside the declared range, and a write does not change anything there. A selection that lies partly outside is exact for each bit. The report lists such reads under `unknown_reads`, as it does for memories.
 
