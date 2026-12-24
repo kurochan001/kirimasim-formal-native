@@ -10,7 +10,7 @@
 
 | Stage | Implemented and checked | Still open |
 |---|---|---|
-| P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | kirima-meta registration and agreement on shared specification 0.3 |
+| P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | Agreement on shared specification 0.3 |
 | P2 | M0–M7 examples. Verdicts and witnesses checked on 317 scalar, 100 vector and 12 hierarchical runs | Preserve scalar output as syntax support grows and count new cases separately |
 | P3 | Small memories, immediate checks, fixed sequences, sampled values, `disable iff`, asynchronous reset, both also on registers, `for` loops, assignments to parts of a vector in combinational logic, waveform replay and 36 of the 38 handbook exercises | Resets that need several signals at once, and two exercises that compare with X (D6) |
 | P4a, P4 and P5 | Experimental candidate checking with `--induct`, `--k-induct` over several assertions and the search for invariants with `--find-invariant`. The last two accept one sample of history, `disable iff` and asynchronous reset, and each covers the eight proof exercises of the handbook | Longer history, delayed assumptions, larger designs in the search and certificate checking |

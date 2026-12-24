@@ -17,7 +17,7 @@ The two checkers are built from separate parts, as follows.
 
 | | Fork (kirimasim-formal) | Native checker (this repository) |
 |---|---|---|
-| Reading SV | svlang (Rust) | slang (C++, the same pinned version as kirimasim) |
+| Reading SV | svlang (Rust) | slang (C++, a pinned version of the same fork as kirimasim) |
 | Solver | CaDiCaL | Z3 |
 | Features | Inherits the features of upstream InFormal: induction, IC3, certificate output | Bounded model checking of one-bit synchronous circuits |
 | Use in the series | Gives results first. Produces witnesses and candidate proofs | Confirms results with a separate elaboration and a separate solver. As it uses the same slang as kirimasim itself, it is also a candidate place to handle coverage points (N3) |
@@ -97,7 +97,8 @@ On 2026-12-17 both Release and Release with ASan and UBSan passed on macOS arm64
 - [x] Document shared test pin updates in the [handoff](../HANDOFF.md#using-the-shared-tests).
 - [x] Verify both jobs on main and record cold cache timings.
 - [x] Verify both jobs on a PR and compare warm cache timings with the first run. Build time fell from several minutes to [under 20 seconds](../HANDOFF.md#ci-on-main).
-- [ ] Coordinate registration in kirima-meta (R12). The proposal is to pin both checkers and the shared tests by commit in `manifest.toml`. The tests depend on both checkers and kirimasim. Align each build command with its dependency pins.
+- [x] Register with kirima-meta (R12). [kirima-meta#9](https://github.com/kurochan001/kirima-meta/pull/9) pins both checkers and the shared tests by commit in `manifest.toml`. The tests depend on both checkers and kirimasim.
+- [ ] Decide whether to align the slang pin with kirimasim. This checker pins `1340a98f`, and kirimasim `main` on December 24, 2026 pins `56f69139`. kirima-meta records the difference in its [list of pinned versions](https://github.com/kurochan001/kirima-meta/blob/main/docs/repositories.en.md#versions-pinned-by-each-repository).
 
 ### P1.3 Time budgets, reasons a goal is not reached, signal table (N1)
 

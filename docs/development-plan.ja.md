@@ -17,7 +17,7 @@
 
 | | フォーク（kirimasim-formal） | 独自版（このリポジトリ） |
 |---|---|---|
-| SV の読み取り | svlang（Rust） | slang（C++、kirimasim と同じ固定版） |
+| SV の読み取り | svlang（Rust） | slang（C++、kirimasim と同じフォークの固定版） |
 | ソルバー | CaDiCaL | Z3 |
 | 機能 | 上流 InFormal の機能を継承。帰納法、IC3、証明書の出力を持つ | 1 ビット同期回路の有界モデル検査 |
 | シリーズでの使い方 | 先に結果を出す。到達例と証明の候補を作る | 別の展開と別のソルバーで結果を確かめる。本体と同じ slang を使うので、測定点を扱う場所の候補でもある（N3） |
@@ -97,7 +97,8 @@ PR #1 の後、パッケージや `$unit` の変数を、同じ名前のトッ�
 - [x] [引き継ぎ](../HANDOFF.ja.md#共通テストの使い方) に共通テストの版の更新方法を記載。
 - [x] main で両ジョブの成功とキャッシュ未使用時の所要時間を確認。
 - [x] PR で両ジョブの成功を確認し、キャッシュ復元時の所要時間を初回と比較。設定とビルドは数分から[20秒未満](../HANDOFF.ja.md#main-の-ci)に短縮。
-- [ ] kirima-meta 側で登録を検討する（R12）。提案は `manifest.toml` に両検査器と共通テストをコミット固定で登録し、共通テストの依存に両検査器と kirimasim を指定すること。各ツール固有のビルド手順と固定版の整合が必要。
+- [x] kirima-meta に登録する（R12）。[kirima-meta#9](https://github.com/kurochan001/kirima-meta/pull/9) で、`manifest.toml` に両検査器と共通テストをコミット固定で登録し、共通テストの依存に両検査器と kirimasim を指定した。
+- [ ] slang の固定版を kirimasim とそろえるかを決める。この検査器は `1340a98f`、2026年12月24日の kirimasim の `main` は `56f69139` を固定している。違いは kirima-meta の[固定している版の一覧](https://github.com/kurochan001/kirima-meta/blob/main/docs/repositories.md#各リポジトリが固定している版)に記録している。
 
 ### P1.3　時間予算、未達の理由、信号表（N1）
 
