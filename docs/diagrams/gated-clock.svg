@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="470" viewBox="0 0 960 470">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">Edges of a gated clock</title>
+  <desc id="desc">Waveforms of four cycles of the clock clk. en rises in the middle of the high phase of the first cycle and falls in the middle of the high phase of the third one. clk &amp; en has an additional rising edge in the middle of the first cycle, and its pulse in the third cycle ends early. The latch held passes en on only while clk is 0. So it becomes 1 when clk falls in the first cycle and stays 1 until clk falls in the third cycle. g = clk &amp; held rises only with clk in the second and third cycle. q flips at each rising edge of g and is 1 at sample 2 and 0 at sample 3. The values at samples 0 to 3 are 0, 1, 1, 0 for en and 0, 0, 1, 0 for q.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="468" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">Edges of a gated clock</text>
+  <text x="32" y="74" class="note">always_latch if (!clk) held = en;  assign g = clk &amp; held;  always_ff @(posedge g) q &lt;= !q;</text>
+  <text x="32" y="94" class="note">With the latch, g rises only at those edges of clk at which en is 1.</text>
+  <text x="230" y="126" class="small middle">Sample 0</text>
+  <path d="M230 138 V436" class="grid"/>
+  <text x="410" y="126" class="small middle">Sample 1</text>
+  <path d="M410 138 V436" class="grid"/>
+  <text x="590" y="126" class="small middle">Sample 2</text>
+  <path d="M590 138 V436" class="grid"/>
+  <text x="770" y="126" class="small middle">Sample 3</text>
+  <path d="M770 138 V436" class="grid"/>
+  <text x="140" y="170" class="step end mono">clk</text>
+  <path d="M165 176 H230 V150 H320 V176 H410 V150 H500 V176 H590 V150 H680 V176 H770 V150 H860 V176 H925" class="wave"/>
+  <text x="140" y="214" class="step end mono">en</text>
+  <path d="M165 220 H275 V194 H635 V220 H925" class="wave"/>
+  <rect x="250" y="234" width="95" height="40" rx="4" class="band"/>
+  <rect x="610" y="234" width="95" height="40" rx="4" class="band"/>
+  <text x="140" y="258" class="step end mono">clk &amp; en</text>
+  <path d="M165 264 H275 V238 H320 V264 H410 V238 H500 V264 H590 V238 H635 V264 H925" class="wave"/>
+  <text x="140" y="302" class="step end mono">held</text>
+  <path d="M165 308 H320 V282 H680 V308 H925" class="wave"/>
+  <text x="140" y="346" class="step end mono">g</text>
+  <path d="M165 352 H410 V326 H500 V352 H590 V326 H680 V352 H925" class="wave"/>
+  <text x="140" y="390" class="step end mono">q</text>
+  <path d="M165 396 H414 V370 H594 V396 H925" class="wave"/>
+  <circle cx="410" cy="339" r="4.5" fill="#2f5f99"/>
+  <circle cx="590" cy="339" r="4.5" fill="#2f5f99"/>
+  <path d="M32 412 H928" class="grid"/>
+  <text x="140" y="430" class="code end">Values: en, q</text>
+  <text x="230" y="430" class="code middle">0, 0</text>
+  <text x="410" y="430" class="code middle">1, 0</text>
+  <text x="590" y="430" class="code middle">1, 1</text>
+  <text x="770" y="430" class="code middle">0, 0</text>
+  <text x="32" y="456" class="small">Colored: without a latch, a change of en while clk is 1 makes an additional edge or a short pulse.</text>
+</svg>

@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <slang/ast/ASTVisitor.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
+#include <slang/ast/expressions/ConversionExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
+#include <slang/ast/expressions/OperatorExpressions.h>
+#include <slang/ast/statements/ConditionalStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
@@ -74,13 +77,58 @@ string Hierarchy::label(const Symbol &symbol) const {
 }
 
 std::optional<std::size_t> Hierarchy::clockOf(const Symbol &symbol) const {
-    const auto &found = signal(symbol);
-    const auto it = aliases.find(&found);
-    if (it == aliases.end() && !inputs.contains(&found)) return std::nullopt;
-    const auto clock = std::ranges::find(
-        clocks, it == aliases.end() ? found.name : std::string_view(it->second), &Clock::name);
-    if (clock == clocks.end()) return std::nullopt;
-    return clock - clocks.begin();
+    const auto it = ticks.find(&signal(symbol));
+    return it == ticks.end() ? std::nullopt : std::optional(it->second);
+}
+
+std::size_t Hierarchy::inputOf(std::size_t clock) const {
+    for (auto it = gates.find(clock); it != gates.end(); it = gates.find(clock))
+        clock = it->second.source;
+    return clock;
+}
+
+bool Hierarchy::isLogicOfClock(const Expression &expr) const {
+    return std::ranges::any_of(gates, [&](const auto &gate) { return gate.second.logic == &expr; });
+}
+
+// The operands that all have to have a certain value so that the whole expression has it.
+static void split(const Expression &expr, bool value, std::vector<Term> &terms) {
+    auto isBit = [](const Expression &e) { return e.type->getBitWidth() == 1; };
+    if (auto c = expr.as_if<ConversionExpression>(); c && isBit(expr) && isBit(c->operand()))
+        return split(c->operand(), value, terms);
+    if (auto u = expr.as_if<UnaryExpression>();
+        u && isBit(u->operand()) &&
+        (u->op == UnaryOperator::LogicalNot || u->op == UnaryOperator::BitwiseNot))
+        return split(u->operand(), !value, terms);
+    if (auto b = expr.as_if<BinaryExpression>(); b && isBit(b->left()) && isBit(b->right())) {
+        const bool both = value ? b->op == BinaryOperator::LogicalAnd ||
+                                      b->op == BinaryOperator::BinaryAnd
+                                : b->op == BinaryOperator::LogicalOr ||
+                                      b->op == BinaryOperator::BinaryOr;
+        if (both) {
+            split(b->left(), value, terms);
+            return split(b->right(), value, terms);
+        }
+    }
+    terms.push_back({&expr, value});
+}
+
+std::optional<Latch> latchOf(const ProceduralBlockSymbol &block) {
+    auto body = &block.getBody();
+    if (auto timed = body->as_if<TimedStatement>()) body = &timed->stmt;
+    while (auto inner = body->as_if<BlockStatement>()) {
+        if (inner->blockKind != StatementBlockKind::Sequential) return std::nullopt;
+        body = &inner->body;
+    }
+    auto branch = body->as_if<ConditionalStatement>();
+    if (!branch || branch->ifFalse || branch->conditions.size() != 1 ||
+        branch->conditions[0].pattern)
+        return std::nullopt;
+    std::vector<Term> terms;
+    split(*branch->conditions[0].expr, true, terms);
+    auto signal = terms.size() == 1 ? terms[0].expr->as_if<ValueExpressionBase>() : nullptr;
+    if (!signal || signal->type->getBitWidth() != 1) return std::nullopt;
+    return Latch{&signal->symbol, terms[0].value, &branch->ifTrue};
 }
 
 namespace {
@@ -103,6 +151,8 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     std::optional<std::size_t> process;
     // The signal that a port or a wire passes on, such as that of the parent for an input.
     std::map<const Symbol *, const Symbol *> outer;
+    // The logic that drives any other wire or port of one bit.
+    std::map<const Symbol *, const Expression *> logic;
 
     void add(const SignalEventControl &event, Control &control) {
         if (event.edge != EdgeKind::PosEdge && event.edge != EdgeKind::NegEdge) return;
@@ -112,9 +162,11 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
             control.other = event.expr.sourceRange;
     }
     void passes(const Symbol &to, const Expression &from) {
-        auto value = from.as_if<ValueExpressionBase>();
-        if (value && from.type->getBitWidth() == 1 && isPlain(to))
+        if (from.type->getBitWidth() != 1 || !isPlain(to)) return;
+        if (auto value = from.as_if<ValueExpressionBase>())
             outer.emplace(&to, &value->symbol);
+        else
+            logic.emplace(&to, &from);
     }
     // A net with another type or strength can have another value than its driver.
     static bool isPlain(const Symbol &symbol) {
@@ -199,7 +251,82 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         return result.size() == 1 ? *result.begin() : nullptr;
     }
 };
+
+// The inputs that are clocks and the gated clocks that logic makes from them.
+struct ClockTree {
+    struct Input {
+        const Symbol *symbol;
+        bool rises = false, falls = false;
+    };
+    struct Gated {
+        const Symbol *symbol, *source;
+        // The edges of the gated clock and of its source.
+        bool rising, sourceRises;
+        std::vector<Term> enables;
+        const Expression *logic;
+    };
+    const Events &events;
+    const std::set<const Symbol *> &inputs;
+    std::vector<Input> found = {};
+    std::vector<Gated> gated = {};
+
+    // The operands of the logic behind a signal, or nothing if it is no such wire.
+    std::vector<Term> termsOf(const Symbol *symbol, bool value) const {
+        std::vector<Term> terms;
+        if (auto it = events.logic.find(symbol); it != events.logic.end())
+            split(*it->second, value, terms);
+        return terms;
+    }
+
+    // Whether an edge of the signal can be that of an input.
+    bool follows(const Term &term, std::set<const Symbol *> &seen) const {
+        auto value = term.expr->as_if<ValueExpressionBase>();
+        if (!value) return false;
+        const auto symbol = events.outermost(&value->symbol);
+        if (inputs.contains(symbol)) return true;
+        return seen.insert(symbol).second &&
+               std::ranges::any_of(termsOf(symbol, term.value),
+                                   [&](const Term &next) { return follows(next, seen); });
+    }
+
+    void add(const Symbol *symbol, bool rising) {
+        symbol = events.outermost(symbol);
+        if (inputs.contains(symbol)) {
+            auto it = std::ranges::find(found, symbol, &Input::symbol);
+            if (it == found.end()) it = found.insert(found.end(), {symbol});
+            (rising ? it->rises : it->falls) = true;
+            return;
+        }
+        if (std::ranges::contains(gated, symbol, &Gated::symbol)) return;
+        auto isClock = [&](const Term &term) {
+            std::set<const Symbol *> seen{symbol};
+            return follows(term, seen);
+        };
+        std::vector<Term> enables;
+        std::vector<Term> clocks;
+        for (const auto &term : termsOf(symbol, rising))
+            (isClock(term) ? clocks : enables).push_back(term);
+        // The path starts with the name of the top module.
+        const auto path = symbol->getHierarchicalPath();
+        const auto name = path.substr(path.find('.') + 1);
+        // At its other edge the gate already takes the next enable.
+        require(!clocks.empty() || std::ranges::none_of(termsOf(symbol, !rising), isClock),
+                "only @(" + string(rising ? "negedge " : "posedge ") + name + ") is supported");
+        require(!clocks.empty(), "expected an input of the top module as a clock: " + name);
+        const auto logic = events.logic.at(symbol);
+        Place place(logic->sourceRange);
+        require(clocks.size() == 1, needsLatch(name));
+        const auto source = &clocks[0].expr->as<ValueExpressionBase>().symbol;
+        add(source, clocks[0].value);
+        gated.push_back({symbol, events.outermost(source), rising, clocks[0].value,
+                         std::move(enables), logic});
+    }
+};
 } // namespace
+
+string needsLatch(const string &clock) {
+    return "expected a latch that holds the enable of the gated clock " + clock;
+}
 
 // A single clock is the input that appears in every event with an edge. An asynchronous reset
 // can do so as well, but its processes also read its value. Without such an input each process
@@ -221,15 +348,20 @@ void Hierarchy::findClock(const Scope &top) {
         for (const auto &control : events.controls)
             for (auto symbol : control.read)
                 common.erase(events.outermost(symbol));
-    std::vector<const Symbol *> found;
+    ClockTree tree{events, inputs};
+    auto use = [&](const Symbol *symbol) {
+        for (const auto &control : events.controls)
+            for (const auto &event : control.events)
+                if (events.outermost(event.signal) == symbol) tree.add(symbol, event.rising);
+    };
     if (auto it = named(common); it != common.end()) {
-        found = {*it};
+        use(*it);
     } else if (common.size() == 1 && !events.controls.empty()) {
-        found = {*common.begin()};
+        use(*common.begin());
     } else if (events.controls.empty()) {
         it = named(inputs);
         require(it != inputs.end(), "missing input clk");
-        found = {*it};
+        tree.add(*it, true);
     } else {
         require(common.empty(), "expected one input as the clock of all processes and properties");
         for (const auto &control : events.controls) {
@@ -239,25 +371,40 @@ void Hierarchy::findClock(const Scope &top) {
             require(!isOther, "expected a signal");
             require(!control.events.empty(), "expected posedge or negedge of a clock");
             require(symbol, "expected a clock and one asynchronous reset");
-            // The path starts with the name of the top module.
-            const auto path = symbol->getHierarchicalPath();
-            require(inputs.contains(symbol), "expected an input of the top module as a clock: " +
-                                                 path.substr(path.find('.') + 1));
-            if (!std::ranges::contains(found, symbol)) found.push_back(symbol);
+            use(symbol);
         }
     }
-    for (auto symbol : found) {
-        bool falls = false, rises = false;
-        for (const auto &control : events.controls)
-            for (const auto &event : control.events)
-                if (events.outermost(event.signal) == symbol) (event.rising ? rises : falls) = true;
+    std::ranges::sort(tree.found, {}, [](const auto &input) { return input.symbol->name; });
+    for (const auto &[symbol, rises, falls] : tree.found) {
+        ticks.emplace(symbol, clocks.size());
         clocks.push_back({string(symbol->name), rises || !falls});
     }
-    std::ranges::sort(clocks, {}, &Clock::name);
+    for (auto &[symbol, source, rising, sourceRises, enables, logic] : tree.gated) {
+        Place place(logic->sourceRange);
+        const auto from = ticks.at(source);
+        require(clocks[from].rising == sourceRises, "expected one edge of the clock " +
+                                                        string(source->name));
+        gates.emplace(clocks.size(), Gate{from, std::move(enables), logic});
+        ticks.emplace(symbol, clocks.size());
+        clocks.push_back({"", rising});
+    }
     // Another driver of such a wire is rejected later, because a clock cannot be assigned.
     for (const auto &[symbol, from] : events.outer)
-        if (auto outer = events.outermost(symbol); std::ranges::contains(found, outer))
-            aliases.emplace(symbol, outer->name);
+        if (auto it = ticks.find(events.outermost(symbol)); it != ticks.end())
+            ticks.emplace(symbol, it->second);
+    // A gated clock has the shortest of its names, such as that of the wire behind an output.
+    for (const auto &[symbol, clock] : ticks) {
+        if (!gates.contains(clock)) continue;
+        const auto path = symbol->getHierarchicalPath();
+        const auto name = path.substr(path.find('.') + 1);
+        auto order = [](const string &text) {
+            return std::tuple(std::ranges::count(text, '.'), text.size(), text);
+        };
+        auto &best = clocks[clock].name;
+        if (best.empty() || order(name) < order(best)) best = name;
+    }
+    for (const auto &[symbol, clock] : ticks)
+        aliases.emplace(symbol, clocks[clock].name);
 }
 
 static void checkPort(const PortSymbol &p) {
@@ -298,11 +445,10 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         Place connected(e->sourceRange);
         if (p->direction == ArgumentDirection::In) {
             auto n = e->as_if<ValueExpressionBase>();
-            const auto clock = n ? clockOf(n->symbol) : std::nullopt;
-            if (clock || p->name == "clk") {
-                require(clock && p->getType().getBitWidth() == 1,
-                        "child clock must be connected to " +
-                            (clocks.size() == 1 ? clocks.front().name : "a clock"));
+            // Every signal in an event is a clock or a reset, so any other port is data.
+            if (const auto clock = clockOf(n ? n->symbol : *p->internalSymbol)) {
+                require(p->getType().getBitWidth() == 1, "expected a clock port of one bit");
+                ticks.emplace(p->internalSymbol, *clock);
                 aliases.emplace(p->internalSymbol, clocks[*clock].name);
                 inputs.insert(p->internalSymbol);
             } else {

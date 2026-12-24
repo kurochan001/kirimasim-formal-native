@@ -191,7 +191,12 @@ def event_list_forms(exe):
           "the event list of the block lacks u")
     fails("always @(a or posedge a) y = a;", "only @(posedge a) is supported")
     fails("always @(a iff d[0]) y = a;", "only @(posedge clk) is supported")
-    fails("always @(a or d) if (a) y = d[0];", "incomplete combinational assignment to y")
+    # Only a design that reads a latch needs its value.
+    latch = "always @(a or d) if (a) y = d[0];"
+    rejection(exe, head + latch + tail.format("y == a"), "incomplete combinational assignment to y")
+    safe(latch, "a == a")
+    fails("always @(a or d) if (a) begin y = d[0]; k: assert (d[1]); end",
+          "expected a latch that is open until the edge of a clock")
     fails("function logic f(input logic v); return v ^ d[0]; endfunction always @(a) y = f(a);",
           "a function may use only its arguments and its own variables: d")
     words = "logic q [2]; always_ff @(posedge clk) begin q[0] <= a; q[1] <= a; end "

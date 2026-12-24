@@ -265,10 +265,18 @@ struct CombinationalCycle : std::invalid_argument {
         : std::invalid_argument("combinational cycle"), signal(std::move(signal)) {}
 };
 
-// An input of the top module, and the edge that all of its processes and properties use.
+// An input of the top module, or a clock that a gate makes from another one, and the edge that
+// all of its processes and properties use.
 struct Clock {
     std::string name = "clk";
     bool rising = true;
+    // A gated clock has an edge at those of an input, given by its position, at which the
+    // condition holds.
+    struct Gate {
+        std::size_t input;
+        ExprId enable;
+    };
+    std::optional<Gate> gate = std::nullopt;
 };
 
 // A register that the checker adds. It starts at 0 and takes the value of "next" at each edge of
@@ -289,9 +297,16 @@ struct Model {
     std::string top;
     // A single clock is no input of the model, because each sample is one of its edges. With
     // several clocks each sample is an edge of at least one, and an input with the name of the
-    // clock tells whether it has one. See separateClocks.
+    // clock tells whether it has one. See separateClocks. Gated clocks follow all inputs. Only
+    // properties refer to them, because the updates have the condition of the gate as well.
     std::vector<Clock> clocks;
-    bool hasSeveralClocks() const { return clocks.size() > 1; }
+    bool hasSeveralClocks() const { return clocks.size() > 1 && !clocks[1].gate; }
+    bool isGated(const Property &p) const { return clocks.at(p.clock).gate.has_value(); }
+    // Whether each sample is an edge of the clock of every property.
+    bool looksAtEverySample() const {
+        return !hasSeveralClocks() &&
+               std::ranges::none_of(properties, [&](const auto &p) { return isGated(p); });
+    }
     std::map<std::string, BitType> inputs, states;
     // The dimensions of a signal with several of them, from the left. "width" is the number
     // of bits that an index selects.

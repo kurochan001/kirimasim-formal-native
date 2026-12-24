@@ -411,13 +411,27 @@ The [new test](../tests/x_literals.py) gives a second version of each random des
 - `|=>`, `##1` and `$past` follow the edges of the clock of the property. Any number of samples can lie between two of them, so added registers carry each attempt from one edge to the next, as in the proofs of assertions without an upper bound.
 - `--k-induct` and `--find-invariant` work as before. `--induct` and `--antecedents` still need one clock.
 - The report has the entry `clocks`, and each clock appears in `trace`. The [replay tool](../tools/replay.py) raises the clocks in the same order. Reports for one clock stay the same.
-- Metastability is not modeled. A clock made by logic or by a register is still rejected.
+- Metastability is not modeled. A clock made by logic or by a register was still rejected.
 
 The comparison with an event simulator found one behavior that the first version missed. If only the first value of a register makes an asynchronous reset active, there is no edge, and a register of another clock without a first value keeps any value until its own clock has an edge. The checker now rejects this form if there are several clocks.
 
 In the survey of public designs, 133 modules had stopped at their clocks. 106 of them are now accepted. The others have a clock that is no input of the top (5), an unsupported form of reset (4) or one of several rarer reasons. Random goals were attached to registers of the accepted modules. 408 witnesses were replayed in the simulator without a difference.
 
 The [new test](../tests/several_clocks.py) compares random designs with two or three clocks with the event simulator for every order of the edges. All verdicts and samples agreed on 240 designs in bounded checks and on 240 in proofs. It also gives the designs of ten other tests a second clock, which may not change any result. Of 43 kinds of deliberate errors the tests detected 40. The other three change no verdict: two repeat what another place already does, and one only makes the search slower.
+
+**Gated clocks, 2026-12-25.** Large designs stop the clock of a block while it has nothing to do. The checker now accepts such a clock if logic or a cell makes it from an input with a latch that holds the enable. This is the second step of D10. [FAQ Q37](faq.md#q37-how-does-the-checker-treat-a-gated-clock) shows an example and lists the forms.
+
+- A gated clock is not a new clock. It has an edge exactly when its source has one and the enable is true just before. A process on it becomes a process on the source with one more condition, so nothing has to be assumed about the order of the two.
+- The latch is read as combinational logic. This is right only for reads at the edges of its own clock, so any other read of it is rejected. Without a latch, or with an enable that can change while the clock is active, the gated clock could have edges between two samples. These forms are rejected as well.
+- An asynchronous reset works while the clock is stopped. Gates can follow each other, and inverters can lie between them.
+- `--k-induct` and `--find-invariant` work as before. `--induct` and `--antecedents` need one clock without a gate. A gated clock does not appear in the report.
+- A port of a child with the name `clk` had to be connected to a clock. This rule is gone, because the events already show which signals are clocks.
+
+A gated clock that is one bit of a vector is still rejected, and so are clocks from a register or a multiplexer.
+
+The survey of public designs turns gating off where it can. For this change, 108 modules of three public processor cores were read again with their real gating cells. The checker accepted 4 of them before and 66 now. Of the other 42, 21 use one bit of a vector as a clock. Random goals were attached to registers of the accepted modules. 321 witnesses from 54 modules were replayed in the simulator with the same cells and without a difference. In the survey itself, 948 of 1,054 modules are accepted instead of 946, and none is lost.
+
+The [new test](../tests/gated_clocks.py) puts random gates, cells and inverters between the clocks and the processes, and compares the designs with the event simulator. All verdicts and samples agreed on 240 designs in bounded checks and on 240 in proofs. It also puts the designs of ten other tests behind a gate that is always open, behind a free gate and behind two inverters, which may not change any result. Of 51 kinds of deliberate errors the tests detected 49. The other two change no verdict, because another place already does the same.
 
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
@@ -658,7 +672,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
-| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs are implemented |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs and gated clocks are implemented |
 
 ## 8. Risks and mitigations
 

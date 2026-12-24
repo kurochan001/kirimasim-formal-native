@@ -260,6 +260,8 @@ class Builder {
     void build() {
         for (auto &p : model.properties) {
             const auto attempts = p.attempts();
+            // An ungated clock that is the only input has an edge at every sample.
+            if (!ticks.empty() && !model.hasSeveralClocks() && !model.isGated(p)) continue;
             const bool whole =
                 !ticks.empty() || (p.kind == Property::Assume && p.isDelayed());
             if (!whole && std::ranges::none_of(attempts, &Property::open)) continue;
@@ -288,11 +290,24 @@ class Builder {
 void addHelpers(Model &model) { Builder(model, {}).build(); }
 
 void separateClocks(Model &model) {
-    if (!model.hasSeveralClocks()) return;
+    if (model.looksAtEverySample()) return;
+    const bool several = model.hasSeveralClocks();
     std::vector<ExprId> ticks;
     for (const auto &clock : model.clocks) {
-        model.inputs.emplace(clock.name, bit);
-        ticks.push_back(model.add(bit, clock.name));
+        if (clock.gate) {
+            const auto [input, enable] = *clock.gate;
+            ticks.push_back(several ? model.add(bit, Binary{Binary::And, ticks[input], enable})
+                                    : enable);
+        } else if (several) {
+            model.inputs.emplace(clock.name, bit);
+            ticks.push_back(model.add(bit, clock.name));
+        } else {
+            ticks.push_back(model.add(bit, true));
+        }
+    }
+    if (!several) {
+        Builder(model, ticks).build();
+        return;
     }
     auto limit = [&](Update &update) {
         update.guard = model.add(bit, Binary{Binary::And, ticks[update.clock], update.guard});
@@ -304,8 +319,8 @@ void separateClocks(Model &model) {
     Builder(model, ticks).build();
     // Nothing happens at a sample without an edge. This assumption has no label.
     auto some = ticks.front();
-    for (auto tick : ticks | std::views::drop(1))
-        some = model.add(bit, Binary{Binary::Or, some, tick});
+    for (std::size_t i = 1; i < ticks.size(); ++i)
+        if (!model.clocks[i].gate) some = model.add(bit, Binary{Binary::Or, some, ticks[i]});
     model.properties.push_back({Property::Assume, "", {}, {{0, some}}});
 }
 } // namespace native

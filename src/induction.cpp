@@ -119,7 +119,8 @@ Candidate candidate(Model &model, std::string_view label,
     auto target = std::ranges::find(model.properties, label, &Property::id);
     if (target == model.properties.end() || target->kind == Property::Assume)
         throw std::invalid_argument("expected an assert or cover label");
-    if (model.hasSeveralClocks()) throw std::invalid_argument("induction requires a single clock");
+    if (!model.looksAtEverySample())
+        throw std::invalid_argument("induction requires a single clock without a gate");
     if (auto p = model.delayedAssumption()) p->reject("induction requires same-cycle assumptions");
     if (auto p = model.disabled()) p->reject("induction does not support disable iff");
     if (!model.resets.empty())
