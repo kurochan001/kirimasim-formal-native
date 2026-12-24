@@ -26,6 +26,7 @@ class Words {
   public:
     // The words in the order of the variable indices, the last of which changes first.
     std::vector<std::string> names;
+    Access access;
 
     static std::string name(const std::string &base, int index);
     static Words indexed(const Model &model, const std::string &base,
@@ -47,7 +48,6 @@ class Words {
         // How many words follow each other with the same index.
         std::size_t stride = 1;
     };
-    std::string memory;
     BitType type;
     std::vector<Choice> choices;
 

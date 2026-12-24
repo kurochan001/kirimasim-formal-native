@@ -51,6 +51,17 @@ The proofs ask questions of their own. Most of them need only a part of the desi
 | `initiation`, `closure` and `exclusion` | The whole design, so that an error in the choice of a part cannot confirm itself |
 | Paths without an end | What the assumptions depend on, and the parts of the invariant that share a signal with it |
 
+## Memories
+
+The `Model` has a register for each word of a memory. The bounded search does not use them if it can follow the accesses instead. It compares the address of a read with those of all earlier writes and takes the data of the last one that matches. If there is none, the word still has its first value, which is a function of the address. The number of words then hardly matters.
+
+| | A register for each word | Following the accesses |
+|---|---|---|
+| Used by | Proofs, the check of a complete witness, memories that are copied as a whole, reset by a loop, or read by a `disable iff` | All other memories in the bounded search |
+| Grows with | Number of words × depth | Reads × writes × depth² |
+
+A hit found in this way is checked with the registers, like every other. A [test](../tests/accesses.py) compares both ways on random designs.
+
 ## Source files
 
 | File | Role |

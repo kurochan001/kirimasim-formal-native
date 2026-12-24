@@ -154,6 +154,8 @@ struct Reader {
     // The declared ranges of each memory, the leftmost one first, and the arrays that only
     // combinational logic may assign because they are too large.
     std::map<string, std::vector<slang::ConstantRange>> memories;
+    // How many updates of words follow from the recorded writes to a memory.
+    std::map<string, std::size_t> followed;
     std::set<string> wireArrays;
     // The bits of each signal that one assignment or one block drives.
     using Drives = std::map<string, std::vector<bool>>;
@@ -2521,6 +2523,75 @@ struct Reader {
         }
     }
 
+    // Record a write to a memory with its indices, in addition to those to its words.
+    void follow(const frontend::Words &words, const Destination &dest, ExprId guard,
+                ExprId value) {
+        if (words.names.empty()) return;
+        const auto start = model.updates.size();
+        for (const auto &place : dest.parts)
+            write(words.names.front(), place, guard, value);
+        auto &writes = model.memories[words.access.memory].writes;
+        for (auto &update : model.updates | std::views::drop(start)) {
+            update.state = words.access.memory;
+            writes.push_back({words.access, std::move(update)});
+        }
+        model.updates.erase(model.updates.begin() + static_cast<std::ptrdiff_t>(start),
+                            model.updates.end());
+    }
+
+    // The accesses can stand for the words of a memory only if nothing else touches these.
+    void keepAccesses() {
+        std::map<string, string> owners;
+        for (auto &[name, memory] : model.memories) {
+            memory.words = {name};
+            for (const auto &range : memories.at(name)) {
+                memory.ranges.emplace_back(range.lower(), range.upper());
+                std::vector<string> next;
+                for (const auto &prefix : memory.words)
+                    for (int i = range.lower(); i <= range.upper(); ++i)
+                        next.push_back(frontend::Words::name(prefix, i));
+                memory.words = std::move(next);
+            }
+            for (const auto &word : memory.words)
+                owners.emplace(word, name);
+        }
+        auto drop = [&](const string &word) {
+            if (auto owner = owners.find(word); owner != owners.end())
+                model.memories.erase(owner->second);
+        };
+        for (const auto &update : model.updates)
+            if (auto owner = owners.find(update.state); owner != owners.end())
+                --followed.at(owner->second);
+        for (const auto &[name, left] : followed)
+            if (left) model.memories.erase(name);
+        for (const auto &reset : model.resets) {
+            for (const auto &source : reset.sources)
+                drop(source.signal);
+            for (const auto &update : reset.updates)
+                drop(update.state);
+        }
+        // Such a condition also counts between two samples, with values that no sample shows.
+        for (const auto &p : model.properties)
+            for (auto attempt : p.attempts())
+                if (attempt->disable)
+                    for (const auto &state : model.statesOf(*attempt->disable))
+                        drop(state);
+        // All words start with the same value or with any.
+        std::erase_if(model.memories, [&](const auto &item) {
+            std::set<std::optional<std::vector<bool>>> values;
+            for (const auto &word : item.second.words) {
+                std::optional<std::vector<bool>> value;
+                if (auto start = model.initial.find(word); start != model.initial.end()) {
+                    value = model.constantBits(start->second);
+                    if (!value) return true;
+                }
+                values.insert(std::move(value));
+                if (values.size() > 1) return true;
+            }
+            return false;
+        });
+    }
+
     // Every right-hand side sees the registers before the edge. Later assignments override
     // earlier ones only under their guard.
     void nonblocking(const AssignmentExpression &a) {
@@ -2548,8 +2619,11 @@ struct Reader {
             };
             if (memoryOf(dest.base)) {
                 auto words = memory(dest.base, false);
+                follow(words, dest, guard, value);
+                const auto start = model.updates.size();
                 for (unsigned j = 0; j < words.names.size(); ++j)
                     put(words.names[j], words.enable(model, guard, j));
+                followed[words.access.memory] += model.updates.size() - start;
             } else if (isMemory(dest.base)) {
                 eachWord(nameOf(dest.base, true), dest, [&](const string &word, const Part &place) {
                     write(word, place, guard, value);
@@ -3384,6 +3458,7 @@ struct Reader {
             model.states.erase(name);
             model.storage.erase(name);
         }
+        keepAccesses();
     }
 };
 } // namespace

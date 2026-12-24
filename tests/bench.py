@@ -227,6 +227,29 @@ endmodule
 """
 
 
+def ram(words):
+    """What is read is what was written last, for any address."""
+    index = f"logic [{words.bit_length() - 2}:0]"
+    return f"""module ram(input logic clk, we, input {index} a, b, input logic [31:0] d);
+  logic [31:0] mem [{words}], q, last;
+  {index} at;
+  logic seen = 0;
+  always_ff @(posedge clk) begin
+    if (we) mem[a] <= d;
+    q <= mem[b];
+    if (we) begin
+      last <= d;
+      at <= a;
+      seen <= 1;
+    end
+  end
+  keeps: assert property (@(posedge clk) seen && b == at |=> q == $past(last));
+  two: cover property (@(posedge clk) we && d == 7 ##1 we && a != at && d == 9
+    ##1 !we && b == $past(a, 2) ##1 q == 7);
+endmodule
+"""
+
+
 def bounded(name, source, top, depth, hits=(), quick=False):
     """All goals are safe or covered except those in hits."""
     labels = re.findall(r"^  (\w+): (assert|cover) property", source, re.M)
@@ -275,6 +298,8 @@ def cases():
     for words in (256, 4096):
         yield bounded(f"buffer {words}", buffer(words), "buffer", 12, {"five": 5, "eight": 8},
                       words == 256)
+    for words in (16, 1024):
+        yield bounded(f"ram {words}", ram(words), "ram", 12, {"two": 3}, words == 16)
     for n, k in ((8, 2), (32, 2), (32, 8)):
         yield k_induct(f"arbiter {n}", arbiter(n), "arbiter", k, ["one", "asked", "busy"], n == 8)
     # Many assertions that hold together, each about a small part of the design.

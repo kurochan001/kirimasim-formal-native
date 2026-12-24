@@ -29,7 +29,7 @@ struct Group {
     std::vector<const Target *> open;
 
     Group(const Model &model, const Cone &cone, const Queries &other)
-        : cone(cone), encoder(model, other.solver.ctx(), &cone), queries(other) {}
+        : cone(cone), encoder(model, other.solver.ctx(), &cone, true), queries(other) {}
 
     // Extend the paths to a sample, including its assumptions.
     void reach(int t) {

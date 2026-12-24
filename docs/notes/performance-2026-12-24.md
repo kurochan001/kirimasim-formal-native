@@ -4,7 +4,7 @@
 
 The bounded search no longer puts all goals into one solver. It also asks its questions in another way. This record compares `877edc7` with the version after the change. The [record of 2026-12-23](performance-2026-12-23.md) explains how to measure and what the circuits are for.
 
-**27 bounded checks took 8 s of CPU time instead of 44 s.** Most of them need 3 to 24 times fewer instructions. `pipeline` and the smallest cases stay about the same. Five of the seven proofs need 3 to 21 % fewer. The two shortest, below 0.5 × 10⁹, need 1 and 5 % more. A [second change](#proofs-over-parts-of-the-design) then made the proofs faster, and a [third one](#witnesses-without-a-search) the witnesses.
+**27 bounded checks took 8 s of CPU time instead of 44 s.** Most of them need 3 to 24 times fewer instructions. `pipeline` and the smallest cases stay about the same. Five of the seven proofs need 3 to 21 % fewer. The two shortest, below 0.5 × 10⁹, need 1 and 5 % more. A [second change](#proofs-over-parts-of-the-design) then made the proofs faster, a [third one](#witnesses-without-a-search) the witnesses and a [fourth one](#following-the-accesses-to-a-memory) the bounded checks of memories.
 
 ## What changed
 
@@ -129,8 +129,28 @@ In a third change the checker itself chooses the values that a goal does not nee
 
 The other 23 bounded checks changed by at most 15 % and the proofs by less than 1 %. `buffer` is new in the benchmarks. Z3 first removes all known values and equations and then has little left to solve. Without the step for equations the time grew with the square of the number of words.
 
+## Following the accesses to a memory
+
+In a fourth change the bounded search compares the address of each read with those of the earlier writes, instead of having a variable for each word. The [plan](../development-plan.md#p3-arrays-reset-sva-counterexample-replay) explains when. The table compares it with `4559f7f`.
+
+| Case | Before, 10⁹ instr. | After | Factor |
+|---|---:|---:|---:|
+| `pipeline 8x16 @12` | 20.1 | 0.30 | 67 |
+| `pipeline 8x8 @16` | 10.6 | 0.52 | 20 |
+| `pipeline 8x8 @12` | 5.22 | 0.30 | 17 |
+| `pipeline 4x8 @12` | 2.01 | 0.14 | 15 |
+| `ram 16 @12` | 3.30 | 0.22 | 15 |
+| `ram 1024 @12` | `INCONCLUSIVE` | 0.69 | – |
+| `fifo 4x32 @10` | 2.18 | 1.23 | 1.8 |
+| `fifo 4x8 @12` | 3.12 | 2.58 | 1.2 |
+| `queues 4 @10` | 1.44 | 1.29 | 1.1 |
+| `queues 16 @8` | 4.59 | 4.18 | 1.1 |
+| `fifo 4x8 @8` | 0.50 | 0.53 | 0.9 |
+
+The other cases changed by at most 5 %. `ram` is new in the benchmarks. The work now grows with the number of reads and writes and with the depth, not with the number of words. Even so, four and sixteen words were never slower at depths of 32 to 256, so there is no lower limit on the number of words. At depth 256 the process can use more memory than before, 290 to 370 MiB in these tests.
+
 ## What limits the speed now
 
 - **Depth.** `fifo 4x8` takes about 2.5 times as much for two more samples. Before it was 3.5 to 4.4 times.
-- **Arithmetic on data.** In `pipeline` one sum over the data takes nearly all of the time. Neither groups nor questions change that.
+- **Arithmetic on data.** A sum or a product over free data is hard for the solver. `pipeline` was the example here until the [fourth change](#following-the-accesses-to-a-memory). Its stages are arrays with constant indices, and each word had variables of its own at each sample. Now a read is replaced by the data that was written, so both sides of the comparison are sums of the same inputs.
 - **More than 32 independent groups.** Further ones share the solvers. 256 counters took 49 × 10⁹ instructions together, but eight runs with 32 of them only 13.

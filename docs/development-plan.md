@@ -377,6 +377,21 @@ In a survey of 2,218 modules of public designs, 64 had been rejected only becaus
 
 The replay tool now takes the name of a memory, as in `--deposit mem`, instead of one option for each word.
 
+**Following the accesses to a memory, 2026-12-24.** The bounded search no longer has a variable for each word of a memory. A read takes the data of the last earlier write with the same address. If there is none, it takes the first value of the word, which is a function of the address. The [architecture page](architecture.md#memories) compares both ways. This works because sample 0 is the initial state, so every write since then is known. A proof looks at a step from any state and still uses the words, and so does the check of each complete witness.
+
+| Goals about written data, 32 bits | Depth | Words | Accesses |
+|---|---:|---|---|
+| 64 words | 6 | 1.0 s | 0.01 s |
+| 64 words | 12 | One of two `INCONCLUSIVE` after 4.7 s | 0.03 s |
+| 1,024 words | 12 | Both `INCONCLUSIVE` after 4.1 s, 260 MiB | 0.07 s, 48 MiB |
+| 16,384 words | 12 | Both `INCONCLUSIVE` | 1.1 s, 391 MiB |
+
+Times are CPU times with the default limits. One goal says that a read returns what was written last, the other covers a read of an older write. Of the [benchmarks](notes/performance-2026-12-24.md#following-the-accesses-to-a-memory), `pipeline` needs 15 to 67 times fewer instructions.
+
+- The search uses the words if something else than a clocked assignment to an element touches them. This is so if the memory is copied as a whole, belongs to an asynchronous reset, is read by a `disable iff`, or has different first values. More than eight writes after unrolling the loops also lead there, because the work grows with their number.
+- The [test](../tests/accesses.py) compares both ways on random designs. A second version of each design has an assertion that always holds and reads the memory in its `disable iff`, so the checker uses the words. Verdicts and samples must be the same. The test found two crashes in the first version of this change, a memory that no write can reach and a read that never selects a word. The [test of older forms](../tests/styles.py) found a third one, an array of which the design uses only one word.
+- Of 26 kinds of deliberate errors the tests detected 24. One more changes only the time, and the last one leaves out a check that another one repeats.
+
 Blocks that also read an input, a wire or a combinational result run at time 0 and are still accepted. So are blocks that read only registers without a first value, because these are unknown in simulation as well. The [test](../tests/styles.py) goes through all pairs of nine kinds of signals and compares the start of each block with the simulator. No handbook exercise, no shared test and none of the accepted real modules has such a block.
 
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.

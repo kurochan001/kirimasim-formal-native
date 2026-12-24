@@ -44,15 +44,44 @@ class Encoder {
     std::map<std::string, std::vector<unsigned>> pieces;
     void findPieces();
     z3::expr written(const std::string &name, const std::vector<unsigned> &cuts, int t) const;
+    z3::expr updated(const z3::expr &word, const Update &update, const z3::expr &rhs,
+                     unsigned size, int t) const;
     void write(States &states, const Update &update, const z3::expr &guard, int t) const;
+
+    // A memory without variables for its words. A read is the value of the last write
+    // to the same address, or else the first value there, which a function gives.
+    struct Accesses {
+        const Memory *memory;
+        BitType type;
+        std::optional<ExprId> initial;
+        z3::func_decl first;
+    };
+    // An access at one sample. The address joins the indices of all dimensions.
+    struct Port {
+        z3::expr enabled, address;
+    };
+    std::map<std::string, Accesses> memories;
+    // The place of each word in Memory::words.
+    std::unordered_map<std::string, std::pair<const Accesses *, std::size_t>> wordPlaces;
+    mutable std::map<std::pair<const MemoryWrite *, int>, Port> ports;
+    // The address and the word for each read. The data of a write can be a read as well.
+    mutable std::map<std::tuple<const Accesses *, unsigned, int>, std::pair<z3::expr, z3::expr>>
+        reads;
+    void findMemories();
+    Port portOf(const Memory &memory, const Access &access, int t) const;
+    z3::expr addressOf(const Memory &memory, std::size_t place) const;
+    z3::expr stored(const Accesses &accesses, const z3::expr &address, int t) const;
     void settle(States &states, int t) const;
     Edge edge(int t, bool helpers = true) const;
     // The term for a sample with the registers at other values.
     z3::expr with(const States &states, const z3::expr &term, int t) const;
 
   public:
-    // With a cone, nothing outside is constrained, and only goals inside can be used.
-    Encoder(const Model &model, z3::context &ctx, const Cone *cone = nullptr);
+    // With a cone, nothing outside is constrained, and only goals inside can be used. With
+    // "follow" the words of most memories are no registers, and a trace has them only at
+    // sample 0. The first state must then be the initial one.
+    Encoder(const Model &model, z3::context &ctx, const Cone *cone = nullptr,
+            bool follow = false);
 
     z3::context &context() const { return ctx; }
     // The registers that the constraints cover.
