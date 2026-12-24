@@ -8,6 +8,7 @@ have a driver and which ones the design reads. Arrays among the inputs are compa
 the same words in one vector, and streams with a list of single bits.
 """
 import argparse
+import itertools
 import json
 import random
 import subprocess
@@ -196,6 +197,77 @@ def event_list_forms(exe):
     words = "logic q [2]; always_ff @(posedge clk) begin q[0] <= a; q[1] <= a; end "
     fails(words + "always @(q[0]) y = q[0];", "expected signals in an event list")
     fails(words + "always @(a) y = q[a];", "for a block that reads a memory")
+
+
+# What a block can read, whether that changes at time 0, and whether it has a value before.
+STARTS = """module child(input logic clk, output logic q);
+  logic n = 0; initial q = 0;
+  always @(posedge clk) begin q <= !q; n <= q; end
+endmodule
+module m(input logic clk, a);
+  logic q = 0, s, r, c, o, other; wire w = q; logic memory [2] = '{0, 1};
+  initial s = 0;
+  always @(posedge clk) begin q <= a; s <= a; r <= a; memory[a] <= q; end
+  always_comb c = q;
+  child u(.clk, .q(o)), v(.clk, .q(other));
+"""
+SOURCES = {"a": (True, True), "w": (True, True), "c": (True, True), "o": (True, True),
+           "q": (False, True), "s": (False, True), "v.n": (False, True),
+           "memory[1]": (False, True), "r": (False, False)}
+
+
+def starts(exe, sim):
+    """A block with events must run at time 0, unless all that it reads is unknown there."""
+    blocks, lines = [], []
+    for names in [(), *itertools.combinations(SOURCES, 1), *itertools.combinations(SOURCES, 2)]:
+        value = f"^{{1'b1{''.join(', ' + name for name in names)}}}"
+        runs = any(SOURCES[name][0] for name in names)
+        known = any(SOURCES[name][1] for name in names)
+        lists = ["always @*"]
+        if names and "memory[1]" not in names:
+            lists.append(f"always @({' or '.join(names)})")
+        for events in lists:
+            design = (f"{STARTS}  logic y; {events} y = {value};\n"
+                      f"  p: assert property (@(posedge clk) y == {value});\nendmodule\n")
+            if runs or (names and not known):
+                test(exe, design, SAFE)
+            else:
+                rejection(exe, design, "expected always_comb for a block that nothing starts at "
+                                       "time 0")
+            # The order of an initial block and the others is open. Nothing is known about r.
+            if "s" not in names and "r" not in names:
+                lines.append(f"  logic y{len(blocks)}; {events} y{len(blocks)} = {value};")
+                blocks.append((events, names, runs))
+            test(exe, design.replace(events, "always_comb"), SAFE)
+    # Another process drives the bit that the block reads, or nothing drives the bit beside it.
+    # A port changes like a wire, and a list can have more signals than the block reads.
+    head = "module m(input logic clk, a); logic q = 0; always_ff @(posedge clk) q <= a; "
+    for body in ("logic y; always @(q or a) y = q; p: assert property (@(posedge clk) y == q); "
+                 "endmodule",
+                 "logic [1:0] v; logic y; assign v[0] = q; always @* y = v[0] ^ q; "
+                 "p: assert property (@(posedge clk) !y); endmodule",
+                 "logic [1:0] y; assign y[0] = q; always @* y[1] = y[0]; p: assert property "
+                 "(@(posedge clk) y[1] == q); endmodule",
+                 "logic y; pass u(.d(q), .z(y)); p: assert property (@(posedge clk) y == q); "
+                 "endmodule module pass(input var logic d, output logic z); always @* z = d; "
+                 "endmodule"):
+        test(exe, head + body, SAFE)
+    # Its own results do not start a block.
+    rejection(exe, head + "logic v, y; always @* begin v = q; y = v; end p: assert property "
+              "(@(posedge clk) y == q); endmodule", "a block that nothing starts at time 0")
+    if not sim:
+        return
+    bench = "\n".join(["endmodule", "module tb; logic clk = 0, a = 0; m dut(.*); initial begin #1;",
+                       *(f'  $display("%b", dut.y{n});' for n in range(len(blocks))), "end",
+                       "endmodule", ""])
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "tb.sv").write_text("\n".join([STARTS, *lines, bench]))
+        r = subprocess.run([sim, "--timescale=1ns/1ps", "--state=4", "--top=tb", "tb.sv"],
+                           cwd=tmp, capture_output=True, text=True, timeout=60)
+    values = [line for line in r.stdout.splitlines() if line in ("0", "1", "x")]
+    check(len(values) == len(blocks), r)
+    for value, (events, names, runs) in zip(values, blocks):
+        check((value != "x") == runs, (events, names, runs, value))
 
 
 def streams(exe, rng, count):
@@ -491,6 +563,7 @@ def main():
     modules(exe)
     members(exe)
     event_list_forms(exe)
+    starts(exe, sim)
     input_array_forms(exe, sim)
     event_lists(exe, rng, args.count, sim)
     streams(exe, rng, args.count)

@@ -66,7 +66,7 @@
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
 | `assign y = …;`、`wire y = …;` | 可 | 遅延と強度は不可 |
-| `always_comb`、`always @*` | 可 | ブロッキング代入を使う。どの経路でも、すべてのビットの値を決める |
+| `always_comb`、`always @*` | 可 | ブロッキング代入を使う。どの経路でも、すべてのビットの値を決める。`@` の付いたブロックが初期値のあるレジスタしか読まないときは、時刻 0 に実行されないので、`always_comb` を使う |
 | `always @(a or b[3:0])`、`always @(a, b)` | 可 | ブロックが読むビットは、添字に使うものも含めて、すべてリストに書く。抜けがあると、シミュレーションでは古い値が残るため。リストに書けるのは、信号か、定数の添字で選んだその一部。このブロックからメモリーは読めない |
 | `if`、`case`、`for`、`foreach`、`repeat (4)` | 可 | `case` は最初に一致した項目を選ぶ。[ループ](#クロック付きの論理)は展開する |
 | `casez`、`casex`、`case (a) inside` | 可 | 項目の `?` と Z は、0 と 1 のどちらにも一致する。X も同じ扱いになるのは `casex` と `inside` だけで、`casez` では拒否する |
@@ -270,6 +270,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 |---|---|---|
 | `assign y[0] = a;` と `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` と `assign y = {r, a};` |
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` か `always_comb` |
+| `logic q = 0;` と `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
 | 駆動元がないのに読んでいる `wire w;` | `undriven signal: w` | `assign w = …;`。どの値もあり得るなら、トップの入力にする |
 | 変数 `i` を使う `{c, q[i]} = …;` | `expected a constant index in a concatenation` | `t = …;`、`c = t[1];`、`q[i] = t[0];` |
 | 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |

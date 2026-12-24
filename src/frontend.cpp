@@ -1959,6 +1959,64 @@ struct Reader {
                (list && std::ranges::all_of(list->events, [&](auto one) { return free(*one); }));
     }
 
+    static bool has(const Drives &all, const string &name, unsigned bit) {
+        auto it = all.find(name);
+        return it != all.end() && bit < it->second.size() && it->second[bit];
+    }
+
+    // Whether an expression selects from a signal, and not from a variable of the block.
+    bool isSignal(const Expression &e) const {
+        auto value = rootOf(e).as_if<ValueExpressionBase>();
+        if (!value) return false;
+        const auto &symbol = frontend::Hierarchy::signal(value->symbol);
+        return (symbol.kind == SymbolKind::Net || symbol.kind == SymbolKind::Variable) &&
+               !isLocal(symbol) && !loopVariables.contains(nameOf(rootOf(e)));
+    }
+
+    // Call the function with everything that a block reads, as a signal with its selections.
+    static void eachRead(const Statement &block, auto use) {
+        // The indices of a selection are read, also those of an assigned one.
+        auto inside = [&](auto &visitor, const Expression &e, bool assigned) {
+            if (!assigned) use(e);
+            for (auto at = &e;;) {
+                if (auto element = at->as_if<ElementSelectExpression>()) {
+                    element->selector().visit(visitor);
+                    at = &element->value();
+                } else if (auto part = at->as_if<RangeSelectExpression>()) {
+                    part->left().visit(visitor);
+                    part->right().visit(visitor);
+                    at = &part->value();
+                } else if (auto access = at->as_if<MemberAccessExpression>()) {
+                    at = &access->value();
+                } else {
+                    if (!at->as_if<ValueExpressionBase>()) at->visit(visitor);
+                    return;
+                }
+            }
+        };
+        auto visitor = makeVisitor(
+            [&](auto &self, const ElementSelectExpression &e) { inside(self, e, false); },
+            [&](auto &self, const RangeSelectExpression &e) { inside(self, e, false); },
+            [&](auto &self, const MemberAccessExpression &e) { inside(self, e, false); },
+            [&](auto &, const NamedValueExpression &e) { use(e); },
+            [&](auto &, const HierarchicalValueExpression &e) { use(e); },
+            [&](auto &self, const AssignmentExpression &a) {
+                for (const auto &target : targets(a.left()))
+                    inside(self, target.expr, true);
+                a.right().visit(self);
+            });
+        block.visit(visitor);
+    }
+
+    // Call the function for each signal of an event list.
+    static void eachEvent(const TimingControl &tc, auto use) {
+        if (auto list = tc.as_if<EventListControl>())
+            for (auto one : list->events)
+                use(one->as<SignalEventControl>().expr);
+        else
+            use(tc.as<SignalEventControl>().expr);
+    }
+
     // Simulation runs a block with an event list only when a signal of the list changes. The
     // list must therefore have every bit that the block reads, except for its own results.
     void coversReads(const TimingControl &tc, const Statement &block, const Drives &own) {
@@ -1980,8 +2038,7 @@ struct Reader {
             const auto first = placeOf(*part).value();
             use(name, first, typeOf(*part->type).width);
         };
-        auto add = [&](const TimingControl &one) {
-            const auto &expr = one.as<SignalEventControl>().expr;
+        eachEvent(tc, [&](const Expression &expr) {
             Place place(expr.sourceRange);
             // An index in the list would hide changes of the other elements.
             require(rootOf(expr).as_if<ValueExpressionBase>() && placeOf(expr),
@@ -1991,25 +2048,8 @@ struct Reader {
                 bits.resize(std::max<std::size_t>(bits.size(), first + width));
                 std::fill_n(bits.begin() + first, width, true);
             });
-        };
-        if (auto list = tc.as_if<EventListControl>())
-            for (auto one : list->events)
-                add(*one);
-        else
-            add(tc);
-
-        auto has = [](const Drives &all, const string &name, unsigned bit) {
-            auto it = all.find(name);
-            return it != all.end() && bit < it->second.size() && it->second[bit];
-        };
-        auto isSignal = [&](const Expression &e) {
-            auto value = rootOf(e).as_if<ValueExpressionBase>();
-            if (!value) return false;
-            const auto &symbol = frontend::Hierarchy::signal(value->symbol);
-            return (symbol.kind == SymbolKind::Net || symbol.kind == SymbolKind::Variable) &&
-                   !isLocal(symbol) && !loopVariables.contains(nameOf(rootOf(e)));
-        };
-        auto read = [&](const Expression &e) {
+        });
+        eachRead(block, [&](const Expression &e) {
             Place place(e.sourceRange);
             if (auto array = memoryOf(rootOf(e)))
                 require(!isMemory(*array), "expected always_comb or always @* for a block that "
@@ -2020,44 +2060,46 @@ struct Reader {
                     require(has(listed, name, bit) || has(own, name, bit),
                             "the event list of the block lacks " + name);
             });
-        };
-        // The indices of a selection are read, also those of an assigned one.
-        auto indices = [&](auto &visitor, const Expression &e) {
-            if (auto element = e.as_if<ElementSelectExpression>())
-                element->selector().visit(visitor);
-            if (auto part = e.as_if<RangeSelectExpression>()) {
-                part->left().visit(visitor);
-                part->right().visit(visitor);
+        });
+    }
+
+    // Unlike always_comb, a block with events does not run by itself at the start. Inputs, wires
+    // and combinational results change at time 0, but a register with a first value does not.
+    // The results would be unknown until it changes, although the value is known here.
+    void starts(const TimingControl &tc, const Statement &block, const Drives &own) {
+        bool changes = false, any = false, known = false;
+        auto check = [&](const Expression &e) {
+            auto value = memoryOf(rootOf(e));
+            if (!value && !isSignal(e)) return;
+            if (!value) value = rootOf(e).as_if<ValueExpressionBase>();
+            const auto &symbol = frontend::Hierarchy::signal(value->symbol);
+            const auto name = nameOf(*value);
+            if (auto it = own.find(name); it != own.end()) {
+                // Another process can drive the other bits.
+                const auto first = placeOf(e);
+                const auto width = typeOf(*e.type).width;
+                for (unsigned bit = 0; bit < it->second.size(); ++bit)
+                    if (!first || (bit >= *first && bit < *first + width))
+                        changes = changes || !it->second[bit];
+                return;
             }
+            any = true;
+            changes = changes || hierarchy.inputs.contains(&symbol) ||
+                      hierarchy.childOutputs.contains(&symbol) ||
+                      model.definitions.contains(name) || parts.contains(name);
+            known = known || model.initial.contains(name) ||
+                    (memories.contains(name) &&
+                     std::ranges::any_of(wordsOf(name), [&](const auto &word) {
+                         return model.initial.contains(word);
+                     }));
         };
-        auto inside = [&](auto &visitor, const Expression &e, bool assigned) {
-            if (!assigned) read(e);
-            for (auto at = &e;;) {
-                indices(visitor, *at);
-                if (auto element = at->as_if<ElementSelectExpression>())
-                    at = &element->value();
-                else if (auto part = at->as_if<RangeSelectExpression>())
-                    at = &part->value();
-                else if (auto access = at->as_if<MemberAccessExpression>())
-                    at = &access->value();
-                else {
-                    if (!at->as_if<ValueExpressionBase>()) at->visit(visitor);
-                    return;
-                }
-            }
-        };
-        auto visitor = makeVisitor(
-            [&](auto &self, const ElementSelectExpression &e) { inside(self, e, false); },
-            [&](auto &self, const RangeSelectExpression &e) { inside(self, e, false); },
-            [&](auto &self, const MemberAccessExpression &e) { inside(self, e, false); },
-            [&](auto &, const NamedValueExpression &e) { read(e); },
-            [&](auto &, const HierarchicalValueExpression &e) { read(e); },
-            [&](auto &self, const AssignmentExpression &a) {
-                for (const auto &target : targets(a.left()))
-                    inside(self, target.expr, true);
-                a.right().visit(self);
-            });
-        block.visit(visitor);
+        if (tc.kind == TimingControlKind::ImplicitEvent)
+            eachRead(block, check);
+        else
+            eachEvent(tc, check);
+        Place place(block.sourceRange);
+        require(changes || (any && !known),
+                "expected always_comb for a block that nothing starts at time 0");
     }
 
     // Read one statement of a block or of a function.
@@ -3265,6 +3307,9 @@ struct Reader {
             lowerCombinational(*comb[i].body, comb[i].follows, own);
             if (comb[i].events) coversReads(*comb[i].events, *comb[i].body, own);
         }
+        for (std::size_t i = 0; i < comb.size(); ++i)
+            if (comb[i].events)
+                starts(*comb[i].events, *comb[i].body, driven[assigns.size() + i].drives);
         for (auto &[name, id] : model.definitions)
             if (!netlist.contains(name)) procedural.insert(name);
         for (auto &[name, init] : nets) {

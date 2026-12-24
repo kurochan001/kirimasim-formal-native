@@ -66,7 +66,7 @@ Widths and signs follow the types and conversions that slang determines.
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
 | `assign y = …;`, `wire y = …;` | Yes | No delay or strength |
-| `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value |
+| `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value. A block with `@` that reads only registers with a first value needs `always_comb`, because nothing starts it at time 0 |
 | `always @(a or b[3:0])`, `always @(a, b)` | Yes | The list must have every bit that the block reads, also in indices. Otherwise simulation would keep an old value. Entries are signals or parts of them with constant indices. The block cannot read a memory |
 | `if`, `case`, `for`, `foreach`, `repeat (4)` | Yes | A `case` takes the first matching item. [Loops](#clocked-logic) are unrolled |
 | `casez`, `casex`, `case (a) inside` | Yes | `?` and Z in an item match either value. X does so only with `casex` and `inside`, and `casez` rejects it |
@@ -270,6 +270,7 @@ The checker accepts every form in the right column.
 |---|---|---|
 | `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` or `always_comb` |
+| `logic q = 0;` and `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
 | `wire w;` that is read, but has no driver | `undriven signal: w` | `assign w = …;`, or an input of the top if every value is possible |
 | `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
