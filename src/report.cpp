@@ -126,6 +126,7 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     if (model.hasSeveralClocks()) {
         out << R"(,"clocks":[)";
         for (std::string_view next; const auto &one : model.clocks) {
+            if (one.gate) break;
             out << std::exchange(next, ",");
             writeClock(one);
         }
@@ -337,7 +338,7 @@ static void writeHelpers(std::ostream &out, const KPlan &plan) {
         out << (i ? "," : "") << R"({"name":")" << helper.name << R"(","label":")" << helper.label
             << R"(","width":)" << type.width << R"(,"signed":)"
             << (type.isSigned ? "true" : "false");
-        if (model.hasSeveralClocks())
+        if (model.clocks.size() > 1)
             out << R"(,"clock":")" << model.clocks[helper.clock].name << '"';
         std::string reset;
         for (const auto &source : helper.resets)

@@ -155,6 +155,13 @@ def directed(exe):
         goal.format(event, event).replace("d |=>", "d && clk |=>") + "endmodule"
     clock, signals = clock_of(text)
     check(clock == event and signals["clk"]["kind"] == "input", signals)
+    # The same holds for a port of a child.
+    inner = ("module part(input logic clk, ck, d, output logic q); "
+             "always_ff @(posedge ck) q <= d && clk; endmodule\n")
+    for value in ("d", "1'b1", "!q"):
+        text = (inner + head.format("fast") + f"part u(.clk({value}), .ck(fast), .d, .q); "
+                "c: cover property (@(posedge fast) d); endmodule")
+        check(clock_of(text)[0] == event, text)
     # Only the read of the reset tells the two apart, also through ports.
     for edges in ("posedge ck or negedge rn", "negedge rn or posedge ck"):
         inner = (f"module part(input logic ck, rn, d, output logic q); always_ff @({edges}) "
@@ -207,9 +214,12 @@ endmodule"""
 
     one = "expected one input as the clock of all processes and properties"
     no = "expected an input of the top module as a clock: "
+    latch = "expected a latch that holds the enable of the gated clock "
+    both_edges = "expected one edge of the clock a"
     q = head.format("a, b")
     fails(q + "always_ff @(posedge a or posedge b) q <= d; endmodule", one)
-    fails(q + "wire g = a && b; always_ff @(posedge g) q <= d; endmodule", no + "g")
+    fails(q + "wire g = a ^ b; always_ff @(posedge g) q <= d; endmodule", no + "g")
+    fails(q + "wire g = a && b; always_ff @(posedge g) q <= d; endmodule", latch + "g")
     fails(q + "assign q = d; endmodule", "missing input clk")
     fails("module m; endmodule", "missing input clk")
     fails(q + process.format("posedge a") + goal.format("posedge a", "negedge a") + "endmodule",
@@ -231,9 +241,10 @@ endmodule"""
     for wrong, message in (
             ("wire g = a; assign g = d;", "invalid combinational assignment target"),
             ("logic g; assign g = a; always_ff @(posedge a) g <= d;", "assignment to non-state"),
-            ("wire g = !a;", no), ("wire g = a && b;", no),
+            ("wire g = !a;", both_edges), ("wire g = a && b;", latch + "g"),
+            ("wire g = a ^ b;", no),
             ("wire g, h; assign g = h, h = g;", no), ("wire g; assign #1 g = a;", no),
-            ("wire g; buffer w(.i(!a), .o(g));", no), ("supply0 g; assign g = a;", no),
+            ("wire g; buffer w(.i(!a), .o(g));", both_edges), ("supply0 g; assign g = a;", no),
             ("wire (highz1, strong0) g = a;", no), ("wand g; buffer w(.i(a), .o(g));", no),
             ("wire [1:0] g; assign g[0] = a;", "expected a signal")):
         event = "posedge g[0]" if "[1:0]" in wrong else "posedge g"
@@ -244,7 +255,7 @@ endmodule"""
              "endmodule\n")
     fails(child + q + "wire g; assign g = b; " + process.format("posedge a") +
           goal.format("posedge a", "posedge a") + "part u(.clk(g && a), .q()); endmodule",
-          no + "u.clk")
+          latch + "u.clk")
 
 
 def replayed(exe, sim):

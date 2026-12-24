@@ -153,7 +153,10 @@ First check the exit code and standard error. Common causes are the following.
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
 | `only @(posedge clk) is supported` | All processes and properties of a clock must use the same edge, without `iff`. The message names the clock and the edge that the checker found. |
 | `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
-| `expected an input of the top module as a clock: …` | This clock comes from logic such as `clk && en` or from a register. For the check, use the clock itself and the condition as an enable, or make the gated clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
+| `expected an input of the top module as a clock: …` | This clock comes from a register or from logic that is no gate, such as a multiplexer. For the check, use the clock itself and the condition as an enable, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
+| `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
+| `expected a latch that is open until the edge of a clock` | The condition of this latch is no clock, or the latch is open after the edge instead of before it. For the rising edge write `if (!clk)`. |
+| `expected reads of a latch only at the edges of its clock: …` | A process or property of another clock, or a `disable iff`, reads the latch while it can be closed. Read its input there, or copy the value into a register first. |
 | `with several clocks an asynchronous reset that starts active …` | Only a declaration makes the reset active, so nothing resets this register before the first edge of its own clock. Declare it with its reset value, or leave out the first value of the register that drives the reset. |
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. `$past(q, 2)` needs two of them. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
@@ -512,4 +515,41 @@ slow_enough: assume property (@(posedge fast) 3'(now - last) < 4);
 - For a property about signals of both sides, take the clock at whose edges it should be checked. It reads the signals of the other side as they are at that time.
 - To check that an asynchronous FIFO keeps the order of its data, let a free input choose one word and follow only that word. `--find-invariant` can prove such a property for every relation of the clocks.
 - **The checker does not model metastability.** A register that samples a changing signal takes the old or the new value, but no other. The bits of a bus do not arrive at different times either. Check with a CDC tool that each crossing has a synchronizer.
-- A clock that logic or a register makes is rejected. An input of the top for each gated clock allows more behavior than the gate, so an assertion that holds is right for the real design too.
+- A clock that a register or a multiplexer makes is rejected. If you make it an input of the top, the check covers more behavior than the design has, so an assertion that holds is right for the real design too. [Gated clocks](#q37-how-does-the-checker-treat-a-gated-clock) work without that.
+
+### Q37. How does the checker treat a gated clock?
+
+It reads the usual gate with a latch as it is, also in a module of its own. The latch is open while the clock is 0, so its output cannot change while the clock is 1. The gated clock then has an edge exactly at those edges of the clock at which the enable is 1.
+
+![Waveforms of four cycles of the clock clk. en rises in the middle of the high phase of the first cycle and falls in the middle of the high phase of the third one. clk & en has an additional rising edge in the middle of the first cycle, and its pulse in the third cycle ends early. The latch held passes en on only while clk is 0. So it becomes 1 when clk falls in the first cycle and stays 1 until clk falls in the third cycle. g = clk & held rises only with clk in the second and third cycle. q flips at each rising edge of g and is 1 at sample 2 and 0 at sample 3. The values at samples 0 to 3 are 0, 1, 1, 0 for en and 0, 0, 1, 0 for q.](diagrams/gated-clock.svg)
+
+```systemverilog
+module gate(input logic clk, en, output logic g);
+  logic held;
+  always_latch if (!clk) held = en;
+  assign g = clk & held;
+endmodule
+
+module m(input logic clk, en);
+  logic g, q = 0;
+  gate u(.clk, .en, .g);
+  always_ff @(posedge g) q <= !q;
+  ap_hold: assert property (@(posedge clk) !en |=> $stable(q));
+  ap_flip: assert property (@(posedge g) 1 |=> q != $past(q));
+endmodule
+```
+
+Both assertions hold. `clk` is still the only clock of the design, so each sample is one of its edges, and the report looks as usual. `ap_hold` checks every sample. `ap_flip` counts only the edges of `g`, so any number of samples can lie between its two checks.
+
+| Form | Accepted |
+|---|---|
+| `always_latch if (!clk) held = en;`, also with `always @*` or `always @(clk or en)` | Yes |
+| Several enables, a gate behind another one, an inverter | Yes |
+| `assign g = clk \| held;` for the falling edge, with `if (clk)` in the latch | Yes |
+| `assign g = clk & en;` without a latch | No |
+| A clock from a register, a multiplexer or one bit of a vector | No |
+
+- **Why a gate without a latch is rejected.** If `en` changes while `clk` is 1, `g` has an edge in the middle of the cycle, as in the third row of the figure. Registers then change at a time that is no sample. If something outside the design prevents this, write `always_ff @(posedge clk) if (en)` for the check.
+- At the edges of its clock, a latch has the value that its input had just before. Processes and properties of this clock and of clocks gated from it can read it. A `disable iff` or another clock would see it closed too, so there it is rejected.
+- `--antecedents` and `--induct` do not work with a property at the edges of a gated clock. With `@(posedge clk)` they do.
+- With `--k-induct`, `K` counts samples and not the edges of the gated clock.

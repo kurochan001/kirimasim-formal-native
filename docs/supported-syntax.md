@@ -78,7 +78,8 @@ Widths and signs follow the types and conversions that slang determines.
 | `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable. For a part such as `s.data[i]` this holds for `s.data` only |
 | `logic [7:0] w [4];`, also `w [2][3]` | Yes | An array that only combinational logic drives. It may have several dimensions and is not in `trace`. Assign it as a whole, in slices or by element |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice, and an index must be constant |
-| A path that leaves a value open (a latch), `always_latch` | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
+| A path that leaves a value open (a latch) | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
+| `always_latch if (!clk) q = d;` | Depends | A latch that is open until the edge of a clock, also as `always @*` or `always @(clk or d)`. Only [what runs at the edges of this clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) can read `q`. Any other latch is ignored if nothing reads it, and otherwise rejected |
 | Reading an output of a block before assigning it there | No | |
 | Combinational loops | No | `y[1]` may depend on `y[0]` if separate `assign` statements drive them, or within one block. A path that leaves a block and returns to another bit of the same vector counts as a loop |
 
@@ -91,8 +92,10 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | Each process has one clock |
 | `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | A clock is an input of the top, and everything that uses it uses the same edge. The checker finds the clocks there, so no option is needed |
 | `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
-| Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks). A gated clock can be an input of its own |
-| Both edges of one clock, a clock made by logic, such as `clk && en`, or by a register | No | |
+| Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks) |
+| `always_latch if (!clk) held = en;` with `assign gclk = clk & held;` | Yes | A [gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock), also as a cell in a module of its own, with several enables or behind another gate. For the falling edge, `clk \| held` with a latch that is open while `clk` is 1 |
+| `wire n = ~clk;` with `@(posedge n)` | Yes | The same as `@(negedge clk)` |
+| Both edges of one clock, a gate without a latch, such as `clk && en`, a clock made by a register or a multiplexer | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | A driver for every bit | Required | A register with a driver for some bits only is rejected. A register or a word of a memory without any driver is rejected if something reads it. Separate processes must drive different bits |
 | Checks of parameters in `initial`, `initial assert (W > 1);` | Yes | Also inside `if` with a constant condition. They are ignored if they hold, and otherwise the design is rejected |
@@ -159,7 +162,7 @@ Each word appears in `trace` under a name such as `mem[0]` or `mem[1][3]`.
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to one of the top. The port can have another name, as in `.aclk(clk)`, but a port with the name `clk` must be a clock |
+| Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to a clock. The port can have any name, as in `.aclk(clk)` |
 | An expression at an input, `.d({a, b})` | Yes | |
 | `.q(w)` at an output | Yes | If `w` has the same width, sign and range, both are one signal, recorded under the name in the parent |
 | `.q(bus[1:0])`, `.q({h, l})`, `.q(w)` with another width or sign | Yes | Works like `assign` from the port. The port is recorded as `u.q` |
@@ -246,7 +249,7 @@ These rules apply to the condition of a `disable iff`.
 |---|---|---|---|
 | Targets | Every `assert` and `cover` | The `assert`s you name | One `assert` or `cover` you name |
 | Vectors and memories | Yes | Yes | No, only one-bit signals and words |
-| Several clocks | Yes, but not with `--antecedents` | Yes | No |
+| Several clocks, or a property at the edges of a gated clock | Yes, but not with `--antecedents` | Yes | No |
 | `disable iff`, asynchronous reset | Yes | Yes | No |
 | Assumptions that reach a later sample | Yes | Yes | No |
 | Sequences without an upper bound, `until`, `always p` inside a property | Yes | Yes | No |
@@ -254,7 +257,7 @@ These rules apply to the condition of a `disable iff`.
 
 For the last three rows the proofs add [registers that remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). If a `disable iff` belongs to such a property, a proof needs each term to compare its input with a constant, as in `rst`, `!ready` or `en == 0`. An expression such as `{rst, 1'b0} == 2` is rejected with `a proof cannot follow the inputs of this disable iff between samples`.
 
-With several clocks all checks over several samples get such registers, also in a bounded check, and this limit of `disable iff` does not apply. Sampled functions such as `$past` then work only in concurrent properties.
+With several clocks all checks over several samples get such registers, also in a bounded check, and this limit of `disable iff` does not apply. Sampled functions such as `$past` then work only in concurrent properties. The same holds for properties and processes at the edges of a gated clock.
 
 ## Rewriting what is rejected
 
@@ -298,7 +301,8 @@ The checker accepts every form in the right column.
 | `req \|-> s_eventually ack`, `busy s_until ack` | `only a path without an end can break this property …` | The same, or `busy until ack` for the part that a bounded check can break |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
-| `always_ff @(posedge gclk)` with `assign gclk = clk && en;` | `expected an input of the top module as a clock: gclk` | `always_ff @(posedge clk) if (en) …`, or `gclk` as an input of the top |
+| `always_ff @(posedge gclk)` with `assign gclk = clk && en;` | `expected a latch that holds the enable of the gated clock gclk` | `always_latch if (!clk) held = en;` and `assign gclk = clk && held;`, or `always_ff @(posedge clk) if (en) …` |
+| `always_ff @(posedge half)` with `always_ff @(posedge clk) half <= !half;` | `expected an input of the top module as a clock: half` | `always_ff @(posedge clk) if (!half) …`, or `half` as an input of the top |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
 
 If the place alone does not explain the message, remove assertions and instances step by step until the smallest design still gives it.

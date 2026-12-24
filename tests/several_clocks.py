@@ -82,13 +82,31 @@ class Several(Design):
     """A design of register_resets.py whose processes and checks have clocks of their own."""
     needs_values = True
 
+    def gated(self):
+        """gated_clocks.py makes more clocks. Return the names of those behind each input."""
+        return {name: [name] for name in self.names}
+
+    def shown(self, name):
+        """The name of a clock in a report."""
+        return name
+
     def __init__(self, rng, simple, count):
         self.names = rng.sample(NAMES, count)
         self.edges = {name: rng.choice(["posedge", "posedge", "negedge"]) for name in self.names}
         # Each clock has at least one check, so that all of them are clocks of the design.
+        behind = self.gated()
+        self.every = [name for names in behind.values() for name in names]
         keys = rng.sample(["p", "w", "k"], 3)
-        self.clocks = dict(zip(keys, [*self.names, *rng.choices(self.names, k=3 - count)]))
-        self.clocks["env"] = rng.choice(self.names)
+        # The simulator has no concurrent properties on a falling edge.
+        rising = rng.random() < 0.5
+
+        def pick(names):
+            return rng.choice([name for name in names if self.edges[name] == "posedge"]
+                              if rising and any(self.edges[name] == "posedge" for name in names)
+                              else names)
+        self.clocks = dict(zip(keys, [*map(pick, behind.values()),
+                                      *(pick(self.every) for _ in range(3 - count))]))
+        self.clocks["env"] = pick(self.every)
         super().__init__(rng, simple)
         lines = self.source.split("\n")
         for i, line in enumerate(lines):
@@ -103,7 +121,7 @@ class Several(Design):
 
     def choose_clocks(self):
         for block in self.blocks:
-            block.clock = self.rng.choice(self.names)
+            block.clock = self.rng.choice(self.every)
             block.event = self.event(block.clock)
 
     def event(self, name):
@@ -151,7 +169,7 @@ class Several(Design):
             pending, events, now = frozenset(), None, state
             for t, frame in enumerate(trace):
                 row = self.row(frame)
-                some = frozenset(name for name in self.names if frame[name])
+                some = frozenset(name for name in self.names if frame.get(name, 1))
                 at = tuple(sorted(name for name, sample in pulses if sample == t))
                 move = self.machine.move(now, {n: row[n] for n in INPUTS}, (some, *at))
                 if not some or not self.legal(move) or \
@@ -196,7 +214,8 @@ def replay(sim, source, report, key, registers=()):
         check(r.returncode == 0, (source, key, r))
         goal, = [p for p in report["properties"] if p["id"] == key]
         wave = (root / "out/witness.vcd").read_text()
-        clocks = [Clock(one["name"], one["edge"] == "posedge") for one in report["clocks"]]
+        used = report.get("clocks") or [report.get("clock") or {"name": "clk", "edge": "posedge"}]
+        clocks = [Clock(one["name"], one["edge"] == "posedge") for one in used]
         signals = {n: s for n, s in report["signals"].items() if s["kind"] != "clock"}
         check_wave(wave, signals, goal["trace"], [report["top"]], clocks)
 
@@ -214,18 +233,22 @@ def witness(design, entry, name, trace, first, quiet):
     return bool(pulses)
 
 
-def bounded(exe, rng, sim):
-    count = rng.choice([2, 2, 3])
-    design, depth = Several(rng, False, count), rng.randint(2, 5 - (count == 3))
+def bounded(exe, rng, sim, make=Several, count=None):
+    count = count or rng.choice([2, 2, 3])
+    design, depth = make(rng, False, count), rng.randint(2, 5 - (count == 3))
     first, going = design.explore(depth)
     quiet = design.explore(depth, [])[0] if design.pulsing else first
     failed = any(kind == "assert" and key in first for key, (kind, *_) in design.goals.items())
     code = 2 if not going else 1 if failed else 0 if "k" in first else 4
     _, report = run(exe, design.source, ["--details", "m", str(depth)], code)
-    check(report["clocks"] == [{"name": n, "edge": design.edges[n]} for n in sorted(design.names)]
-          and all(report["signals"][n]["kind"] == "clock" for n in design.names)
-          and "clock" not in report and not any("_past" in n for n in report["signals"]),
-          (design.source, report))
+    used = [{"name": n, "edge": design.edges[n]} for n in sorted(design.names)]
+    kinds = {n: signal["kind"] for n, signal in report.get("signals", {}).items()}
+    # A single clock is no signal. The report has its name if it is an unusual one.
+    check((report.get("clocks"), report.get("clock")) ==
+          ((used, None) if count > 1 else
+           (None, None if used == [{"name": "clk", "edge": "posedge"}] else used[0]))
+          and all(kinds.get(n) == ("clock" if count > 1 else None) for n in design.names)
+          and not any("_past" in n for n in kinds), (design.source, report))
     counts = Counter()
     for p in report["properties"]:
         key, hit = p["id"], "FAILED" if p["kind"] == "assert" else "COVERED"
@@ -234,9 +257,10 @@ def bounded(exe, rng, sim):
             continue
         counts["witnesses"] += 1
         counts["pulses"] += witness(design, p, key, p["trace"], first, quiet)
-        counts["at one clock"] += any(sum(row[n] for n in design.names) == 1 for row in p["trace"])
-        # The simulator has no concurrent properties on a falling edge.
-        if design.unreplayable(p["trace"]) or "negedge" in design.edges.values():
+        counts["at one clock"] += count > 1 and any(sum(row[n] for n in design.names) == 1
+                                                    for row in p["trace"])
+        falling = any(design.edges[name] == "negedge" for name in design.clocks.values())
+        if design.unreplayable(p["trace"]) or falling:
             replay(None, design.source, report, key, design.free)
             counts["exported"] += 1
         else:
@@ -245,9 +269,9 @@ def bounded(exe, rng, sim):
     return counts
 
 
-def proved(exe, rng):
+def proved(exe, rng, make=Several, count=2):
     """Compare both unbounded modes with a search of all states."""
-    design = Several(rng, True, 2)
+    design = make(rng, True, count)
     first, endless = design.explore()
     early_end = not endless and not design.explore(8)[1]
     counts = Counter()
@@ -256,7 +280,7 @@ def proved(exe, rng):
         wanted = ("INCONSISTENT" if early_end else "FAILED" if key in first else
                   "INVARIANT_FOUND" if endless else "INCONSISTENT")
         check(line == wanted, (design.source, key, first, endless, line, report))
-        check(all(h["clock"] == design.clocks[key if h["label"] == key else "env"]
+        check(all(h["clock"] == design.shown(design.clocks[key if h["label"] == key else "env"])
                   for h in report.get("helpers", [])), (design.source, report))
         counts[wanted] += 1
         if wanted == "FAILED":
@@ -265,7 +289,12 @@ def proved(exe, rng):
         k = rng.randint(1, 3)
         line, report = run(exe, design.source, ["--k-induct", key, "m", str(k)])
         check(line != "ALL_UNSAT" or (key not in first and endless), (design.source, key, line))
-        check((line == "BASE_FAILED") == (first.get(key, k) < k) or line == "INCONSISTENT",
+        # If the property has an edge at every sample, k counts the attempts. Else it counts
+        # samples.
+        _, _, lhs, rhs = design.goals[key]
+        length = (lhs[-1][0] if lhs else 0) + rhs[-1][0]
+        last = k + length * (count == 1 and design.shown(design.clocks[key]) in design.names)
+        check((line == "BASE_FAILED") == (first.get(key, last) < last) or line == "INCONSISTENT",
               (design.source, key, k, first, line))
         check(line != "INCONSISTENT" or not endless, (design.source, key, line))
         counts[line] += 1
@@ -568,8 +597,8 @@ def rejected(exe):
         line, report = run(exe, head + body, args or ("m", "4"), 2)
         check(not report and message in line, (body, message, line))
     top = "expected an input of the top module as a clock: "
-    fails(one + "wire g = b && x; always_ff @(posedge g) p <= y;" + goal,
-          top + "g (design.sv:2:61)")
+    fails(one + "wire g = b ^ x; always_ff @(posedge g) p <= y;" + goal,
+          top + "g (design.sv:2:60)")
     fails(one + "always_ff @(posedge q) p <= y;" + goal, top + "q (")
     fails(one + "always_ff @(posedge two[1]) p <= y;" + goal, "expected a signal (design.sv:2:52)")
     fails(one + "always_ff @(posedge two[1] or posedge rst) if (rst) p <= 0; else p <= y;" + goal,
