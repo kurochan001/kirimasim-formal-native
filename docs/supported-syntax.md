@@ -27,7 +27,8 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | Types, constants and enum values of a package or `$unit` | Yes | `p::word_t`, `p::N`, `p::RUN` |
 | `import p::*;`, `import p::RUN;` | Yes | Before a module, in its header or inside it |
 | Signals of a package or `$unit` | No | |
-| `inout`, array ports, interfaces | No | |
+| `inout`, interfaces | No | |
+| Unpacked arrays as ports, `input logic [7:0] a [4]` | Depends | On children and as outputs of the top, but not as inputs of the top |
 
 ## Expressions
 
@@ -52,7 +53,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `q[3]`, `q[6:4]`, `q[2 +: 4]`, `q[5 -: 4]` | Yes | A constant index must lie in the declared range |
 | `q[i]`, `q[i * 4 +: 4]`, `mem[a][i -: 2]` | Yes | Any index and a constant width. A bit outside the declared range reads as an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)). Rejected if no value of the type of the index lies in the range |
 | `s.valid`, `q[i].data[3:0]`, `q[i][j +: 2]` | Yes | Members and indices in any order. An index outside its own dimension reads an unknown value and never reaches the next element |
-| `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types. A `default` must fit the type of every member that it covers |
+| `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types and unpacked arrays. A `default` must fit the type of every member that it covers |
 | `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
 | X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
 | `f(a)` with a `function` | Yes | It may read only its arguments, its own variables and constants, and every path must give a value. `input` arguments only, no recursion |
@@ -65,13 +66,14 @@ Widths and signs follow the types and conversions that slang determines.
 |---|---|---|
 | `assign y = …;`, `wire y = …;` | Yes | No delay or strength |
 | `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value |
-| `if`, `case`, `for` | Yes | A `case` takes the first matching item |
+| `if`, `case`, `for`, `foreach`, `repeat (4)` | Yes | A `case` takes the first matching item. [Loops](#clocked-logic) are unrolled |
 | `casez`, `casex`, `case (a) inside` | Yes | `?` and Z in an item match either value. X does so only with `casex` and `inside`, and `casez` rejects it |
 | `unique`, `unique0`, `priority` | Yes | Treated as if the word were absent. Violations are not checked, and a path without a value is still a latch |
 | `y += a;`, `y <<= 1;`, `y++;` | Yes | As a statement of its own. `y` must have a value before it |
 | `logic t;`, `automatic logic t = a;` in a block | Yes | Every path must assign `t` before it is read. `t` does not appear in `trace` |
 | `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector |
 | `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable |
+| `logic [7:0] w [4];`, also `w [2][3]` | Yes | An array that only combinational logic drives. It may have several dimensions and is not in `trace`. Assign it as a whole, in slices or by element |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice, and an index must be constant |
 | A path that leaves a value open (a latch), `always_latch` | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
 | Reading an output of a block before assigning it there | No | |
@@ -90,11 +92,13 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `if`, `case`, `begin … end` | Yes | |
 | `casez`, `casex`, `case (a) inside`, `unique`, `priority` | Yes | As in combinational logic |
 | `for`, `break`, `continue` | Yes | Unrolled if the start, condition and step are constant, up to 65,536 iterations in total |
+| `foreach (q[i])`, `foreach (w[i, j])` | Yes | From the left bound of each dimension to the right one. A `break` ends all dimensions |
+| `repeat (4)` | Yes | The number must be constant |
 | `if (i == 0) … else q[i] <= q[i-1];` in a loop | Yes | If loop variables alone decide an `if`, a `case` or a `? :`, only the chosen branch is read |
 | `logic t;` in a block, `t = …;` | Yes | As in combinational logic. Blocking assignments may write only such variables |
 | Loop variables | Yes | Declared in the loop or in the module. They cannot be read outside and are not in `trace` |
 | `$display`, `$write`, `$strobe`, `$monitor` | Yes | Ignored |
-| `while`, `repeat`, `foreach`, `#1` | No | |
+| `while`, `do`, `forever`, `#1` | No | |
 
 ## Asynchronous reset
 
@@ -115,13 +119,14 @@ The search includes pulses between clock edges. [Q28](faq.md#q28-how-does-the-ch
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `logic [7:0] mem [0:3];`, `mem [4]` | Yes | Inside a module, one dimension, up to 256 words |
+| `logic [7:0] mem [0:3];`, `mem [4]` | Yes | One dimension, up to 256 words |
 | `mem[a] <= d;`, reading `mem[a]` | Yes | Addresses of any width. Reads see the old contents |
 | An address outside the range | Yes | A write does nothing and a read gives an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)) |
 | A constant index outside the range | No | |
 | `logic [7:0] mem [4] = '{default: 0};`, `initial for (…) mem[i] = 0;` | Yes | Without an initial value a word starts with any value |
-| `mem <= '{default: 0};` | No | Assign word by word in a `for` loop |
-| Memories with two or more dimensions | No | |
+| `mem <= '{default: 0};`, `mem <= next;`, `mem[0:1] <= mem[2:3];` | Yes | The leftmost words correspond to each other, also if the declared ranges differ |
+| `mem == other`, `en ? mem : other`, `$past(mem)`, `$stable(mem)` | Yes | Both sides need the same number of words of the same type |
+| Memories with two or more dimensions | No | Use a packed array such as `logic [1:0][3:0][7:0] q`, or packed words |
 
 Each word appears in `trace` under a name such as `mem[0]`.
 
@@ -221,9 +226,9 @@ The checker accepts every form in the right column.
 | `initial q = 0;` with `always_ff` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
-| `mem <= '{default: 0};` | `expected a packed type` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
+| `logic [7:0] mem [2][4];` with `mem[i][j] <= d;` | `expected a memory with one dimension` | `logic [3:0][7:0] mem [2];` |
 | A function that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument |
-| `while (…)`, `repeat (4)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
+| `while (…)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |

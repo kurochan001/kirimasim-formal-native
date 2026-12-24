@@ -146,6 +146,10 @@ struct Reader {
     std::function<string(slang::SourceLocation)> position;
     // The declaration of each signal and memory word, for problems found after reading.
     std::map<string, slang::SourceLocation> declared;
+    // The declared range of each memory, and the arrays that only combinational logic may
+    // assign because they have several dimensions.
+    std::map<string, slang::ConstantRange> memories;
+    std::set<string> wireArrays;
     // The bits of each signal that one assignment or one block drives.
     using Drives = std::map<string, std::vector<bool>>;
     Drives drives;
@@ -259,6 +263,11 @@ struct Reader {
     // The bits of a structure, a union or an array of several dimensions are numbered from
     // the right, as if it were a vector.
     static BitType typeOf(const Type &type) {
+        if (auto array = type.getCanonicalType().as_if<FixedSizeUnpackedArrayType>()) {
+            const auto width = array->range.fullWidth() * widthOf(array->elementType);
+            require(width <= 1u << 20, "expected at most 1048576 bits in an array");
+            return {static_cast<unsigned>(width), false, static_cast<int>(width) - 1, 0};
+        }
         const auto tagged = type.getCanonicalType().as_if<PackedUnionType>();
         require(type.isIntegral() && !(tagged && tagged->isTagged), "expected a packed type");
         const auto width = type.getBitWidth();
@@ -268,15 +277,17 @@ struct Reader {
         return {width, type.isSigned(), static_cast<int>(width) - 1, 0};
     }
 
-    // What an index selects from a packed value, with the width of each element in bits.
+    static std::uint64_t widthOf(const Type &type) { return typeOf(type).width; }
+
+    // What an index selects from a value, with the width of each element in bits. The leftmost
+    // element of an array holds the highest bits, also without "packed".
     struct Elements {
         slang::ConstantRange range;
         unsigned width;
     };
     static Elements elementsOf(const Type &type) {
-        const auto array = type.getCanonicalType().as_if<PackedArrayType>();
-        return {type.getFixedRange(),
-                array ? static_cast<unsigned>(array->elementType.getBitWidth()) : 1};
+        const bool array = type.isPackedArray() || type.isUnpackedArray();
+        return {type.getFixedRange(), array ? typeOf(*type.getArrayElementType()).width : 1};
     }
 
     // Record how to write one bit of a signal with several dimensions.
@@ -345,6 +356,17 @@ struct Reader {
         auto value = constant(expr);
         require(value.isInteger(), message);
         return literal(type, value.integer());
+    }
+
+    // A constant, also one for a whole array.
+    ExprId literal(const Type &type, const slang::ConstantValue &value) {
+        if (value.isInteger()) return literal(typeOf(type), value.integer());
+        require(value.isUnpacked() && type.isUnpackedArray(),
+                "expected a known integral parameter");
+        Concat all;
+        for (const auto &element : value.elements())
+            all.parts.push_back(literal(*type.getArrayElementType(), element));
+        return model.add(typeOf(type), std::move(all));
     }
 
     // What an assignment writes, with the offset in the assigned value. Only a
@@ -421,6 +443,22 @@ struct Reader {
         unsigned count = 1;
     };
 
+    // Whether an expression names an array with one state signal for each word. Other arrays
+    // are combinational or belong to a block, and each is one long vector.
+    bool isMemory(const Expression &e) const {
+        auto n = e.as_if<NamedValueExpression>();
+        if (!n || !e.type->isUnpackedArray() || n->symbol.kind != SymbolKind::Variable)
+            return false;
+        // A block can declare an array with the name of a memory.
+        auto scope = n->symbol.getParentScope();
+        return !(scope && scope->asSymbol().kind == SymbolKind::StatementBlock) &&
+               memories.contains(nameOf(e));
+    }
+    bool isWord(const Expression &e) const {
+        auto element = e.as_if<ElementSelectExpression>();
+        return element && isMemory(element->value());
+    }
+
     // Nothing for the name of a signal, for a memory word and for all other values.
     std::optional<Step> step(const Expression &e) const {
         if (auto access = e.as_if<MemberAccessExpression>()) {
@@ -431,7 +469,7 @@ struct Reader {
         }
         auto element = e.as_if<ElementSelectExpression>();
         auto part = e.as_if<RangeSelectExpression>();
-        if (!part && (!element || element->value().type->isUnpackedArray())) return std::nullopt;
+        if (!part && (!element || isWord(e))) return std::nullopt;
         const auto &value = element ? element->value() : part->value();
         typeOf(*value.type);
         const auto [range, scale] = elementsOf(*value.type);
@@ -479,11 +517,11 @@ struct Reader {
     }
 
     // The value that a chain of selections starts from, and the place if all are constant.
-    static const Expression &rootOf(const Expression &e) {
+    const Expression &rootOf(const Expression &e) const {
         if (auto access = e.as_if<MemberAccessExpression>()) return rootOf(access->value());
         if (auto part = e.as_if<RangeSelectExpression>()) return rootOf(part->value());
         auto element = e.as_if<ElementSelectExpression>();
-        if (element && !element->value().type->isUnpackedArray()) return rootOf(element->value());
+        if (element && !isWord(e)) return rootOf(element->value());
         return e;
     }
     std::optional<unsigned> placeOf(const Expression &e) const {
@@ -579,6 +617,8 @@ struct Reader {
         if (const auto place = placeOf(e)) return {root, width, {{*place, width}}, true};
         const auto last = step(e).value();
         const auto before = destination(last.value, true);
+        // Each word of a memory is written on its own.
+        follows = follows || isMemory(root);
         Destination result{root, width, {}, false};
         std::optional<frontend::Moving> part;
         if (last.selector) part = moving(last, false);
@@ -608,12 +648,11 @@ struct Reader {
     }
 
     void declareMemory(const ValueSymbol &v, const FixedSizeUnpackedArrayType &array) {
-        require(v.kind == SymbolKind::Variable && !v.getFirstPortBackref() &&
-                    !hierarchy.childOutputs.contains(&v),
-                "expected an internal memory");
         require(array.range.fullWidth() <= 256, "at most 256 memory words");
         auto type = typeOf(array.elementType);
         auto base = hierarchy.name(v);
+        const auto path = hierarchy.path(v);
+        memories.emplace(base, array.range);
         slang::ConstantValue start;
         if (auto init = v.getInitializer()) {
             start = constant(*init);
@@ -626,6 +665,7 @@ struct Reader {
             shape(name, array.elementType);
             declared.emplace(name, v.location);
             driver[name].resize(type.width);
+            if (path != base) model.storage.emplace(name, frontend::Words::name(path, i));
             if (start) {
                 const auto &word = start.elements()[static_cast<std::size_t>(
                     std::abs(std::int64_t{i} - array.range.left))];
@@ -633,6 +673,65 @@ struct Reader {
                 model.initial.emplace(name, literal(type, word.integer()));
             }
             if (i == array.range.upper()) break;
+        }
+    }
+
+    // The words of a memory from the right one on, so that the first holds the lowest bits.
+    std::vector<string> wordsOf(const string &name) const {
+        const auto range = memories.at(name);
+        std::vector<string> words;
+        for (int i = range.right;; i += range.right <= range.left ? 1 : -1) {
+            words.push_back(frontend::Words::name(name, i));
+            if (i == range.left) return words;
+        }
+    }
+
+    // The present value of a signal, with all words of a memory.
+    ExprId valueOf(const string &name, BitType type) {
+        if (memories.contains(name)) {
+            Concat all;
+            for (const auto &word : wordsOf(name) | std::views::reverse)
+                all.parts.push_back(model.add(model.states.at(word), word));
+            return model.add(type, std::move(all));
+        }
+        if (auto value = combinationalBits(name, type, 0)) return *value;
+        require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
+                "unknown signal or clock used as data: " + name);
+        return model.add(type, name);
+    }
+
+    // Combinational logic assigns this array, so it has no state.
+    void becomeWire(const string &name) {
+        const auto words = wordsOf(name);
+        const auto width = model.states.at(words.front()).width;
+        const auto location = declared.at(words.front());
+        for (const auto &word : words) {
+            require(!model.initial.contains(word),
+                    "combinational logic assigns an array with an initial value: " + name);
+            model.states.erase(word);
+            model.storage.erase(word);
+            model.shapes.erase(word);
+            declared.erase(word);
+            driver.erase(word);
+        }
+        const auto size = static_cast<unsigned>(words.size()) * width;
+        require(size <= 1u << 20, "expected at most 1048576 bits in an array");
+        model.states.emplace(name, BitType{size, false, static_cast<int>(size) - 1, 0});
+        declared.emplace(name, location);
+        driver[name].resize(size);
+        memories.erase(name);
+    }
+
+    // The parts of a write to a whole memory or to several of its words, for each word.
+    template <typename Body>
+    void eachWord(const string &memory, const Destination &dest, Body body) const {
+        unsigned offset = 0;
+        for (const auto &word : wordsOf(memory)) {
+            const auto width = model.states.at(word).width;
+            for (const auto &place : dest.parts)
+                if (place.offset <= offset && offset < place.offset + place.width)
+                    body(word, Part{0, width, place.from + offset - place.offset, place.condition});
+            offset += width;
         }
     }
 
@@ -824,6 +923,7 @@ struct Reader {
     ExprId matches(ExprId value, const Expression &item, Wildcards wildcards, int past) {
         Place place(item.sourceRange);
         const auto type = model.expressions.at(value).type;
+        require(!item.type->isUnpackedArray(), "expected no array in a set of values");
         require(type.width == typeOf(*item.type).width, "unsupported item width");
         const BitType bit{1, false};
         auto known = wildcards == Wildcards::None ? slang::ConstantValue() : constant(item);
@@ -1068,19 +1168,15 @@ struct Reader {
             // Constants may come from a package. Signals may not, see Hierarchy::path.
             if (auto item = ref->symbol.as_if<EnumValueSymbol>())
                 return literal(type, item->getValue().integer());
-            if (auto p = ref->symbol.as_if<ParameterSymbol>()) {
-                require(p->getValue().isInteger(), "expected a known integral parameter");
-                return literal(type, p->getValue().integer());
-            }
+            if (auto p = ref->symbol.as_if<ParameterSymbol>())
+                return literal(p->getType(), p->getValue());
             if (auto value = bindings ? bindings->findLocal(&ref->symbol) : nullptr)
                 return literal(type, value->integer());
-            auto name = nameOf(e);
-            if (auto value = combinationalBits(name, type, 0)) return *value;
-            require(name != "clk" && (model.inputs.contains(name) || model.states.contains(name)),
-                    "unknown signal or clock used as data: " + name);
-            return model.add(type, name);
+            return valueOf(nameOf(e), type);
         }
         if (auto c = e.as_if<ConversionExpression>()) {
+            require(!e.type->isUnpackedArray() && !c->operand().type->isUnpackedArray(),
+                    "unsupported conversion of an array");
             return model.add(type, Unary{extendsSign(*c) ? Unary::SignExtend : Unary::Convert,
                                          expression(c->operand(), past)});
         }
@@ -1111,9 +1207,7 @@ struct Reader {
             return model.add(type,
                              Concat{{expression(r->concat(), past)}, static_cast<unsigned>(count)});
         }
-        if (auto sel = e.as_if<ElementSelectExpression>();
-            sel && sel->value().type->isUnpackedArray())
-            return memory(*sel, past).read(model);
+        if (isWord(e)) return memory(e.as<ElementSelectExpression>(), past).read(model);
         if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>() ||
             e.as_if<MemberAccessExpression>())
             return selection(e, type, past);
@@ -1126,9 +1220,7 @@ struct Reader {
         if (e.kind == ExpressionKind::EmptyArgument) {
             // slang leaves the value of a connected output empty.
             require(port, "expected an argument");
-            auto name = hierarchy.name(*port);
-            if (auto value = combinationalBits(name, type, 0)) return *value;
-            return model.add(type, name);
+            return valueOf(hierarchy.name(*port), type);
         }
         if (e.kind == ExpressionKind::LValueReference) {
             // The left operand of "y += a" is the present value of y.
@@ -1218,6 +1310,7 @@ struct Reader {
         const auto &root = rootOf(target);
         const auto word = root.as_if<ElementSelectExpression>();
         const auto &base = word ? word->value() : root;
+        if (isMemory(base)) becomeWire(nameOf(base, true));
         // Nothing outside the block reads its variables.
         if (auto n = base.as_if<NamedValueExpression>())
             if (auto scope = n->symbol.getParentScope();
@@ -1455,6 +1548,60 @@ struct Reader {
         }
     }
 
+    // Call the function while slang can evaluate loop variables.
+    template <typename Body> void withLocals(Body body) {
+        std::optional<EvalContext> outermost;
+        auto enclosing = bindings;
+        if (!bindings) {
+            bindings = &outermost.emplace(ASTContext(*top, LookupLocation::max));
+            bindings->pushEmptyFrame();
+        }
+        body();
+        bindings = enclosing;
+    }
+    void countIteration() {
+        require(++iterations <= 65536, "loops need more than 65536 iterations");
+    }
+
+    template <typename Body> void unroll(const Statement &loop, Body body) {
+        if (auto repeat = loop.as_if<RepeatLoopStatement>()) {
+            Place place(repeat->count.sourceRange);
+            const auto count = constant(repeat->count);
+            require(count.isInteger() && !count.integer().hasUnknown(),
+                    "expected a constant number of repetitions");
+            if (count.integer().isSigned() && count.integer().isNegative()) return;
+            const auto times = count.integer().as<unsigned>().value_or(~0u);
+            for (unsigned i = 0; i < times; ++i) {
+                countIteration();
+                body(repeat->body);
+            }
+        } else if (auto each = loop.as_if<ForeachLoopStatement>()) {
+            withLocals([&] { unroll(*each, 0, body); });
+        } else {
+            unroll(loop.as<ForLoopStatement>(), body);
+        }
+    }
+
+    // Go through the dimensions of an array, each from its left bound to its right one.
+    template <typename Body>
+    void unroll(const ForeachLoopStatement &loop, std::size_t dimension, Body body) {
+        if (dimension == loop.loopDims.size()) {
+            countIteration();
+            body(loop.body);
+            return;
+        }
+        const auto &[range, variable] = loop.loopDims[dimension];
+        require(range.has_value(), "expected an array of constant size");
+        if (!variable) return unroll(loop, dimension + 1, body);
+        const int step = range->left <= range->right ? 1 : -1;
+        for (int i = range->left;; i += step) {
+            bindings->createLocal(variable, slang::SVInt(32, static_cast<std::uint64_t>(i), true));
+            unroll(loop, dimension + 1, body);
+            bindings->deleteLocal(variable);
+            if (i == range->right) break;
+        }
+    }
+
     // Run the body once for each value of the loop variables. slang evaluates the
     // bounds and steps, which may depend only on constants and enclosing loops.
     template <typename Body> void unroll(const ForLoopStatement &loop, Body body) {
@@ -1491,27 +1638,22 @@ struct Reader {
         require(!variables.empty() && loop.stopExpr && !loop.steps.empty(),
                 "expected a loop with a start, a condition and a step");
 
-        std::optional<EvalContext> outermost;
-        auto enclosing = bindings;
-        if (!bindings) {
-            bindings = &outermost.emplace(ASTContext(*top, LookupLocation::max));
-            bindings->pushEmptyFrame();
-        }
-        for (auto &[symbol, value] : variables)
-            bindings->createLocal(symbol, std::move(value));
-        while (true) {
-            auto more = loop.stopExpr->eval(*bindings);
-            require(more.isInteger() && !more.integer().hasUnknown(),
-                    "expected a constant loop condition");
-            if (!more.isTrue()) break;
-            require(++iterations <= 65536, "loops need more than 65536 iterations");
-            body(loop.body);
-            for (auto step : loop.steps)
-                require(step->eval(*bindings).isInteger(), "expected a constant loop step");
-        }
-        for (auto &[symbol, value] : variables)
-            bindings->deleteLocal(symbol);
-        bindings = enclosing;
+        withLocals([&] {
+            for (auto &[symbol, value] : variables)
+                bindings->createLocal(symbol, std::move(value));
+            while (true) {
+                auto more = loop.stopExpr->eval(*bindings);
+                require(more.isInteger() && !more.integer().hasUnknown(),
+                        "expected a constant loop condition");
+                if (!more.isTrue()) break;
+                countIteration();
+                body(loop.body);
+                for (auto step : loop.steps)
+                    require(step->eval(*bindings).isInteger(), "expected a constant loop step");
+            }
+            for (auto &[symbol, value] : variables)
+                bindings->deleteLocal(symbol);
+        });
     }
 
     // Record every output of a block first. A read of such an output must then see a
@@ -1531,6 +1673,10 @@ struct Reader {
             if (cs->defaultCase) outputs(*cs->defaultCase);
         } else if (auto loop = s.as_if<ForLoopStatement>()) {
             outputs(loop->body);
+        } else if (auto each = s.as_if<ForeachLoopStatement>()) {
+            outputs(each->body);
+        } else if (auto times = s.as_if<RepeatLoopStatement>()) {
+            outputs(times->body);
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             if (auto a = st->expr.as_if<AssignmentExpression>()) claim(a->left());
             if (auto step = increment(st->expr)) claim(step->operand());
@@ -1562,8 +1708,9 @@ struct Reader {
             conditional(*branch);
         } else if (auto cs = s.as_if<CaseStatement>()) {
             choose(*cs);
-        } else if (auto loop = s.as_if<ForLoopStatement>()) {
-            repeat(*loop);
+        } else if (s.kind == StatementKind::ForLoop || s.kind == StatementKind::ForeachLoop ||
+                   s.kind == StatementKind::RepeatLoop) {
+            repeat(s);
         } else if (s.kind == StatementKind::Break) {
             leave(Exit::Break);
         } else if (s.kind == StatementKind::Continue) {
@@ -1631,7 +1778,7 @@ struct Reader {
         resume(start, std::move(end));
     }
 
-    void repeat(const ForLoopStatement &loop) {
+    void repeat(const Statement &loop) {
         const auto guard = frame.path.guard;
         const bool left = frame.path.left;
         const auto returned = frame.exits[Exit::Return].size();
@@ -1738,7 +1885,8 @@ struct Reader {
                 name = std::move(words.names.front());
             } else
                 name = nameOf(dest.base, true);
-            require(frame.path.locals.contains(name) && !loopVariables.contains(name) &&
+            require((isMemory(dest.base) ? frame.initial : frame.path.locals.contains(name)) &&
+                        !loopVariables.contains(name) &&
                         (word || !bindings ||
                          !bindings->findLocal(&dest.base.as<NamedValueExpression>().symbol)),
                     frame.initial ? "an initial block can only assign registers"
@@ -1756,6 +1904,14 @@ struct Reader {
             auto part = valueFor(parts[i], rhs, parts.size() > 1);
             require(model.expressions.at(part).type.width == dest.width,
                     "blocking assignment width mismatch");
+            if (isMemory(dest.base)) {
+                eachWord(name, dest, [&](const string &word, const Part &place) {
+                    require(!place.condition, "expected a constant index in an initial block");
+                    frame.path.locals.at(word).assign(
+                        place.offset, place.width, this->part(part, place.from, place.width));
+                });
+                continue;
+            }
             auto &bits = frame.path.locals.at(name);
             if (dest.fixed) {
                 if (&dest.base == &parts[i].expr)
@@ -1852,6 +2008,7 @@ struct Reader {
 
     void write(const string &key, unsigned offset, unsigned width, ExprId guard, ExprId rhs,
                std::optional<BitIndex> index = std::nullopt) {
+        require(!wireArrays.contains(key), "expected a memory with one dimension");
         require(model.states.contains(key) && !model.definitions.contains(key),
                 "assignment to non-state signal");
         auto &drivers = driver.at(key);
@@ -1903,6 +2060,7 @@ struct Reader {
     void nonblocking(const AssignmentExpression &a) {
         require(!sampledBranch, "sampled functions cannot control an assignment");
         const auto guard = frame.path.guard;
+        const auto first = model.updates.size();
         const auto parts = targets(a.left());
         std::vector<Destination> places;
         for (const auto &target : parts) {
@@ -1910,7 +2068,6 @@ struct Reader {
             places.push_back(destination(target.expr));
         }
         const auto rhs = expression(a.right());
-        const auto first = model.updates.size();
         Written written;
         for (std::size_t i = 0; i < parts.size(); ++i) {
             Place target(parts[i].expr.sourceRange);
@@ -1927,16 +2084,24 @@ struct Reader {
                 auto words = memory(*sel, false);
                 for (unsigned j = 0; j < words.names.size(); ++j)
                     put(words.names[j], words.enable(model, guard, j));
+            } else if (isMemory(dest.base)) {
+                eachWord(nameOf(dest.base, true), dest, [&](const string &word, const Part &place) {
+                    write(word, place, guard, value);
+                });
             } else {
                 put(nameOf(dest.base, true), guard);
             }
         }
-        if (resetBranch)
-            for (const auto &update : model.updates | std::views::drop(first))
-                require(model.isConstant(update.guard) && model.valueAtStart(update.guard) &&
-                            model.isConstant(update.rhs) &&
-                            (!update.index || model.isConstant(update.index->selector)),
-                        "asynchronous reset values must be constant");
+        checkReset(first);
+    }
+
+    void checkReset(std::size_t first) const {
+        if (!resetBranch) return;
+        for (const auto &update : model.updates | std::views::drop(first))
+            require(model.isConstant(update.guard) && model.valueAtStart(update.guard) &&
+                        model.isConstant(update.rhs) &&
+                        (!update.index || model.isConstant(update.index->selector)),
+                    "asynchronous reset values must be constant");
     }
 
     void lowerClocked(const Statement &body, const SignalEventControl *event, ExprId enabled) {
@@ -2338,16 +2503,26 @@ struct Reader {
             if (s.kind == SymbolKind::EnumValue) continue;
             if (auto param = s.as_if<ParameterSymbol>()) {
                 typeOf(param->getType());
-                require(param->getValue().isInteger() && !param->getValue().integer().hasUnknown(),
+                const auto &value = param->getValue();
+                require((value.isInteger() && !value.integer().hasUnknown()) || value.isUnpacked(),
                         "expected a known integral parameter");
                 continue;
             }
             if (s.kind == SymbolKind::Net || s.kind == SymbolKind::Variable) {
                 auto &v = s.as<ValueSymbol>();
-                if (auto array =
-                        v.getType().getCanonicalType().as_if<FixedSizeUnpackedArrayType>()) {
-                    declareMemory(v, *array);
-                    continue;
+                auto array = v.getType().getCanonicalType().as_if<FixedSizeUnpackedArrayType>();
+                require(!array || !hierarchy.inputs.contains(&s),
+                        "expected no array as an input of the top module");
+                if (array && s.kind == SymbolKind::Variable &&
+                    !hierarchy.childInputs.contains(&s) && !hierarchy.childOutputs.contains(&s)) {
+                    if (array->elementType.isUnpackedArray()) {
+                        // Only combinational logic can use several dimensions.
+                        require(!v.getInitializer(), "expected a memory with one dimension");
+                        wireArrays.insert(hierarchy.name(s));
+                    } else {
+                        declareMemory(v, *array);
+                        continue;
+                    }
                 }
                 auto type = typeOf(v.getType());
                 auto n = hierarchy.name(s);

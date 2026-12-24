@@ -295,6 +295,14 @@ The first version was slow for large arrays, because each write to one element b
 
 A [new test](../tests/packed.py) nests random types and compares reads and writes of random paths with an evaluator for every input. It finds the bits of a path from the declarations alone. All 600 designs agreed (seeds 1101 to 1104), and kirimasim 0.7.1 replayed the witnesses of another 40 designs (seed 1105). Of 37 kinds of deliberate errors, 36 were detected. The other one cannot change a verdict. The verdicts of the 429 shared reports did not change.
 
+**Unpacked arrays, 2026-12-24.** Until now an unpacked array worked only as a memory that a clocked process writes word by word. It can now also be copied, compared and initialized as a whole or in slices, be driven by combinational logic, connect to ports of children and be used in functions, blocks and parameters. `foreach` and `repeat` are accepted as well.
+
+The model has two forms for them. A memory still consists of one register per word, so nothing changes for existing designs. An array driven by combinational logic becomes one long vector, in the same way as a packed array, and can have several dimensions. The choice depends on the driver and not on the declaration. It is therefore made before the first expression is read.
+
+An array as an input of the top module, a register with two or more unpacked dimensions and an array of which only a part is driven are still rejected.
+
+A [new test](../tests/arrays.py) compares random designs with lists of elements in Python for every input. It covers different ranges and directions, slices, instances and functions. All 800 designs agreed (seeds 1201 to 1204), and kirimasim 0.7.1 replayed the witnesses of another 40 designs (seed 1205). All 25 kinds of deliberate errors were detected. The first version of the test missed some of them, such as errors in slices with a variable start, so fixed cases for these were added. The verdicts of the 429 shared reports did not change.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

@@ -36,6 +36,7 @@ class Program:
         self.widths = {name: (width, signed) for name, width, signed in inputs}
         self.ready = set(self.widths)
         self.fixed = set(self.widths)
+        self.vectors = set(self.widths)
         self.count, self.loops, self.result = 0, 0, None
         self.writes = []
 
@@ -246,9 +247,22 @@ class Program:
         rng, name = self.rng, f"i{self.loops}"
         start = set(self.ready)
         first, count, step = rng.randrange(3), rng.randint(1, 4), rng.choice([1, 1, 2])
-        self.widths[name] = 32, True
-        self.ready.add(name)
-        self.fixed.add(name)
+        kind = rng.choice(["for", "for", "repeat", "foreach"])
+        if kind == "repeat":
+            first, step = 0, 1
+            head = f"repeat ({count})"
+        elif kind == "foreach":
+            # The loop follows the declared range, here of an input or of a register.
+            signal = rng.choice(sorted(self.vectors))
+            first, count, step = self.widths[signal][0] - 1, self.widths[signal][0], -1
+            head = f"foreach ({signal}[{name}])"
+        else:
+            head = (f"for (int {name} = {first}; {name} < {first + count * step}; "
+                    f"{name} += {step})")
+        if kind != "repeat":
+            self.widths[name] = 32, True
+            self.ready.add(name)
+            self.fixed.add(name)
         self.loops += 1
         (text, body), _ = self.block(depth - 1, 3)
         self.loops -= 1
@@ -265,8 +279,7 @@ class Program:
                         break
                     if leave.kind == "return":
                         raise
-        return (f"for (int {name} = {first}; {name} < {first + count * step}; {name} += {step}) "
-                f"{text}", run)
+        return f"{head} {text}", run
 
     def write(self):
         """Assign a register or one bit of it. The last assignment wins."""
@@ -404,7 +417,8 @@ def generated(exe, rng, clocked, sim):
         run_replay(exe, "\n".join([source, checks[-1], "endmodule"]), sim, "bad", 1)
     elif sim:
         simulate(sim, rng, source, size, table)
-    words = ("break;", "continue;", "return ", "automatic logic", "f0(", "f1(")
+    words = ("break;", "continue;", "return ", "automatic logic", "f0(", "f1(", "repeat (",
+             "foreach (")
     return {word: word in text or any(word in one for one in texts) for word in words}
 
 
@@ -567,8 +581,8 @@ def rejected(exe):
           "read before blocking assignment: i")
     fails("always_comb begin static logic t = 0; y = t; t = 1; end",
           "expected an automatic variable with an initializer")
-    fails("always_comb begin logic t [2]; t[0] = 1; y = t[0]; end",
-          "expected a packed type")
+    fails("always_comb begin logic t [2]; t[0] = 1; y = t[1]; end",
+          "read before blocking assignment: t")
     # Outputs of the block still need a value on every path.
     fails("typedef enum logic [1:0] {A, B, C} t; always_comb case (t'(a[1:0])) A: y = 1; B: y = 2; "
           "C: y = 3; endcase", "incomplete combinational assignment to y")

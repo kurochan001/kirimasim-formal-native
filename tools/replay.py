@@ -83,11 +83,12 @@ def read_witness(path, target, deposits):
     require(isinstance(signals, dict), "need a signal table, run the checker with --details")
     for name, meta in signals.items():
         kind = meta["kind"]
-        pattern = IDENT if kind == "input" else PATH + r"(?:\[-?[0-9]+\])?"
+        register = PATH + r"(?:\[-?[0-9]+\])?"
+        pattern = IDENT if kind == "input" else register
         require(kind in ("input", "state") and name != "clk" and re.fullmatch(pattern, name),
                 f"invalid signal {name}")
         if "storage" in meta:
-            require(kind == "state" and re.fullmatch(PATH, meta["storage"]),
+            require(kind == "state" and re.fullmatch(register, meta["storage"]),
                     f"invalid register path for {name}")
         width, left, right = meta["width"], meta["left"], meta["right"]
         require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))

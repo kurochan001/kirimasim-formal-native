@@ -298,6 +298,42 @@ endmodule
                *deposit)
 
 
+def child_memory(args, tmp):
+    """The words of a memory in a child, which the parent reads through an array port."""
+    source = tmp / "words.sv"
+    source.write_text("""module store(input logic clk, input logic [2:0] d,
+             input logic [2:0] in [2:0], output logic [2:0] q [1:3]);
+  always @(posedge clk) begin q <= in; if (d == 6) q[2] <= d; end
+endmodule
+module words(input logic clk, input logic [2:0] d);
+  logic [2:0] in [3], q [1:3], other [-1:1], w;
+  store u(.clk, .d, .in, .q);
+  store v(.clk, .d, .in, .q(other));
+  always_comb begin w = 0; foreach (q[i]) begin in[3 - i] = q[i] ^ d; w ^= q[i]; end end
+  wire [2:0] a = q[1], b = q[2], c = q[3], e = other[-1];
+  seen: cover property (@(posedge clk) a == 3 && b == 5 && c == 1 && d == 2 && w == 7
+                        && e == 0 ##1 a == 3 && b == 7 && c == 1 && d == 6 && e == 3
+                        ##1 a == 7 && b == 6 && c == 5);
+endmodule
+""")
+    result = subprocess.run([args.native, "--details", "words", "4", source, tmp / "words"],
+                            text=True, capture_output=True, timeout=15)
+    check(result.returncode == 0, result)
+    report = tmp / "words" / "report.json"
+    signals = json.loads(report.read_text())["signals"]
+    states = {name: meta.get("storage") for name, meta in signals.items()
+              if meta["kind"] == "state"}
+    # Both sides share the words only if they declare the same range.
+    check(states == {f"q[{i}]": f"u.q[{i}]" for i in range(1, 4)} |
+          {f"v.q[{i}]": None for i in range(1, 4)}, states)
+    deposit = [arg for name in states for arg in ("--deposit", name)]
+    invoke(report, "seen", tmp / "words" / "export", *deposit)
+    compiles(args.native, source, tmp / "words" / "export")
+    if args.sim:
+        invoke(report, "seen", tmp / "words" / "simulation", "--sim", args.sim, "--source", source,
+               *deposit)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -311,6 +347,7 @@ def main():
         invariant_replay(args, tmp)
         deposit_types(args, tmp)
         packed_types(args, tmp)
+        child_memory(args, tmp)
         child = tmp / "child.sv"
         child.write_text("""module branch(input logic clk, x, output logic q);
   always_ff @(posedge clk) q <= !x;

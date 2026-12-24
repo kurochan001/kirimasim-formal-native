@@ -552,7 +552,7 @@ def rejected(exe):
     fails("logic q; assign {clk, q} = 2'd0;", "invalid combinational assignment target")
     fails("wire q, c; assign {c, q} = {q, c};", "combinational cycle")
     fails("logic [1:0] w [0:1]; always_comb w[0] = x;",
-          "invalid combinational assignment target")
+          "combinational logic must drive every bit or none of w")
     fails("logic [6:4] q; always_comb begin q = 3'd0; q[x] = a; end",
           "selection outside declared range")
     # A block can give its bits values in between, so they must not cancel or reset anything.
