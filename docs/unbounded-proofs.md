@@ -169,10 +169,10 @@ print(*report["invariant"], sep="\n")' "$work/hold/invariant.json"
 
 The result is `INVARIANT_FOUND`. `helpers` in the report lists the added registers. `stay_past1` holds the value of `data` from the sample before, and `stay_past2` tells that a request was waiting there. The invariant connects them with the registers of the design, for example by `!stay_past2 || first == stay_past1`. The exact clauses can change between versions.
 
-- Each register starts at 0 and takes the value of `next` at every clock edge, or at those of `clock` if the design has several clocks or a gated one. With `reset`, that condition also clears it at once, like an asynchronous reset. So you can copy the registers into the design and check the invariant there.
-- An assertion with an upper bound needs no added registers. The proof looks at all of its samples together. With several clocks or at a gated clock it needs them, because any number of samples can lie between two edges of one clock.
+- Each register starts at 0 and takes the value of `next` at every clock edge, or at those of `clock` if the design has several clocks, a gated one or [both edges](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock) of one. With `reset`, that condition also clears it at once, like an asynchronous reset. So you can copy the registers into the design and check the invariant there.
+- An assertion with an upper bound needs no added registers. The proof looks at all of its samples together. With several clocks, both edges of one or a gated clock it needs them, because other samples can lie between two edges of the property.
 - A register for each sample is a cost. `##[1:200]` in an assumption adds 200 of them, `##[1:$]` or `until` only a few.
-- The first bounded search and every reported failure use the design without the added registers, except with several clocks or a gated one. There [replaying](../README.md#view-and-replay-a-witness) a failure in the simulator confirms it independently.
+- The first bounded search and every reported failure use the design without the added registers, except with several clocks, both edges of one or a gated one. There [replaying](../README.md#view-and-replay-a-witness) a failure in the simulator confirms it independently.
 
 ## 5. Confirm the result with another solver
 

@@ -299,8 +299,8 @@ void separateClocks(Model &model) {
             ticks.push_back(several ? model.add(bit, Binary{Binary::And, ticks[input], enable})
                                     : enable);
         } else if (several) {
-            model.inputs.emplace(clock.name, bit);
-            ticks.push_back(model.add(bit, clock.name));
+            model.inputs.emplace(clock.tick(), bit);
+            ticks.push_back(model.add(bit, clock.tick()));
         } else {
             ticks.push_back(model.add(bit, true));
         }
@@ -322,5 +322,20 @@ void separateClocks(Model &model) {
     for (std::size_t i = 1; i < ticks.size(); ++i)
         if (!model.clocks[i].gate) some = model.add(bit, Binary{Binary::Or, some, ticks[i]});
     model.properties.push_back({Property::Assume, "", {}, {{0, some}}});
+    // The two edges of a clock follow each other in turn. Its level at the start is open.
+    for (std::size_t i = 0; i + 1 < ticks.size() && !model.clocks[i + 1].gate; ++i) {
+        if (model.clocks[i].other != i + 1) continue;
+        const auto &name = model.clocks[i].name;
+        const auto rises = ticks[i], falls = ticks[i + 1];
+        model.states.emplace(name, bit);
+        model.levelsOfClocks.insert(name);
+        const auto high = model.add(bit, name), low = model.add(bit, Unary{Unary::Not, high});
+        model.updates.push_back({name, model.add(bit, Binary{Binary::Or, rises, falls}), rises, 0});
+        for (const auto &[tick, level] : {std::pair{rises, low}, {falls, high}}) {
+            const auto stays = model.add(bit, Unary{Unary::Not, tick});
+            model.properties.push_back({Property::Assume, "", {}, {{0, model.add(bit,
+                                       Binary{Binary::Or, stays, level})}}});
+        }
+    }
 }
 } // namespace native

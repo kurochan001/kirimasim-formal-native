@@ -151,14 +151,15 @@ endmodule
 | `depth must be 2..256 samples` | 深さは 2〜256 の整数です。 |
 | `expected a module with the name …` | そのモジュールがファイルにあるか、引数とモジュール名が一致するかを確認します。 |
 | `no assertions or cover goals` | `assume` だけでは検査できません。名前付きの `assert` か `cover` が必要です。 |
-| `only @(posedge clk) is supported` | 同じクロックを使うプロセスとプロパティでは、すべて同じエッジを使います。`iff` は付けられません。メッセージには、検査器が見つけたクロックとエッジが出ます。 |
+| `only @(posedge clk) is supported` | イベントに `iff` があるか、ゲートされたクロックで、ゲートが通さないほうのエッジを使っています。メッセージには、使えるエッジが出ます。 |
+| `expected one edge of a clock for each process` | 1 つのプロセスのイベントに、同じクロックの両方のエッジがあります。エッジごとにプロセスを分けます。[Q38](#q38-1-つのクロックの両方のエッジを使う設計はどう扱われますか) を参照してください。 |
 | `expected one input as the clock of all processes and properties` | 2 つの入力がすべてのイベントに現れ、どちらがクロックか決まりません。プロセスは、リセットの値を読みますが、クロックの値は読みません。 |
 | `expected an input of the top module as a clock: …` | このクロックは、レジスタか、マルチプレクサーのようにゲートでない論理で作られています。検査では、元のクロックを使って条件をイネーブルにするか、このクロックを入力にします。[Q36](#q36-複数のクロックはどう扱われますか) を参照してください。 |
 | `expected one driver of the clock …` | このクロックの配線を、2 つの代入か出力が駆動しています。または、トップの入力を駆動するものがあります。値が食い違うと、クロックが不明な値になります。 |
 | `expected a latch that holds the enable of the gated clock …` | クロックが 1 の間にイネーブルが変わると、余分なエッジができます。クロックゲーティングセルのようにラッチを入れるか、元のクロックを使って条件をイネーブルにします。[Q37](#q37-ゲートされたクロックはどう扱われますか) を参照してください。 |
 | `expected a latch that is open until the edge of a clock` | ラッチの条件がクロックでないか、エッジの前ではなく後に開いています。立ち上がりエッジなら `if (!clk)` と書きます。 |
 | `expected reads of a latch only at the edges of its clock: …` | 別のクロックのプロセスやプロパティ、または `disable iff` が、閉じているかもしれないラッチを読んでいます。ラッチの入力を読むか、値を先にレジスタに取り込みます。 |
-| `with several clocks an asynchronous reset that starts active …` | 宣言の初期値だけでリセットが有効になっています。このレジスタは、自分のクロックの最初のエッジまでリセットされません。リセット値と同じ初期値を付けるか、リセットを作るレジスタの初期値を外します。 |
+| `with several clocks an asynchronous reset that starts active …`、`with both edges of a clock …` | 宣言の初期値だけでリセットが有効になっています。このレジスタは、自分のクロックの最初のエッジまでリセットされません。リセット値と同じ初期値を付けるか、リセットを作るレジスタの初期値を外します。 |
 | `sampled functions require a previous sample` | `$past(q)` は `##1` の後など、直前の時点が必ずある位置で使います。`$past(q, 2)` には 2 サンプル必要です。 |
 | `sampled functions require a guard that is false at sample 0` | 即時の検査の `$past` に、サンプル 0 で到達する可能性があります。`logic past_valid = 0;` を宣言し、クロック付きプロセスで 1 にして、検査を `if (past_valid)` の中に置きます。 |
 | `expected a constant loop ...` | `for` の開始値、条件、更新で参照できるのは、定数と外側のループ変数だけです。 |
@@ -556,3 +557,33 @@ endmodule
 - 設計の部分ごとのクロックを、1 つのベクトルにまとめられます。1 ビットごとに別のクロックになります。ただし、そのベクトルはデータとしては読めません。`[i]` のないベクトルをイベントに書くと拒否します。
 - ゲートされたクロックのエッジで調べるプロパティには、`--antecedents` と `--induct` は使えません。`@(posedge clk)` のプロパティなら使えます。
 - `--k-induct` の `K` は、ゲートされたクロックのエッジではなく、サンプルを数えます。
+
+### Q38. 1 つのクロックの両方のエッジを使う設計はどう扱われますか？
+
+立ち上がりでも立ち下がりでも、エッジはすべてサンプルになります。2 種類のエッジは交互に来て、どちらが先でもかまいません。ほかには何も仮定しないので、入力はどのエッジの間でも変わることがあります。
+
+![always_ff @(posedge clk) p <= d; と always_ff @(negedge clk) n <= p; を持つ設計の波形。clk のすべてのエッジがサンプルになる。サンプル 0、2、4 は立ち上がり、サンプル 1 と 3 は立ち下がり。d はサンプル 0 で 1、その後は 0。p は立ち上がりだけで変わり、サンプル 1 と 2 で 1。n は立ち下がりだけで変わり、サンプル 2 と 3 で 1。@(posedge clk) d |=> n は、サンプル 0 から、次の立ち上がりであるサンプル 2 までを見る。trace の値は posedge clk が 1、0、1、0、1、negedge clk が 0、1、0、1、0。](diagrams/both-edges.ja.svg)
+
+```systemverilog
+module half(input logic clk, d);
+  logic p = 0, n = 0;
+  always_ff @(posedge clk) p <= d;
+  always_ff @(negedge clk) n <= p;
+  ap_half: assert property (@(posedge clk) d |=> n);
+endmodule
+```
+
+`p` が `d` を取り込んだ半周期後に、`n` が `p` を取り込みます。そのため、このアサーションは成り立ちます。
+
+| | 片方のエッジ | 両方のエッジ |
+|---|---|---|
+| 深さ 20 | 20 周期 | 10 周期 |
+| `--k-induct` の `K` | 周期の数 | 半周期の数 |
+| `\|=>`、`##1`、`$past` | 次または前のサンプル | 同じ種類の、次または前のエッジ。2 サンプル離れている |
+| `trace` のクロック | 含まない | `posedge clk` と `negedge clk`。そのエッジのあるサンプルで 1 |
+
+- 1 つのプロセスや 1 つのプロパティが使うエッジは、片方だけです。`always_ff @(posedge clk or negedge clk)` と、途中でもう片方のエッジに移るプロパティは拒否します。
+- プロパティは、もう片方のエッジで動くレジスタも、自分のエッジの時点の値で読みます。上の例の `@(posedge clk)` では、半周期前に決まった `n` が見えます。
+- `--find-invariant` の不変条件に出る `clk` は、サンプルの直前のレベルです。立ち上がりでは 0、立ち下がりでは 1 で、SystemVerilog でサンプルした `clk` の値と同じです。
+- [複数のクロック](#q36-複数のクロックはどう扱われますか)と同じ制限があります。たとえば `--induct` と `--antecedents` は使えず、`$past` は並行プロパティだけで使えます。
+- kirimasim 0.7.1 は、立ち下がりエッジの並行プロパティに対応していません。そのようなプロパティがある設計を再生するときは、ソースの写しからそれを除きます。立ち上がりエッジのプロパティは再生できます。

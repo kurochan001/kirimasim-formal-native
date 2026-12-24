@@ -265,11 +265,13 @@ struct CombinationalCycle : std::invalid_argument {
         : std::invalid_argument("combinational cycle"), signal(std::move(signal)) {}
 };
 
-// An input of the top module, or a clock that a gate makes from another one, and the edge that
-// all of its processes and properties use.
+// One edge of an input of the top module, or of a clock that a gate makes from another one. A
+// design that uses both edges has two of these entries.
 struct Clock {
     std::string name = "clk";
     bool rising = true;
+    // The position of the entry for the other edge.
+    std::optional<std::size_t> other = std::nullopt;
     // A gated clock has an edge at those of an input, given by its position, at which the
     // condition holds.
     struct Gate {
@@ -283,6 +285,10 @@ struct Clock {
         unsigned width, bit;
     };
     std::optional<Vector> vector = std::nullopt;
+    // The name of the input that tells whether a sample is such an edge.
+    std::string tick() const {
+        return other ? (rising ? "posedge " : "negedge ") + name : name;
+    }
 };
 
 // A register that the checker adds. It starts at 0 and takes the value of "next" at each edge of
@@ -302,8 +308,8 @@ struct Helper {
 struct Model {
     std::string top;
     // A single clock is no input of the model, because each sample is one of its edges. With
-    // several clocks each sample is an edge of at least one, and an input with the name of the
-    // clock tells whether it has one. See separateClocks. Gated clocks follow all inputs. Only
+    // several clocks, or both edges of one, each sample is an edge of at least one, and an input
+    // for each tells whether it has one. See separateClocks. Gated clocks follow all inputs. Only
     // properties refer to them, because the updates have the condition of the gate as well.
     std::vector<Clock> clocks;
     bool hasSeveralClocks() const { return clocks.size() > 1 && !clocks[1].gate; }
@@ -369,6 +375,8 @@ struct Model {
     bool isHelper(const std::string &name) const {
         return std::ranges::contains(helpers, name, &Helper::name);
     }
+    // Registers with the level of each clock of which both edges count, just before the sample.
+    std::set<std::string> levelsOfClocks;
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
     // Memories whose accesses are all known. A search can follow these instead of the words.

@@ -215,15 +215,14 @@ endmodule"""
     one = "expected one input as the clock of all processes and properties"
     no = "expected an input of the top module as a clock: "
     latch = "expected a latch that holds the enable of the gated clock "
-    both_edges = "expected one edge of the clock a"
     q = head.format("a, b")
     fails(q + "always_ff @(posedge a or posedge b) q <= d; endmodule", one)
     fails(q + "wire g = a ^ b; always_ff @(posedge g) q <= d; endmodule", no + "g")
     fails(q + "wire g = a && b; always_ff @(posedge g) q <= d; endmodule", latch + "g")
     fails(q + "assign q = d; endmodule", "missing input clk")
     fails("module m; endmodule", "missing input clk")
-    fails(q + process.format("posedge a") + goal.format("posedge a", "negedge a") + "endmodule",
-          "only @(posedge a) is supported (design.sv:2:95)")
+    fails(q + process.format("posedge a") + goal.format("posedge a", "posedge a iff b") +
+          "endmodule", "only @(posedge a) is supported (design.sv:2:95)")
     # A signal that nothing reads may still be assigned from the clock.
     for unused in ("wire n = !a;", "logic n; assign n = ^{a, b};", "wire n; assign n = a;",
                    "wire n; buffer w(.i(a), .o(n));", "logic n, k; assign k = !a, n = k && b;",
@@ -241,10 +240,10 @@ endmodule"""
     for wrong, message in (
             ("wire g = a; assign g = d;", "expected one driver of the clock g"),
             ("logic g; assign g = a; always_ff @(posedge a) g <= d;", "assignment to non-state"),
-            ("wire g = !a;", both_edges), ("wire g = a && b;", latch + "g"),
+            ("wire g = a && b;", latch + "g"),
             ("wire g = a ^ b;", no),
             ("wire g, h; assign g = h, h = g;", no), ("wire g; assign #1 g = a;", no),
-            ("wire g; buffer w(.i(!a), .o(g));", both_edges), ("supply0 g; assign g = a;", no),
+            ("supply0 g; assign g = a;", no),
             ("wire (highz1, strong0) g = a;", no), ("wand g; buffer w(.i(a), .o(g));", no),
             ("wire [1:0] g; assign g[0] = a;", no + "g[1]"),
             ("wire [1:0] g = {2{a}}; assign g[1] = b;", "expected one driver of the clock g[1]")):

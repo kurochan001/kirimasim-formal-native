@@ -98,7 +98,7 @@ This table explains the most common entries. The [reference](reference.md#report
 | `assumptions` | The labels of the `assume`s that were applied. |
 | `properties` | The individual results of the `assert`s and `cover`s. `id` is the label, `kind` the kind, and `status` the verdict of that entry. |
 | `signals` | Role, width, signedness and declared bounds for each input and state. Multi-bit values are binary strings with the most significant bit on the left. `"10"` represents −2 when signed and 2 when unsigned. |
-| `sample`, `trace` | The sample at which a counterexample (CEX) or a witness was found, and the sequence of inputs and states up to it. `trace[0]` is the first observation point. A single clock is not included. With several clocks, each is 1 at the samples at which it has an edge. |
+| `sample`, `trace` | The sample at which a counterexample (CEX) or a witness was found, and the sequence of inputs and states up to it. `trace[0]` is the first observation point. A single clock is not included. With several clocks, or [both edges](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock) of one, each is 1 at the samples at which it has an edge. |
 | VCD (Value Change Dump) | A format for recording signal changes over time. `witness.vcd` shows the checker's sampled inputs and states. `replay.vcd` records the values observed during simulation. |
 | Replay | Driving the original design with the inputs of the evidence and confirming that kirimasim shows the same values. The [replay tool](../tools/replay.py) does this. |
 | `antecedent` | The bounded trigger check requested by `--antecedents`. A witness includes the end of the antecedent at `sample` and the last observation of the consequent at `completion_sample`. |

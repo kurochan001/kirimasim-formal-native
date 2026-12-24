@@ -111,6 +111,10 @@ std::optional<std::size_t> Hierarchy::clockOf(const Expression &expr) const {
     return bit ? clockOf(*bit) : std::nullopt;
 }
 
+std::optional<std::size_t> Hierarchy::edgeOf(std::size_t clock, bool rising) const {
+    return clocks[clock].rising == rising ? clock : clocks[clock].other;
+}
+
 bool Hierarchy::isClock(const Symbol &symbol) const {
     const auto it = ticks.lower_bound({&signal(symbol)});
     return it != ticks.end() && it->first.symbol == &signal(symbol);
@@ -485,7 +489,10 @@ struct ClockTree {
             (rising ? it->rises : it->falls) = true;
             return;
         }
-        if (std::ranges::contains(gated, bit, &Gated::bit)) return;
+        if (std::ranges::any_of(gated, [&](const Gated &one) {
+                return one.bit == bit && one.rising == rising;
+            }))
+            return;
         auto isClock = [&](const Term &term) {
             std::set<Bit> seen{bit};
             return follows(term, seen);
@@ -569,22 +576,30 @@ void Hierarchy::findClock(const Scope &top) {
             use(*bit);
         }
     }
+    auto add = [&](const Bit &bit, Clock clock) {
+        const auto [it, isFirst] = ticks.emplace(bit, clocks.size());
+        if (!isFirst) {
+            clock.other = it->second;
+            clocks[it->second].other = clocks.size();
+        }
+        clocks.push_back(std::move(clock));
+    };
     std::ranges::sort(tree.found, {}, &ClockTree::Input::name);
     for (const auto &[bit, name, rises, falls] : tree.found) {
-        ticks.emplace(bit, clocks.size());
-        clocks.push_back({name, rises || !falls});
+        Clock clock{name};
         if (const auto width = Events::widthOf(*bit.symbol); width > 1)
-            clocks.back().vector = {string(bit.symbol->name), static_cast<unsigned>(width),
-                                    static_cast<unsigned>(bit.place)};
+            clock.vector = {string(bit.symbol->name), static_cast<unsigned>(width),
+                            static_cast<unsigned>(bit.place)};
+        for (const bool rising : {true, false})
+            if (rising ? rises || !falls : falls) {
+                clock.rising = rising;
+                add(bit, clock);
+            }
     }
     for (auto &[bit, source, rising, sourceRises, enables, logic] : tree.gated) {
-        Place place(logic->sourceRange);
-        const auto from = ticks.at(source);
-        require(clocks[from].rising == sourceRises,
-                "expected one edge of the clock " + nameOf(source));
+        const auto from = edgeOf(ticks.at(source), sourceRises).value();
         gates.emplace(clocks.size(), Gate{from, std::move(enables), logic});
-        ticks.emplace(bit, clocks.size());
-        clocks.push_back({"", rising});
+        add(bit, {"", rising});
     }
     events.forward(ticks);
     // A gated clock has the shortest of its names, such as that of the wire behind an output.
@@ -596,6 +611,7 @@ void Hierarchy::findClock(const Scope &top) {
         };
         auto &best = clocks[clock].name;
         if (best.empty() || order(name) < order(best)) best = name;
+        if (clocks[clock].other) clocks[*clocks[clock].other].name = best;
     }
     for (const auto &[bit, clock] : ticks)
         if (Events::widthOf(*bit.symbol) == 1) aliases.emplace(bit.symbol, clocks[clock].name);

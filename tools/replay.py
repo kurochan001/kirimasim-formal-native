@@ -10,8 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from native_wave import (Clock, check_wave, clocks_in, edges_at, levels_of, ports_of, probes,
-                         require, witness_vcd)
+from native_wave import (Clock, Levels, check_wave, clocks_in, edges_at, has_both, ports_of,
+                         probes, require, witness_vcd)
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 # An array of instances can have several dimensions.
@@ -47,17 +47,23 @@ def clocks_of(report):
                 and all(type(vector[key]) is int for key in ("width", "bit"))
                 and 2 <= vector["width"] <= 4096 and 0 <= vector["bit"] < vector["width"],
                 "invalid vector of clocks")
-    names = {clock["name"] for clock in clocks}
-    require(len(names) == len(clocks) and ("clocks" not in report or
-                                           (len(names) > 1 and "clock" not in report)),
+    edges = [(clock["name"], clock["edge"]) for clock in clocks]
+    names = [name for name, _ in edges]
+    require(len(set(edges)) == len(clocks) and ("clocks" not in report or
+                                                (len(clocks) > 1 and "clock" not in report)),
             "invalid clocks")
-    result = [Clock(clock["name"], clock["edge"] == "posedge",
-                    *(clock.get("vector", {}).get(key, value) for key, value in
-                      (("name", None), ("width", 1), ("bit", 0))))
-              for clock in clocks]
+    result = []
+    for clock in clocks:
+        name = clock["name"]
+        vector = clock.get("vector", {"name": name, "width": 1, "bit": 0})
+        # The trace tells the two edges of a clock apart.
+        key = f"{clock['edge']} {name}" if names.count(name) > 1 else name
+        result.append(Clock(key, clock["edge"] == "posedge", vector["name"], vector["width"],
+                            vector["bit"]))
     for port in ports_of(result).values():
+        bits = {(one.bit, name) for one, name in zip(result, names) if one in port}
         require(len({one.width for one in port}) == 1
-                and len({one.bit for one in port}) == len(port), "invalid vector of clocks")
+                and len({bit for bit, _ in bits}) == len(bits), "invalid vector of clocks")
     return result
 
 
@@ -198,20 +204,43 @@ def read_witness(path, target, deposits):
     return top, signals, goal
 
 
+def undo_time_0(signals):
+    """Take back what the start of the clocks does.
+
+    At time 0 each clock goes from X to its level. For a clock with both edges this is an edge
+    that some process or property waits for, but it belongs to no sample. Keep the first values
+    of the registers and return to them. All of them stay fixed until this has settled, because
+    it can be an edge of a reset. The inputs are X until then, so no memory is written.
+    """
+    registers = {meta.get("storage", name): meta["width"] for name, meta in signals.items()
+                 if meta["kind"] == "state"}
+    registers = {f"first_{i}": one for i, one in enumerate(registers.items())
+                 if not one[0].endswith("]")}
+    return ([f"  logic [{width - 1}:0] {first};" for first, (_, width) in registers.items()],
+            ["    $assertoff(0, dut);", "    #0;",
+             *(f"    {first} = dut.{name};" for first, (name, _) in registers.items()),
+             "    #0.5;",
+             *(f"    force {{dut.{name}}} = {first};"
+               for first, (name, _) in registers.items()),
+             "    #0.5;", "    $asserton(0, dut);",
+             *(f"    release {{dut.{name}}};" for name, _ in registers.values())])
+
+
 def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
     clocks = clocks_in(clock)
     vectors = ports_of(clocks)
     inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
     lines, ports, ticks = ["`timescale 1ns/1ps", "module kf_tb;"], [], {}
+    levels = Levels(clocks, rows)
     for i, (name, bits) in enumerate(vectors.items()):
         variable, width = f"clock_{i}" if len(vectors) > 1 else "clock", bits[0].width
         for one in bits:
             ticks[one] = f"{variable}[{one.bit}]" if width > 1 else variable
         if width > 1:
-            lines.append(f"  logic [{width - 1}:0] {variable} = {width}'b{levels_of(bits)};")
+            lines.append(f"  logic [{width - 1}:0] {variable} = {width}'b{levels.value(name)};")
             ports.append(f".{name}({{>>{{{variable}}}}})")
         else:
-            lines.append(f"  logic {variable} = {levels_of(bits)};")
+            lines.append(f"  logic {variable} = {levels.value(name)};")
             ports.append(f".{name}({variable})")
     drives = {}
     for i, name in enumerate(inputs):
@@ -229,7 +258,9 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
     lines.append(f"  {top} dut({', '.join(ports)});")
     for probe, name in probes(signals).items():
         lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = dut.{name};")
-    lines.append("  initial begin")
+    early = any(has_both(one, clocks) for one in clocks)
+    declared, first = undo_time_0(signals) if early else ([], [])
+    lines += [*declared, "  initial begin", *first]
     for t, row in enumerate(rows):
         for name in inputs:
             lines.append(f"    {drives[name]} = {signals[name]['width']}'b{row[name]};")
@@ -238,7 +269,7 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
         if flips:
             flip = " ".join(f"{name} = ~{name};" for name in flips)
             lines.append(f"    #1; {flip} #1; {flip}")
-        wait = 3 if flips else 5
+        wait = (3 if flips else 5) - (early and not t)
         if not t and deposits:
             lines.append("    #1;")
             for name in deposits:
@@ -260,7 +291,9 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
             lines.append(f"    #{wait};")
         edges = edges_at(clocks, row)
         rise = " ".join(f"{ticks[one]} = {int(one.rising)};" for one in edges)
-        fall = " ".join(f"{ticks[one]} = {int(not one.rising)};" for one in edges)
+        # A clock with both edges keeps its level until the other one.
+        fall = " ".join(f"{ticks[one]} = {int(not one.rising)};" for one in edges
+                        if not has_both(one, clocks))
         lines.append(f"    {rise} #5; {fall}")
     lines += ["    #1; $finish;", "  end", "endmodule"]
     return "\n".join(lines) + "\n"

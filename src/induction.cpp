@@ -120,7 +120,8 @@ Candidate candidate(Model &model, std::string_view label,
     if (target == model.properties.end() || target->kind == Property::Assume)
         throw std::invalid_argument("expected an assert or cover label");
     if (!model.looksAtEverySample())
-        throw std::invalid_argument("induction requires a single clock without a gate");
+        throw std::invalid_argument(
+            "induction requires a single clock with one edge and without a gate");
     if (auto p = model.delayedAssumption()) p->reject("induction requires same-cycle assumptions");
     if (auto p = model.disabled()) p->reject("induction does not support disable iff");
     if (!model.resets.empty())

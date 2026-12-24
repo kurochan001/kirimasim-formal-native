@@ -54,7 +54,8 @@ class Hierarchy {
     using Scope = slang::ast::Scope;
     std::map<const Scope *, std::string> paths;
     std::map<const Symbol *, std::string> aliases;
-    // The clocks and every bit that only passes one on, with the position of the clock.
+    // The clocks and every bit that only passes one on, with the position of the clock. If both
+    // edges are in use, it is that of the first entry.
     std::map<Bit, std::size_t> ticks;
     const Symbol *root = nullptr;
 
@@ -94,6 +95,8 @@ class Hierarchy {
     void read(const Scope &top);
     std::optional<std::size_t> clockOf(const Bit &bit) const;
     std::optional<std::size_t> clockOf(const slang::ast::Expression &expr) const;
+    // The entry for one edge of the clock at this position, if anything uses this edge.
+    std::optional<std::size_t> edgeOf(std::size_t clock, bool rising) const;
     // Whether some bit of a signal is a clock. No bit of it has a value in the model then.
     bool isClock(const Symbol &symbol) const;
     // Whether an assignment to the expression writes only signals with clocks.

@@ -34,11 +34,30 @@ VECTOR = "cks"
 RANGES = ((2, 0), (0, 2), (5, 3), (1, 4))
 
 
+def wire(clock):
+    """The signal of a clock. If both edges are in use, each has a name such as "posedge clk"."""
+    return clock.split()[-1]
+
+
+def in_turn(move):
+    """Whether each clock with both edges was at the level before its edge."""
+    return all(move[0][wire(tick)] == tick.startswith("negedge ")
+               for tick in move[4] if " " in tick)
+
+
+def ticks_of(report):
+    """The names of the clocks in a trace."""
+    names = [one["name"] for one in report.get("clocks", [])]
+    return [f"{one['edge']} {one['name']}" if names.count(one["name"]) > 1 else one["name"]
+            for one in report.get("clocks", [])]
+
+
 class Clocks(Machine):
     """The processes start at the edges of their own clock."""
 
     def edge(self, frame):
         now, seen = dict(frame), []
+        now |= {wire(tick): tick.startswith("posedge ") for tick in self.ticks if " " in tick}
         ready = [block for block in self.blocks if block.clock in self.ticks]
         order = self.rng.sample(ready, len(ready))
         self.settle(now, [change for block in order for change in block.run(frame)], seen)
@@ -50,6 +69,8 @@ class Clocks(Machine):
         key = tuple(before.items()), tuple(inputs.values()), tuple(pulses), self.ticks
         if key not in self.moves:
             frame, way = self.gap(before, inputs, pulses)
+            # The level of a clock with both edges.
+            frame |= {name: before[name] for name in before if name not in frame}
             after, during = self.edge(frame)
             self.moves[key] = frame, way, during, after, self.ticks
         return self.moves[key]
@@ -84,6 +105,8 @@ def observe(goals, clocks, pending, move):
 class Several(Design):
     """A design of register_resets.py whose processes and checks have clocks of their own."""
     needs_values = True
+    # How often a clock has both edges.
+    both = 0
 
     def gated(self):
         """gated_clocks.py makes more clocks. Return the names of those behind each input."""
@@ -95,9 +118,9 @@ class Several(Design):
 
     def entry(self, name):
         """How a report describes a clock."""
-        vector, bracket, index = name.rstrip("]").partition("[")
+        vector, bracket, index = wire(name).rstrip("]").partition("[")
         left, right = self.range
-        return {"name": name, "edge": self.edges[name]} | ({"vector": {
+        return {"name": wire(name), "edge": self.edges[name]} | ({"vector": {
             "name": vector, "width": abs(left - right) + 1, "bit": abs(int(index) - right)}}
             if bracket else {})
 
@@ -108,12 +131,22 @@ class Several(Design):
         some = rng.sample(range(min(left, right), max(left, right) + 1), count)
         for i in range(rng.choice([count, count, 0, rng.randrange(count)]), count):
             self.names[i] = f"{VECTOR}[{some[i]}]"
-        self.edges = {name: rng.choice(["posedge", "posedge", "negedge"]) for name in self.names}
+        scalars = [name for name in self.names if "[" not in name]
+        self.edges = {}
+        for name in self.names[:]:
+            # There are three checks, and each edge needs one.
+            if len(self.names) < 3 and self.both and rng.random() < self.both:
+                at = self.names.index(name)
+                self.names[at:at + 1] = pair = [f"posedge {name}", f"negedge {name}"]
+                self.edges |= {tick: tick.split()[0] for tick in pair}
+            else:
+                self.edges[name] = rng.choice(["posedge", "posedge", "negedge"])
+        self.levels = [wire(name) for name in self.names if name.startswith("posedge ")]
         # Each clock has at least one check, so that all of them are clocks of the design.
         behind = self.gated()
         self.every = [name for names in behind.values() for name in names]
         keys = rng.sample(["p", "w", "k"], 3)
-        # The simulator has no concurrent properties on a falling edge.
+        # The simulator can replay only properties at a rising edge.
         rising = rng.random() < 0.5
 
         def pick(names):
@@ -121,7 +154,7 @@ class Several(Design):
                               if rising and any(self.edges[name] == "posedge" for name in names)
                               else names)
         self.clocks = dict(zip(keys, [*map(pick, behind.values()),
-                                      *(pick(self.every) for _ in range(3 - count))]))
+                                      *(pick(self.every) for _ in range(3 - len(behind)))]))
         self.clocks["env"] = pick(self.every)
         super().__init__(rng, simple)
         lines = self.source.split("\n")
@@ -129,7 +162,6 @@ class Several(Design):
             label = line.strip().partition(":")[0]
             if label in self.clocks:
                 lines[i] = line.replace("posedge clk", self.event(self.clocks[label]))
-        scalars = [name for name in self.names if "[" not in name]
         ports = [f"logic [{left}:{right}] {VECTOR}"] * (len(scalars) < count)
         ports += [f"logic {', '.join(scalars)}"] if scalars else []
         # The next names in the list of ports must not get the type of a vector.
@@ -138,7 +170,13 @@ class Several(Design):
         check("clk," not in self.source.replace("wclk,", ""), self.source)
         self.machine = Clocks(self.machine.rng, self.blocks, self.initial)
         legal = self.legal
-        self.legal = lambda move: self.clocks["env"] not in move[4] or legal(move)
+        self.legal = lambda move: in_turn(move) and (self.clocks["env"] not in move[4] or
+                                                     legal(move))
+
+    def starts(self):
+        for state in super().starts():
+            for row in itertools.product((False, True), repeat=len(self.levels)):
+                yield state | dict(zip(self.levels, row))
 
     def choose_clocks(self):
         for block in self.blocks:
@@ -146,11 +184,12 @@ class Several(Design):
             block.event = self.event(block.clock)
 
     def event(self, name):
-        return f"{self.edges[name]} {name}"
+        return f"{self.edges[name]} {wire(name)}"
 
     def choices(self, pulsing):
         ticks = [frozenset(some) for n in range(1, len(self.names) + 1)
-                 for some in itertools.combinations(self.names, n)]
+                 for some in itertools.combinations(self.names, n)
+                 if len({*map(wire, some)}) == n]
         return [(dict(zip(INPUTS, row)), (some, *pulses))
                 for row in itertools.product((False, True), repeat=len(INPUTS))
                 for n in range(len(pulsing) + 1)
@@ -214,15 +253,18 @@ def run(exe, source, args, code=None):
         reports = [json.loads(path.read_text()) for path in out.glob("*.json")]
         line = (r.stdout + r.stderr).strip().splitlines()[-1].replace(str(sv), "design.sv")
         report = reports[0] if reports else {}
-        clocks = [one["name"] for one in report.get("clocks", [])]
+        clocks = ticks_of(report)
         for goal in report.get("properties", []) if clocks else []:
             check(all(any(row[name] for name in clocks) for row in goal.get("trace", [])),
                   (source, goal))
         return line, report
 
 
-def with_scalars(source):
-    """kirimasim 0.7.1 has no property at one bit of a vector, only at a wire with its value."""
+def for_simulator(source):
+    """kirimasim 0.7.1 has no property at one bit of a vector, only at a wire with its value.
+
+    It has none at a falling edge either, so leave out the lines of these."""
+    source = re.sub(r"\n *\w+: \w+ property \(@\(negedge .*;(?=\n)", "", source)
     at = re.compile(r"(?<=property \(@\(posedge )\w+(?:\[-?\d+\])+")
     bits = list(dict.fromkeys(at.findall(source)))
     if not bits:
@@ -236,7 +278,7 @@ def replay(sim, source, report, key, registers=()):
     """Run a witness in the simulator, or only export it, and check the wave of the export."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / "design.sv").write_text(with_scalars(source))
+        (root / "design.sv").write_text(for_simulator(source) if sim else source)
         (root / "report.json").write_text(json.dumps(report))
         command = [sys.executable, "-B", ROOT / "tools/replay.py", root / "report.json", key,
                    root / "out", *(f"--deposit={name}" for name in registers)]
@@ -247,9 +289,10 @@ def replay(sim, source, report, key, registers=()):
         goal, = [p for p in report["properties"] if p["id"] == key]
         wave = (root / "out/witness.vcd").read_text()
         used = report.get("clocks") or [report.get("clock") or {"name": "clk", "edge": "posedge"}]
-        clocks = [Clock(one["name"], one["edge"] == "posedge",
-                        *map(one.get("vector", {"name": None, "width": 1, "bit": 0}).get,
-                             ("name", "width", "bit"))) for one in used]
+        names = ticks_of(report) or [used[0]["name"]]
+        clocks = [Clock(name, one["edge"] == "posedge",
+                        *map(one.get("vector", {"name": one["name"], "width": 1, "bit": 0}).get,
+                             ("name", "width", "bit"))) for name, one in zip(names, used)]
         signals = {n: s for n, s in report["signals"].items() if s["kind"] != "clock"}
         check_wave(wave, signals, goal["trace"], [report["top"]], clocks)
 
@@ -275,13 +318,15 @@ def bounded(exe, rng, sim, make=Several, count=None):
     failed = any(kind == "assert" and key in first for key, (kind, *_) in design.goals.items())
     code = 2 if not going else 1 if failed else 0 if "k" in first else 4
     _, report = run(exe, design.source, ["--details", "m", str(depth)], code)
-    used = [design.entry(name) for name in sorted(design.names)]
+    several = len(design.names) > 1
+    used = [design.entry(name) for name in sorted(design.names, key=lambda name: (
+        wire(name), design.edges[name] == "negedge"))]
     kinds = {n: signal["kind"] for n, signal in report.get("signals", {}).items()}
     # A single clock is no signal. The report has its name if it is an unusual one.
     check((report.get("clocks"), report.get("clock")) ==
-          ((used, None) if count > 1 else
+          ((used, None) if several else
            (None, None if used == [{"name": "clk", "edge": "posedge"}] else used[0]))
-          and all(kinds.get(n) == ("clock" if count > 1 else None) for n in design.names)
+          and all(kinds.get(n) == ("clock" if several else None) for n in design.names)
           and not any("_past" in n for n in kinds), (design.source, report))
     counts = Counter()
     for p in report["properties"]:
@@ -291,9 +336,9 @@ def bounded(exe, rng, sim, make=Several, count=None):
             continue
         counts["witnesses"] += 1
         counts["pulses"] += witness(design, p, key, p["trace"], first, quiet)
-        counts["at one clock"] += count > 1 and any(sum(row[n] for n in design.names) == 1
+        counts["at one clock"] += several and any(sum(row[n] for n in design.names) == 1
                                                     for row in p["trace"])
-        falling = any(design.edges[name] == "negedge" for name in design.clocks.values())
+        falling = design.edges[design.clocks[key]] == "negedge"
         if design.unreplayable(p["trace"]) or falling:
             replay(None, design.source, report, key, design.free)
             counts["exported"] += 1
@@ -327,7 +372,8 @@ def proved(exe, rng, make=Several, count=2):
         # samples.
         _, _, lhs, rhs = design.goals[key]
         length = (lhs[-1][0] if lhs else 0) + rhs[-1][0]
-        last = k + length * (count == 1 and design.shown(design.clocks[key]) in design.names)
+        always = len(design.names) == 1 and design.shown(design.clocks[key]) in design.names
+        last = k + length * always
         check((line == "BASE_FAILED") == (first.get(key, last) < last) or line == "INCONSISTENT",
               (design.source, key, k, first, line))
         check(line != "INCONSISTENT" or not endless, (design.source, key, line))
@@ -648,9 +694,8 @@ def rejected(exe):
           "expected a signal (design.sv:2:52)")
     fails(one + "always_ff @(posedge two) p <= y;" + goal, "expected a signal (design.sv:2:52)")
     fails(one + "always_ff @(edge b) p <= y;" + goal, "expected posedge or negedge of a clock")
-    fails(one + "always_ff @(negedge a) p <= y; u: cover property (@(posedge b) p);" + goal,
-          "only @(posedge a) is supported (design.sv:2:44)")
-    fails(one + "always_ff @(posedge b iff x) p <= y;" + goal, "only @(posedge b) is supported")
+    fails(one + "always_ff @(posedge b iff x) p <= y;" + goal,
+          "only @(posedge b) is supported (design.sv:2:44)")
     fails(one + "always_ff @(posedge b or posedge c) p <= y;" + goal,
           "expected a clock and one asynchronous reset")
     fails(one + "always_ff @(posedge b or posedge c) if (b) p <= 0; else if (c) p <= y;" + goal,

@@ -445,6 +445,19 @@ Of the 108 modules of the three processor cores, 76 are accepted instead of 66, 
 
 The tests of several and of gated clocks now also put their clocks into vectors, structures and arrays with any range. Of 44 kinds of deliberate errors they detected 41. The other three change no verdict, because another place checks the same.
 
+**Both edges of one clock, 2026-12-25.** Some designs use both edges of a clock. A JTAG port, for example, takes data at the rising edge and changes its output at the falling one. The checker used to reject the second edge. Now each process and each property can use either of them. [FAQ Q38](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock) shows an example.
+
+- Every edge is a sample, so a depth of 20 covers ten cycles. The two kinds of edges take turns, and either one can come first. As with several clocks, nothing else is assumed.
+- The clock has two entries in `clocks`, and `trace` tells the edges apart with `posedge clk` and `negedge clk`.
+- `--k-induct` and `--find-invariant` know the level of the clock before each sample. An invariant can refer to it by the name of the clock.
+- One process with both edges in its event is still rejected. A gated clock has only the edge that its gate passes on, and a latch can be read only at the edge that closes it.
+
+A simulator already sees an edge at time 0, when the clock gets its first value. It belongs to no sample, but it can change registers that use this edge. The testbench of the [replay tool](../tools/replay.py) keeps the first values of the registers and restores them before sample 0.
+
+In the survey of public designs, 963 of 1,054 modules are accepted instead of 949, and none is lost. Most of the 14 new ones belong to JTAG debug ports. Random goals were attached to registers of these 14 modules, and all 123 witnesses were replayed in the simulator without a difference.
+
+The [new test](../tests/both_edges.py) runs the designs of the tests of several and of gated clocks with clocks of which both edges count, against the same event simulator. All verdicts and samples agreed on 144 designs in bounded checks and on 144 in proofs. The test also gives the designs of ten other tests a process at the other edge of their clock. Their results stay the same, with two samples in place of each. All 28 kinds of deliberate errors were detected.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -684,7 +697,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
-| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs and gated clocks are implemented, also as bits of a vector |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs and gated clocks are implemented, also as bits of a vector and with both edges |
 
 ## 8. Risks and mitigations
 

@@ -297,7 +297,7 @@ def rejections(exe):
             ("posedge clk or posedge rst iff en", good, "expected posedge or negedge"),
             ("posedge clk or posedge rst or posedge en", good, pair),
             ("posedge rst or posedge en or posedge d", good, "expected a clock and one"),
-            ("negedge clk or posedge rst", good, "only @(posedge clk) is supported")):
+            ("posedge clk iff en or posedge rst", good, "only @(posedge clk) is supported")):
         rejected(exe, ["m", "4"], f"{head} always_ff @({events}) {body}{goal}", reason)
     for wire, reason in (("wire k = rst && en;", source_input), ("wire k = two[0];", source_input),
                          ("wire k = rst ^ en;", source_input),
