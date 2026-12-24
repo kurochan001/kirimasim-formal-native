@@ -11,7 +11,7 @@
 [![macOS](https://img.shields.io/badge/OS-macOS-000000?logo=apple&logoColor=white)](#macos)
 [![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
-kirimasim-formal-native is an independently implemented checker that examines synchronous SystemVerilog circuits by bounded model checking (BMC). It elaborates the design with the same pinned slang as kirimasim, builds the transition and the checked conditions of each sample from the fully typed AST, and decides them in order with Z3. When an assert can be violated or a cover reached within the given depth, it writes the sequence of input and register values as a counterexample.
+kirimasim-formal-native is an independently implemented checker that examines synchronous SystemVerilog circuits by bounded model checking (BMC). It elaborates the design with a [pinned slang](https://github.com/kurochan001/slang/tree/kirimasim-8970e0b1-1), builds the transition and the checked conditions of each sample from the fully typed AST, and decides them in order with Z3. When an assert can be violated or a cover reached within the given depth, it writes the sequence of input and register values as a counterexample.
 
 It shares neither its SV translation nor its solver with [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal), the fork of InFormal. [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) checks the results of both checkers with the same inputs and independent expectations. [kirimasim simulator](https://github.com/kurochan001/kirimasim) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 
@@ -25,7 +25,7 @@ The checker runs bounded checks on synchronous circuits with one clock. Experime
 | --- | --- | --- |
 | P1 | One-bit BMC, two designs, integration with the shared regression runner | Done. The 42 runs, 26 witnesses and 6 replay pairs of the shared tests match the expectations |
 | P1.1 | Closing gaps in input checking, random differential testing | Done ([PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)) |
-| P1.2 | CI, build checks, version output, registration in the series | Both [CI jobs](HANDOFF.md#ci-on-main) passed on main and on a PR. Series registration remains open |
+| P1.2 | CI, build checks, version output, registration in the series | Both [CI jobs](HANDOFF.md#ci-on-main) passed on main and on a PR. Registered with the series in [kirima-meta#9](https://github.com/kurochan001/kirima-meta/pull/9) |
 | P1.3 | Time budgets, reasons and signal types (kirimasim-unr N1) | Opt-in implementation of the shared 0.3 proposal. Existing calls retain 0.2 output |
 | P4a | Inductive checks within the one-bit scope (kirimasim-unr request N2) | `--induct` writes the candidate and three results to `induction.json`. Experimental interface |
 | P2 | Multi-bit values, combinational logic, constants, partial updates, hierarchical labels | M0–M7 examples tested. See scope for port and expression restrictions |
@@ -338,16 +338,16 @@ Every document of this repository is in English and Japanese. The shared specifi
 
 ## The kirimasim series
 
-This repository is developed as part of the kirimasim series. The checkers are not managed by kirima-meta.
+This repository is developed as part of the kirimasim series. [kirima-meta](https://github.com/kurochan001/kirima-meta) manages both checkers and the shared tests.
 
-![kirimasim-formal-tests runs both checkers on the same design and depth, compares the results with independent expectations, and on request replays counterexamples in kirimasim. kirimasim-unr plans to ask both checkers for witnesses in U1. kirimasim-formal uses svlang and CaDiCaL; this repository uses slang and Z3. slang is the kurochan001 fork pinned at 1340a98f, the same version kirimasim uses.](docs/diagrams/related-repositories.svg)
+![kirimasim-formal-tests runs both checkers on the same design and depth, compares the results with independent expectations, and on request replays counterexamples in kirimasim. kirimasim-unr asks both checkers for witnesses. kirimasim-formal uses svlang and CaDiCaL; this repository uses slang and Z3. slang is the kurochan001 fork pinned at 1340a98f; kirimasim pins another version of the same fork.](docs/diagrams/related-repositories.svg)
 
 | Repository | Relation to this checker |
 | --- | --- |
-| [kirimasim](https://github.com/kurochan001/kirimasim) | The SystemVerilog simulator. It uses the same pinned slang, and an existing kirimasim build can supply slang. Counterexamples can be replayed in kirimasim's four-state simulation |
+| [kirimasim](https://github.com/kurochan001/kirimasim) | The SystemVerilog simulator. It uses the same slang fork. A build of [2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea) can supply slang. `main` on December 24, 2026 pins another version (`56f69139`), and configuration rejects such a build. Counterexamples can be replayed in kirimasim's four-state simulation |
 | [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | A fork of InFormal. Its added CLI runs bounded checks with the same arguments and result format, and writes counterexamples as VCD |
 | [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | The shared specification and tests for the two checkers. It gives both checkers the same inputs and compares the results with independent expectations |
-| [kirimasim-unr](https://github.com/kurochan001/kirimasim-unr) | A tool that sorts the coverage points a simulation missed. It uses this checker to search for witnesses in U1, and compares it with kirimasim-formal in U1b. P1.3 and P4a answer its requests N1 and N2 |
+| [kirimasim-unr](https://github.com/kurochan001/kirimasim-unr) | A tool that sorts the coverage points a simulation missed. It uses this checker to search for witnesses and compares it with kirimasim-formal. P1.3 and P4a answer its requests N1 and N2 |
 | [slang](https://github.com/kurochan001/slang) | The kurochan001 fork of slang. Designs are parsed at the pinned commit `1340a98f` |
 
 ## License

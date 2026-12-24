@@ -11,7 +11,7 @@
 [![macOS](https://img.shields.io/badge/OS-macOS-000000?logo=apple&logoColor=white)](#macos)
 [![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
 
-kirimasim-formal-native は、SystemVerilog の同期回路を有界モデル検査（BMC）で調べる、独自実装の検証器です。kirimasim と同じ固定版の slang で設計を展開し、型が確定した AST から各サンプルの遷移と検査条件を作って、Z3 で順に判定します。指定した深さまでに assert の違反や cover の到達があれば、入力とレジスタの値の列を反例として出力します。
+kirimasim-formal-native は、SystemVerilog の同期回路を有界モデル検査（BMC）で調べる、独自実装の検証器です。[固定版の slang](https://github.com/kurochan001/slang/tree/kirimasim-8970e0b1-1) で設計を展開し、型が確定した AST から各サンプルの遷移と検査条件を作って、Z3 で順に判定します。指定した深さまでに assert の違反や cover の到達があれば、入力とレジスタの値の列を反例として出力します。
 
 InFormal のフォークである [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) とは、SV の変換とソルバーを分けています。2つの検証器の結果は、[kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) が同じ入力と独立の期待値で検査します。[シミュレータ本体の kirimasim](https://github.com/kurochan001/kirimasim) · [共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
 
@@ -25,7 +25,7 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 | --- | --- | --- |
 | P1 | 1ビットの BMC、2つの設計、共通の回帰ランナーとの結合 | 完了。共通テストの42実行、26証拠、6組の再生が期待に一致 |
 | P1.1 | 入力検査の穴ふさぎ、乱択差分試験 | 完了（[PR #1](https://github.com/kurochan001/kirimasim-formal-native/pull/1)） |
-| P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | [CI](HANDOFF.ja.md#main-の-ci) は main と PR の両構成で成功。シリーズへの登録が残る |
+| P1.2 | CI、ビルドの検査、版の表示、シリーズへの登録 | [CI](HANDOFF.ja.md#main-の-ci) は main と PR の両構成で成功。[kirima-meta#9](https://github.com/kurochan001/kirima-meta/pull/9) でシリーズの管理対象に登録 |
 | P1.3 | 時間予算、未達の理由、信号表（kirimasim-unr N1） | 共通仕様 0.3 案をオプションで試せます。従来の呼び出しは 0.2 の出力を維持 |
 | P4a | 1ビット範囲の帰納的検査（kirimasim-unr の要求 N2） | `--induct` で候補と3項目の結果を `induction.json` に出力。連携形式は試験中 |
 | P2 | 多ビット、組合せ論理、定数、部分更新、階層ラベル | M0〜M7 の例題を検証。ポートや式の制限は対応範囲を参照 |
@@ -338,16 +338,16 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
 
 ## kirimasim シリーズ
 
-このリポジトリは kirimasim シリーズの一つとして開発しています。検証器は kirima-meta の管理対象ではありません。
+このリポジトリは kirimasim シリーズの一つとして開発しています。2 つの検証器と共通テストは [kirima-meta](https://github.com/kurochan001/kirima-meta) の管理対象です。
 
-![kirimasim-formal-tests は 2 つの検証器を同じ設計と深さで実行して独立の期待値と照合し、指定すれば反例を kirimasim で再生する。kirimasim-unr は U1 で 2 つの検証器に到達例を探させる予定。kirimasim-formal は svlang と CaDiCaL、このリポジトリは slang と Z3 を使う。slang は kurochan001 のフォークの固定版 1340a98f で、kirimasim も同じ版を使う。](docs/diagrams/related-repositories.ja.svg)
+![kirimasim-formal-tests は 2 つの検証器を同じ設計と深さで実行して独立の期待値と照合し、指定すれば反例を kirimasim で再生する。kirimasim-unr は 2 つの検証器に到達例を探させる。kirimasim-formal は svlang と CaDiCaL、このリポジトリは slang と Z3 を使う。slang は kurochan001 のフォークの固定版 1340a98f で、kirimasim は同じフォークの別の版を固定している。](docs/diagrams/related-repositories.ja.svg)
 
 | リポジトリ | この検証器との関係 |
 | --- | --- |
-| [kirimasim](https://github.com/kurochan001/kirimasim) | SystemVerilog シミュレータ本体です。同じ固定版の slang を使い、既存のビルドから slang を流用できます。反例は kirimasim の 4 値のシミュレーションで再生できます |
+| [kirimasim](https://github.com/kurochan001/kirimasim) | SystemVerilog シミュレータ本体です。同じ slang のフォークを使います。[2772e55f](https://github.com/kurochan001/kirimasim/tree/2772e55f59805d366c3e7621301860683f3605ea) のビルドからは slang を流用できます。2026年12月24日の `main` は別の版（`56f69139`）を固定しているので、設定時に拒否します。反例は kirimasim の 4 値のシミュレーションで再生できます |
 | [kirimasim-formal](https://github.com/kurochan001/kirimasim-formal) | InFormal のフォークです。追加の CLI が同じ引数と結果形式で有界検査を実行し、反例を VCD で出力します |
 | [kirimasim-formal-tests](https://github.com/kurochan001/kirimasim-formal-tests) | 2つの検証器に共通の仕様と試験です。同じ入力を両方に与え、独立の期待値と照合します |
-| [kirimasim-unr](https://github.com/kurochan001/kirimasim-unr) | 未達のカバレッジ点を分類するツールです。U1 で到達例の探索に使い、U1b で kirimasim-formal と比較します。P1.3 と P4a はその要求 N1、N2 に応えます |
+| [kirimasim-unr](https://github.com/kurochan001/kirimasim-unr) | 未達のカバレッジ点を分類するツールです。到達例の探索に使い、kirimasim-formal と比較します。P1.3 と P4a はその要求 N1、N2 に応えます |
 | [slang](https://github.com/kurochan001/slang) | kurochan001 の slang のフォークです。固定コミット `1340a98f` で設計を解析します |
 
 ## ライセンス
