@@ -156,9 +156,10 @@ KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels) {
         return p.kind != Property::Assume &&
                (p.kind != Property::Assert || !std::ranges::contains(labels, p.id));
     });
+    separateClocks(model);
     KPlan plan;
     plan.proof = model;
-    plan.helpers = addHelpers(plan.proof);
+    addHelpers(plan.proof);
     for (std::size_t i = 0; i < model.properties.size(); ++i)
         if (const auto &p = model.properties[i]; p.kind == Property::Assert) {
             plan.targets.push_back({i, stepOf(plan.proof, plan.proof.properties[i])});

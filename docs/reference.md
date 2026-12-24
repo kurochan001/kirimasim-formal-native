@@ -32,7 +32,7 @@ Put these arguments after `kirimasim-formal-native`.
 | Option | Value | Default | Checks | Effect |
 |---|---|---|---|---|
 | `--details` | None | Off | Bounded | Adds reasons, limits, the signal table and versions to `report.json` |
-| `--antecedents` | None | Off | Bounded | Also checks whether the antecedent of each assertion can hold. Turns on `--details` |
+| `--antecedents` | None | Off | Bounded | Also checks whether the antecedent of each assertion can hold. Turns on `--details`. One clock only |
 | `--query-timeout-ms` | 1 to 2147483647 | 3000 | All | Limit for one solver query in milliseconds |
 | `--total-timeout-s` | 1 to 2147483647 | None | All | Limit from startup in seconds |
 | `--memory-limit-mb` | 1 to 2147483647 | None | All | Limit for what Z3 allocates in MiB |
@@ -88,7 +88,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `properties` | Always | One result per goal, see the next table |
 | `status` | Always | Overall verdict |
 | `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
-| `signals`, `clock`, `arrays` | If a signal is wider than one bit, or details | [Signal table](#signal-table-limits-and-versions) |
+| `signals`, `clock`, `clocks`, `arrays` | If a signal is wider than one bit, with several clocks, or details | [Signal table](#signal-table-limits-and-versions) |
 | `budget`, `versions` | Details | [Limits and versions](#signal-table-limits-and-versions) |
 | `stop_reason` | If the search stopped early (details), or after a signal | [Reason](#reasons) |
 
@@ -173,7 +173,8 @@ A `formula` inside `checks` names the matching `.smt2` file.
 |---|---|
 | `name`, `width`, `signed` | A name that the design does not use, made from the label, and the type |
 | `label` | The assumption or assertion that needs the register |
-| `next` | The value after each clock edge as a SystemVerilog expression. It is missing if the expression would be very long, reads an X literal or outside a declared range, or needs the new value of a register |
+| `clock` | With several clocks, the one at whose edges the register changes |
+| `next` | The value after each edge of this clock as a SystemVerilog expression. It is missing if the expression would be very long, reads an X literal or outside a declared range, or needs the new value of a register |
 | `reset` | A condition that clears the register at once, also between two edges |
 
 ## Shared entries
@@ -223,8 +224,9 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | Entry | Meaning |
 |---|---|
 | `clock.name`, `.edge` | Clock port of the top and `posedge` or `negedge`. Missing for the rising edge of `clk` |
+| `clocks[].name`, `.edge` | The same for each clock, in place of `clock`, if there are several |
 | `arrays.<name>` | Declared bounds of an unpacked array among the inputs, such as `[[3, 0]]` for `a [3:0]`, one pair for each dimension. Its elements are inputs with names such as `a[2]`. Missing without such an input |
-| `signals.<name>.kind` | `input` or `state`. The clock and combinational signals are left out |
+| `signals.<name>.kind` | `input` or `state`, or `clock` if there are several. In `trace` such a clock is 1 at each sample at which it has an edge. A single clock and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
 | `signals.<name>.storage` | Hierarchical name of a child's register that is recorded under the parent's signal (details) |
 | `budget.query_timeout_ms`, `.total_timeout_s` | Limits in use, `null` for none |

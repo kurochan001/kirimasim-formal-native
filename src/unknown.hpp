@@ -5,6 +5,7 @@
 #include "encoding.hpp"
 #include <functional>
 #include <map>
+#include <string>
 
 namespace native {
 // Conditions under which a path is the same for every value read outside a
@@ -17,9 +18,11 @@ class Known {
     z3::context &ctx;
     std::map<ExprId, bool> reads;
     std::map<std::pair<ExprId, int>, z3::expr> cache;
+    std::map<std::pair<std::string, int>, z3::expr> kept;
 
     bool readsUnknown(ExprId id);
     z3::expr holds(ExprId id, int t, bool value);
+    z3::expr stored(const std::string &helper, int t);
     // The same questions for attempts of one length.
     z3::expr assumption(const Property &property, int t);
     z3::expr attempt(const Property &property, int t, bool antecedent);

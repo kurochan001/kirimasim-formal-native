@@ -189,7 +189,7 @@ def event_list_forms(exe):
           "the event list of the block lacks i")
     fails("logic t, u; assign u = d[0]; always @(a) begin t = a; y = t ^ u; end",
           "the event list of the block lacks u")
-    fails("always @(a or posedge a) y = a;", "only @(posedge clk) is supported")
+    fails("always @(a or posedge a) y = a;", "only @(posedge a) is supported")
     fails("always @(a iff d[0]) y = a;", "only @(posedge clk) is supported")
     fails("always @(a or d) if (a) y = d[0];", "incomplete combinational assignment to y")
     fails("function logic f(input logic v); return v ^ d[0]; endfunction always @(a) y = f(a);",

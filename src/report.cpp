@@ -29,7 +29,8 @@ class NewFile {
     }
 };
 
-void writeTrace(std::ostream &out, const Trace &trace) {
+// The registers that the checker added belong only to the frames of a proof.
+void writeTrace(std::ostream &out, const Model &model, const Trace &trace, bool helpers) {
     out << '[';
     bool firstFrame = true;
     for (const auto &frame : trace) {
@@ -37,6 +38,7 @@ void writeTrace(std::ostream &out, const Trace &trace) {
         firstFrame = false;
         bool first = true;
         for (const auto &[name, digits] : frame) {
+            if (!helpers && model.isHelper(name)) continue;
             out << (first ? "" : ",") << '"' << name << "\":";
             if (digits.size() == 1)
                 out << digits;
@@ -92,9 +94,9 @@ void writeUnknownReads(std::ostream &out, const Model &model,
 // Samples show only the settled level of a reset, so list the pulses separately.
 // Also list the reads outside the declared range and the X literals that the witness needs.
 void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
-                  std::string_view key = "trace") {
+                  std::string_view key = "trace", bool helpers = false) {
     out << ",\"" << key << "\":";
-    writeTrace(out, witness.trace);
+    writeTrace(out, model, witness.trace, helpers);
     if (!witness.pulses.empty()) {
         out << R"(,"reset_pulses":[)";
         for (std::size_t i = 0; i < witness.pulses.size(); ++i)
@@ -108,7 +110,7 @@ void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
 void writeAssumptions(std::ostream &out, const Model &model) {
     bool first = true;
     for (const auto &p : model.properties)
-        if (p.kind == Property::Assume) {
+        if (p.kind == Property::Assume && !p.id.empty()) {
             out << (first ? "" : ",") << '"' << p.id << '"';
             first = false;
         }
@@ -116,9 +118,22 @@ void writeAssumptions(std::ostream &out, const Model &model) {
 
 void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     // Most designs use the rising edge of "clk", which needs no entry.
-    if (const auto &[name, rising] = model.clock; name != "clk" || !rising)
-        out << R"(,"clock":{"name":")" << name << R"(","edge":")"
-            << (rising ? "posedge" : "negedge") << R"("})";
+    auto writeClock = [&](const Clock &clock) {
+        out << R"({"name":")" << clock.name << R"(","edge":")"
+            << (clock.rising ? "posedge" : "negedge") << R"("})";
+    };
+    const auto &clock = model.clocks.front();
+    if (model.hasSeveralClocks()) {
+        out << R"(,"clocks":[)";
+        for (std::string_view next; const auto &one : model.clocks) {
+            out << std::exchange(next, ",");
+            writeClock(one);
+        }
+        out << ']';
+    } else if (clock.name != "clk" || !clock.rising) {
+        out << R"(,"clock":)";
+        writeClock(clock);
+    }
     // The declared ranges of arrays among the inputs, from the left.
     if (!model.inputArrays.empty()) {
         out << R"(,"arrays":{)";
@@ -135,9 +150,13 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     bool first = true;
     for (const auto *group : {&model.inputs, &model.states}) {
         for (const auto &[name, type] : *group) {
+            if (model.isHelper(name)) continue;
             if (!first) out << ',';
             first = false;
-            out << '"' << name << R"(":{"kind":")" << (group == &model.inputs ? "input" : "state")
+            const bool ticks = model.hasSeveralClocks() && group == &model.inputs &&
+                               std::ranges::contains(model.clocks, name, &Clock::name);
+            out << '"' << name << R"(":{"kind":")"
+                << (ticks ? "clock" : group == &model.inputs ? "input" : "state")
                 << R"(","width":)" << type.width << R"(,"signed":)"
                 << (type.isSigned ? "true" : "false") << R"(,"left":)" << type.left
                 << R"(,"right":)" << type.right;
@@ -242,7 +261,7 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     if (inconsistent) out << ",\"first_illegal\":" << result.firstIllegal;
     if (options.details) {
         writeDetails(out, model, options.budget);
-    } else if (model.hasVectors()) {
+    } else if (model.hasVectors() || model.hasSeveralClocks()) {
         writeSignals(out, model);
     }
     if (result.pathStop && (options.details || result.pathStop == Stop::Interrupted))
@@ -259,7 +278,7 @@ static void writeObligation(std::ostream &out, const Model &model, const Obligat
         out << R"(INCONCLUSIVE","reason":")" << nameOf(*check.stop) << '"';
     } else if (!check.trace.empty()) {
         out << "SAT\"";
-        writeWitness(out, model, check, "frames");
+        writeWitness(out, model, check, "frames", true);
     } else {
         out << "UNSAT\"";
     }
@@ -299,7 +318,7 @@ static void writeLegalPaths(std::ostream &out, const Model &model, const LegalPa
     } else if (paths.loopStart >= 0) {
         out << R"(,"loop_start":)" << paths.loopStart << R"(,"sample":)"
             << paths.loop.trace.size() - 1;
-        writeWitness(out, model, paths.loop, "frames");
+        writeWitness(out, model, paths.loop, "frames", true);
     } else {
         out << R"(,"reason":")" << (paths.stop ? nameOf(*paths.stop) : "bound_exhausted")
             << R"(","checked_samples":)" << paths.checkedSamples;
@@ -309,19 +328,30 @@ static void writeLegalPaths(std::ostream &out, const Model &model, const LegalPa
 
 // Registers that the checker added. The invariant and the frames of a step can contain them.
 static void writeHelpers(std::ostream &out, const KPlan &plan) {
-    if (plan.helpers.empty()) return;
+    const auto &model = plan.proof;
+    if (model.helpers.empty()) return;
     out << R"(,"helpers":[)";
-    for (std::size_t i = 0; i < plan.helpers.size(); ++i) {
-        const auto &helper = plan.helpers[i];
-        const auto &type = plan.proof.states.at(helper.name);
+    for (std::size_t i = 0; i < model.helpers.size(); ++i) {
+        const auto &helper = model.helpers[i];
+        const auto &type = model.states.at(helper.name);
         out << (i ? "," : "") << R"({"name":")" << helper.name << R"(","label":")" << helper.label
             << R"(","width":)" << type.width << R"(,"signed":)"
             << (type.isSigned ? "true" : "false");
-        if (auto next = textOf(plan.proof, helper.next)) out << R"(,"next":")" << *next << '"';
-        for (std::size_t j = 0; j < helper.resets.size(); ++j)
-            out << (j ? " || " : R"(,"reset":")") << (helper.resets[j].level ? "" : "!")
-                << helper.resets[j].signal;
-        out << (helper.resets.empty() ? "}" : "\"}");
+        if (model.hasSeveralClocks())
+            out << R"(,"clock":")" << model.clocks[helper.clock].name << '"';
+        std::string reset;
+        for (const auto &source : helper.resets)
+            reset += (reset.empty() ? "" : " || ") + std::string(source.level ? "" : "!") +
+                     source.signal;
+        const auto cleared = helper.cleared && helper.isDescribed
+                                 ? textOf(model, *helper.cleared)
+                                 : std::nullopt;
+        // Without the condition the next value alone would be wrong.
+        if (auto next = textOf(model, helper.next); next && (cleared || !helper.cleared))
+            out << R"(,"next":")" << *next << '"';
+        if (cleared) reset = *cleared;
+        if (!reset.empty()) out << R"(,"reset":")" << reset << '"';
+        out << '}';
     }
     out << ']';
 }

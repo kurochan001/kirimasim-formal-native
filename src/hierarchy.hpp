@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
+#include "model.hpp"
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -39,10 +41,9 @@ class Hierarchy {
     // assign it.
     static bool shared(const Symbol &symbol);
 
-    // The input of the top that is the clock, and the edge that all processes and properties
-    // use. Every port of a child that connects to it has the same name here.
-    std::string clock = "clk";
-    bool rising = true;
+    // The inputs of the top that are clocks. Every port of a child that connects to one has its
+    // name here.
+    std::vector<Clock> clocks;
 
     std::vector<const Symbol *> members;
     std::set<const Symbol *> inputs;
@@ -53,8 +54,9 @@ class Hierarchy {
     std::vector<std::pair<const Symbol *, const slang::ast::AssignmentExpression *>> connections;
 
     void read(const Scope &top);
-    // The clock itself and every signal that only passes it on.
-    bool isClock(const Symbol &symbol) const;
+    // The position of a clock, also for every signal that only passes it on.
+    std::optional<std::size_t> clockOf(const Symbol &symbol) const;
+    bool isClock(const Symbol &symbol) const { return clockOf(symbol).has_value(); }
     bool contains(const Scope *scope) const { return paths.contains(scope); }
     std::string name(const Symbol &symbol) const;
     std::string label(const Symbol &symbol) const;

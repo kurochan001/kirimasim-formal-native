@@ -319,7 +319,8 @@ def rejected(exe):
     fails("sequence s; @(negedge clk) a; endsequence p: cover property (s);",
           "only @(posedge clk) is supported")
     fails("sequence s; @(posedge a) b; endsequence "
-          "p: assert property (@(posedge clk) a |=> s);", "only @(posedge clk) is supported")
+          "p: assert property (@(posedge clk) a |=> s);",
+          "unknown signal or clock used as data: a")
     fails("p: assert property (a |=> q);", "explicit property clock required")
     fails("default clocking cb @(negedge clk); endclocking p: assert property (a |=> q);",
           "only @(posedge clk) is supported")

@@ -357,10 +357,11 @@ def rejected(exe):
              "endmodule module b(input logic ck, d, output logic q); logic clk; assign clk = d; "
              "c u(clk, d, q); endmodule module m(input logic clk, x, output logic q); "
              "b u(clk, x, q); p: assert property (@(posedge clk) q == q); endmodule",
-             "child clock must be connected to clk"),
+             "unknown signal or clock used as data: x"),
             ("module c(input logic ck, d, output logic q); always_ff @(posedge ck) q <= d; "
              "endmodule module m(input logic clk, x, output logic q); c u(x, x, q); "
-             "p: assert property (@(posedge clk) q == q); endmodule", "only @(posedge clk)"),
+             "p: assert property (@(posedge clk) q == q); endmodule",
+             "unknown signal or clock used as data: x"),
             ("module c(input logic clk, output logic q); assign q = clk; endmodule module m("
              "input logic clk, output logic q); c u(clk, q); p: assert property (@(posedge clk) "
              "q == q); endmodule", "")):

@@ -88,10 +88,11 @@ The checker uses the values after all signals have settled. A simulator can fail
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | One clock for the whole design |
-| `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | All processes and properties use the same edge of one input of the top. The checker finds it there, so no option is needed |
+| `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | Each process has one clock |
+| `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | A clock is an input of the top, and everything that uses it uses the same edge. The checker finds the clocks there, so no option is needed |
 | `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
-| Several clocks, both edges, clock gating | No | |
+| Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks). A gated clock can be an input of its own |
+| Both edges of one clock, a clock made by logic, such as `clk && en`, or by a register | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | A driver for every bit | Required | A register with a driver for some bits only is rejected. A register or a word of a memory without any driver is rejected if something reads it. Separate processes must drive different bits |
 | Checks of parameters in `initial`, `initial assert (W > 1);` | Yes | Also inside `if` with a constant condition. They are ignored if they hold, and otherwise the design is rejected |
@@ -158,7 +159,7 @@ Each word appears in `trace` under a name such as `mem[0]` or `mem[1][3]`.
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to that of the top. The port can have another name, as in `.aclk(clk)`, but a port with the name `clk` must be the clock |
+| Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to one of the top. The port can have another name, as in `.aclk(clk)`, but a port with the name `clk` must be a clock |
 | An expression at an input, `.d({a, b})` | Yes | |
 | `.q(w)` at an output | Yes | If `w` has the same width, sign and range, both are one signal, recorded under the name in the parent |
 | `.q(bus[1:0])`, `.q({h, l})`, `.q(w)` with another width or sign | Yes | Works like `assign` from the port. The port is recorded as `u.q` |
@@ -186,7 +187,7 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Labelled `assert`, `assume` and `cover property`, `cover sequence`, `restrict property` | Yes | At module level, with `@(posedge clk)` or a default clock. `restrict` works like `assume` |
+| Labelled `assert`, `assume` and `cover property`, `cover sequence`, `restrict property` | Yes | At module level, with `@(posedge clk)` or a default clock. Each property has one clock. `restrict` works like `assume` |
 | `a \|-> b`, `a \|=> b` | Yes | In `assert` and `assume` only. `b` can be any property, also another implication |
 | `##2`, `a[*3]`, `(a ##1 b)[*2]` | Yes | Up to 256 conditions on each side and 256 samples in total |
 | `##[1:3]`, `a[*0:3]` | Yes | With an upper bound. Up to 256 ways to match on each side. A repetition of zero takes no sample and cannot stand alone before `\|=>` |
@@ -196,7 +197,7 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 | `nexttime p`, `nexttime[2] p`, `always [1:3] p`, `eventually [1:3] p`, also with `s_` | Yes | The same |
 | `always p`, `always [2:$] p`, `p until a`, `p until_with a` | Yes | The same. `a` is a condition on one sample |
 | `s #-# p`, `s #=# p` | Yes | In a `cover`, `p` must be a sequence |
-| `strong(s)`, `weak(s)` | Yes | Both mean the same here, because the clock never stops. `strong` needs an upper bound, except after `not` |
+| `strong(s)`, `weak(s)` | Yes | Both mean the same here, because the checker never reports that a clock has stopped. `strong` needs an upper bound, except after `not` |
 | `##[1:$]`, `a[*0:$]`, `a[->2]`, `a[=2]`, also `##[+]`, `a[*]` and similar | Depends | In bounded checks. In a consequent only if something can break it, such as `a[*1:$] ##1 b`. Up to 256 states for each sequence. It needs one for each sample that it has to remember, and combinations such as `intersect` can need their product. In `a[->2]` and `a[=2]`, `a` cannot read with an index that may lie outside the declared range |
 | `s_until`, `s_eventually p`, `strong(##[1:$] a)`, `not always p` | No | Only a path without an end can break them |
 | `accept_on`, `reject_on` | No | |
@@ -245,12 +246,15 @@ These rules apply to the condition of a `disable iff`.
 |---|---|---|---|
 | Targets | Every `assert` and `cover` | The `assert`s you name | One `assert` or `cover` you name |
 | Vectors and memories | Yes | Yes | No, only one-bit signals and words |
+| Several clocks | Yes, but not with `--antecedents` | Yes | No |
 | `disable iff`, asynchronous reset | Yes | Yes | No |
 | Assumptions that reach a later sample | Yes | Yes | No |
 | Sequences without an upper bound, `until`, `always p` inside a property | Yes | Yes | No |
 | Length from the start of the antecedent to the consequent | Up to 256 samples | Up to 256 samples | One length only, the same sample or the next one |
 
 For the last three rows the proofs add [registers that remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). If a `disable iff` belongs to such a property, a proof needs each term to compare its input with a constant, as in `rst`, `!ready` or `en == 0`. An expression such as `{rst, 1'b0} == 2` is rejected with `a proof cannot follow the inputs of this disable iff between samples`.
+
+With several clocks all checks over several samples get such registers, also in a bounded check, and this limit of `disable iff` does not apply. Sampled functions such as `$past` then work only in concurrent properties.
 
 ## Rewriting what is rejected
 
@@ -294,6 +298,7 @@ The checker accepts every form in the right column.
 | `req \|-> s_eventually ack`, `busy s_until ack` | `only a path without an end can break this property …` | The same, or `busy until ack` for the part that a bounded check can break |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
+| `always_ff @(posedge gclk)` with `assign gclk = clk && en;` | `expected an input of the top module as a clock: gclk` | `always_ff @(posedge clk) if (en) …`, or `gclk` as an input of the top |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
 
 If the place alone does not explain the message, remove assertions and instances step by step until the smallest design still gives it.

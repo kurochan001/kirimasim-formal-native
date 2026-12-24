@@ -33,7 +33,7 @@ cases = [
     (block.replace("1'b0", "1'bx") + prop, 0, "BOUNDED_SAFE"),
     (block.replace("1'b0", "1'bz") + prop, 2, None),
     (block.replace("posedge clk", "negedge clk") + prop, 2, None),
-    (block.replace("posedge clk", "posedge y") + prop, 2, None),
+    (block.replace("posedge clk", "posedge y") + prop, 1, "FAILED"),
     (block.replace("q <=", "q =") + prop, 2, None),
     (block + prop[3:], 2, None),
     ("logic [1:0] wide; p: assert property (@(posedge clk) wide == 2'd0);", 2, None),

@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="ja" role="img" aria-labelledby="title desc" width="960" height="440" viewBox="0 0 960 440">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">複数クロックのサンプルの数え方</title>
+  <desc id="desc">クロックが fast と slow の 2 つの設計で、always_ff @(posedge fast) p &lt;= go; always_ff @(posedge slow) got &lt;= p; の波形。どちらかのクロックが立ち上がる時点がサンプルになる。サンプル 0、2、4 では fast だけ、サンプル 1 では両方、サンプル 3 では slow だけが立ち上がる。p は fast の立ち上がりだけで変わり、サンプル 1 だけで 1。got は slow の立ち上がりだけで変わり、サンプル 2 と 3 で 1。@(posedge fast) p |=&gt; got は、サンプル 1 から、次に fast が立ち上がるサンプル 2 までを見る。trace の値は fast が 1、1、1、0、1、slow が 0、1、0、1、0。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="438" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">複数クロックのサンプルの数え方</text>
+  <text x="32" y="74" class="note">always_ff @(posedge fast) p &lt;= go;  always_ff @(posedge slow) got &lt;= p;</text>
+  <text x="32" y="94" class="note">どちらかのクロックが立ち上がる時点が 1 つのサンプルです。順序と間隔は、検査器がすべて試します。</text>
+  <rect x="358" y="138" width="164" height="178" rx="4" class="band"/>
+  <text x="230" y="126" class="small middle">サンプル 0</text>
+  <path d="M230 138 V400" class="grid"/>
+  <text x="370" y="126" class="small middle">サンプル 1</text>
+  <path d="M370 138 V400" class="grid"/>
+  <text x="510" y="126" class="small middle">サンプル 2</text>
+  <path d="M510 138 V400" class="grid"/>
+  <text x="650" y="126" class="small middle">サンプル 3</text>
+  <path d="M650 138 V400" class="grid"/>
+  <text x="790" y="126" class="small middle">サンプル 4</text>
+  <path d="M790 138 V400" class="grid"/>
+  <text x="140" y="170" class="step end mono">fast</text>
+  <path d="M165 176 H230 V150 H295 V176 H370 V150 H435 V176 H510 V150 H575 V176 H790 V150 H855 V176 H925" class="wave"/>
+  <text x="140" y="214" class="step end mono">slow</text>
+  <path d="M165 220 H370 V194 H435 V220 H650 V194 H715 V220 H925" class="wave"/>
+  <text x="140" y="258" class="step end mono">p</text>
+  <path d="M165 264 H234 V238 H374 V264 H925" class="wave"/>
+  <text x="140" y="302" class="step end mono">got</text>
+  <path d="M165 308 H374 V282 H654 V308 H925" class="wave"/>
+  <path d="M32 330 H928" class="grid"/>
+  <text x="140" y="358" class="code end">trace: fast</text>
+  <text x="140" y="382" class="code end">slow</text>
+  <text x="230" y="358" class="code middle">1</text>
+  <text x="230" y="382" class="code middle">0</text>
+  <text x="370" y="358" class="code middle">1</text>
+  <text x="370" y="382" class="code middle">1</text>
+  <text x="510" y="358" class="code middle">1</text>
+  <text x="510" y="382" class="code middle">0</text>
+  <text x="650" y="358" class="code middle">0</text>
+  <text x="650" y="382" class="code middle">1</text>
+  <text x="790" y="358" class="code middle">1</text>
+  <text x="790" y="382" class="code middle">0</text>
+  <text x="32" y="420" class="small">色の帯: @(posedge fast) p |=&gt; got の「次」は、次に fast が立ち上がるサンプルです。</text>
+</svg>
