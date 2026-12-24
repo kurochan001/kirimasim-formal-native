@@ -308,7 +308,8 @@ def generated(exe, rng, sim, skipped):
             return False
         reasons = ("no number of samples can break", "only a path without an end can break",
                    "needs more than 256 states", "too many parts of a sequence",
-                   "property has more than 256 cases", "sequence has more than 256 alternatives")
+                   "property has more than 256 cases", "sequence has more than 256 alternatives",
+                   "the sequence never matches")
         check(any(reason in r.stderr for reason in reasons), (text, r.stderr))
         skipped.append(text)
         return True

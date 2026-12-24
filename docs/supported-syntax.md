@@ -2,7 +2,7 @@
 
 [日本語](supported-syntax.ja.md) · [README](../README.md) · [Reference](reference.md) · [FAQ](faq.md)
 
-[Modules and types](#modules-and-types) · [Expressions](#expressions) · [Combinational logic](#combinational-logic) · [Clocked logic](#clocked-logic) · [Asynchronous reset](#asynchronous-reset) · [Memories](#memories) · [Hierarchy](#hierarchy) · [Assertions](#assertions) · [Limits of each check](#limits-of-each-check) · [Rewriting what is rejected](#rewriting-what-is-rejected)
+[Modules and types](#modules-and-types) · [Expressions](#expressions) · [Combinational logic](#combinational-logic) · [Clocked logic](#clocked-logic) · [Functions and tasks](#functions-and-tasks) · [Asynchronous reset](#asynchronous-reset) · [Memories](#memories) · [Hierarchy](#hierarchy) · [Assertions](#assertions) · [Limits of each check](#limits-of-each-check) · [Rewriting what is rejected](#rewriting-what-is-rejected)
 
 When the checker finds something that it does not support, it stops with exit code 2 before solving and creates no output directory. It never ignores such a construct and goes on.
 
@@ -56,8 +56,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types and unpacked arrays. A `default` must fit the type of every member that it covers |
 | `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
 | X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
-| `f(a)` with a `function` | Yes | It may read only its arguments, its own variables and constants, and every path must give a value. `input` arguments only, no recursion |
-| `task` | No | |
+| `f(a)` with a `function` | Yes | See [functions and tasks](#functions-and-tasks) |
 | Reading `clk` as a value | No | |
 
 ## Combinational logic
@@ -99,6 +98,23 @@ The checker uses the values after all signals have settled. A simulator can fail
 | Loop variables | Yes | Declared in the loop or in the module. They cannot be read outside and are not in `trace` |
 | `$display`, `$write`, `$strobe`, `$monitor` | Yes | Ignored |
 | `while`, `do`, `forever`, `#1` | No | |
+
+## Functions and tasks
+
+The checker reads the body of a function or a task anew for each call.
+
+| Construct | Accepted | Conditions and notes |
+|---|---|---|
+| `function logic [3:0] f(input logic [3:0] v);` | Yes | Every path must give a value. `input` arguments only |
+| A function that reads signals of the module | Depends | Only when `always_comb` or a clocked process calls it. Elsewhere it may use only its arguments, its own variables and constants. In `assign` and `always @*`, a change of another signal would not evaluate it again, and in an assertion it would not read sampled values |
+| `task t(input …, output …, inout …);`, `function void t(…);` | Yes | Called as a statement of `always_comb`, of a clocked process or of an `initial` block. The caller gets the outputs at the end, also after a `return` |
+| Assignments to signals of the module in a task or a `void` function | Yes | `=` when combinational logic calls it, `<=` when a clocked process does. One process drives each bit, as everywhere |
+| A task that reads signals of the module | Depends | In a clocked process, yes. In combinational logic only what the block itself has assigned before, because a task does not start `always_comb` again. A `void` function does |
+| Outputs | Yes | Every path must give them a value. In a clocked process they go to variables of the block. An index at an output must be constant |
+| `ones(a, 3)`, `set(i, a[i]);` in a loop | Yes | An argument with a known value can decide loops, branches and indices of the body, unless the body changes it |
+| `void'(f(a));` | Yes | Does nothing |
+| Functions and tasks of a package, a child or an interface | Yes | Also through `import` in a modport |
+| `ref` arguments, recursion, delays and assertions in a body, `import "DPI-C"` | No | |
 
 ## Asynchronous reset
 
@@ -149,10 +165,10 @@ An interface groups the signals between modules.
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `interface bus(input logic clk); … endinterface`, `bus b(.clk);` | Yes | With parameters, logic, functions and assertions inside. Also in arrays and in other interfaces. A register appears as `b.valid` |
+| `interface bus(input logic clk); … endinterface`, `bus b(.clk);` | Yes | With parameters, logic, functions, tasks and assertions inside. Also in arrays and in other interfaces. A register appears as `b.valid` |
 | `bus.source b`, `bus b` or `interface b` as a port of a child | Yes | The module can read and assign `b.valid`. As everywhere, each bit has one driver |
 | `b.valid` in the module that has the instance `b` | Yes | To read and to assign |
-| `modport source(input ready, output valid);` | Yes | Only names of signals and functions, not `.low(data[1:0])` |
+| `modport source(input ready, output valid);` | Yes | Only names of signals, functions and tasks, not `.low(data[1:0])` |
 | An interface as a port of the top module | No | Write a small top that has the instance |
 | Virtual interfaces | No | |
 
@@ -251,7 +267,9 @@ The checker accepts every form in the right column.
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `logic [7:0] mem [2][4];` with `mem[i][j] <= d;` | `expected a memory with one dimension` | `logic [3:0][7:0] mem [2];` |
-| A function that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument |
+| A function in `assign` that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument, or call it from `always_comb` |
+| A task in `always_comb` that reads a signal `b` | `a task in combinational logic may read only …: b` | `function void` instead of `task`, or pass `b` as an argument |
+| `t(q);` in `always_ff` with an output `q` | `in a clocked process a task can only return variables …` | `q <= v;` in the task, or `logic v; t(v); q <= v;` |
 | `while (…)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |

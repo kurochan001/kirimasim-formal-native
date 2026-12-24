@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Compare random blocks and functions with an interpreter that runs them.
+"""Compare random blocks, functions and tasks with an interpreter that runs them.
 
 The programs declare variables, call functions, and leave loops and functions early. The
 interpreter executes one path with numbers, while the checker reads all paths at once. A
 variable is read only where every path has assigned it, so the checker must accept each
-program. slang evaluates some calls as constants, with code that the checker does not use.
+program. A task stands for some of the statements, which must not change what they do. slang
+evaluates some calls as constants, with code that the checker does not use.
 With --sim the programs also run in kirimasim, the clocked ones up to a failure.
 """
 import argparse
 import random
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -39,18 +41,26 @@ class Program:
         self.vectors = set(self.widths)
         self.count, self.loops, self.result = 0, 0, None
         self.writes = []
+        # The text of each task, or nothing if the program is a function. A task passes the
+        # variables that its statements use, but it can use some signals directly.
+        self.tasks, self.direct = None, set()
+        self.inside, self.returns, self.stored = False, [], set()
+        self.nesting, self.head = 0, ""
+        # In always_comb a task cannot read signals. The names of the inputs.
+        self.hidden, self.apart = set(), False
 
     def expr(self, depth=2):
         signals = [(name, *self.widths[name]) for name in sorted(self.ready)]
         make = Expressions(self.rng, signals)
         node = make.expr(depth)
-        if self.functions and self.rng.random() < 0.25:
-            name, arguments, (width, signed), run = self.rng.choice(self.functions)
+        functions = [one for one in self.functions if one[-1] or not self.apart]
+        if functions and self.rng.random() < 0.25:
+            name, arguments, (width, signed), run, _ = self.rng.choice(functions)
             parts = [make.expr(1) for _ in arguments]
             text = f"{name}({', '.join(part.text for part in parts)})"
             call = Node(text, width, signed, lambda env: run(
                 [value(part.within(env, max(w, part.width), part.signed), w, False)
-                 for part, (_, w, _) in zip(parts, arguments)]))
+                 for part, (_, w, _) in zip(parts, arguments)], env))
             node = call if self.rng.random() < 0.5 else make.math(call, node)
         return node if len(node.text) < 160 else make.leaf()
 
@@ -98,6 +108,9 @@ class Program:
         """Give a variable a value on every path."""
         rng, r = self.rng, self.rng.random()
         width, _ = self.widths[name]
+        self.stored.add(name)
+        if depth and self.tasks is not None and rng.random() < 0.1:
+            return self.call(lambda: (self.define(name, depth - 1), False))
         if depth and r < 0.2:
             c = self.expr()
             (yes, no), _ = self.alternatives([lambda: (self.define(name, depth - 1), False)] * 2)
@@ -187,9 +200,56 @@ class Program:
         self.ready -= set(own)
         return self.join(items), ended
 
+    def call(self, make):
+        """Move statements to a task."""
+        rng = self.rng
+        before, known, number = set(self.ready), set(self.widths), len(self.tasks)
+        self.tasks.append("")
+        # A function cannot call a task.
+        caller, head = self.head, rng.choice(["task", "function"])
+        self.head = head = caller if caller == "function" else head
+        apart, self.apart = self.apart, self.apart or bool(self.hidden) and head == "task"
+        direct = self.direct - (self.hidden if self.apart else set())
+        outer = self.loops, self.inside, self.returns, self.stored
+        self.loops, self.inside, self.returns, self.stored = 0, True, [], set()
+        (text, fn), ended = make()
+        self.head, self.apart = caller, apart
+        ends = self.returns + ([] if ended else [self.ready])
+        self.ready = set.intersection(*ends) & known
+        assigned = self.stored & known
+        self.loops, self.inside, self.returns, self.stored = outer
+        self.stored = self.stored | assigned
+        # Loops inside have their own variables.
+        used = {name for name in re.findall(r"\b[a-z]+\d*\b", text) if name in known and not (
+            name[0] == "i" and int(name[1:]) >= self.nesting)} - direct
+        used = sorted(used)
+        rng.shuffle(used)
+        kinds = {name: "input" if name not in assigned else "inout" if name in before else "output"
+                 for name in used}
+        formals = ", ".join(f"{kinds[name]} " + (f"int {name}" if name[0] == "i" else
+                                                 self.declaration(name)) for name in used)
+        void = " void" if head == "function" else ""
+        self.tasks[number] = (f"{head} {'' if self.static and rng.random() < 0.3 else 'automatic'}"
+                              f"{void} t{number}({formals}); {text} end{head}")
+
+        def run(env):
+            try:
+                fn(env)
+            except Leave as leave:
+                if leave.kind != "task":
+                    raise
+        return f"t{number}({', '.join(used)});", run
+
     def leave(self):
         kinds = (["break", "continue"] if self.loops else []) + ["return"] * bool(self.result)
+        kinds += ["task"] * self.inside
         kind = self.rng.choice(kinds)
+        if kind == "task":
+            self.returns.append(set(self.ready))
+
+            def finish(env):
+                raise Leave("task")
+            return "return;", finish
         if kind != "return":
             def jump(env):
                 raise Leave(kind)
@@ -203,8 +263,10 @@ class Program:
 
     def statement(self, depth):
         rng, r = self.rng, self.rng.random()
-        if (self.loops or self.result) and r < 0.12:
+        if (self.loops or self.result or self.inside) and r < 0.12:
             return self.leave(), True
+        if depth and self.tasks is not None and rng.random() < 0.15:
+            return self.call(lambda: self.block(depth - 1, 3)), False
         if depth and r < 0.35:
             c = self.expr()
             if rng.random() < 0.4:
@@ -226,6 +288,7 @@ class Program:
         if not targets:
             return (";", lambda env: None), False
         name = rng.choice(targets)
+        self.stored.add(name)
         width, _ = self.widths[name]
         node = self.expr()
         if rng.random() < 0.3:
@@ -244,7 +307,7 @@ class Program:
         return (f"{name} = {node.text};", self.store(name, node)), False
 
     def loop(self, depth):
-        rng, name = self.rng, f"i{self.loops}"
+        rng, name = self.rng, f"i{self.nesting}"
         start = set(self.ready)
         first, count, step = rng.randrange(3), rng.randint(1, 4), rng.choice([1, 1, 2])
         kind = rng.choice(["for", "for", "repeat", "foreach"])
@@ -264,8 +327,10 @@ class Program:
             self.ready.add(name)
             self.fixed.add(name)
         self.loops += 1
+        self.nesting += 1
         (text, body), _ = self.block(depth - 1, 3)
         self.loops -= 1
+        self.nesting -= 1
         self.fixed.discard(name)
         self.ready = start
 
@@ -277,7 +342,7 @@ class Program:
                 except Leave as leave:
                     if leave.kind == "break":
                         break
-                    if leave.kind == "return":
+                    if leave.kind != "continue":
                         raise
         return f"{head} {text}", run
 
@@ -299,11 +364,11 @@ class Program:
         return f"{name}[{at}] <= 1'({node.text});", bit
 
 
-def function(rng, name, others, static):
+def function(rng, name, others, static, signals):
     arguments = [(f"a{i}", rng.randint(1, 4), rng.random() < 0.4)
                  for i in range(rng.randint(1, 2))]
     result = rng.randint(1, 5), rng.random() < 0.4
-    body = Program(rng, arguments, others, "t")
+    body = Program(rng, arguments + signals, others, "t")
     body.result = result[0]
     items, ended = [], False
     for _ in range(rng.randint(0, 2)):
@@ -329,15 +394,16 @@ def function(rng, name, others, static):
     text = (f"function {'' if static else 'automatic '}logic {signs[result[1]]}"
             f"[{result[0] - 1}:0] {name}({ports}); {' '.join(t for t, _ in items)} endfunction")
 
-    def run(values):
-        env = dict(zip((n for n, _, _ in arguments), values))
+    def run(values, outer):
+        env = outer | dict(zip((n for n, _, _ in arguments), values))
         try:
             for _, fn in items:
                 fn(env)
         except Leave as leave:
             return leave.result
         raise AssertionError(name)
-    return (name, arguments, result, run), text
+    pure = not signals and all(other[-1] for other in others)
+    return (name, arguments, result, run, pure), text
 
 
 INPUTS = [("x", 3, False), ("y", 2, False)]
@@ -346,24 +412,33 @@ INPUTS = [("x", 3, False), ("y", 2, False)]
 def generated(exe, rng, clocked, sim):
     inputs = [(name, width, rng.random() < 0.5) for name, width, _ in INPUTS]
     functions, texts = [], []
+    registers = [(f"q{i}", rng.randint(1, 5), rng.random() < 0.4)
+                 for i in range(2)] if clocked else []
     for i in range(rng.randint(0, 2)):
-        # kirimasim takes a static variable for a second driver if always_comb calls it.
-        one, text = function(rng, f"f{i}", list(functions), not sim and rng.random() < 0.5)
+        # A function can read signals here. kirimasim takes a static variable for a second
+        # driver if always_comb calls it.
+        signals = rng.sample(inputs + registers, 1) if rng.random() < 0.3 else []
+        one, text = function(rng, f"f{i}", list(functions), not sim and rng.random() < 0.5,
+                             signals)
         functions.append(one)
         texts.append(text)
     constants = []
-    for name, arguments, (width, _), run in functions:
-        for _ in range(3):
+    for name, arguments, (width, _), run, pure in functions:
+        for _ in range(3 * pure):
             numbers = [rng.randrange(1 << w) for _, w, _ in arguments]
             call = ", ".join(f"{w}'d{v}" for v, (_, w, _) in zip(numbers, arguments))
             texts.append(f"localparam logic [{width - 1}:0] K{len(constants)} = {name}({call});")
-            constants.append(f"K{len(constants)} == {width}'d{run(numbers)}")
-    registers = [(f"q{i}", rng.randint(1, 5), rng.random() < 0.4)
-                 for i in range(2)] if clocked else []
+            constants.append(f"K{len(constants)} == {width}'d{run(numbers, {})}")
     body = Program(rng, inputs + registers, functions)
+    body.tasks, body.static = [], not sim
     body.writes = [name for name, _, _ in registers]
     outputs = body.writes or ["r0", "r1"]
+    # A clocked process cannot assign a register through an argument.
+    body.direct = set(body.writes) | {name for name in ("x", "y", "r0", "r1")
+                                      if rng.random() < 0.5}
     items = []
+    if not clocked:
+        body.hidden = {"x", "y"}
     if clocked:
         first = {name: rng.randrange(1 << width) for name, width, _ in registers}
         lines = [f"{body.declaration(name)} = {first[name]};" for name in outputs]
@@ -396,7 +471,7 @@ def generated(exe, rng, clocked, sim):
                       for n, w, s in inputs)
     process = "always_ff @(posedge clk)" if clocked else "always_comb"
     source = "\n  ".join([f"module m(input logic clk, {ports}, output logic [{size - 1}:0] all);",
-                          *texts, *lines, f"{process} {text}",
+                          *lines, *texts, *body.tasks, f"{process} {text}",
                           f"assign all = {{{', '.join(outputs)}}};"])
     start = ""
     if clocked:
@@ -424,7 +499,9 @@ def generated(exe, rng, clocked, sim):
         simulate(sim, rng, source, size, table)
     words = ("break;", "continue;", "return ", "automatic logic", "f0(", "f1(", "repeat (",
              "foreach (")
-    return {word: word in text or any(word in one for one in texts) for word in words}
+    words += (" t0(", "return;", "inout ", "output ", "function automatic void ")
+    whole = [text, *texts, *body.tasks]
+    return {word: any(word in one for one in whole) for word in words}
 
 
 PORTS = "input logic clk, input logic [3:0] a, b, input logic en"
@@ -506,6 +583,97 @@ def directed(exe):
               "odd(q) == $past(odd(a)));", "!odd(q) || q != 0")
 
 
+def tasks(exe):
+    copy = "logic [3:0] y; "
+    # What a void function reads starts always_comb again, so it needs no arguments.
+    safe(exe, copy + "function void set(); y = a ^ b; endfunction always_comb set();",
+         "y == (a ^ b)")
+    # A task can read what its block has assigned before.
+    safe(exe, copy + "task inc; y = y + 1; endtask always_comb begin y = a; inc(); inc(); end",
+         "y == a + 4'd2")
+    # So can a function, also in always @*, which does not wait for y.
+    for block in ("always_comb", "always @*"):
+        safe(exe, copy + "function logic [3:0] next(); return y + 1; endfunction "
+             f"{block} begin y = a; y = next(); end", "y == a + 4'd1")
+    # Outputs go back at the end, also after a return, and each gets the type of its target.
+    safe(exe, copy + "logic c; task automatic add(input logic [3:0] v, w, output logic [4:0] s); "
+         "s = v + w; if (v == 3) return; s = s + 1; endtask always_comb add(a, b, {c, y});",
+         "{c, y} == 5'(a) + 5'(b) + 5'(a != 3)")
+    safe(exe, "logic signed [3:0] y; logic [1:0] z; task t(input logic [3:0] v, output logic "
+              "signed [1:0] s, output logic [3:0] u); s = v[1:0]; u = v; endtask "
+              "always_comb t(a, y, z);", "y == 4'($signed(a[1:0])) && z == a[1:0]")
+    # The body sees the value from before the call in the variable, not in the argument.
+    safe(exe, copy + "function void f(inout logic [3:0] v); v = v + 1; y = y + v; v = v + y; "
+         "endfunction always_comb begin y = a; f(y); end", "y == 4'(a + 1 + a + a + 1)")
+    safe(exe, "logic signed [1:0] y; task automatic sign(inout logic signed [3:0] v); "
+              "v = v < 0 ? 1 : 0; endtask always_comb begin y = a[1:0]; sign(y); end", "y == a[1]")
+    # A path that returned before another call keeps its values.
+    safe(exe, copy + "function automatic void inc(inout logic [3:0] v); v = v + 1; endfunction "
+         "function automatic void f(inout logic [3:0] v); if (en) begin v = 7; return; end inc(v); "
+         "if (v == 3) return; inc(v); endfunction always_comb begin y = a; f(y); end",
+         "y == (en ? 7 : a == 2 ? 3 : 4'(a + 2))")
+    safe(exe, copy + "typedef struct packed {logic [1:0] h, l;} s_t; s_t s; task two(output logic "
+         "[1:0] v, w); v = 2; w = 1; endtask always_comb begin two(s.h, s.l); y = s; end", "y == 9")
+    safe(exe, copy + "task automatic pick(input logic i, input logic [3:0] v, w, output logic "
+         "[3:0] u); logic [3:0] t [2]; t[0] = v; t[1] = w; t[i][0] = 0; u = t[i]; endtask "
+         "always_comb pick(en, a, b, y);", "y == (en ? b & ~4'd1 : a & ~4'd1)")
+    safe(exe, "logic [3:0] m [2], n [2]; task automatic swap(input logic [3:0] v [2], output "
+              "logic [3:0] w [2]); w = '{v[1], v[0]}; endtask always_comb begin m = '{a, b}; "
+              "swap(m, n); end", "n[0] == b && n[1] == a")
+    # Known arguments decide indices, branches and loops, and each call has its own.
+    safe(exe, copy + "function void set(input int i, input logic v); y[i] = v; endfunction "
+         "always_comb for (int i = 0; i < 4; i++) set(3 - i, a[i]);",
+         "y == {a[0], a[1], a[2], a[3]}")
+    safe(exe, copy + "function void half(input logic hi, input logic [1:0] v); if (hi) y[3:2] = v; "
+         "else y[1:0] = v; endfunction always_comb begin half(0, a[1:0]); half(1, b[1:0]); end",
+         "y == {b[1:0], a[1:0]}")
+    safe(exe, "function logic [2:0] ones(input logic [3:0] v, input int n); ones = 0; "
+              "for (int i = 0; i < n; i++) ones += v[i]; endfunction wire [2:0] y = ones(a, 3), "
+              "z = ones(a, 4);", "y == $countones(a[2:0]) && z == $countones(a)")
+    safe(exe, "function logic [3:0] f(input logic [3:0] n); if (n > 4'd7) n = n - 8; return n; "
+              "endfunction wire [3:0] y = f(-4'sd1);", "y == 7")
+    safe(exe, "function logic [3:0] f(input logic [3:0] n); if (n > 4'd7) n--; return n; "
+              "endfunction wire [3:0] y = f(9);", "y == 8")
+    # A call without a use of its value does nothing.
+    safe(exe, copy + "function logic odd(input logic [3:0] v); return ^v; endfunction "
+         "always_comb begin y = a; void'(odd(b)); end", "y == a")
+    # Registers get the values from before the edge, also from a task that reads them.
+    safe(exe, "logic [3:0] q = 0; task automatic step(input logic [3:0] by, output logic zero); "
+              "zero = q == 0; if (by == 0) return; q <= q + by; endtask logic z = 1; "
+              "always_ff @(posedge clk) begin logic t; if (en) step(a, t); else begin step(1, t); "
+              "if (b == 3) q <= 0; end z <= t; end s: assert property (@(posedge clk) 1 |=> "
+              "q == ($past(en) ? 4'($past(q) + $past(a)) : $past(b == 3) ? 4'd0 : "
+              "4'($past(q) + 1)) && z == ($past(q) == 0));")
+    # Reset values from a task, and a memory that a task writes and a function reads.
+    safe(exe, "logic [3:0] q; task init; q <= 5; endtask task load(input logic [3:0] v); "
+              "q <= v; endtask always_ff @(posedge clk or posedge en) if (en) init(); "
+              "else load(a); s: assert property (@(posedge clk) disable iff (en) 1 |=> "
+              "q == $past(a)); r: assert property (@(posedge clk) en |-> q == 5);")
+    safe(exe, "logic [3:0] mem [4], y; task put(input logic [1:0] i, input logic [3:0] v); "
+              "mem[i] <= v; endtask function logic [3:0] get(input logic [1:0] i); return mem[i]; "
+              "endfunction always_comb y = get(b[1:0]); always_ff @(posedge clk) if (en) "
+              "put(a[1:0], b); s: assert property (@(posedge clk) y == mem[b[1:0]]); "
+              "w: assert property (@(posedge clk) en |=> mem[$past(a[1:0])] == $past(b));")
+    safe(exe, "logic [3:0] q, r; task init(output logic [3:0] v, input logic [3:0] w); v = w; "
+              "endtask initial begin init(q, 3); init(r, 4); end always @(posedge clk) begin "
+              "q <= q; r <= r; end", "q == 3 && r == 4")
+    # Tasks of a package, of a child and of an interface.
+    test(exe, "package p; task automatic inc(input logic [3:0] v, output logic [3:0] w); "
+              "w = v + 1; endtask endpackage interface bus(input logic clk); logic [3:0] d; "
+              "logic v; task put(input logic [3:0] x); d <= x; v <= 1; endtask function automatic "
+              "logic full(); return v; endfunction modport out(import put); "
+              "modport in(import full); endinterface module u(input logic clk, bus.out o, "
+              "input logic [3:0] d, input logic en); logic [3:0] q; task keep(input logic [3:0] "
+              "v); q <= v; endtask always_ff @(posedge clk) if (en) o.put(d); endmodule "
+              "module r(bus.in i, output logic full); "
+              f"always_comb full = i.full(); endmodule module m({PORTS}); logic [3:0] y; logic f; "
+              "bus i[2](clk); u u(clk, i[0], a, en); r r(i[0], f); always_comb p::inc(a, y); "
+              "always_ff @(posedge clk) begin u.keep(b); i[1].put(a); end "
+              "p: assert property (@(posedge clk) y == a + 4'd1 && f == i[0].v); "
+              "s: assert property (@(posedge clk) 1 |=> u.q == $past(b) && i[1].d == $past(a)); "
+              "e: assert property (@(posedge clk) en |=> i[0].d == $past(a) && f); endmodule", SAFE)
+
+
 def clocked(exe):
     safe(exe, "logic [3:0] q = 0; ; always_ff @(posedge clk) begin ; case (a) 1: q <= b; "
               "default: ; endcase end s: assert property (@(posedge clk) a != 1 |=> "
@@ -553,7 +721,8 @@ def clocked(exe):
         return v + 1;
       endfunction
       logic [2:0] q = 0;
-      always_ff @(posedge clk) begin logic [2:0] t; t = next(q); if (en) q <= t; end
+      task go(input logic [2:0] v); if (en) q <= v; endtask
+      always_ff @(posedge clk) begin logic [2:0] t; t = next(q); go(t); end
       s: assert property (@(posedge clk) q != 7);
     endmodule"""
     with tempfile.TemporaryDirectory() as tmp:
@@ -644,8 +813,52 @@ def rejected(exe):
                    "localparam logic [3:0] K = f(4'd8); assign y = K;"), "explicit X/Z literal")
     fails(function("case (v) inside 4'b1x00: return 1; default: return 1'bx & 1'b0; endcase",
                    "localparam logic [3:0] K = f(4'd8); assign y = K;"), "explicit X/Z literal")
-    fails("task t(output logic [3:0] q); q = 1; endtask always_comb t(y);",
-          "unsupported call of t")
+
+    # In combinational logic a task is no reason to run a block again, and neither is the
+    # body of a function in always @*.
+    task = "a task in combinational logic may read only its arguments and its own variables: "
+    fails("task t; y = a; endtask always_comb t();", task + "a")
+    fails("task t; y = f(); endtask function logic [3:0] f(); return b; endfunction "
+          "always_comb t();", "a function may use only its arguments and its own variables: b")
+    fails("logic [1:0] z; assign y[3:2] = a[1:0]; task t; z = y[3:2]; endtask always_comb begin "
+          "y[1:0] = b[1:0]; t(); end", task + "y")
+    fails("function void t(); y = a; endfunction always @* t();",
+          "a function may use only its arguments and its own variables: a")
+    fails("function logic [3:0] f(); return b; endfunction always_comb y = a; "
+          "s: assert property (@(posedge clk) f() == b);",
+          "a function may use only its arguments and its own variables: b")
+    fails("function logic f(input logic [3:0] v); return ^v ^ en; endfunction logic q = 0; "
+          "always_ff @(posedge clk) begin y <= a; q <= 1; if (q) s: assert ($past(f(a))); end",
+          "a function may use only its arguments and its own variables: en")
+    fails("task t(input logic v, output logic [3:0] q); if (v) q = 1; endtask "
+          "always_comb t(en, y);", "a path of the task gives no value: q")
+    fails("task t(input logic v); if (v) y = 1; endtask always_comb t(en);",
+          "incomplete combinational assignment to y")
+    fails("task t(output logic [3:0] q); if (q == 0) q = 1; endtask always_comb t(y);",
+          "read before blocking assignment: q")
+    fails("task t(output logic [3:0] p, q); p = 1; q = 2; endtask always_comb t(y, y);",
+          "the outputs of t may assign one bit twice: y")
+    fails("task t(output logic p); p = 1; endtask always_comb begin y = 0; t(y[a[1:0]]); end",
+          "expected a constant index at an output of t")
+    fails("task t(output logic [3:0] q); q = 1; endtask always_ff @(posedge clk) t(y);",
+          "in a clocked process a task can only return variables of the block: t")
+    fails("task t; y <= 1; endtask always_ff @(posedge clk) t(); always_ff @(posedge clk) t();",
+          "multiple drivers for y")
+    fails("function void t(); y = 1; endfunction always_comb t(); always_comb t();",
+          "multiple combinational drivers for y")
+    fails("task automatic t(input int n); y <= 1; if (n > 0) t(n - 1); endtask "
+          "always_ff @(posedge clk) t(2);", "recursive task: t")
+    fails("task t; #1 y <= 1; endtask always_ff @(posedge clk) t();",
+          "unsupported statement in a task")
+    fails("task t; y <= 1; s: assert (en); endtask always_ff @(posedge clk) t();",
+          "unsupported statement in a task")
+    fails("function automatic void t(ref logic [3:0] v); v = 1; endfunction always_comb t(y);",
+          "unsupported ref argument: t")
+    fails("logic v = 0; task t(output logic w); w = 1; endtask always_ff @(posedge clk) begin "
+          "logic w; w = 0; v <= 1; if (v && $past(en)) t(w); y <= w; end",
+          "sampled functions cannot control an assignment")
+    fails("task t; if ($past(en)) y <= 1; endtask always_ff @(posedge clk) t();",
+          "sampled functions require a previous sample")
 
 
 def main():
@@ -658,6 +871,7 @@ def main():
     exe, rng = args.native.resolve(), random.Random(args.seed)
     sim = args.sim.resolve(strict=True) if args.sim else None
     directed(exe)
+    tasks(exe)
     clocked(exe)
     rejected(exe)
     seen = {}

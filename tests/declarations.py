@@ -356,8 +356,7 @@ def rejected(exe):
     fails("logic t; initial t = 0;" + goal, "undriven state bit: t")
     fails("logic [3:0] t; integer i = 0; initial begin $display(\"%d\", i++); t = 0; end" + tail,
           "unsupported call of $display")
-    fails("task go; endtask logic t; always_comb begin t = a; go(); end" + goal,
-          "unsupported call of go")
+    fails("logic t; always_comb begin t = a; $finish; end" + goal, "unsupported call of $finish")
     fails("logic t [2] = '{1'b0, 1'bx}; always_ff @(posedge clk) t[a] <= b;" + goal, "X/Z")
 
 

@@ -2,7 +2,7 @@
 
 [English](supported-syntax.md) · [README](../README.ja.md) · [リファレンス](reference.ja.md) · [FAQ](faq.ja.md)
 
-[モジュールと型](#モジュールと型) · [式](#式) · [組合せ論理](#組合せ論理) · [クロック付きの論理](#クロック付きの論理) · [非同期リセット](#非同期リセット) · [メモリー](#メモリー) · [階層](#階層) · [アサーション](#アサーション) · [検査ごとの制限](#検査ごとの制限) · [拒否されたときの書き換え方](#拒否されたときの書き換え方)
+[モジュールと型](#モジュールと型) · [式](#式) · [組合せ論理](#組合せ論理) · [クロック付きの論理](#クロック付きの論理) · [関数とタスク](#関数とタスク) · [非同期リセット](#非同期リセット) · [メモリー](#メモリー) · [階層](#階層) · [アサーション](#アサーション) · [検査ごとの制限](#検査ごとの制限) · [拒否されたときの書き換え方](#拒否されたときの書き換え方)
 
 検査器は、対応していない書き方を見つけると、解く前に終了値 2 で止まります。出力先は作りません。対応していない構文を無視して検査を続けることはありません。
 
@@ -56,8 +56,7 @@
 | `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型とアンパックド配列に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
 | `===`、`!==`、`$isunknown`、`$countbits`、`{<<{a}}` | 不可 | |
 | `1'bx`、`'z` などの X と Z | 不可 | 例外は、上のように任意の値に一致させる場合と、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
-| `function` の呼び出し `f(a)` | 可 | 読めるのは引数、関数内の変数、定数だけ。どの経路でも値を返すこと。引数は `input` に限り、再帰は不可 |
-| `task` | 不可 | |
+| `function` の呼び出し `f(a)` | 可 | [関数とタスク](#関数とタスク)を参照 |
 | `clk` を値として読む | 不可 | |
 
 ## 組合せ論理
@@ -99,6 +98,23 @@
 | ループ変数 | 可 | ループの中でもモジュールでも宣言できる。ループの外では読めず、`trace` にも出ない |
 | `$display`、`$write`、`$strobe`、`$monitor` | 可 | 無視する |
 | `while`、`do`、`forever`、`#1` | 不可 | |
+
+## 関数とタスク
+
+関数とタスクの本体は、呼び出すたびに読み直します。
+
+| 書き方 | 扱い | 条件と補足 |
+|---|---|---|
+| `function logic [3:0] f(input logic [3:0] v);` | 可 | どの経路でも値を返すこと。引数は `input` だけ |
+| モジュールの信号を読む関数 | 条件付き | `always_comb` かクロック付きのプロセスから呼ぶときだけ。ほかの場所で使えるのは、引数、関数内の変数、定数に限る。`assign` と `always @*` では、引数でない信号が変わっても計算し直されず、アサーションではサンプルした値を読まないため |
+| `task t(input …, output …, inout …);`、`function void t(…);` | 可 | `always_comb`、クロック付きのプロセス、`initial` の中で、文として呼ぶ。出力は、`return` で抜けたときも含めて、最後に呼び出し元へ渡る |
+| タスクや `void` の関数から、モジュールの信号への代入 | 可 | 組合せ論理から呼ぶときは `=`、クロック付きのプロセスから呼ぶときは `<=` を使う。1 つのビットを駆動できるのは、ほかと同じく 1 つのプロセスだけ |
+| モジュールの信号を読むタスク | 条件付き | クロック付きのプロセスでは可。組合せ論理で読めるのは、そのブロックが先に代入した信号だけ。タスクの読む信号が変わっても、`always_comb` は動き直さないため。`void` の関数なら動き直す |
+| 出力の引数 | 可 | どの経路でも値を決めること。クロック付きのプロセスでは、ブロック内の変数で受け取る。受け取る側の添字は定数に限る |
+| `ones(a, 3)`、ループ内の `set(i, a[i]);` | 可 | 値の分かる引数は、本体で書き換えなければ、本体のループの回数、分岐、添字を決められる |
+| `void'(f(a));` | 可 | 何もしない |
+| package、子、interface の関数とタスク | 可 | modport の `import` を通してもよい |
+| `ref` の引数、再帰、本体の中の遅延とアサーション、`import "DPI-C"` | 不可 | |
 
 ## 非同期リセット
 
@@ -149,10 +165,10 @@ interface は、モジュールの間の信号をまとめたものです。
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| `interface bus(input logic clk); … endinterface`、`bus b(.clk);` | 可 | パラメーター、論理、関数、アサーションを中に書ける。配列にも、ほかの interface の中にも置ける。レジスタは `b.valid` の名前で記録する |
+| `interface bus(input logic clk); … endinterface`、`bus b(.clk);` | 可 | パラメーター、論理、関数、タスク、アサーションを中に書ける。配列にも、ほかの interface の中にも置ける。レジスタは `b.valid` の名前で記録する |
 | 子のポート `bus.source b`、`bus b`、`interface b` | 可 | そのモジュールで `b.valid` の読み出しも代入もできる。1 つのビットを駆動できるのは、ほかと同じく 1 か所だけ |
 | インスタンス `b` を置いたモジュールでの `b.valid` | 可 | 読み出しも代入もできる |
-| `modport source(input ready, output valid);` | 可 | 信号と関数の名前だけを並べる。`.low(data[1:0])` の形は不可 |
+| `modport source(input ready, output valid);` | 可 | 信号、関数、タスクの名前だけを並べる。`.low(data[1:0])` の形は不可 |
 | トップモジュールのポートの interface | 不可 | インスタンスを置く小さなトップを書く |
 | 仮想 interface（`virtual`） | 不可 | |
 
@@ -251,7 +267,9 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `logic [7:0] mem [2][4];` への `mem[i][j] <= d;` | `expected a memory with one dimension` | `logic [3:0][7:0] mem [2];` |
-| 信号 `b` を読む関数 | `a function may use only its arguments …: b` | `b` を引数で渡す |
+| 信号 `b` を読む関数を `assign` で呼ぶ | `a function may use only its arguments …: b` | `b` を引数で渡すか、`always_comb` から呼ぶ |
+| 信号 `b` を読むタスクを `always_comb` で呼ぶ | `a task in combinational logic may read only …: b` | `task` を `function void` にするか、`b` を引数で渡す |
+| `always_ff` の `t(q);` で、レジスタ `q` に出力を受け取る | `in a clocked process a task can only return variables …` | タスクの中で `q <= v;` とするか、`logic v; t(v); q <= v;` と書く |
 | `while (…)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
