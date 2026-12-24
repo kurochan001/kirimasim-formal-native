@@ -232,7 +232,8 @@ def main():
                "if (r) /*^*/i: cover ($past(a) == a); end")
     cancelled = "/*^*/c: cover property (@(posedge clk) disable iff (a) b);"
     far = "/*^*/f: assert property (@(posedge clk) a |-> ##2 b);"
-    endless = "/*^*/o: assert property (@(posedge clk) a |-> b until a);"
+    hidden = "/*^*/h: assume property (@(posedge clk) disable iff ({a, 1'b0} == 2) b |=> b);"
+    between = "a proof cannot follow the inputs of this disable iff between samples"
     for args, body, message in (
             (("--induct", "p", "m", "m.sv", "out"), delayed, same),
             (("--induct", "p", "m", "m.sv", "out"), cancelled,
@@ -241,10 +242,8 @@ def main():
              "induction requires a simple assertion or cover"),
             (("--induct", "i", "m", "m.sv", "out"), sampled,
              "induction requires a simple assertion or cover"),
-            (("--k-induct", "p", "m", "2", "m.sv", "out"), delayed, same),
-            (("--k-induct", "o", "m", "2", "m.sv", "out"), endless,
-             "a proof requires assertions with an upper bound"),
-            (("--find-invariant", "p", "m", "m.sv", "out"), delayed, same)):
+            (("--k-induct", "p", "m", "2", "m.sv", "out"), hidden, between),
+            (("--find-invariant", "p", "m", "m.sv", "out"), hidden, between)):
         text = late.format(body)
         line, column = place(text)
         got = rejection(exe, {"m.sv": text}, *args)

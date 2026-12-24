@@ -110,9 +110,8 @@ Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone)
         std::erase_if(inputs, outside);
         std::erase_if(registers, outside);
     }
-    for (const auto &reset : resets)
-        for (const auto &source : reset.sources)
-            if (inputs.contains(source.signal)) pulsing.insert(source.signal);
+    for (const auto &name : model.pulsingInputs())
+        if (inputs.contains(name)) pulsing.insert(name);
     findPieces();
     if (!cone) return;
     auto foreign = [&](const Update &update) { return !registers.contains(update.state); };
@@ -332,16 +331,19 @@ void Encoder::settle(States &states, int t) const {
 
 // Every register takes its new value at once. One that drives a reset then acts
 // before the inputs change, even if its own reset takes the level back.
-Encoder::Edge Encoder::edge(int t) const {
+Encoder::Edge Encoder::edge(int t, bool helpers) const {
     Edge result;
     auto &next = result.settled;
     for (const auto &[name, type] : registers)
-        if (auto cuts = pieces.find(name); cuts != pieces.end())
+        if (!helpers && model.helpers.contains(name))
+            continue;
+        else if (auto cuts = pieces.find(name); cuts != pieces.end())
             next.emplace(name, written(name, cuts->second, t));
         else
             next.emplace(name, value(name, t));
     for (const auto &update : updates)
-        if (!pieces.contains(update.state)) write(next, update, eval(update.guard, t), t);
+        if (!pieces.contains(update.state) && next.contains(update.state))
+            write(next, update, eval(update.guard, t), t);
     for (const auto &reset : resets) {
         auto active = ctx.bool_val(false);
         for (const auto &source : reset.sources) {
@@ -352,7 +354,7 @@ Encoder::Edge Encoder::edge(int t) const {
         }
         if (!active.is_false())
             for (const auto &update : reset.updates)
-                write(next, update, active, t);
+                if (next.contains(update.state)) write(next, update, active, t);
     }
     return result;
 }
@@ -429,7 +431,8 @@ void Encoder::addCalm(z3::expr &result, const Calm &calm, int t) const {
     if (!calm.start || !calm.readsState) result = result && !condition;
     if (calm.readsState) {
         auto known = edges.find(t);
-        if (known == edges.end()) known = edges.emplace(t, edge(t)).first;
+        // The next value of a helper can depend on this condition itself.
+        if (known == edges.end()) known = edges.emplace(t, edge(t, false)).first;
         const auto &[assigned, settled] = known->second;
         result = result && !with(settled, condition, t);
         if (!calm.start && assigned) result = result && !with(*assigned, condition, t);

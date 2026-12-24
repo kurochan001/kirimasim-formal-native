@@ -160,7 +160,7 @@ First check the exit code and standard error. Common causes are the following.
 | `an asynchronous reset that starts active ...` | The register that drives the reset is active from its declaration on. Give the named register an initial value equal to its reset value, or none. |
 | `asynchronous reset values must be constant` | The reset branch reads a signal. Assign literals or parameters there. |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
-| `disable iff requires a same-cycle assumption` | An `assume` with a `##N` or `\|=>` cannot be disabled, including by `default disable iff`. Write `disable iff (1'b0)` if the assumption should hold during reset too. |
+| `disable iff of an assumption over several samples ...` | The condition reads a vector input. Use one-bit inputs or registers. Write `disable iff (1'b0)` if the assumption should hold during reset too. |
 | `disable iff across samples ...` | A property spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
 | `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
 
@@ -249,7 +249,7 @@ Take `p: assert property (@(posedge clk) disable iff (rst) req |=> ack);` with a
 
 SystemVerilog watches the current value of `rst`, not only its value at the edges. A pulse between two edges also cancels the check in simulation. The checker adds such pulses only to asynchronous resets, as described in [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset), and cancels the check there too. Each other input keeps its sampled value until the circuit settles after the edge, then changes once before the next edge. For `assert` and `cover`, a pulse on such an input could only cancel more checks, so it cannot add a failure or a hit.
 
-An assumption is different. Canceling it releases the inputs, and a pulse could allow a path that the checker never explores. Assumptions with `disable iff` must therefore finish in one sample.
+An assumption is different. Canceling it releases the inputs, so a pulse can allow a path that no other behavior shows. If an assumption spans several samples, each input in its `disable iff` can therefore have a pulse between two samples as well. With `assume property (@(posedge clk) disable iff (rst) req |=> req);` a request may go away after a pulse of `rst`, even if `rst` is 0 at every sample. The report then lists the pulse in `reset_pulses`. Write `disable iff (1'b0)` if the assumption should hold without exception.
 
 For properties spanning several samples, `rst && en` is rejected. If `rst` falls while `en` rises, the order of the two changes decides whether both are briefly high. A condition such as `rst || flush` has no such dependence.
 

@@ -100,8 +100,9 @@ struct Expr {
         value;
 };
 
-// Calls the function with each direct operand.
-template <typename F> void eachOperand(const Expr &expr, F visit) {
+// Calls the function with each direct operand. It can change those of an expression that is
+// not constant.
+template <typename E, typename F> void eachOperand(E &expr, F visit) {
     if (auto u = std::get_if<Unary>(&expr.value)) {
         visit(u->operand);
     } else if (auto b = std::get_if<Binary>(&expr.value)) {
@@ -111,7 +112,7 @@ template <typename F> void eachOperand(const Expr &expr, F visit) {
         visit(s->operand);
         if (s->index) visit(s->index->selector);
     } else if (auto c = std::get_if<Concat>(&expr.value)) {
-        for (auto part : c->parts)
+        for (auto &part : c->parts)
             visit(part);
     } else if (auto m = std::get_if<Mux>(&expr.value)) {
         visit(m->condition);
@@ -201,6 +202,13 @@ struct Property {
         return result;
     }
 
+    // Whether some check depends on more than one sample.
+    bool isDelayed() const {
+        return std::ranges::any_of(attempts(), [](const Property *attempt) {
+            return attempt->open || attempt->duration() > 0;
+        });
+    }
+
     // The property itself and the others.
     std::vector<const Property *> attempts() const {
         std::vector<const Property *> result{this};
@@ -260,6 +268,11 @@ struct Model {
     // The bits of a constant, lowest first. Nothing for unusual constant expressions.
     std::optional<std::vector<bool>> constantBits(ExprId id) const;
     std::set<std::string> wiresOf(ExprId id) const;
+    // The inputs that the value depends on without a register in between.
+    std::set<std::string> inputsOf(ExprId id) const;
+    // The inputs that can change for a moment between two samples. Such a pulse can reset a
+    // register, and it can release the environment from an assumption over several samples.
+    std::set<std::string> pulsingInputs() const;
     // The levels of which at least one is present exactly if a one-bit expression
     // has the given value. Nothing if no such list exists.
     std::optional<std::vector<BitLevel>> levels(ExprId id, bool value) const;
@@ -272,6 +285,8 @@ struct Model {
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<AsyncReset> resets;
+    // Registers that only a proof has. No reset and no disable iff reads them.
+    std::set<std::string> helpers;
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
 
@@ -286,9 +301,7 @@ struct Model {
     // The first property of each kind, or null. An open one reads all earlier samples.
     const Property *delayedAssumption() const {
         for (const auto &p : properties)
-            if (p.kind == Property::Assume)
-                for (auto attempt : p.attempts())
-                    if (attempt->open || attempt->duration() > 0) return &p;
+            if (p.kind == Property::Assume && p.isDelayed()) return &p;
         return nullptr;
     }
     const Property *disabled() const {

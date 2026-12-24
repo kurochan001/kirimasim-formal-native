@@ -70,6 +70,7 @@
 | [search.cpp](../src/search.cpp) | 有界検査。組ごとにソルバーを使う。深さ 32 以上の短縮も含む |
 | [induction.cpp](../src/induction.cpp) | 不変条件の 3 つの検査と、`--invariant` の式の読み取り |
 | [k_induction.cpp](../src/k_induction.cpp) | k 帰納法の帰納段階。基底は `search` を使う |
+| [helper.cpp](../src/helper.cpp)、[text.cpp](../src/text.cpp) | 証明のために、試行が覚えておくことを持つレジスタを加え、その次の値を SystemVerilog の式で書く |
 | [invariant.cpp](../src/invariant.cpp) | 不変条件の探索の全体の流れ |
 | [relations.cpp](../src/relations.cpp) | 乱択した経路から、レジスタ間の関係を推測する |
 | [pdr.cpp](../src/pdr.cpp) | 1 ビットごとの節を探す（PDR） |

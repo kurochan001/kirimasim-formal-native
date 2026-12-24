@@ -230,7 +230,7 @@ build/kirimasim-formal-native --k-induct ap_flags --k-induct ap_count fifo_forma
 
 ### 不変条件の探索（試験機能）
 
-`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` は、アサーションがすべてのサンプルで成り立つ理由を探します。K も、支えになるアサーションも要りません。対象は `--k-induct` と同じです。上の FIFO の `ap_flags` は、単独では K=8 まで帰納段階が `SAT` ですが、リセット後のどの状態でも `count == reference_count` が成り立つことから証明できます。
+`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` は、アサーションがすべてのサンプルで成り立つ理由を探します。K も、支えになるアサーションも要りません。対象は `--k-induct` と同じです。どちらも、複数のサンプルに及ぶ仮定と上限のないアサーションのために[レジスタ](docs/unbounded-proofs.ja.md#覚えておくことが要る仮定とアサーション)を加え、`helpers` に示します。上の FIFO の `ap_flags` は、単独では K=8 まで帰納段階が `SAT` ですが、リセット後のどの状態でも `count == reference_count` が成り立つことから証明できます。
 
 ```bash
 build/kirimasim-formal-native --find-invariant ap_flags fifo_formal fifo.sv out-inv

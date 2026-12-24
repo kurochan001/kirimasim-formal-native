@@ -230,7 +230,7 @@ This experimental mode does not check certificates externally or issue the share
 
 ### Search for an invariant (experimental)
 
-`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` looks for a reason why an assertion holds at every sample. It needs neither K nor supporting assertions and accepts the same assertions as `--k-induct`. For the FIFO above, `ap_flags` alone has a `SAT` step for every K up to 8. The search proves it, because `count == reference_count` holds in every state after the reset.
+`--find-invariant LABEL TOP SOURCE.sv NEW_DIR` looks for a reason why an assertion holds at every sample. It needs neither K nor supporting assertions and accepts the same assertions as `--k-induct`. Both add [registers](docs/unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory) for assumptions over several samples and for assertions without an upper bound, and list them in `helpers`. For the FIFO above, `ap_flags` alone has a `SAT` step for every K up to 8. The search proves it, because `count == reference_count` holds in every state after the reset.
 
 ```bash
 build/kirimasim-formal-native --find-invariant ap_flags fifo_formal fifo.sv out-inv

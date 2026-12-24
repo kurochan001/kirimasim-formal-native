@@ -81,7 +81,7 @@ strict = [
 ]
 # Unsupported inputs. Each one stays here until a later phase accepts it on purpose.
 unsupported = [
-    block + "a: assume property (@(posedge clk) disable iff (y) x |=> q);" + prop,
+    block + "a: assume property (@(posedge clk) disable iff (x && y) x |=> q);" + prop,
     block + "property pp; @(negedge clk) x |=> q; endproperty p: assert property (pp);",
     block + "c: cover property (@(posedge clk) x |-> q);",
     block + "default clocking cb @(negedge clk); endclocking p: assert property (x |=> q);",

@@ -16,8 +16,8 @@ class Encoder {
     std::vector<Update> updates;
     std::vector<AsyncReset> resets;
     std::vector<const Property *> assumptions;
-    // Inputs that reset a register anywhere. Their pulses also cancel checks in a cone
-    // without such a register.
+    // Inputs with pulses anywhere in the design. These also cancel checks in a cone without
+    // the register that they reset.
     std::set<std::string> pulsing;
 
     // The terms of one sample. "users" counts the calls that are building terms for it.
@@ -46,7 +46,7 @@ class Encoder {
     z3::expr written(const std::string &name, const std::vector<unsigned> &cuts, int t) const;
     void write(States &states, const Update &update, const z3::expr &guard, int t) const;
     void settle(States &states, int t) const;
-    Edge edge(int t) const;
+    Edge edge(int t, bool helpers = true) const;
     // The term for a sample with the registers at other values.
     z3::expr with(const States &states, const z3::expr &term, int t) const;
 

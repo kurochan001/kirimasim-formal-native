@@ -659,9 +659,11 @@ def rejections(exe):
             run_case(exe, source, 4, result, ())
         else:
             rejected(exe, ["m", "4"], source, result)
-    rejected(exe, ["m", "4"], f"{design} e1: assume property (@(posedge clk) disable iff (a) "
-             "d |=> d);\n g: cover property (@(posedge clk) d);\nendmodule\n",
-             "disable iff requires a same-cycle assumption")
+    # Only the register can release this assumption. It follows d by one sample.
+    for condition, code in (("a", 0), ("b && !b", 4)):
+        run_case(exe, f"{design} e1: assume property (@(posedge clk) disable iff ({condition}) "
+                 "d |=> !d);\n g: cover property (@(posedge clk) d ##1 d);\nendmodule\n",
+                 4, code, ())
 
 
 def main():

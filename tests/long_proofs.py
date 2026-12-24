@@ -321,7 +321,7 @@ def directed(args):
     check(proofs(args, good, ["p", "h"], 2)["status"] == "ALL_UNSAT", good)
     check(proofs(args, bad, ["p"], 1)["status"] == "BASE_FAILED", bad)
     check(proofs(args, bad, ["p"])["status"] == "FAILED", bad)
-    check("upper bound" in proofs(args, good, ["u"]), good)
+    check(proofs(args, good, ["u"])["status"] == "INVARIANT_FOUND", good)
 
     # The failure needs a state that the machine reaches late, and an attempt longer than the
     # first bounded search.
@@ -400,22 +400,6 @@ def directed(args):
         check(proofs(args, shapes, [label])["status"] == "INVARIANT_FOUND", label)
 
 
-def rejected(args):
-    text = """module m(input logic clk, a, b);
-      logic q = 0; always_ff @(posedge clk) q <= a;
-      u: assert property (@(posedge clk) a |-> b until q);
-      p: assert property (@(posedge clk) a |-> ##2 $past(q));
-    endmodule"""
-    for options in (["--k-induct", "u", "m", "1"], ["--find-invariant", "u", "m"]):
-        with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "design.sv"
-            source.write_text(text)
-            r = subprocess.run([args.native, *options, source, Path(tmp) / "out"],
-                               capture_output=True, text=True, timeout=60)
-            check(r.returncode == 2 and "a proof requires assertions with an upper bound" in
-                  r.stderr, r)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
@@ -426,7 +410,6 @@ def main():
     args.native, args.sim = args.native.resolve(), None
     rng, counts = random.Random(args.seed), Counter()
     directed(args)
-    rejected(args)
     for _ in range(args.count):
         generated(args, rng, counts)
     print(f"{args.count} machines with longer assertions checked: "

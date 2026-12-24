@@ -463,11 +463,7 @@ def directed(args):
 
     for text, labels, message in (
             (pair, ["none"], "expected an assert label"),
-            (pair.replace("p: assert", "p: cover"), ["p"], "expected an assert label"),
-            (dead.replace("n != 2'd3);\n      p", "x |=> !x);\n      p"), ["p"],
-             "induction requires same-cycle assumptions"),
-            (counter.replace("|=> n != 6'd21", "|-> n != 6'd22 until n == 0"), ["late"],
-             "a proof requires assertions with an upper bound")):
+            (pair.replace("p: assert", "p: cover"), ["p"], "expected an assert label")):
         last = run(args, text, labels)
         # A problem of the design also has a position, one of the labels has none.
         check(re.fullmatch(re.escape(f"invalid or unsupported: {message}") + r"( \(.*:\d+:\d+\))?",

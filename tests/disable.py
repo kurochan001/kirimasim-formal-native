@@ -4,8 +4,13 @@
 Inputs hold their sampled value until the design has settled after the edge and
 change once before the next edge, in any order. A supported condition therefore
 cancels an attempt when it is true at any sample from the first through the last.
+
+The inputs that release the environment from an assumption over several samples can also
+leave their value for a moment and return to it before the edge. This cancels the attempts
+of every property with such a condition.
 """
 import argparse
+import collections
 import itertools
 import json
 import random
@@ -28,6 +33,18 @@ CONDITIONS = {**ORDERLESS, "rst && x": lambda f: f["rst"] and f["x"],
               "{rst, x} == 2'b10": lambda f: f["rst"] and not f["x"]}
 
 
+def between(cancel):
+    """The same condition for frames with a set of inputs that had a pulse before them."""
+    def result(frame, first=False):
+        return cancel(frame) or not first and any(
+            cancel({**frame, name: not frame[name]}) for name in frame.get("pulses", ()))
+    return result
+
+
+def holds(atom, frame):
+    return atom(frame) if callable(atom) else ATOMS[atom](frame)
+
+
 def outcome(frames, start, cancel, lhs, rhs):
     """Step one attempt. Return (event, sample), or None if it is still pending."""
     before = {}
@@ -38,11 +55,11 @@ def outcome(frames, start, cancel, lhs, rhs):
     last = max(after)
     for t in range(start, len(frames)):
         # A reset in the same time step prevails over a success or a failure.
-        if cancel(frames[t]):
+        if between(cancel)(frames[t], t == start):
             return "disabled", t
-        if not all(ATOMS[a](frames[t]) for a in before.get(t, [])):
+        if not all(holds(a, frames[t]) for a in before.get(t, [])):
             return "vacuous", t
-        if t in after and not ATOMS[after[t]](frames[t]):
+        if t in after and not holds(after[t], frames[t]):
             return "failed", t
         if t == last:
             return "passed", t
@@ -52,8 +69,8 @@ def outcome(frames, start, cancel, lhs, rhs):
 def triggered(frames, start, cancel, lhs, rhs):
     """Return whether an attempt matches lhs and stays enabled to its last sample."""
     end = start + lhs[-1][0] + rhs[-1][0]
-    return (end == len(frames) - 1 and all(ATOMS[a](frames[start + i]) for i, a in lhs)
-            and not any(cancel(f) for f in frames[start:]))
+    return (end == len(frames) - 1 and all(holds(a, frames[start + i]) for i, a in lhs)
+            and not any(between(cancel)(f, i == 0) for i, f in enumerate(frames[start:])))
 
 
 def sequence(rng, delay, choices=ATOMS):
@@ -71,13 +88,15 @@ def sequence(rng, delay, choices=ATOMS):
 def simulate(rows):
     """Extend input rows with the register, reset synchronously by rst."""
     q, frames = False, []
-    for rst, x in rows:
+    for rst, x, *pulses in rows:
         frames.append(dict(rst=bool(rst), x=bool(x), q=q))
+        if pulses:
+            frames[-1]["pulses"] = pulses[0]
         q = bool(x) and not rst
     return frames
 
 
-def generated(exe, rng, sim):
+def generated(exe, rng, sim, counts):
     depth = rng.randint(2, 6)
     default = rng.choice([None, *ORDERLESS])
     lines, goals = [], {}
@@ -105,17 +124,48 @@ def generated(exe, rng, sim):
     clause, cancel = condition([], seq)
     lines.append(f"  c: cover property (@(posedge clk) {clause}{a});")
     goals["c"] = ("cover", cancel, [], seq)
-    release = None
-    if rng.random() < 0.5:
+    release, env, inputs = None, [], ()
+    kind = rng.random()
+    if kind < 0.3:
         release, atom = rng.choice(list(CONDITIONS)), rng.choice(["x", "!x"])
         lines.append(f"  env: assume property (@(posedge clk) disable iff ({release}) {atom});")
+    elif kind < 0.7:
+        # This one lasts for several samples, so the inputs of its condition can have pulses.
+        depth = min(depth, 4)
+        release = rng.choice([name for name in ORDERLESS if name != "1'b0"])
+        inputs = [name for name in ("rst", "x") if any(
+            ORDERLESS[release](f) != ORDERLESS[release]({**f, name: not f[name]})
+            for f in (dict(rst=a, x=b) for a in (False, True) for b in (False, True)))]
+        a, lhs = sequence(rng, 0)
+        b, rhs = sequence(rng, delay := rng.randint(0, 1))
+        while lhs[-1][0] + rhs[-1][0] == 0:
+            b, rhs = sequence(rng, delay)
+        env = [(ORDERLESS[release], lhs, rhs)]
+        lines.append(f"  env: assume property (@(posedge clk) disable iff ({release}) "
+                     f"{a} {('|->', '|=>')[delay]} {b});")
+        # The first check fails although no sample shows a release. Only a pulse allows this.
+        due, texts = lhs[-1][0] + rhs[0][0], []
+        terms = [[(a, False) for at, a in lhs if at == t] + [(rhs[0][1], True)] * (t == due)
+                 for t in range(due + 1)]
+        for some in terms:
+            texts.append(" && ".join([f"!({release})"] + [("!" if no else "") + f"({a})"
+                                                          for a, no in some]))
+        lines.append(f"  v: cover property (@(posedge clk) disable iff (1'b0) "
+                     f"{' ##1 '.join(texts)});")
+        goals["v"] = ("cover", ORDERLESS["1'b0"], [], [
+            (t, lambda f, some=some: not ORDERLESS[release](f) and all(ATOMS[a](f) != no
+                                                                       for a, no in some))
+            for t, some in enumerate(terms)])
     rng.shuffle(lines)
     source = "\n".join(["module m(input logic clk, rst, x);", "  logic q = 0; wire off = rst; wire nx = !x;",
                         "  always_ff @(posedge clk) if (rst) q <= 0; else q <= x;",
                         *lines, "endmodule", ""])
 
-    def legal(frame):
-        return release is None or CONDITIONS[release](frame) or ATOMS[atom](frame)
+    def legal(frames):
+        if env:
+            return not any(outcome(frames[:now + 1], start, *one) == ("failed", now) for one in env
+                           for now in range(len(frames)) for start in range(now + 1))
+        return release is None or all(CONDITIONS[release](f) or ATOMS[atom](f) for f in frames)
 
     def events(frames):
         found = set()
@@ -128,10 +178,12 @@ def generated(exe, rng, sim):
                     found.add(key + " trigger")
         return found
 
+    choices = [(rst, x, set(some)) for rst in (0, 1) for x in (0, 1)
+               for r in range(len(inputs) + 1) for some in itertools.combinations(inputs, r)]
     first, dead = {}, None
     for n in range(1, depth + 1):
-        histories = [f for rows in itertools.product(itertools.product((0, 1), repeat=2), repeat=n)
-                     if all(map(legal, f := simulate(rows)))]
+        histories = [f for rows in itertools.product(choices, repeat=n)
+                     if legal(f := simulate(rows))]
         if not histories:
             dead = n - 1
             break
@@ -139,7 +191,8 @@ def generated(exe, rng, sim):
             for key in events(frames):
                 first.setdefault(key, n - 1)
     failed = any(kind == "assert" and key in first for key, (kind, *_) in goals.items())
-    code = 2 if dead is not None else 1 if failed else 0 if "c" in first else 4
+    covered = all(key in first for key, (kind, *_) in goals.items() if kind == "cover")
+    code = 2 if dead is not None else 1 if failed else 0 if covered else 4
     report = run_case(exe, source, depth, code, ("--antecedents", "--details"))
     checked = 0
     for p in report["properties"]:
@@ -154,9 +207,18 @@ def generated(exe, rng, sim):
                 continue
             sample = entry.get("completion_sample", entry["sample"])
             check(sample == first[name] and len(entry["trace"]) == sample + 1, (source, first, entry))
-            frames = simulate([(row["rst"], row["x"]) for row in entry["trace"]])
+            pulses = [(p["input"], p["before_sample"]) for p in entry.get("reset_pulses", [])]
+
+            def path(pulses):
+                return simulate([(row["rst"], row["x"], {i for i, at in pulses if at == t})
+                                 for t, row in enumerate(entry["trace"])])
+            frames = path(pulses)
             check([int(f["q"]) for f in frames] == [row["q"] for row in entry["trace"]]
-                  and all(map(legal, frames)) and name in events(frames), (source, name, entry))
+                  and legal(frames) and name in events(frames), (source, name, entry))
+            check({i for i, _ in pulses} <= set(inputs) and not any(
+                legal(f := path([p for p in pulses if p != one])) and name in events(f)
+                for one in pulses), (source, name, entry))
+            counts["witnesses with a pulse"] += bool(pulses)
             checked += 1
             if sim and entry is p:
                 replay(sim, source, report, key)
@@ -285,13 +347,16 @@ def directed(exe):
             ("p: assert property (@(posedge clk) disable iff (clk) x);", ""),
             ("p: assert property (@(posedge clk) disable iff (rst === 1'bx) x);", "X/Z"),
             ("p: assert property (@(posedge clk) disable iff (rst) disable iff (x) x);", ""),
-            ("a: assume property (@(posedge clk) disable iff (rst) x |=> x);",
-             "disable iff requires a same-cycle assumption"),
-            ("default disable iff (rst); a: assume property (@(posedge clk) x ##1 x);",
-             "disable iff requires a same-cycle assumption"),
+            ("a: assume property (@(posedge clk) disable iff (rst && x) x |=> x);", one_each),
+            ("wire k = rst & x; default disable iff (k); "
+             "a: assume property (@(posedge clk) x ##1 x);", one_each),
             ("p: assert property (@(posedge clk) accept_on (rst) x);", "")):
         rejected(exe, ["m", "4"], head + body + "\ng: assert property (@(posedge clk) x);\nendmodule\n",
                  reason)
+    rejected(exe, ["m", "4"], "module m(input logic clk, x, input logic [1:0] v);\n"
+             "a: assume property (@(posedge clk) disable iff (v[0]) x |=> x);\n"
+             "g: assert property (@(posedge clk) x);\nendmodule\n",
+             "disable iff of an assumption over several samples can read only one-bit inputs")
     source = head + "p: assert property (@(posedge clk) disable iff (rst) 1'b1 |=> !q);\nendmodule\n"
     rejected(exe, ["--induct", "p", "--invariant", "1'b1", "m"], source,
              "induction does not support disable iff")
@@ -346,11 +411,13 @@ def main():
     if sim:
         timing(sim)
     rng = random.Random(args.seed)
-    witnesses = sum(generated(exe, rng, sim) for _ in range(args.count))
+    counts = collections.Counter()
+    witnesses = sum(generated(exe, rng, sim, counts) for _ in range(args.count))
     deep = sum(late(exe, rng) for _ in range(args.count))
-    check(args.count < 40 or (witnesses and deep), "no useful cases")
-    print(f"{args.count} designs, {witnesses} witnesses and {args.count} counters "
-          f"({deep} late hits) checked" + (" and replayed" if sim else ""))
+    pulses = counts["witnesses with a pulse"]
+    check(args.count < 40 or (witnesses and deep and pulses), "no useful cases")
+    print(f"{args.count} designs, {witnesses} witnesses ({pulses} with a pulse) and {args.count} "
+          f"counters ({deep} late hits) checked" + (" and replayed" if sim else ""))
 
 
 if __name__ == "__main__":

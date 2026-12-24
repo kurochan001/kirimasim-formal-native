@@ -139,6 +139,41 @@ Now K = 1 gives `ALL_UNSAT`. The two assertions support each other.
 
 > **Do not write it as an `assume`.** An `assume` is believed without a check, so the proof would pass even if `a == b` were wrong. With `assert` the supporting fact is checked too.
 
+## Assumptions and assertions that need a memory
+
+A proof looks at single steps. An assumption such as "a request stays until it is acknowledged" speaks about two samples, and `until` about any number of them. The checker therefore adds a register for each thing that an attempt has to remember, and the proof treats it like a register of the design.
+
+```bash
+cat > "$work/hold.sv" <<'SV'
+module hold(input logic clk, rst, req, input logic [7:0] data);
+  logic [1:0] n = 0;
+  logic [7:0] first = 0;
+  wire ack = req && n == 3;
+  always_ff @(posedge clk or posedge rst)
+    if (rst) begin n <= 0; first <= 0; end
+    else if (req && !ack) begin n <= n + 1; if (n == 0) first <= data; end
+    else n <= 0;
+  default clocking @(posedge clk); endclocking
+  default disable iff (rst);
+  stay: assume property (req && !ack |=> req && $stable(data));
+  kept: assert property (ack |-> data == first);
+  waits: assert property (req && !ack |-> req until_with ack);
+endmodule
+SV
+"$exe" --find-invariant kept --find-invariant waits hold "$work/hold.sv" "$work/hold"
+python3 -c 'import json, sys
+report = json.load(open(sys.argv[1]))
+for h in report["helpers"]: print(h["name"], h["width"], "<=", h["next"], "| reset", h.get("reset"))
+print(*report["invariant"], sep="\n")' "$work/hold/invariant.json"
+```
+
+The result is `INVARIANT_FOUND`. `helpers` in the report lists the added registers. `stay_past1` holds the value of `data` from the sample before, and `stay_past2` tells that a request was waiting there. The invariant connects them with the registers of the design, for example by `!stay_past2 || first == stay_past1`. The exact clauses can change between versions.
+
+- Each register starts at 0 and takes the value of `next` at every clock edge. With `reset`, that condition also clears it at once, like an asynchronous reset. So you can copy the registers into the design and check the invariant there.
+- An assertion with an upper bound needs no added registers. The proof looks at all of its samples together.
+- A register for each sample is a cost. `##[1:200]` in an assumption adds 200 of them, `##[1:$]` or `until` only a few.
+- The first bounded search and every reported failure use the design without the added registers.
+
 ## 5. Confirm the result with another solver
 
 `--find-invariant` writes the queries of its three checks to SMT-LIB 2 files. If another solver such as [Yices](https://yices.csl.sri.com/) also answers `unsat`, the result is not an error of Z3.
@@ -166,7 +201,7 @@ This confirms the solver only. It does not check the translation from SystemVeri
 | `INCONCLUSIVE` with `bound_exhausted` in `legal_paths` | It is undecided whether the assumptions allow a path without an end | [Q30](faq.md#q30-why-is-the-result-inconclusive-although-an-invariant-is-listed) |
 | `STEP_SAT` again and again | The step starts in unreachable states | Add an assertion that excludes the first state of the `frames` |
 | `INCONSISTENT` | The assumptions contradict the design at some sample | Find the assumption that breaks at sample `first_illegal` |
-| `invalid or unsupported: induction requires same-cycle assumptions` | An assumption uses `\|=>` or `##N` | Restrict it to one sample and keep earlier values in a register |
-| `invalid or unsupported: a proof requires assertions with an upper bound` | The assertion uses `##[1:$]`, `[->1]` or `until` | Give the delay an upper bound, such as `##[1:8]`, or add a register that remembers the state in between |
+| `invalid or unsupported: induction requires same-cycle assumptions` | `--induct` with an assumption that uses `\|=>` or `##N` | Use `--find-invariant` or `--k-induct`, or keep earlier values in a register of your own |
+| `invalid or unsupported: a proof cannot follow the inputs of this disable iff between samples` | An assumption over several samples or an assertion without an upper bound has an unusual `disable iff` | Compare each input with a constant, such as `rst` or `!ready` |
 
 [Q26](faq.md#q26-why-can-a-step_sat-path-fail-to-reproduce-after-reset) and [Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports) have detailed examples. The [reference](reference.md) lists the meaning of every entry.

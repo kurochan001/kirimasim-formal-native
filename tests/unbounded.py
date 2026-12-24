@@ -612,34 +612,8 @@ def rejected(exe):
           "a sequence without an upper bound needs more than 256 states")
     fails("assert property (@(posedge clk) a |=> ($past(b, 2) == b) until q)",
           "$past requires 2 previous samples, but only 1 is certain here")
-    fails("assume property (@(posedge clk) disable iff (b) a |-> q until b)",
-          "disable iff requires a same-cycle assumption")
     fails("assert property (@(posedge clk) disable iff (a && b) a |-> q until b)",
           "disable iff across samples requires")
-    # The proofs cannot remember yet what an attempt has seen before their first sample.
-    for text in ("a |=> q until b", "a ##[1:$] b |-> q", "not (a ##[1:$] !q)"):
-        for options, message in ((["--k-induct", "p", "m", "1"],
-                                  "a proof requires assertions with an upper bound"),
-                                 (["--find-invariant", "p", "m"],
-                                  "a proof requires assertions with an upper bound")):
-            with tempfile.TemporaryDirectory() as tmp:
-                source = Path(tmp) / "design.sv"
-                source.write_text("module m(input logic clk, a, b); logic q = 0; always_ff "
-                                  "@(posedge clk) q <= a; p: assert property (@(posedge clk) "
-                                  f"{text}); endmodule")
-                r = subprocess.run([exe, *options, source, Path(tmp) / "out"],
-                                   capture_output=True, text=True, timeout=60)
-                check(r.returncode == REJECTED and message in r.stderr, (text, options, r))
-    with tempfile.TemporaryDirectory() as tmp:
-        source = Path(tmp) / "design.sv"
-        source.write_text("module m(input logic clk, a, b); logic q = 0; always_ff @(posedge clk) "
-                          "q <= a; r: assume property (@(posedge clk) a |-> always b); "
-                          "p: assert property (@(posedge clk) a |=> q); endmodule")
-        for options in (["--k-induct", "p", "m", "1"], ["--find-invariant", "p", "m"]):
-            r = subprocess.run([exe, *options, source, Path(tmp) / "out"], capture_output=True,
-                               text=True, timeout=60)
-            check(r.returncode == REJECTED and "induction requires same-cycle assumptions"
-                  in r.stderr, (options, r))
 
 
 def main():

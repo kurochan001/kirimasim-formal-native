@@ -11,9 +11,6 @@ namespace native {
 namespace {
 // The form of an assertion that the step checks once every target is due.
 Property stepOf(const Model &model, const Property &p) {
-    if (std::ranges::any_of(p.attempts(), &Property::open))
-        p.reject("a proof requires assertions with an upper bound");
-
     // Keep the smaller, memoryless step for 1'b1 ##N P when P only reads the current
     // frame. The base still starts at sample N. A disable condition also looks at the
     // frames before.
@@ -155,15 +152,16 @@ std::vector<Obligation> checkSteps(const Model &model, const KPlan &plan, int k,
 // Keep all assumptions and only the selected assertions for the initialized
 // base search. Other checks must not affect its witnesses or budget.
 KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels) {
-    if (auto p = model.delayedAssumption()) p->reject("induction requires same-cycle assumptions");
     std::erase_if(model.properties, [&](const Property &p) {
         return p.kind != Property::Assume &&
                (p.kind != Property::Assert || !std::ranges::contains(labels, p.id));
     });
     KPlan plan;
+    plan.proof = model;
+    plan.helpers = addHelpers(plan.proof);
     for (std::size_t i = 0; i < model.properties.size(); ++i)
         if (const auto &p = model.properties[i]; p.kind == Property::Assert) {
-            plan.targets.push_back({i, stepOf(model, p)});
+            plan.targets.push_back({i, stepOf(plan.proof, plan.proof.properties[i])});
             plan.firstSample = std::max(plan.firstSample, p.lastDue());
             plan.history = std::max(plan.history, plan.targets.back().step.lastDue());
         }
@@ -178,7 +176,7 @@ KInduction kInduct(const Model &model, const KPlan &plan, int k, const Budget &b
     // violation if a later assumption made that prefix impossible to extend.
     result.depth = k + plan.firstSample;
     result.base = search(model, result.depth, budget);
-    result.steps = checkSteps(model, plan, k, budget);
+    result.steps = checkSteps(plan.proof, plan, k, budget);
     if (!result.base.allUnsat() || !std::ranges::all_of(result.steps, &Obligation::unsat))
         return result;
 
@@ -187,7 +185,7 @@ KInduction kInduct(const Model &model, const KPlan &plan, int k, const Budget &b
     Facts facts;
     for (const auto &target : plan.targets)
         if (target.step.lastDue() == 0) facts.push_back(&target.step);
-    result.paths = legalPaths(model, facts, plan.firstSample, budget);
+    result.paths = legalPaths(plan.proof, facts, plan.firstSample, budget);
     if (const int end = result.paths->firstIllegal; end >= 0) {
         result.paths.reset();
         result.depth = end + 1;

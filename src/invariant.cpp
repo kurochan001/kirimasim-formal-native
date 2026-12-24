@@ -64,20 +64,21 @@ int shorten(const Model &model, Result &base) {
 }
 } // namespace
 
-FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budget) {
+FoundInvariant findInvariant(const Model &design, KPlan &plan, const Budget &budget) {
     FoundInvariant found;
     // A short prefix finds early failures and assumptions that soon contradict each other.
     auto examine = [&](int depth) {
         found.depth = depth;
-        found.base = search(model, depth, budget);
+        found.base = search(design, depth, budget);
         return found.base.allUnsat();
     };
     if (!examine(std::max(8, plan.firstSample + 1))) {
         // The proof does not depend on the length of the prefix.
-        const int depth = shorten(model, found.base);
+        const int depth = shorten(design, found.base);
         if (!depth) return found;
         found.depth = depth;
     }
+    auto &model = plan.proof;
 
     // Search each group of related targets alone. The checks below use the whole design, so
     // they do not rely on the groups.

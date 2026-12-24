@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #pragma once
 
+#include "helper.hpp"
 #include "model.hpp"
 #include "paths.hpp"
 #include "pdr.hpp"
@@ -62,6 +63,10 @@ struct KPlan {
     // The first sample from which all checks of every target are due, and the samples of
     // history that the step needs before its first observation.
     int firstSample = 0, history = 0;
+    // The design as the proofs see it, with helpers. The bounded searches do not use it, so
+    // they confirm every failure on their own.
+    Model proof;
+    std::vector<Helper> helpers;
 };
 struct KInduction {
     // Usually K samples in which every target is due. More if the assumptions
@@ -95,7 +100,7 @@ struct FoundInvariant {
 
 KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels);
 KInduction kInduct(const Model &model, const KPlan &plan, int k, const Budget &budget);
-FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budget);
+FoundInvariant findInvariant(const Model &model, KPlan &plan, const Budget &budget);
 int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant &result,
                     const Budget &budget, const std::filesystem::path &dir);
 int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduction &result,

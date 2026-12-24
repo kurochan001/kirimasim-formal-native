@@ -2658,10 +2658,13 @@ struct Reader {
         // has one unknown value per read and sample.
         require(!model.readsUnknown(id),
                 "disable iff cannot read with an index that may lie outside the declared range");
-        // A pulse between edges releases the environment from a pending
-        // obligation. Without it the search would miss legal input histories.
-        require(kind != Property::Assume || duration == 0,
-                "disable iff requires a same-cycle assumption");
+        // A pulse between edges releases the environment from a pending obligation. Without
+        // it the search would miss legal input histories, so every input here has pulses.
+        if (kind == Property::Assume && duration)
+            for (const auto &name : model.inputsOf(id))
+                require(model.inputs.at(name).width == 1,
+                        "disable iff of an assumption over several samples can read only one-bit "
+                        "inputs");
         // Inputs reach the design one at a time. With rst && x a step from
         // (0, 1) to (1, 0) may pass through (1, 1) and cancel, depending on the
         // order. An OR of single-input terms that is false before and after the

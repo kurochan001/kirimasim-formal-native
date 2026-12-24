@@ -225,7 +225,7 @@ These rules apply to the condition of a `disable iff`.
 | Properties that end at the same sample | Any expression that reads inputs and registers |
 | `assert` and `cover` over several samples | An OR of terms that each read one input or one register. No `always_comb` signals. The register must take its next value in a single assignment |
 | Without an upper bound | The same as over several samples |
-| `assume` | Only if it ends within one sample |
+| `assume` over several samples | The same, and each input that it reads must have one bit. The search also tries [pulses of these inputs](faq.md#q27-when-does-disable-iff-cancel-a-check) between two samples |
 | `default disable iff` | Applies to concurrent properties without their own condition, not to immediate assertions |
 | `--antecedents` | Counts only antecedents whose check is not canceled |
 
@@ -238,9 +238,11 @@ These rules apply to the condition of a `disable iff`.
 | Targets | Every `assert` and `cover` | The `assert`s you name | One `assert` or `cover` you name |
 | Vectors and memories | Yes | Yes | No, only one-bit signals and words |
 | `disable iff`, asynchronous reset | Yes | Yes | No |
-| Assumptions that reach a later sample | Yes | No | No |
-| Sequences without an upper bound, `until`, `always p` inside a property | Yes | No | No |
+| Assumptions that reach a later sample | Yes | Yes | No |
+| Sequences without an upper bound, `until`, `always p` inside a property | Yes | Yes | No |
 | Length from the start of the antecedent to the consequent | Up to 256 samples | Up to 256 samples | One length only, the same sample or the next one |
+
+For the last three rows the proofs add [registers that remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). If a `disable iff` belongs to such a property, a proof needs each term to compare its input with a constant, as in `rst`, `!ready` or `en == 0`. An expression such as `{rst, 1'b0} == 2` is rejected with `a proof cannot follow the inputs of this disable iff between samples`.
 
 ## Rewriting what is rejected
 
