@@ -103,7 +103,7 @@ This table explains the most common entries. The [reference](reference.md#report
 | Replay | Driving the original design with the inputs of the evidence and confirming that kirimasim shows the same values. The [replay tool](../tools/replay.py) does this. |
 | `antecedent` | The bounded trigger check requested by `--antecedents`. A witness includes the end of the antecedent at `sample` and the last observation of the consequent at `completion_sample`. |
 | `reset_pulses` | Asynchronous resets that were active only between two samples, which `trace` and `frames` cannot show. `before_sample` gives the sample that follows. |
-| `unknown_reads` | Reads outside the declared range of a memory or a vector, and X literals, whose value the witness needs. Simulation shows X there. `sample` gives the sample of the read. |
+| `unknown_reads` | Reads outside the declared range of a memory or a vector, and literals or constants with X, whose value the witness needs. Simulation shows X there. `sample` gives the sample of the read. |
 | `first_illegal` | The number of the first sample at which no legal path remains. It appears when the overall result is `INCONSISTENT`. |
 | `checked_samples` | The number of samples checked from the start. The results for this range stay valid even if the search stops early. |
 | `reason`, `stop_reason` | Why each goal has its result, and why the whole search stopped early. Values include `witness`, `bound_exhausted` and `query_timeout`. |

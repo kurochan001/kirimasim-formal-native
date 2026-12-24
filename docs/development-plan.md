@@ -458,6 +458,16 @@ In the survey of public designs, 963 of 1,054 modules are accepted instead of 94
 
 The [new test](../tests/both_edges.py) runs the designs of the tests of several and of gated clocks with clocks of which both edges count, against the same event simulator. All verdicts and samples agreed on 144 designs in bounded checks and on 144 in proofs. The test also gives the designs of ten other tests a process at the other edge of their clock. Their results stay the same, with two samples in place of each. All 28 kinds of deliberate errors were detected.
 
+**Constants with X and Z, 2026-12-25.** Packages often define a value such as `NONE = 'x` or `OPEN = 'z` in an enumeration, and decoders give names to patterns such as `7'b1??0011`. The checker used to reject the whole design at such a declaration, even if nothing read it. Now it looks at each place that reads the constant. [FAQ Q35](faq.md#q35-what-does-the-checker-do-with-1bx) explains the meaning of an X.
+
+- Where the design reads the constant while it runs, each X bit has any value, as if the literal were there. In a pattern X and Z match either value.
+- In a generate condition, a range or an operator of another constant, slang would compute a value itself. The checker rejects the constant there, and also a constant that a function with an X computes.
+- A two-state type turns an X into 0 without a message. Reading such a constant is rejected, also if only one member of a structure is concerned. A Z as a value and an X from a division by zero stay rejected as well.
+
+In the survey of public designs, 977 of 1,054 modules are accepted instead of 963, and none is lost. All 14 had stopped at an unused `'z` in the same package. Random goals were attached to registers of these modules. For 13 of them all 96 witnesses were replayed in the simulator without a difference. For the last one the simulator does not accept first values for a memory.
+
+The [test of X literals](../tests/x_literals.py) now gives about half of the values with X a name, as a parameter, a value of an enumeration, a member of a structure or a part of another constant. On 600 designs (seeds 21 to 24, 150 each) all verdicts and samples agreed with those of the designs with a free input for each X. All 36 kinds of deliberate errors were detected.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

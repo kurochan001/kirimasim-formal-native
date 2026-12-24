@@ -558,7 +558,7 @@ def rejected(exe):
         line, _ = run(exe, wide.replace(old, new), ["m", "4"], 2 if message else 0)
         check(message is None or message.partition(" (")[0] in line, (new, line))
     fails("logic y; wire g; assign {g, y} = {a, x}; always_ff @(posedge g) p <= y; k: cover "
-          "property (@(posedge a) p); endmodule", "invalid combinational assignment target")
+          "property (@(posedge a) p); endmodule", "unknown signal or clock used as data: y")
     # Nets that do not simply have the value of their driver.
     fails(one + "wire #1 g = a; " + use, clock)
     fails(one + "part u(a, x, p); k: cover property (@(posedge a) q); endmodule module part(input "

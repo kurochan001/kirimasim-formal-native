@@ -189,7 +189,7 @@
 | 2 ビット以上の値 | 幅ちょうどの 2 進の文字列。宣言の左端のビットが先頭 |
 | `reset_pulses[].input`、`.before_sample` | サンプルの間で一瞬だけ変わった入力と、その直後のサンプル。非同期リセットか、複数サンプルにわたる仮定の `disable iff` が読む入力 |
 | `unknown_reads[].memory`、`.sample` | 証拠に必要な、メモリーかベクトルの範囲外の読み出し。`memory` にその名前が入る |
-| `unknown_reads[].literal`、`.sample` | 証拠に値が必要な、X を含むリテラル。`literal` に `arbiter.sv:12:20` のようなファイル、行、桁が入る。1 つの要素には `memory` か `literal` のどちらかだけがある |
+| `unknown_reads[].literal`、`.sample` | 証拠に値が必要な、X を含むリテラルか定数。`literal` には、設計がそれを読む場所のファイル、行、桁が `arbiter.sv:12:20` のように入る。1 つの要素には `memory` か `literal` のどちらかだけがある |
 
 ### 理由
 

@@ -71,7 +71,9 @@ def main():
              "  localparam bit P = /*^*/f(1'b0);", "a constant cannot call a function with an X/Z "
              "literal: f"),
             ("  localparam logic [1:0] P = 1 ? 2'b01 : 2'b /*^*/0z;", "explicit X/Z literal"),
-            ("  localparam logic [1:0] /*^*/P = 2'b0z;", "expected a known integral parameter"),
+            ("  localparam logic [1:0] P = 2'b0z;\n  wire [1:0] y = /*^*/P;",
+             "X/Z bits in a constant"),
+            ("  localparam logic [1:0] /*^*/P = 2'(1) / 2'(0);", "expected a known integral parameter"),
             ("  p1: assert property (@(posedge clk) a ##1 b |-> /*^*/a [->2]);",
              "no number of samples can break this property, so it needs an upper bound"),
             ("  p1: assert property (@(posedge clk)\n    b and (a or /*^*/(a s_until b)));",

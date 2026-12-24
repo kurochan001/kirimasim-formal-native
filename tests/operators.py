@@ -353,14 +353,17 @@ def rejected(exe):
           "X bits in an item of casez")
     fails("always_comb casez (a) 4'b1?00: y = 1; endcase", "incomplete combinational assignment")
     # A pattern is no licence for the same digits elsewhere.
-    fails("localparam bit A = 4'b1?0? ==? 4'b1000; assign y = A;", "explicit X/Z literal")
+    fails("localparam bit A = 4'b1?0? ==? 4'b1000; assign y = A;",
+          "X/Z bits in a two-state constant: A")
+    fails("localparam bit A = 4'b1?0? ==? 4'b1000;", "explicit X/Z literal")
     fails("localparam bit A = 4'd8 ==? (4'b1x00 & 4'b1000); assign y = A;", "explicit X/Z literal")
-    fails("localparam bit A = 4'd8 inside {[4'b1?0?:4'd9]}; assign y = A;", "explicit X/Z literal")
+    fails("localparam bit A = 4'd8 inside {[4'b1?0?:4'd9]}; assign y = A;",
+          "X/Z bits in a two-state constant: A")
     fails("always_comb casex (a) 4'b1?00: y = a << (1'bz & 1'b0); default: y = 0; endcase",
           "X/Z bits in a constant")
     fails("always_comb casez (a) 4'b1?00: y = 4'bz; default: y = 0; endcase", "X/Z bits")
-    fails("localparam logic [3:0] K = 4'b1?00; always_comb casez (a) K: y = 1; default: y = 0; "
-          "endcase", "expected a known integral parameter")
+    fails("localparam logic [3:0] K = 4'b1x00; always_comb casez (a) K: y = 1; default: y = 0; "
+          "endcase", "X bits in an item of casez")
     fails("always_comb y++;", "read before blocking assignment: y")
     fails("always_ff @(posedge clk) y++;", "expected nonblocking assignment without delay")
     fails("always_ff @(posedge clk) y += a;", "expected nonblocking assignment without delay")
