@@ -18,7 +18,7 @@
 | `logic [7:0] q`、`logic [0:7] q`、`logic [9:2] q` | 可 | 昇順でも降順でもよく、下限は 0 でなくてもよい |
 | `logic [1:0][3:0] q`、`struct`、`union`、`real` | 不可 | 1 次元のベクターに分ける |
 | 宣言の初期値 `logic q = 0;` | 可 | 定数式に限る。初期値がなければ、任意の値から始まる |
-| `initial` | 不可 | 宣言の初期値を使う |
+| `initial q = 0;`、`initial begin … end` | 可 | `always @(posedge clk)` のレジスタに定数を与える。レジスタのすべてのビットに値を与えること。`always_ff` では、規格が許す宣言の初期値を使う |
 | `enum` | 可 | `trace` には基底型のビットが入る |
 | `typedef` | 可 | モジュールの中、手前、package のどこでもよい。型そのものは、この表にあるものに限る |
 | `parameter`、`localparam` | 可 | 整数に限る。子では上書きできる。型のパラメーターは不可 |
@@ -89,7 +89,8 @@
 | ループ内の `if (i == 0) … else q[i] <= q[i-1];` | 可 | `if`、`case`、`? :` の分岐がループ変数だけで決まれば、選ばれた側だけを読む |
 | ブロック内の `logic t;` と `t = …;` | 可 | 組合せ論理と同じ。ブロッキング代入の代入先は、この変数だけ |
 | ループ変数 | 可 | ループの中でもモジュールでも宣言できる。ループの外では読めず、`trace` にも出ない |
-| `while`、`repeat`、`foreach`、`#1`、`$display` | 不可 | |
+| `$display`、`$write`、`$strobe`、`$monitor` | 可 | 無視する |
+| `while`、`repeat`、`foreach`、`#1` | 不可 | |
 
 ## 非同期リセット
 
@@ -114,7 +115,7 @@
 | `mem[a] <= d;`、`mem[a]` の読み出し | 可 | アドレスの幅は自由。読み出しは更新前の値 |
 | 範囲外のアドレス | 可 | 書き込みは無視し、読み出しは不明な値になる（[Q24](faq.ja.md#q24-メモリーの範囲外のアドレスはどう扱われますか)） |
 | 定数の添字が範囲外 | 不可 | |
-| メモリーの初期値 | 不可 | 各ワードは任意の値から始まる |
+| `logic [7:0] mem [4] = '{default: 0};`、`initial for (…) mem[i] = 0;` | 可 | 初期値がなければ、各ワードは任意の値から始まる |
 | `mem <= '{default: 0};` | 不可 | `for` で 1 ワードずつ代入する |
 | 2 次元以上のメモリー | 不可 | |
 
@@ -139,16 +140,19 @@
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| 名前付きの `assert`、`assume`、`cover property` | 可 | モジュール直下に置き、`@(posedge clk)` を明示する |
+| 名前付きの `assert`、`assume`、`cover property` | 可 | モジュール直下に置き、`@(posedge clk)` を書くか既定のクロックを使う |
 | `a \|-> b`、`a \|=> b` | 可 | `assert` と `assume` だけ |
 | `##2`、`a[*3]` | 可 | 固定の回数だけ。前件と後件は各 256 条件まで、全体で 256 サンプルまで |
 | `##[1:3]`、`[*1:3]`、`[->1]`、`throughout`、`until`、`s_eventually`、`not` | 不可 | |
-| `$past(q)`、`$rose`、`$fell`、`$stable`、`$changed` | 条件付き | 引数は 1 つで、入れ子は不可。前のサンプルが必ずある位置で使う |
+| `$past(q)`、`$rose`、`$fell`、`$stable`、`$changed` | 条件付き | 入れ子は不可。前のサンプルが必ずある位置で使う |
+| `$past(q, 3)` | 条件付き | `1 ##3 1 \|-> …` のように、その数のサンプルの後で使う。即時の検査では不可 |
+| `sequence s(a); … endsequence`、`property p(a); … endproperty` | 可 | 引数、クロック、`disable iff` も書ける。変数と再帰は不可 |
+| `default clocking @(posedge clk); endclocking` | 可 | ブロックに信号を書かないこと |
 | `disable iff`、`default disable iff` | 可 | 条件は入力とレジスタを読める。細かい規則は [Q27](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) |
 | `else $error("…");` | 可 | 文字列 1 つだけ。実行はしない |
 | 即時の `assert`、`assume`、`cover` | 可 | `@(posedge clk)` の中だけ。選ばれた分岐で、更新前の値を調べる。名前付きブロックの名前はラベルに含まれる |
 | `always_comb` の即時アサーション、`assert #0`、`assert final` | 不可 | |
-| 名前のないアサーション、`property`、`sequence` の宣言、`default clocking` | 不可 | |
+| 名前のないアサーション | 不可 | |
 | `restrict`、成功時の処理 | 不可 | |
 
 `$rose` と `$fell` は最下位ビットを、`$stable` と `$changed` は値全体を比べます。即時の検査で `$past` を使うときは、`if (past_valid)` のように、初期値からサンプル 0 で偽と分かる条件の中に置きます。
@@ -197,17 +201,16 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `assign y[0] = a;` と `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` と `assign y = {r, a};` |
 | 変数 `i` を使う `{c, q[i]} = …;` | `expected a constant index in a concatenation` | `t = …;`、`c = t[1];`、`q[i] = t[0];` |
 | 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |
-| `initial q = 0;` | `clocked RTL or labelled SVA required` | `logic q = 0;` |
+| `always_ff` のレジスタへの `initial q = 0;` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `mem <= '{default: 0};` | `expected a scalar or one packed dimension` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
 | 信号 `b` を読む関数 | `a function may use only its arguments …: b` | `b` を引数で渡す |
 | `while (…)`、`repeat (4)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
-| `$past(q, 2)` | `unsupported arguments of $past` | `q_d <= q;` を加え、`$past(q_d)` を使う |
+| `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
 | `req \|-> ##[1:3] ack` | `expected a fixed delay …` | 待った時間を数えるレジスタを加え、上限を調べる |
-| `property p; … endproperty` | `unsupported module member: p` | 式を `assert property (…)` に直接書く |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | `rst` だけにするか、`rst \|\| flush` のような論理和にする |
 

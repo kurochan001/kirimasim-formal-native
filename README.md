@@ -96,7 +96,7 @@ cmake --build build --target kirimasim-formal-native -j2
 ctest --test-dir build --output-on-failure
 ```
 
-`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 39 local tests covering smoke cases, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, combinational logic, operators in nested expressions, functions, loops and variables of blocks, assignments to parts of a vector, the place named by a rejection, designs with several independent parts, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export, small benchmark circuits and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
+`native-shared` checks 317 one-bit bounded runs, 100 multi-bit runs and 12 hierarchical runs. A fresh build without `KF_SHARED_TESTS` runs 40 local tests covering smoke cases, differential testing, CLI behavior, budgets, the memory limit and signals, induction, k-induction with one or several assertions and with resets, the search for invariants and for relations between registers, vectors, variable bit indices, combinational logic, operators in nested expressions, functions, loops and variables of blocks, assignments to parts of a vector, the place named by a rejection, designs with several independent parts, constants, branching, hierarchy, long bounds, memories, loops, immediate assertions, temporal assumptions, fixed sequences, named sequences and properties, first values, `disable iff`, asynchronous reset, both of them on registers, sampled values, antecedents, witness export, small benchmark circuits and build configuration. Use `-DKF_SANITIZERS=ON` in a separate build to instrument the checker with ASan and UBSan. See the [handoff](HANDOFF.md#using-the-shared-tests) for individual suites.
 
 `native-machines` checks eight shared four-state transition tables and a single-bit fault in each using BMC and induction. `native-packed-machines` checks the same tables using a two-bit register and BMC.
 
@@ -299,9 +299,9 @@ Unsupported syntax is rejected with exit code 2 before solving. It is never igno
 | [Combinational logic](docs/supported-syntax.md#combinational-logic) | `assign`, `always_comb`, `if`, `case`, `casez`, `for`, `break`, variables of a block | One driver for each bit. No latches or loops |
 | [Clocked logic](docs/supported-syntax.md#clocked-logic) | Nonblocking assignments at `@(posedge clk)`, partial updates | Every bit needs a driver |
 | [Asynchronous reset](docs/supported-syntax.md#asynchronous-reset) | One per process, from inputs and register bits | None that needs several signals at once |
-| [Memories](docs/supported-syntax.md#memories) | Internal, one dimension, up to 256 words | No initial values or whole-array assignments |
+| [Memories](docs/supported-syntax.md#memories) | Internal, one dimension, up to 256 words, initial values | No assignments to the whole array |
 | [Hierarchy](docs/supported-syntax.md#hierarchy) | Child instances with any connection, open outputs, `generate` | No instance arrays, no `bind`, no references such as `u.q` |
-| [Assertions](docs/supported-syntax.md#assertions) | `\|->`, `\|=>`, `##N`, `[*M]`, `$past` and similar, `disable iff`, immediate assertions | No sequences of variable length, no assertions without a label |
+| [Assertions](docs/supported-syntax.md#assertions) | `\|->`, `\|=>`, `##N`, `[*M]`, `$past` and similar, named sequences and properties, `disable iff`, immediate assertions | No sequences of variable length, no assertions without a label |
 
 Keep these points in mind when you read a verdict.
 

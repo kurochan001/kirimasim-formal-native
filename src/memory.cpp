@@ -69,7 +69,7 @@ ExprId Words::read(Model &model) const {
             auto missed = model.add({1, false}, Unary{Unary::Not, selected});
             outside = model.add({1, false}, Binary{Binary::And, outside, missed});
         }
-        model.outsideReads.push_back({memory, unknown, outside, model.usesPast(*address) ? 1 : 0});
+        model.outsideReads.push_back({memory, unknown, outside, model.history(*address)});
         return value;
     }
     // A balanced mux tree, starting at the least significant address bit.

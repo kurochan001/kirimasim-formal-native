@@ -626,7 +626,7 @@ def rejected(exe):
     fails(function("case (v) inside 4'b1x00: return 1; default: return 1'bx & 1'b0; endcase",
                    "localparam logic [3:0] K = f(4'd8); assign y = K;"), "explicit X/Z literal")
     fails("task t(output logic [3:0] q); q = 1; endtask always_comb t(y);",
-          "expected a blocking assignment without delay")
+          "unsupported call of t")
 
 
 def main():

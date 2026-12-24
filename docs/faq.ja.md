@@ -152,7 +152,7 @@ endmodule
 | `expected exactly one matching top` | ファイル内のトップが一つで、引数とモジュール名が一致するかを確認します。 |
 | `no assertions or cover goals` | `assume` だけでは検査できません。名前付きの `assert` か `cover` が必要です。 |
 | `only @(posedge clk) is supported` | クロック名、エッジ、イベント条件を確認します。 |
-| `sampled functions require a previous sample` | `$past(q)` は `##1` の後など、直前の時点が必ずある位置で使います。 |
+| `sampled functions require a previous sample` | `$past(q)` は `##1` の後など、直前の時点が必ずある位置で使います。`$past(q, 2)` には 2 サンプル必要です。 |
 | `sampled functions require a guard that is false at sample 0` | 即時の検査の `$past` に、サンプル 0 で到達する可能性があります。`logic past_valid = 0;` を宣言し、クロック付きプロセスで 1 にして、検査を `if (past_valid)` の中に置きます。 |
 | `expected a constant loop ...` | `for` の開始値、条件、更新で参照できるのは、定数と外側のループ変数だけです。 |
 | `asynchronous reset must be an OR ...` | リセットは、もとになる信号のどれか 1 つで有効になる必要があります。負論理なら `rst_n && !clear` を使えます。2 つの信号がそろって初めて有効になる組合せ、ベクターの入力の 1 ビット、`state == 2` のような比較は使えません。[Q28](#q28-非同期リセットはどう扱われますか) を参照してください。 |
@@ -168,7 +168,7 @@ endmodule
 
 ### Q15. 他のツールで通る SystemVerilog が拒否されます。なぜですか？
 
-検査器は、正しく変換できると確かめた構文だけを受け付けます。残りを黙って読み飛ばすと、調べていない動作まで安全と報告してしまうからです。使える構文と条件は[対応構文の一覧](supported-syntax.ja.md)にあり、よくある書き方には[書き換え方](supported-syntax.ja.md#拒否されたときの書き換え方)も載せています。例えば、`initial q = 0;` は宣言の初期値に直し、アサーションには名前を付けます。検査用に回路や制約を簡略化した場合、結果の適用範囲はそのモデルに限られます。
+検査器は、正しく変換できると確かめた構文だけを受け付けます。残りを黙って読み飛ばすと、調べていない動作まで安全と報告してしまうからです。使える構文と条件は[対応構文の一覧](supported-syntax.ja.md)にあり、よくある書き方には[書き換え方](supported-syntax.ja.md#拒否されたときの書き換え方)も載せています。例えば、アサーションには名前を付け、長さの決まらない待ち時間はレジスタで数えます。検査用に回路や制約を簡略化した場合、結果の適用範囲はそのモデルに限られます。
 
 ### Q16. `INCONCLUSIVE` なら深さを増やせば解決しますか？
 

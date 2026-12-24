@@ -266,6 +266,16 @@ The [new test](../tests/operators.py) nests all operators at random and compares
 
 A [new test](../tests/procedural.py) writes random blocks and functions with variables, loops and early exits and compares them with an interpreter. All 800 programs (seeds 701 to 704, 200 each) agreed for every one of the 32 inputs. Another 120 (seeds 705 and 706) also agreed with kirimasim 0.7.1. slang evaluated some of the calls as constants with the same results. The test first showed a wrong value: the condition of two joined paths was too narrow if a third path had left the function earlier. This was corrected before the change was merged. The verdicts of the 429 shared reports did not change.
 
+**Declarations and first values, 2026-12-24.** Assertions may use names, and registers may get their first values outside the declaration.
+
+- **Named sequences and properties** may have arguments, a clock and `disable iff`, and they may use each other. slang puts the arguments into the body, and the checker reads that body. Variables and recursion are rejected.
+- **`default clocking`** gives the clock of assertions without one. A clocking block with signals is rejected, because it would sample them at another time.
+- **`$past(x, n)`** is accepted where every attempt has `n` samples behind it. Immediate checks have only one for certain.
+- **`initial` blocks** give constants to registers of `always @(posedge clk)`, also in a loop over a memory. Every bit of a register must get a value. Two `initial` blocks for one register are rejected, because their order is open. The language forbids `initial` for a register of `always_ff`. Memories may also have an initializer.
+- **`$display`, `$write`, `$strobe` and `$monitor`** are ignored.
+
+A [new test](../tests/declarations.py) nests random named sequences with arguments and compares the results with all input histories up to six samples. All 450 designs agreed (seeds 801 to 803, 150 each), and so did 450 designs with random first values. For another 40 designs (seed 804) kirimasim 0.7.1 replayed the first values. The verdicts of the 429 shared reports did not change.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

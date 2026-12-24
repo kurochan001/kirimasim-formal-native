@@ -152,7 +152,7 @@ First check the exit code and standard error. Common causes are the following.
 | `expected exactly one matching top` | Check that the file has one top, and that the argument matches the module name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
 | `only @(posedge clk) is supported` | Check the clock name, the edge and the event condition. |
-| `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. |
+| `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. `$past(q, 2)` needs two of them. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
 | `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |
 | `asynchronous reset must be an OR ...` | The reset must be active as soon as one of its signals is. `rst_n && !clear` works for an active-low reset, but not a combination that needs two signals at once, a bit of a vector input or a comparison such as `state == 2`. See [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset). |
@@ -168,7 +168,7 @@ Look for any other `invalid or unsupported: …` in the [rewrites of the list of
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The checker accepts only constructs that it is known to translate correctly. If it skipped the rest silently, it would report behavior as safe that it never checked. The [list of supported syntax](supported-syntax.md) gives the conditions, with [rewrites](supported-syntax.md#rewriting-what-is-rejected) for common cases. For example, replace `initial q = 0;` with a declaration initializer and give each assertion a label. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The checker accepts only constructs that it is known to translate correctly. If it skipped the rest silently, it would report behavior as safe that it never checked. The [list of supported syntax](supported-syntax.md) gives the conditions, with [rewrites](supported-syntax.md#rewriting-what-is-rejected) for common cases. For example, give each assertion a label and count a wait of variable length with a register. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 

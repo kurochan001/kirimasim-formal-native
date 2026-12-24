@@ -6,7 +6,7 @@
 namespace native {
 namespace {
 struct Uses {
-    bool past = false, unknown = false;
+    bool unknown = false;
     std::size_t reads = 0;
     std::set<std::string> inputs, states, wires;
 };
@@ -33,8 +33,6 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
                 uses.inputs.insert(*name);
             else
                 uses.states.insert(*name);
-        } else if (auto u = std::get_if<Unary>(&value)) {
-            if (u->op == Unary::Past) uses.past = true;
         } else if (std::holds_alternative<Unknown>(value)) {
             ++uses.reads;
             uses.unknown = true;
@@ -55,7 +53,25 @@ void Model::checkDependencies() const {
     if (!definitions.empty()) walk(*this, std::nullopt);
 }
 
-bool Model::usesPast(ExprId id) const { return walk(*this, id).past; }
+int Model::history(ExprId root) const {
+    walk(*this, root); // A cycle would never end below.
+    std::map<ExprId, int> known;
+    auto visit = [&](auto &self, ExprId id) -> int {
+        if (auto it = known.find(id); it != known.end()) return it->second;
+        const auto &value = expressions.at(id).value;
+        int result = 0;
+        if (auto name = std::get_if<std::string>(&value))
+            if (auto it = definitions.find(*name); it != definitions.end())
+                result = self(self, it->second);
+        eachOperand(expressions.at(id),
+                    [&](ExprId operand) { result = std::max(result, self(self, operand)); });
+        if (auto u = std::get_if<Unary>(&value)) result += u->op == Unary::Past;
+        known.emplace(id, result);
+        return result;
+    };
+    return visit(visit, root);
+}
+
 bool Model::readsState(ExprId id) const {
     const auto uses = walk(*this, id);
     return uses.unknown || !uses.states.empty();

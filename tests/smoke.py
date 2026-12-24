@@ -82,11 +82,12 @@ strict = [
 # Unsupported inputs. Each one stays here until a later phase accepts it on purpose.
 unsupported = [
     block + "a: assume property (@(posedge clk) disable iff (y) x |=> q);" + prop,
-    block + "property pp; @(posedge clk) x |=> q; endproperty p: assert property (pp);",
+    block + "property pp; @(negedge clk) x |=> q; endproperty p: assert property (pp);",
     block + "c: cover property (@(posedge clk) x |-> q);",
-    block + "default clocking cb @(posedge clk); endclocking p: assert property (x |=> q);",
+    block + "default clocking cb @(negedge clk); endclocking p: assert property (x |=> q);",
     block + "p: assert property (@(posedge clk) $past(x) |=> q);",
     block + "initial q = 1'b0;" + prop,
+    block + "final $display(q);" + prop,
     "logic q; always_ff @(posedge clk) q <= (x !== y);" + prop,
     "logic q; always_ff @(posedge clk) q <= (x === y);" + prop,
     "logic q; always_ff @(posedge clk) begin logic q; q <= x; end " + prop,
