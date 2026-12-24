@@ -442,7 +442,7 @@ Encoder::Edge Encoder::edge(int t, bool helpers) const {
     Edge result;
     auto &next = result.settled;
     for (const auto &[name, type] : registers)
-        if (!helpers && model.helpers.contains(name))
+        if (!helpers && model.isHelper(name))
             continue;
         else if (auto cuts = pieces.find(name); cuts != pieces.end())
             next.emplace(name, written(name, cuts->second, t));

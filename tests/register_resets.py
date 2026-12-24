@@ -49,6 +49,7 @@ LEGAL = {"1'b1": lambda f: True, "!r": lambda f: not f["r"], "s": lambda f: f["s
 
 class Block:
     """A clocked process whose reset is active if one of its sources is."""
+    event = "posedge clk"
 
     def __init__(self, rng, names, sources):
         self.names, self.sources = names, sources
@@ -94,7 +95,7 @@ class Block:
             lines = [f"v <= {{{self.next['b']}, {self.next['a']}}};"]
         body = " ".join(lines)
         if not self.sources:
-            return f"always_ff @(posedge clk) begin {body} end"
+            return f"always_ff @({self.event}) begin {body} end"
         # Write the reset active high or low, directly or through a wire.
         high = rng.random() < 0.5
         terms = [(target(name) if rng.random() < 0.5 else name) if level == high else
@@ -107,7 +108,7 @@ class Block:
                                          f"wire {wire}; assign {wire} = {signal};"]))
                 signal = wire
         test = rng.choice([signal, f"{signal} == 1'b1"] if high else [f"!{signal}", f"~{signal}"])
-        events = ["posedge clk", f"{'posedge' if high else 'negedge'} {signal}"]
+        events = [self.event, f"{'posedge' if high else 'negedge'} {signal}"]
         if rng.random() < 0.3:
             events.reverse()
         clear = " ".join(f"{target(name)} <= 1'b{value:d};" for name, value in self.values.items())
@@ -201,6 +202,12 @@ def observe(goals, pending, move):
 
 
 class Design:
+    # True if a reset that starts active requires an initial value of each register.
+    needs_values = False
+
+    def choose_clocks(self):
+        """several_clocks.py gives each block and each goal a clock of its own."""
+
     def __init__(self, rng, simple):
         self.rng = rng
         together = rng.random() < 0.5
@@ -270,11 +277,12 @@ class Design:
         for block in blocks:
             if any(self.initial[n] == v for n, v in block.sources if n in STATES):
                 for name, value in block.values.items():
-                    if self.initial[name] is not None:
+                    if self.initial[name] is not None or self.needs_values:
                         self.initial[name] = value
         self.pulsing = sorted({n for b in blocks for n, _ in b.sources if n in INPUTS})
         # The search visits sets, so its order must not change the next design.
         self.machine = Machine(random.Random(rng.random()), blocks, self.initial)
+        self.choose_clocks()
         wires, names = [], [n for n in STATES if not (self.vector and n in "ab")]
         body = [block.text(rng, wires, self.vector) for block in blocks]
         rng.shuffle(body)

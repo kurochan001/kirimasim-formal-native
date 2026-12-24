@@ -132,6 +132,8 @@ struct Update {
     ExprId guard, rhs;
     unsigned offset;
     std::optional<BitIndex> index = std::nullopt;
+    // The position of its clock in Model::clocks.
+    std::size_t clock = 0;
 };
 
 // Reads and writes with the index in each dimension of a memory. The model also has the
@@ -207,6 +209,8 @@ struct Property {
     bool open = false;
     // "not" of a sequence has the sequence as its left-hand side, which must never match.
     bool negated = false;
+    // The position of its clock in Model::clocks.
+    std::size_t clock = 0;
     // Attempts of other lengths under the same label. With a ##[1:3] b |-> c there are three
     // ways to reach the check, and with a cover each of them is a hit.
     std::vector<Property> others = {};
@@ -261,13 +265,33 @@ struct CombinationalCycle : std::invalid_argument {
         : std::invalid_argument("combinational cycle"), signal(std::move(signal)) {}
 };
 
+// An input of the top module, and the edge that all of its processes and properties use.
+struct Clock {
+    std::string name = "clk";
+    bool rising = true;
+};
+
+// A register that the checker adds. It starts at 0 and takes the value of "next" at each edge of
+// its clock. Each level in "resets" is an asynchronous reset to 0. These are the inputs of the
+// disable condition that can change between two samples. With several clocks the whole condition
+// clears the register, because samples lie between two edges of its clock. It is not described
+// if the levels do not tell all pulses that clear it.
+struct Helper {
+    std::string name, label;
+    ExprId next;
+    std::vector<BitLevel> resets;
+    std::optional<ExprId> cleared = std::nullopt;
+    std::size_t clock = 0;
+    bool isDescribed = true;
+};
+
 struct Model {
     std::string top;
-    // The clock is no input of the model. Each sample is one of its edges.
-    struct Clock {
-        std::string name = "clk";
-        bool rising = true;
-    } clock;
+    // A single clock is no input of the model, because each sample is one of its edges. With
+    // several clocks each sample is an edge of at least one, and an input with the name of the
+    // clock tells whether it has one. See separateClocks.
+    std::vector<Clock> clocks;
+    bool hasSeveralClocks() const { return clocks.size() > 1; }
     std::map<std::string, BitType> inputs, states;
     // The dimensions of a signal with several of them, from the left. "width" is the number
     // of bits that an index selects.
@@ -319,8 +343,11 @@ struct Model {
     // All operands refer to the old frame. Apply enabled writes in source order.
     std::vector<Update> updates;
     std::vector<AsyncReset> resets;
-    // Registers that only a proof has. No reset and no disable iff reads them.
-    std::set<std::string> helpers;
+    // Registers that are not in the design. No reset and no disable iff reads them.
+    std::vector<Helper> helpers;
+    bool isHelper(const std::string &name) const {
+        return std::ranges::contains(helpers, name, &Helper::name);
+    }
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
     // Memories whose accesses are all known. A search can follow these instead of the words.

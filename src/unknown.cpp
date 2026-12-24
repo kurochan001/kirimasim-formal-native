@@ -15,7 +15,9 @@ bool Known::readsUnknown(ExprId id) {
     bool result = std::holds_alternative<Unknown>(value);
     if (auto name = std::get_if<std::string>(&value)) {
         auto wire = model.definitions.find(*name);
-        result = wire != model.definitions.end() && readsUnknown(wire->second);
+        result = wire != model.definitions.end()
+                     ? readsUnknown(wire->second)
+                     : model.isHelper(*name) && !model.outsideReads.empty();
     } else if (auto u = std::get_if<Unary>(&value)) {
         result = readsUnknown(u->operand);
     } else if (auto b = std::get_if<Binary>(&value)) {
@@ -43,7 +45,8 @@ z3::expr Known::value(ExprId id, int t) {
     const auto &expr = model.expressions.at(id).value;
     auto result = ctx.bool_val(false);
     if (auto name = std::get_if<std::string>(&expr)) {
-        result = value(model.definitions.at(*name), t);
+        auto wire = model.definitions.find(*name);
+        result = wire != model.definitions.end() ? value(wire->second, t) : stored(*name, t);
     } else if (auto u = std::get_if<Unary>(&expr)) {
         result = value(u->operand, t - (u->op == Unary::Past));
     } else if (auto b = std::get_if<Binary>(&expr)) {
@@ -77,9 +80,24 @@ z3::expr Known::holds(ExprId id, int t, bool expected) {
     return value(id, t) && (expected ? actual : !actual);
 }
 
+// A register of the design may never take an unknown value. One that the checker added can, as
+// long as the goal does not depend on it, because it also carries the conditions of attempts
+// that show nothing.
+z3::expr Known::stored(const std::string &helper, int t) {
+    if (t == 0) return ctx.bool_val(true);
+    if (auto it = kept.find({helper, t}); it != kept.end()) return it->second;
+    const auto &update = *std::ranges::find(model.updates, helper, &Update::state);
+    const auto result = value(update.guard, t - 1) &&
+                        z3::ite(truth(encoder.eval(update.guard, t - 1)),
+                                value(update.rhs, t - 1), stored(helper, t - 1));
+    kept.emplace(std::pair{helper, t}, result);
+    return result;
+}
+
 z3::expr Known::transition(int t) {
     auto result = ctx.bool_val(true);
     for (const auto &update : model.updates) {
+        if (model.isHelper(update.state)) continue;
         auto written = value(update.rhs, t);
         if (update.index) written = written && value(update.index->selector, t);
         result = result && (holds(update.guard, t, false) || (value(update.guard, t) && written));

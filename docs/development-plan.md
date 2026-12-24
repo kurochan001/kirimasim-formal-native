@@ -405,6 +405,20 @@ In the survey of public designs, 468 modules had stopped at an X. 454 of them ar
 
 The [new test](../tests/x_literals.py) gives a second version of each random design a free input for every X. On 1,400 designs (seeds 11 to 14, 350 each) all verdicts and samples were the same. It also runs each witness without `unknown_reads` again in an evaluator, with other values for all X, and the goal must still be hit. In the simulator 251 of 253 such witnesses gave the same values. The other two show an X although no value changes the result, as in `w ^ w`. Of 36 kinds of deliberate errors the tests detected 31. Two of the others change only the time, two leave out a check that another one repeats, and the last one can name more X in the report than necessary.
 
+**Several clocks, 2026-12-25.** The checker used to need one clock for the whole design. Now each process and each property can use its own clock, as long as every clock is an input of the top. As decided in D10, nothing is assumed about the relation of the clocks. [FAQ Q36](faq.md#q36-how-does-the-checker-treat-several-clocks) explains how to read the results.
+
+- A sample is a time at which at least one clock has an edge. Each clock becomes a free input that says whether it has one, and the registers of the other clocks keep their values. The encoder and the search needed no change for this.
+- `|=>`, `##1` and `$past` follow the edges of the clock of the property. Any number of samples can lie between two of them, so added registers carry each attempt from one edge to the next, as in the proofs of assertions without an upper bound.
+- `--k-induct` and `--find-invariant` work as before. `--induct` and `--antecedents` still need one clock.
+- The report has the entry `clocks`, and each clock appears in `trace`. The [replay tool](../tools/replay.py) raises the clocks in the same order. Reports for one clock stay the same.
+- Metastability is not modeled. A clock made by logic or by a register is still rejected.
+
+The comparison with an event simulator found one behavior that the first version missed. If only the first value of a register makes an asynchronous reset active, there is no edge, and a register of another clock without a first value keeps any value until its own clock has an edge. The checker now rejects this form if there are several clocks.
+
+In the survey of public designs, 133 modules had stopped at their clocks. 106 of them are now accepted. The others have a clock that is no input of the top (5), an unsupported form of reset (4) or one of several rarer reasons. Random goals were attached to registers of the accepted modules. 408 witnesses were replayed in the simulator without a difference.
+
+The [new test](../tests/several_clocks.py) compares random designs with two or three clocks with the event simulator for every order of the edges. All verdicts and samples agreed on 240 designs in bounded checks and on 240 in proofs. It also gives the designs of ten other tests a second clock, which may not change any result. Of 43 kinds of deliberate errors the tests detected 40. The other three change no verdict: two repeat what another place already does, and one only makes the search slower.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -644,6 +658,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs are implemented |
 
 ## 8. Risks and mitigations
 
@@ -658,7 +673,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 
 ## 9. Outside this plan
 
-The plan leaves out a desktop GUI, a Tcl shell, applications such as connectivity checking and equivalence checking, liveness checking, multiple clocks and four-state X-propagation analysis. These are features the fork has that an independent checker does not need. A stage is added if one becomes necessary.
+The plan leaves out a desktop GUI, a Tcl shell, applications such as connectivity checking and equivalence checking, liveness checking, metastability at clock domain crossings and four-state X-propagation analysis. These are features the fork has that an independent checker does not need. A stage is added if one becomes necessary.
 
 ## 10. Updating the plan
 

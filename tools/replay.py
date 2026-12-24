@@ -10,7 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from native_wave import Clock, check_wave, probes, require, witness_vcd
+from native_wave import (Clock, check_wave, clocks_in, edges_at, probes, require,
+                         witness_vcd)
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 # An array of instances can have several dimensions.
@@ -31,13 +32,18 @@ def failure_of(target, base):
                 reset_pulses=base.get("reset_pulses", []))
 
 
-def clock_of(report):
-    """The entry is missing for the rising edge of a port with the name clk."""
-    clock = report.get("clock", {"name": "clk", "edge": "posedge"})
-    require(isinstance(clock, dict) and clock.keys() == {"name", "edge"}
-            and isinstance(clock["name"], str) and re.fullmatch(IDENT, clock["name"])
-            and clock["edge"] in ("posedge", "negedge"), "invalid clock")
-    return Clock(clock["name"], clock["edge"] == "posedge")
+def clocks_of(report):
+    """The entry is missing for the rising edge of a single port with the name clk."""
+    clocks = report.get("clocks", [report.get("clock", {"name": "clk", "edge": "posedge"})])
+    require(isinstance(clocks, list) and all(
+        isinstance(clock, dict) and clock.keys() == {"name", "edge"}
+        and isinstance(clock["name"], str) and re.fullmatch(IDENT, clock["name"])
+        and clock["edge"] in ("posedge", "negedge") for clock in clocks), "invalid clock")
+    names = {clock["name"] for clock in clocks}
+    require(len(names) == len(clocks) and ("clocks" not in report or
+                                           (len(names) > 1 and "clock" not in report)),
+            "invalid clocks")
+    return [Clock(clock["name"], clock["edge"] == "posedge") for clock in clocks]
 
 
 def arrays_of(report, signals):
@@ -109,7 +115,8 @@ def select_goal(report, target):
 def read_witness(path, target, deposits):
     report = json.loads(path.read_text(), object_pairs_hook=unique)
     goal = select_goal(report, target)
-    clock = goal["clock"] = clock_of(report)
+    clocks = goal["clocks"] = clocks_of(report)
+    names = {clock.name for clock in clocks}
     top = report["top"]
     require(re.fullmatch(IDENT, top), "invalid top")
     signals = report.get("signals")
@@ -118,7 +125,9 @@ def read_witness(path, target, deposits):
         kind = meta["kind"]
         register = PATH + r"(?:\[-?[0-9]+\])*"
         pattern = IDENT + r"(?:\[-?[0-9]+\])*" if kind == "input" else register
-        require(kind in ("input", "state") and name != clock.name and re.fullmatch(pattern, name),
+        # The value of a clock tells whether it has an edge at the sample.
+        require(kind in ("input", "state") and name not in names and re.fullmatch(pattern, name)
+                or kind == "clock" and len(names) > 1 and name in names and meta["width"] == 1,
                 f"invalid signal {name}")
         if "storage" in meta:
             require(kind == "state" and re.fullmatch(register, meta["storage"]),
@@ -127,6 +136,7 @@ def read_witness(path, target, deposits):
         require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))
                 and 1 <= width <= 4096 and width == abs(left - right) + 1
                 and all(-(2**31) <= x < 2**31 for x in (left, right)), f"invalid type of {name}")
+    require(len(names) == 1 or names <= signals.keys(), "missing clock")
     elements = arrays_of(report, signals)
     require(all(name in elements for name, meta in signals.items()
                 if meta["kind"] == "input" and "[" in name), "missing array")
@@ -148,6 +158,7 @@ def read_witness(path, target, deposits):
             valid = (type(value) is int and value in (0, 1) if width == 1 else
                      isinstance(value, str) and len(value) == width and set(value) <= {"0", "1"})
             require(valid, f"invalid {name} at sample {t}")
+        require(edges_at(clocks, row), f"no clock has an edge at sample {t}")
     # Simulation reads X where the two-state model chose a value for the witness.
     unknown = goal.get("unknown_reads", [])
     require(isinstance(unknown, list) and all(
@@ -173,10 +184,12 @@ def read_witness(path, target, deposits):
 
 
 def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
-    before, after = (0, 1) if clock.rising else (1, 0)
+    clocks = clocks_in(clock)
+    ticks = {one: f"clock_{i}" if len(clocks) > 1 else "clock" for i, one in enumerate(clocks)}
     inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
-    lines = ["`timescale 1ns/1ps", "module kf_tb;", f"  logic clock = {before};"]
-    ports = [f".{clock.name}(clock)"]
+    lines = ["`timescale 1ns/1ps", "module kf_tb;",
+             *(f"  logic {tick} = {int(not one.rising)};" for one, tick in ticks.items())]
+    ports = [f".{one.name}({tick})" for one, tick in ticks.items()]
     drives = {}
     for i, name in enumerate(inputs):
         meta = signals[name]
@@ -222,7 +235,10 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
             lines.append(f"    #{wait - 1};")
         else:
             lines.append(f"    #{wait};")
-        lines.append(f"    clock = {after}; #5; clock = {before};")
+        edges = edges_at(clocks, row)
+        rise = " ".join(f"{ticks[one]} = {int(one.rising)};" for one in edges)
+        fall = " ".join(f"{ticks[one]} = {int(not one.rising)};" for one in edges)
+        lines.append(f"    {rise} #5; {fall}")
     lines += ["    #1; $finish;", "  end", "endmodule"]
     return "\n".join(lines) + "\n"
 
@@ -294,9 +310,9 @@ def main():
             sim = args.sim.resolve(strict=True)
             require(sim.is_file(), "missing simulator")
             source = args.source.read_bytes()
-        pulses, clock = goal["reset_pulses"], goal["clock"]
-        wave = witness_vcd(top, signals, rows, clock)
-        stimulus = bench(top, signals, rows, deposits, pulses, clock, goal["arrays"])
+        pulses, clocks = goal["reset_pulses"], goal["clocks"]
+        wave = witness_vcd(top, signals, rows, clocks)
+        stimulus = bench(top, signals, rows, deposits, pulses, clocks, goal["arrays"])
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
         (root / "stimulus.sv").write_text(stimulus)
@@ -308,7 +324,7 @@ def main():
     try:
         (root / "design.sv").write_bytes(source)
         hits = simulate(sim, root, goal)
-        check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clock)
+        check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clocks)
         if goal["kind"] == "cover":
             # Attempts that began at different samples can match together at the last one. The
             # shorter prefix below shows that none matched before.
@@ -319,7 +335,7 @@ def main():
                 prefix.mkdir()
                 (prefix / "design.sv").write_bytes(source)
                 (prefix / "stimulus.sv").write_text(
-                    bench(top, signals, rows[:-1], deposits, pulses, clock, goal["arrays"]))
+                    bench(top, signals, rows[:-1], deposits, pulses, clocks, goal["arrays"]))
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)

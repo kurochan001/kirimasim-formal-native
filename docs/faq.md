@@ -151,8 +151,10 @@ First check the exit code and standard error. Common causes are the following.
 | `depth must be 2..256 samples` | The depth is an integer from 2 to 256. |
 | `expected a module with the name …` | Check that the file has this module and that the argument matches its name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
-| `only @(posedge clk) is supported` | All processes and properties must use the same edge of the same clock, without `iff`. The message names the clock and the edge that the checker found. |
-| `expected one input as the clock of all processes and properties` | No input of the top appears in every event. Look for a second clock, a clock from logic such as `clk && en`, or a clock that is also read as a value. |
+| `only @(posedge clk) is supported` | All processes and properties of a clock must use the same edge, without `iff`. The message names the clock and the edge that the checker found. |
+| `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
+| `expected an input of the top module as a clock: …` | This clock comes from logic such as `clk && en` or from a register. For the check, use the clock itself and the condition as an enable, or make the gated clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
+| `with several clocks an asynchronous reset that starts active …` | Only a declaration makes the reset active, so nothing resets this register before the first edge of its own clock. Declare it with its reset value, or leave out the first value of the register that drives the reset. |
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. `$past(q, 2)` needs two of them. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
 | `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |
@@ -465,3 +467,49 @@ The [replay tool](../tools/replay.py) refuses a witness of the last kind, becaus
 - The value of `bit'(1'bx)` is 0 in simulation. For the checker it is any value as well, because the circuit has no X that it could turn into 0.
 - `===` and `$isunknown` ask whether a value is X. Without an X in the model the answer would always be no, so the checker rejects them. An item of `case` compares in the same way.
 - In a property an X is most likely a mistake, since `y != 1'bx` is never true in simulation. The checker rejects it there.
+
+### Q36. How does the checker treat several clocks?
+
+It assumes nothing about them. Any clock can be faster, slower or late, can stop, and can have its edge at the same time as another one. A result therefore holds for every ratio and every phase.
+
+![Waveforms of a design with the two clocks fast and slow, where always_ff @(posedge fast) p <= go; and always_ff @(posedge slow) got <= p;. Each time at which a clock rises is a sample. Only fast rises at samples 0, 2 and 4, both rise at sample 1 and only slow rises at sample 3. p changes only when fast rises and is 1 only at sample 1. got changes only when slow rises and is 1 at samples 2 and 3. The property @(posedge fast) p |=> got looks at sample 1 and at sample 2, where fast rises next. The values in the trace are 1, 1, 1, 0, 1 for fast and 0, 1, 0, 1, 0 for slow.](diagrams/several-clocks.svg)
+
+| | One clock | Several clocks |
+|---|---|---|
+| Sample | An edge of the clock | A time at which at least one clock has an edge |
+| Depth 20 | 20 edges | 20 such times, so a clock can have fewer edges |
+| `\|=>`, `##1`, `$past` | The next or previous sample | The next or previous edge of the clock of the property |
+| Clock in `trace` | Left out | 1 if the clock has an edge at the sample |
+
+In the design of the figure a pulse of `p` can be lost, because `slow` may have no edge while `p` is 1.
+
+```systemverilog
+module pulse(input logic fast, slow, go);
+  logic p = 0, got = 0;
+  always_ff @(posedge fast) p <= go;
+  always_ff @(posedge slow) got <= p;
+  ap_got: assert property (@(posedge fast) p |=> got);
+endmodule
+```
+
+The assertion fails at sample 2, and `slow` is 0 in the whole trace:
+
+```json
+"trace":[{"fast":1,"go":1,"slow":0,"got":0,"p":0},
+         {"fast":1,"go":0,"slow":0,"got":0,"p":1},
+         {"fast":1,"go":0,"slow":0,"got":0,"p":0}]
+```
+
+If the clocks have a known ratio, state it as an assumption. A counter for each clock is enough. Here `slow` has an edge at least once in four edges of `fast`:
+
+```systemverilog
+logic [2:0] now = 0, last = 0;
+always_ff @(posedge fast) now <= now + 1;
+always_ff @(posedge slow) last <= now;
+slow_enough: assume property (@(posedge fast) 3'(now - last) < 4);
+```
+
+- For a property about signals of both sides, take the clock at whose edges it should be checked. It reads the signals of the other side as they are at that time.
+- To check that an asynchronous FIFO keeps the order of its data, let a free input choose one word and follow only that word. `--find-invariant` can prove such a property for every relation of the clocks.
+- **The checker does not model metastability.** A register that samples a changing signal takes the old or the new value, but no other. The bits of a bus do not arrive at different times either. Check with a CDC tool that each crossing has a synchronizer.
+- A clock that logic or a register makes is rejected. An input of the top for each gated clock allows more behavior than the gate, so an assertion that holds is right for the real design too.

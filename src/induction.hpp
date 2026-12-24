@@ -66,7 +66,6 @@ struct KPlan {
     // The design as the proofs see it, with helpers. The bounded searches do not use it, so
     // they confirm every failure on their own.
     Model proof;
-    std::vector<Helper> helpers;
 };
 struct KInduction {
     // Usually K samples in which every target is due. More if the assumptions

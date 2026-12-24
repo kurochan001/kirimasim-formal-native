@@ -144,8 +144,8 @@ def first_of(body):
     return Seq(f"(first_match({body.text}))", body.shortest, compute, body.unbounded)
 
 
-# Texts of parts that can never match, such as "x intersect y[->2]". The simulator rejects them
-# even if the whole sequence can match without them.
+# Texts of parts that can never match, such as "x intersect y[->2]" or "x ##0 y[*0]". The
+# simulator rejects them even if the whole sequence can match without them.
 hopeless = set()
 
 
@@ -176,11 +176,8 @@ def combined(rng, position, deep):
             return {e for e in two.ends(h, s, maybe)
                     if any(a <= e for start in range(s, e + 2)
                            for a in one.ends(h, start, maybe))}
-    result = Seq(f"({one.text} {kind} {two.text})", shortest, compute,
-                 one.unbounded or two.unbounded)
-    if not possible(result):
-        hopeless.add(result.text)
-    return result
+    return Seq(f"({one.text} {kind} {two.text})", shortest, compute,
+               one.unbounded or two.unbounded)
 
 
 def possible(node):
@@ -195,6 +192,8 @@ def sequence(rng, position, deep):
         result = joined(rng, sequence(rng, position, deep - 1), position, deep)
     else:
         result = combined(rng, position, deep)
+    if not possible(result):
+        hopeless.add(result.text)
     if rng.random() < 0.08:
         result = first_of(result)
     if rng.random() < 0.08:

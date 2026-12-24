@@ -73,11 +73,14 @@ string Hierarchy::label(const Symbol &symbol) const {
     return it->second + id;
 }
 
-bool Hierarchy::isClock(const Symbol &symbol) const {
+std::optional<std::size_t> Hierarchy::clockOf(const Symbol &symbol) const {
     const auto &found = signal(symbol);
-    auto it = aliases.find(&found);
-    return it != aliases.end() ? it->second == clock
-                               : found.name == clock && inputs.contains(&found);
+    const auto it = aliases.find(&found);
+    if (it == aliases.end() && !inputs.contains(&found)) return std::nullopt;
+    const auto clock = std::ranges::find(
+        clocks, it == aliases.end() ? found.name : std::string_view(it->second), &Clock::name);
+    if (clock == clocks.end()) return std::nullopt;
+    return clock - clocks.begin();
 }
 
 namespace {
@@ -90,18 +93,23 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     struct Control {
         std::vector<Event> events;
         slang::SourceRange place;
+        // The signals that the process reads if it has several events.
+        std::set<const Symbol *> read = {};
+        // An event with an edge of something else, such as one bit of a vector.
+        std::optional<slang::SourceRange> other = std::nullopt;
     };
     std::vector<Control> controls;
-    // The signals that a process with several events reads.
-    std::set<const Symbol *> read;
-    bool several = false;
+    // The events of the process with several events around the present place.
+    std::optional<std::size_t> process;
     // The signal that a port or a wire passes on, such as that of the parent for an input.
     std::map<const Symbol *, const Symbol *> outer;
 
     void add(const SignalEventControl &event, Control &control) {
-        auto value = event.expr.as_if<ValueExpressionBase>();
-        if (value && (event.edge == EdgeKind::PosEdge || event.edge == EdgeKind::NegEdge))
+        if (event.edge != EdgeKind::PosEdge && event.edge != EdgeKind::NegEdge) return;
+        if (auto value = event.expr.as_if<ValueExpressionBase>())
             control.events.push_back({&value->symbol, event.edge == EdgeKind::PosEdge});
+        else
+            control.other = event.expr.sourceRange;
     }
     void passes(const Symbol &to, const Expression &from) {
         auto value = from.as_if<ValueExpressionBase>();
@@ -138,16 +146,17 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     }
     void handle(const ClockingBlockSymbol &block) { block.getEvent().visit(*this); }
     void handle(const TimedStatement &statement) {
+        const auto next = controls.size();
         statement.timing.visit(*this);
-        several = statement.timing.kind == TimingControlKind::EventList;
+        if (statement.timing.kind == TimingControlKind::EventList && controls.size() > next)
+            process = next;
         statement.stmt.visit(*this);
-        several = false;
+        process.reset();
     }
-    void handle(const NamedValueExpression &value) {
-        if (several) read.insert(&value.symbol);
-    }
-    void handle(const HierarchicalValueExpression &value) {
-        if (several) read.insert(&value.symbol);
+    void handle(const NamedValueExpression &value) { reads(value.symbol); }
+    void handle(const HierarchicalValueExpression &value) { reads(value.symbol); }
+    void reads(const Symbol &symbol) {
+        if (process) controls.at(*process).read.insert(&symbol);
     }
     void handle(const InstanceSymbol &child) {
         for (auto symbol : child.body.getPortList()) {
@@ -177,11 +186,24 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         }
         return symbol;
     }
+
+    // The clock of a process or a property. A process reads the value of its reset, but not
+    // that of its clock. Nothing if this does not decide it.
+    const Symbol *clockOf(const Control &control) const {
+        std::set<const Symbol *> result;
+        for (const auto &event : control.events)
+            result.insert(outermost(event.signal));
+        if (control.events.size() > 1 || control.other)
+            for (auto symbol : control.read)
+                result.erase(outermost(symbol));
+        return result.size() == 1 ? *result.begin() : nullptr;
+    }
 };
 } // namespace
 
-// The clock is the input that appears in every event with an edge. An asynchronous reset can
-// do so as well, but its processes also read its value.
+// A single clock is the input that appears in every event with an edge. An asynchronous reset
+// can do so as well, but its processes also read its value. Without such an input each process
+// and each property names its own clock.
 void Hierarchy::findClock(const Scope &top) {
     Events events;
     top.asSymbol().visit(events);
@@ -195,28 +217,47 @@ void Hierarchy::findClock(const Scope &top) {
     auto named = [&](const std::set<const Symbol *> &symbols) {
         return std::ranges::find(symbols, "clk", &Symbol::name);
     };
-    if (common.size() > 1 && !events.controls.empty() && named(common) == common.end())
-        for (auto symbol : events.read)
-            common.erase(events.outermost(symbol));
-    const Symbol *found = nullptr;
-    if (auto it = named(common); it != common.end())
-        found = *it;
-    else if (common.size() == 1 && !events.controls.empty())
-        found = *common.begin();
-    else if (it = named(inputs); it != inputs.end())
-        found = *it;
-    require(found, events.controls.empty() || inputs.empty()
-                       ? "missing input clk"
-                       : "expected one input as the clock of all processes and properties");
-    clock = found->name;
-    bool falling = false, rises = false;
-    for (const auto &control : events.controls)
-        for (const auto &event : control.events)
-            if (events.outermost(event.signal) == found) (event.rising ? rises : falling) = true;
-    rising = rises || !falling;
-    // Another driver of such a wire is rejected later, because the clock cannot be assigned.
+    if (!events.controls.empty() && named(common) == common.end())
+        for (const auto &control : events.controls)
+            for (auto symbol : control.read)
+                common.erase(events.outermost(symbol));
+    std::vector<const Symbol *> found;
+    if (auto it = named(common); it != common.end()) {
+        found = {*it};
+    } else if (common.size() == 1 && !events.controls.empty()) {
+        found = {*common.begin()};
+    } else if (events.controls.empty()) {
+        it = named(inputs);
+        require(it != inputs.end(), "missing input clk");
+        found = {*it};
+    } else {
+        require(common.empty(), "expected one input as the clock of all processes and properties");
+        for (const auto &control : events.controls) {
+            const auto symbol = events.clockOf(control);
+            const bool isOther = !symbol && control.other;
+            Place place(isOther ? *control.other : control.place);
+            require(!isOther, "expected a signal");
+            require(!control.events.empty(), "expected posedge or negedge of a clock");
+            require(symbol, "expected a clock and one asynchronous reset");
+            // The path starts with the name of the top module.
+            const auto path = symbol->getHierarchicalPath();
+            require(inputs.contains(symbol), "expected an input of the top module as a clock: " +
+                                                 path.substr(path.find('.') + 1));
+            if (!std::ranges::contains(found, symbol)) found.push_back(symbol);
+        }
+    }
+    for (auto symbol : found) {
+        bool falls = false, rises = false;
+        for (const auto &control : events.controls)
+            for (const auto &event : control.events)
+                if (events.outermost(event.signal) == symbol) (event.rising ? rises : falls) = true;
+        clocks.push_back({string(symbol->name), rises || !falls});
+    }
+    std::ranges::sort(clocks, {}, &Clock::name);
+    // Another driver of such a wire is rejected later, because a clock cannot be assigned.
     for (const auto &[symbol, from] : events.outer)
-        if (events.outermost(symbol) == found) aliases.emplace(symbol, clock);
+        if (auto outer = events.outermost(symbol); std::ranges::contains(found, outer))
+            aliases.emplace(symbol, outer->name);
 }
 
 static void checkPort(const PortSymbol &p) {
@@ -257,11 +298,12 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         Place connected(e->sourceRange);
         if (p->direction == ArgumentDirection::In) {
             auto n = e->as_if<ValueExpressionBase>();
-            const bool ticks = n && isClock(n->symbol);
-            if (ticks || p->name == "clk") {
-                require(ticks && p->getType().getBitWidth() == 1,
-                        "child clock must be connected to " + clock);
-                aliases.emplace(p->internalSymbol, clock);
+            const auto clock = n ? clockOf(n->symbol) : std::nullopt;
+            if (clock || p->name == "clk") {
+                require(clock && p->getType().getBitWidth() == 1,
+                        "child clock must be connected to " +
+                            (clocks.size() == 1 ? clocks.front().name : "a clock"));
+                aliases.emplace(p->internalSymbol, clocks[*clock].name);
                 inputs.insert(p->internalSymbol);
             } else {
                 childInputs.emplace(p->internalSymbol, e);

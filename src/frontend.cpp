@@ -348,6 +348,8 @@ struct Reader {
     // The value of what slang leaves empty at the output of a child or of a task.
     std::optional<ExprId> given;
     bool sampledBranch = false, resetBlock = false, resetBranch = false;
+    // The clock of the process that is being read.
+    std::size_t blockClock = 0;
 
     // The name of a variable without the number that makes it unique.
     static string shown(const string &name) { return name.substr(0, name.find('#')); }
@@ -395,34 +397,52 @@ struct Reader {
                std::ranges::all_of(own->second, std::identity{});
     }
 
-    void clockOf(const TimingControl &tc) const {
-        Place place(tc.sourceRange);
-        auto c = tc.as_if<SignalEventControl>();
-        const auto edge = hierarchy.rising ? EdgeKind::PosEdge : EdgeKind::NegEdge;
-        require(c && !c->iffCondition && c->edge == edge && nameOf(c->expr) == hierarchy.clock,
-                "only @(" + string(hierarchy.rising ? "posedge " : "negedge ") + hierarchy.clock +
-                    ") is supported");
+    bool isClock(const Expression &expr) const {
+        auto value = expr.as_if<ValueExpressionBase>();
+        return value && hierarchy.isClock(value->symbol);
     }
 
-    // Return the reset edge of "posedge clk or posedge rst", or null for the clock alone.
-    const SignalEventControl *resetOf(const TimingControl &tc) const {
+    // The position of the clock in Model::clocks.
+    std::size_t clockOf(const TimingControl &tc) const {
+        Place place(tc.sourceRange);
+        auto c = tc.as_if<SignalEventControl>();
+        const auto edgeOf = [](const Clock &clock) {
+            return clock.rising ? EdgeKind::PosEdge : EdgeKind::NegEdge;
+        };
+        const auto &clocks = hierarchy.clocks;
+        const auto found = c && isClock(c->expr)
+                               ? *hierarchy.clockOf(c->expr.as<ValueExpressionBase>().symbol)
+                               : clocks.size();
+        if (found == clocks.size() || c->iffCondition || c->edge != edgeOf(clocks[found])) {
+            string all;
+            for (const auto &clock : clocks)
+                if (found == clocks.size() || &clock == &clocks[found])
+                    all += (all.empty() ? "@(" : " or @(") +
+                           string(clock.rising ? "posedge " : "negedge ") + clock.name + ")";
+            throw std::invalid_argument("only " + all + " is supported");
+        }
+        return found;
+    }
+
+    struct Edges {
+        std::size_t clock;
+        // The reset edge of "posedge clk or posedge rst", or null for the clock alone.
+        const SignalEventControl *reset;
+    };
+    Edges edgesOf(const TimingControl &tc) const {
         Place place(tc.sourceRange);
         auto list = tc.as_if<EventListControl>();
-        if (!list) {
-            clockOf(tc);
-            return nullptr;
-        }
+        if (!list) return {clockOf(tc), nullptr};
         require(list->events.size() == 2, "expected a clock and one asynchronous reset");
         auto clock = list->events[0]->as_if<SignalEventControl>();
         auto reset = list->events[1]->as_if<SignalEventControl>();
         require(clock && reset, "expected a clock and one asynchronous reset");
-        if (!clock->expr.as_if<ValueExpressionBase>() || nameOf(clock->expr) != hierarchy.clock)
-            std::swap(clock, reset);
-        clockOf(*clock);
+        if (!isClock(clock->expr)) std::swap(clock, reset);
+        const auto found = clockOf(*clock);
         require(!reset->iffCondition &&
                     (reset->edge == EdgeKind::PosEdge || reset->edge == EdgeKind::NegEdge),
                 "expected posedge or negedge of an asynchronous reset");
-        return reset;
+        return {found, reset};
     }
 
     // The bits of a structure, a union or an array of several dimensions are numbered from
@@ -968,8 +988,7 @@ struct Reader {
             return model.add(type, std::move(all));
         }
         if (auto value = combinationalBits(name, type, 0)) return *value;
-        require(name != hierarchy.clock &&
-                    (model.inputs.contains(name) || model.states.contains(name)),
+        require(model.inputs.contains(name) || model.states.contains(name),
                 "unknown signal or clock used as data: " + name);
         return model.add(type, name);
     }
@@ -2711,7 +2730,7 @@ struct Reader {
             require(!owner || owner == frame.process, "multiple drivers for " + key);
             owner = frame.process;
         }
-        model.updates.push_back({key, guard, rhs, offset, index});
+        model.updates.push_back({key, guard, rhs, offset, index, blockClock});
     }
 
     // Write one part of a register. Each index gets the bits that it selects, whole selections
@@ -2870,12 +2889,13 @@ struct Reader {
                     "asynchronous reset values must be constant");
     }
 
-    void lowerClocked(const Statement &body, const SignalEventControl *event, ExprId enabled) {
-        if (event) {
+    void lowerClocked(const Statement &body, const Edges &edges, ExprId enabled) {
+        if (edges.reset) {
             begin(&body, enabled);
-            asyncReset(body, *event);
+            asyncReset(body, *edges.reset);
         }
-        resetBlock = event != nullptr;
+        resetBlock = edges.reset != nullptr;
+        blockClock = edges.clock;
         begin(&body, enabled);
         execute(body);
         frame = {};
@@ -2932,7 +2952,14 @@ struct Reader {
         std::map<string, std::vector<bool>> words;
         for (const auto &update : reset.updates) {
             auto initial = model.initial.find(update.state);
-            if (initial == model.initial.end()) continue;
+            if (initial == model.initial.end()) {
+                // Until the first edge of its own clock nothing gives the register a value.
+                Place place(declared.at(update.state));
+                require(hierarchy.clocks.size() == 1,
+                        "with several clocks an asynchronous reset that starts active requires "
+                        "an initial value of " + update.state);
+                continue;
+            }
             auto word = words.try_emplace(update.state,
                                           model.constantBits(initial->second).value()).first;
             auto bits = model.constantBits(update.rhs);
@@ -3040,6 +3067,9 @@ struct Reader {
         auto condition = expression(a.cond, true);
         bool sampled = sampledBranch || sampledCalls != calls;
         if (sampled) {
+            // The process does not tell whether its clock had an edge before.
+            require(hierarchy.clocks.size() == 1,
+                    "with several clocks only a concurrent property can use sampled functions");
             require(!resetBlock, "sampled functions in a block with an asynchronous reset");
             sampledGuards.emplace_back(guard, block.sourceRange.start());
         }
@@ -3054,6 +3084,7 @@ struct Reader {
             model.properties.push_back({kind, id, {{start, guard}}, {{0, condition}}});
         }
         model.properties.back().position = position(block.sourceRange.start());
+        model.properties.back().clock = blockClock;
     }
 
     // The conditions of one property. Terms can share an expression. It is read once, with the
@@ -3261,12 +3292,17 @@ struct Reader {
         auto &scope = *block.blockSymbol->getParentScope();
         // A named property may have a clock and a condition of its own.
         const Expression *condition = nullptr;
-        bool clocked = false;
+        std::optional<std::size_t> ticks;
+        const frontend::CheckClock clock = [&](const TimingControl &tc) {
+            const auto next = clockOf(tc);
+            Place place(tc.sourceRange);
+            require(!ticks || *ticks == next, "expected one clock in a property");
+            ticks = next;
+        };
         auto body = &a->propertySpec;
         while (true) {
             if (auto c = body->as_if<ClockingAssertionExpr>()) {
-                clockOf(c->clocking);
-                clocked = true;
+                clock(c->clocking);
                 body = &c->expr;
             } else if (auto d = body->as_if<DisableIffAssertionExpr>()) {
                 require(!condition, "expected one disable condition");
@@ -3283,15 +3319,16 @@ struct Reader {
             else
                 break;
         }
-        if (!clocked) {
+        if (!ticks) {
             auto clocking = scope.getCompilation().getDefaultClocking(scope);
             require(clocking, "explicit property clock required");
-            clockOf(clocking->as<ClockingBlockSymbol>().getEvent());
+            clock(clocking->as<ClockingBlockSymbol>().getEvent());
         }
         Property result{kind, id, {}, {}};
+        result.clock = *ticks;
         result.position = position(block.sourceRange.start());
-        const frontend::CheckClock clock = [this](const TimingControl &tc) { clockOf(tc); };
         Conditions conditions;
+        const auto known = model.outsideReads.size();
         std::vector<Sequence> lhs(1), rhs;
         auto negation = body->as_if<UnaryAssertionExpr>();
         auto b = body->as_if<BinaryAssertionExpr>();
@@ -3391,6 +3428,11 @@ struct Reader {
             other.disableReadsState = result.disableReadsState;
             result.others.push_back(std::move(other));
         }
+        // The earlier edge can be any number of samples back.
+        require(hierarchy.clocks.size() == 1 ||
+                    std::ranges::none_of(model.outsideReads | std::views::drop(known),
+                                         [](const auto &read) { return read.firstSample > 0; }),
+                "with several clocks an index with $past must lie in the declared range");
         model.properties.push_back(std::move(result));
     }
 
@@ -3441,7 +3483,7 @@ struct Reader {
     void read(const InstanceBodySymbol &body) {
         top = &body;
         hierarchy.read(body);
-        model.clock = {hierarchy.clock, hierarchy.rising};
+        model.clocks = hierarchy.clocks;
         std::vector<const Statement *> initials;
         // Only always_comb runs again when a signal changes that a function in it reads.
         struct Combinational {
@@ -3450,7 +3492,7 @@ struct Reader {
             const TimingControl *events = nullptr;
         };
         std::vector<Combinational> comb;
-        std::vector<std::pair<const Statement *, const SignalEventControl *>> blocks;
+        std::vector<std::pair<const Statement *, Edges>> blocks;
         std::vector<Continuous> assigns;
         std::map<string, const Expression *> nets;
         std::vector<const BlockStatement *> properties;
@@ -3518,7 +3560,7 @@ struct Reader {
                 }
                 if (hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
-                    if (n == hierarchy.clock)
+                    if (hierarchy.isClock(s))
                         require(type.width == 1, "expected scalar clock");
                     else
                         model.inputs.emplace(n, type);
@@ -3547,10 +3589,6 @@ struct Reader {
             }
             if (auto a = s.as_if<ContinuousAssignSymbol>()) {
                 assigns.push_back(assignmentOf(*a));
-                auto isClock = [&](const Expression &e) {
-                    auto value = e.as_if<ValueExpressionBase>();
-                    return value && hierarchy.isClock(value->symbol);
-                };
                 const auto &one = assigns.back().assignment;
                 if (isClock(one.left()) && isClock(one.right())) assigns.pop_back();
                 continue;
@@ -3571,7 +3609,7 @@ struct Reader {
                 require(p->procedureKind == ProceduralBlockKind::AlwaysFF ||
                             p->procedureKind == ProceduralBlockKind::Always,
                         "expected always_ff or always");
-                blocks.emplace_back(&st->stmt, resetOf(st->timing));
+                blocks.emplace_back(&st->stmt, edgesOf(st->timing));
                 if (p->procedureKind == ProceduralBlockKind::AlwaysFF)
                     exclusive.insert(&st->stmt);
             } else if (auto labelled = b.as_if<BlockStatement>()) {
@@ -3631,8 +3669,8 @@ struct Reader {
         model.checkDependencies();
 
         auto enabled = model.add({1, false}, true);
-        for (auto [block, reset] : blocks)
-            lowerClocked(*block, reset, enabled);
+        for (const auto &[block, edges] : blocks)
+            lowerClocked(*block, edges, enabled);
         registerResets();
         for (auto [guard, location] : sampledGuards) {
             Place place(location);

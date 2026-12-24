@@ -151,8 +151,10 @@ endmodule
 | `depth must be 2..256 samples` | 深さは 2〜256 の整数です。 |
 | `expected a module with the name …` | そのモジュールがファイルにあるか、引数とモジュール名が一致するかを確認します。 |
 | `no assertions or cover goals` | `assume` だけでは検査できません。名前付きの `assert` か `cover` が必要です。 |
-| `only @(posedge clk) is supported` | すべてのプロセスとプロパティで、同じクロックの同じエッジを使います。`iff` は付けられません。メッセージには、検査器が見つけたクロックとエッジが出ます。 |
-| `expected one input as the clock of all processes and properties` | すべてのイベントに現れるトップの入力がありません。2 つ目のクロック、`clk && en` のように論理で作ったクロック、値としても読んでいるクロックがないか確認します。 |
+| `only @(posedge clk) is supported` | 同じクロックを使うプロセスとプロパティでは、すべて同じエッジを使います。`iff` は付けられません。メッセージには、検査器が見つけたクロックとエッジが出ます。 |
+| `expected one input as the clock of all processes and properties` | 2 つの入力がすべてのイベントに現れ、どちらがクロックか決まりません。プロセスは、リセットの値を読みますが、クロックの値は読みません。 |
+| `expected an input of the top module as a clock: …` | このクロックは、`clk && en` のような論理か、レジスタで作られています。検査では、元のクロックを使って条件をイネーブルにするか、ゲートされたクロックを入力にします。[Q36](#q36-複数のクロックはどう扱われますか) を参照してください。 |
+| `with several clocks an asynchronous reset that starts active …` | 宣言の初期値だけでリセットが有効になっています。このレジスタは、自分のクロックの最初のエッジまでリセットされません。リセット値と同じ初期値を付けるか、リセットを作るレジスタの初期値を外します。 |
 | `sampled functions require a previous sample` | `$past(q)` は `##1` の後など、直前の時点が必ずある位置で使います。`$past(q, 2)` には 2 サンプル必要です。 |
 | `sampled functions require a guard that is false at sample 0` | 即時の検査の `$past` に、サンプル 0 で到達する可能性があります。`logic past_valid = 0;` を宣言し、クロック付きプロセスで 1 にして、検査を `if (past_valid)` の中に置きます。 |
 | `expected a constant loop ...` | `for` の開始値、条件、更新で参照できるのは、定数と外側のループ変数だけです。 |
@@ -465,3 +467,49 @@ ap_onehot0: assert property (@(posedge clk) $onehot0(grant));
 - `bit'(1'bx)` は、シミュレーションでは 0 です。検査器では、これも任意の値です。実際の回路に X はなく、0 に変わることもないからです。
 - `===` と `$isunknown` は、値が X かどうかを調べます。モデルに X がないので、答えは常に「いいえ」になってしまいます。そのため検査器は拒否します。`case` の項目も同じ比べ方をします。
 - プロパティの中の X は、書き間違いの可能性が高いので拒否します。`y != 1'bx` は、シミュレーションでは決して真になりません。
+
+### Q36. 複数のクロックはどう扱われますか？
+
+クロックの間には何の関係も仮定しません。どのクロックも、ほかより速くても遅くても、遅れて始まっても、止まってもよく、エッジが同時になることもあります。そのため結果は、どの周波数比とどの位相でも成り立ちます。
+
+![クロックが fast と slow の 2 つの設計で、always_ff @(posedge fast) p <= go; always_ff @(posedge slow) got <= p; の波形。どちらかのクロックが立ち上がる時点がサンプルになる。サンプル 0、2、4 では fast だけ、サンプル 1 では両方、サンプル 3 では slow だけが立ち上がる。p は fast の立ち上がりだけで変わり、サンプル 1 だけで 1。got は slow の立ち上がりだけで変わり、サンプル 2 と 3 で 1。@(posedge fast) p |=> got は、サンプル 1 から、次に fast が立ち上がるサンプル 2 までを見る。trace の値は fast が 1、1、1、0、1、slow が 0、1、0、1、0。](diagrams/several-clocks.ja.svg)
+
+| | クロックが 1 つ | クロックが複数 |
+|---|---|---|
+| サンプル | クロックのエッジ | どれか 1 つ以上のクロックにエッジがある時点 |
+| 深さ 20 | エッジ 20 回 | その時点が 20 個。クロックごとのエッジの数は、それより少ないことがある |
+| `\|=>`、`##1`、`$past` | 次または前のサンプル | プロパティのクロックの、次または前のエッジ |
+| `trace` のクロック | 含まない | そのサンプルでエッジがあれば 1 |
+
+図の設計では、`p` のパルスを取りこぼすことがあります。`p` が 1 の間に、`slow` のエッジがあるとは限らないからです。
+
+```systemverilog
+module pulse(input logic fast, slow, go);
+  logic p = 0, got = 0;
+  always_ff @(posedge fast) p <= go;
+  always_ff @(posedge slow) got <= p;
+  ap_got: assert property (@(posedge fast) p |=> got);
+endmodule
+```
+
+アサーションはサンプル 2 で失敗し、`trace` の `slow` はずっと 0 です。
+
+```json
+"trace":[{"fast":1,"go":1,"slow":0,"got":0,"p":0},
+         {"fast":1,"go":0,"slow":0,"got":0,"p":1},
+         {"fast":1,"go":0,"slow":0,"got":0,"p":0}]
+```
+
+クロックの比が決まっているなら、仮定として書きます。クロックごとのカウンターがあれば書けます。次の例では、`fast` のエッジ 4 回のうちに、`slow` のエッジが少なくとも 1 回あります。
+
+```systemverilog
+logic [2:0] now = 0, last = 0;
+always_ff @(posedge fast) now <= now + 1;
+always_ff @(posedge slow) last <= now;
+slow_enough: assume property (@(posedge fast) 3'(now - last) < 4);
+```
+
+- 両側の信号を読むプロパティには、検査したいエッジを持つほうのクロックを付けます。相手側の信号は、その時点の値を読みます。
+- 非同期 FIFO のデータの順序は、自由な入力で 1 語を選び、その語だけを追うと調べられます。このようなプロパティは、クロックがどんな関係でも成り立つことを `--find-invariant` で証明できます。
+- **メタスタビリティはモデルに含みません。** 変化中の信号を取り込んだレジスタは、古い値か新しい値になり、それ以外にはなりません。バスのビットが別々の時刻に届くこともありません。信号の渡し方ごとにシンクロナイザーがあるかは、CDC の専用ツールで確かめてください。
+- 論理やレジスタで作ったクロックは拒否します。ゲートされたクロックをトップの入力にすると、実際のゲートより多くの動作を調べます。それでも成り立つアサーションは、実際の設計でも成り立ちます。

@@ -206,11 +206,10 @@ endmodule"""
               (source, last))
 
     one = "expected one input as the clock of all processes and properties"
+    no = "expected an input of the top module as a clock: "
     q = head.format("a, b")
-    fails(q + process.format("posedge a") + goal.format("posedge b", "posedge b") + "endmodule",
-          one)
     fails(q + "always_ff @(posedge a or posedge b) q <= d; endmodule", one)
-    fails(q + "wire g = a && b; always_ff @(posedge g) q <= d; endmodule", one)
+    fails(q + "wire g = a && b; always_ff @(posedge g) q <= d; endmodule", no + "g")
     fails(q + "assign q = d; endmodule", "missing input clk")
     fails("module m; endmodule", "missing input clk")
     fails(q + process.format("posedge a") + goal.format("posedge a", "negedge a") + "endmodule",
@@ -232,23 +231,20 @@ endmodule"""
     for wrong, message in (
             ("wire g = a; assign g = d;", "invalid combinational assignment target"),
             ("logic g; assign g = a; always_ff @(posedge a) g <= d;", "assignment to non-state"),
-            ("wire g = !a;", one), ("wire g = a && b;", one),
-            ("wire g, h; assign g = h, h = g;", one), ("wire g; assign #1 g = a;", one),
-            ("wire g; buffer w(.i(!a), .o(g));", one), ("supply0 g; assign g = a;", one),
-            ("wire (highz1, strong0) g = a;", one), ("wand g; buffer w(.i(a), .o(g));", one),
-            ("wire [1:0] g; assign g[0] = a;", one)):
+            ("wire g = !a;", no), ("wire g = a && b;", no),
+            ("wire g, h; assign g = h, h = g;", no), ("wire g; assign #1 g = a;", no),
+            ("wire g; buffer w(.i(!a), .o(g));", no), ("supply0 g; assign g = a;", no),
+            ("wire (highz1, strong0) g = a;", no), ("wand g; buffer w(.i(a), .o(g));", no),
+            ("wire [1:0] g; assign g[0] = a;", "expected a signal")):
         event = "posedge g[0]" if "[1:0]" in wrong else "posedge g"
         fails("module buffer(input logic i, output logic o); assign o = i; endmodule\n" + q
               + wrong + process.format("posedge a")
               + f"c: cover property (@({event}) q); endmodule", message)
-    fails(head.format("clk, b") + process.format("posedge clk") +
-          goal.format("posedge b", "posedge b") + "endmodule", "only @(posedge clk) is supported")
     child = ("module part(input logic clk, output logic q); always_ff @(posedge clk) q <= 1; "
              "endmodule\n")
-    fails(child + q + process.format("posedge a") + goal.format("posedge a", "posedge a") +
-          "part u(.clk(b), .q()); endmodule", one)
     fails(child + q + "wire g; assign g = b; " + process.format("posedge a") +
-          goal.format("posedge a", "posedge a") + "part u(.clk(g && a), .q()); endmodule", one)
+          goal.format("posedge a", "posedge a") + "part u(.clk(g && a), .q()); endmodule",
+          no + "u.clk")
 
 
 def replayed(exe, sim):

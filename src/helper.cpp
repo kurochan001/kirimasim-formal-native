@@ -2,6 +2,7 @@
 #include "helper.hpp"
 #include <algorithm>
 #include <cctype>
+#include <ranges>
 
 namespace native {
 namespace {
@@ -11,19 +12,28 @@ class Builder {
     Model &model;
     // The model keeps growing, but the pulses stay those of the design.
     const std::set<std::string> pulsing;
-    std::vector<Helper> helpers;
-    std::map<ExprId, ExprId> known;
-    // The registers for $past by operand, and those for the states of sequences by name.
-    std::map<ExprId, ExprId> earlier;
+    // Tells at which samples each clock has an edge. Empty if there is only one clock.
+    const std::vector<ExprId> ticks;
+    // What the properties of one clock share.
+    struct Shared {
+        std::map<ExprId, ExprId> known;
+        // The registers for $past by operand.
+        std::map<ExprId, ExprId> earlier;
+        // The registers that carry an attempt on by its conditions so far.
+        std::map<ExprId, ExprId> chained;
+    };
+    std::vector<Shared> clocks;
+    // The registers for the states of sequences by name.
     std::map<std::string, ExprId> states;
     std::set<std::string> visited;
     // The property that the next helpers belong to.
     const Property *owner = nullptr;
     std::vector<BitLevel> sources;
+    // False if the sources cannot tell all pulses that make the disable condition true.
+    bool knowsSources = true;
     // Ways to match a sequence often start alike. They share their conditions and registers.
     // The conditions of a property with a disable condition contain its own Calm.
     std::map<std::pair<ExprId, ExprId>, ExprId> pairs;
-    std::map<ExprId, ExprId> chained;
     std::map<bool, ExprId> calms;
 
     template <typename T> ExprId add(T value) { return model.add(bit, std::move(value)); }
@@ -56,30 +66,56 @@ class Builder {
         }
     }
 
-    // A register with the value from the sample before. A pulse of the disable condition clears
-    // those that stand for attempts, so that equal states have the same open attempts.
+    Shared &shared() { return clocks.at(owner->clock); }
+
+    // True if the disable condition has not become true since the sample before. At the first
+    // sample of an attempt it counts from the edge on.
+    std::optional<ExprId> calm(bool start) {
+        if (!owner->disable) return std::nullopt;
+        auto [it, isNew] = calms.try_emplace(start);
+        if (isNew) it->second = add(Calm{*owner->disable, owner->disableReadsState, start});
+        return it->second;
+    }
+
+    // A register with the value from the sample before, or from the last edge of its clock if
+    // there are several. A pulse of the disable condition clears those that stand for attempts,
+    // so that equal states have the same open attempts.
     ExprId remember(ExprId value, bool attempt) {
         auto type = model.expressions.at(value).type;
         type = {type.width, type.isSigned, static_cast<int>(type.width) - 1, 0};
         const auto name = newName();
         const auto zero = type.width == 1 ? add(false) : model.add(type, Literal{"0"});
+        const auto self = model.add(type, name);
         model.states.emplace(name, type);
-        model.helpers.insert(name);
         model.initial.emplace(name, zero);
-        model.updates.push_back({name, add(true), value, 0});
+        const auto quiet = attempt && !ticks.empty() ? calm(false) : std::nullopt;
+        if (quiet) {
+            // The condition also cancels attempts at samples without an edge of this clock.
+            const auto tick = ticks[owner->clock];
+            const auto kept = both(negated(tick), both(self, *quiet));
+            model.updates.push_back(
+                {name, add(true), add(Binary{Binary::Or, both(tick, value), kept}), 0});
+        } else {
+            model.updates.push_back(
+                {name, ticks.empty() ? add(true) : ticks[owner->clock], value, 0});
+        }
         const auto resets = attempt ? sources : std::vector<BitLevel>{};
         if (!resets.empty()) model.resets.push_back({resets, {{name, add(true), zero, 0}}});
-        helpers.push_back({name, owner->id, value, resets});
-        return model.add(type, name);
+        model.helpers.push_back({name, owner->id, value, resets,
+                                 quiet ? owner->disable : std::nullopt, owner->clock,
+                                 !attempt || knowsSources});
+        return self;
     }
 
     ExprId rewrite(ExprId id) {
+        auto &known = shared().known;
         if (auto it = known.find(id); it != known.end()) return it->second;
         auto expr = model.expressions.at(id);
         auto result = id;
         if (auto name = std::get_if<std::string>(&expr.value)) {
             visit(*name);
         } else if (auto u = std::get_if<Unary>(&expr.value); u && u->op == Unary::Past) {
+            auto &earlier = shared().earlier;
             auto it = earlier.find(u->operand);
             if (it == earlier.end())
                 it = earlier.emplace(u->operand, remember(rewrite(u->operand), false)).first;
@@ -104,6 +140,13 @@ class Builder {
                 operand = next;
             });
             if (changed) result = model.add(expr.type, expr.value);
+            // A search that follows the accesses to a memory needs the new address as well.
+            if (auto read = model.reads.find(id); changed && read != model.reads.end()) {
+                auto access = read->second;
+                for (auto &index : access.indices)
+                    if (auto selector = std::get_if<ExprId>(&index)) *selector = rewrite(*selector);
+                model.reads.emplace(result, std::move(access));
+            }
         }
         known.emplace(id, result);
         return result;
@@ -138,8 +181,15 @@ class Builder {
         if (std::ranges::none_of(inputs, [&](auto &name) { return pulsing.contains(name); }))
             return;
         const auto levels = model.levels(id, !negative);
-        if (!levels)
-            owner->reject("a proof cannot follow the inputs of this disable iff between samples");
+        if (!levels) {
+            // With several clocks the conditions of each attempt see all pulses. An attempt that
+            // a pulse has canceled is then only still in the state at the next sample.
+            if (ticks.empty())
+                owner->reject(
+                    "a proof cannot follow the inputs of this disable iff between samples");
+            knowsSources = false;
+            return;
+        }
         for (const auto &level : *levels)
             if (pulsing.contains(level.signal)) sources.push_back(level);
     }
@@ -148,7 +198,9 @@ class Builder {
         owner = &p;
         sources.clear();
         calms.clear();
+        knowsSources = true;
         if (p.disable) findSources(*p.disable, false);
+        if (!knowsSources) sources.clear();
     }
 
     // The checks of an open attempt count from the sample at which its sequence matches.
@@ -164,64 +216,96 @@ class Builder {
                 test.test = rewrite(test.test);
     }
 
-    // True at each sample at which no attempt fails a check. An attempt goes from register to
-    // register as long as its conditions hold.
+    // True at each sample at which an attempt has this age and has met its conditions so far.
+    // "open" tells the same without the conditions at that sample for each age up to there. The
+    // attempt goes from register to register as long as its conditions hold.
+    ExprId reached(std::vector<ExprId> &open, const Sequence &conditions, int age) {
+        while (std::ssize(open) <= age) {
+            const auto last = reached(open, conditions, static_cast<int>(open.size()) - 1);
+            auto [next, isNew] = shared().chained.try_emplace(last);
+            if (isNew) next->second = remember(last, true);
+            open.push_back(next->second);
+        }
+        auto now = open.at(static_cast<std::size_t>(age));
+        if (auto quiet = calm(age == 0)) now = both(now, *quiet);
+        for (const auto &condition : conditions)
+            if (condition.offset == age) now = both(now, truth(condition.test));
+        return now;
+    }
+
+    ExprId atEdge(ExprId id) { return ticks.empty() ? id : both(ticks[owner->clock], id); }
+
+    // True at each sample at which no attempt fails a check.
     ExprId holdsNow(const Property &p, ExprId always) {
         auto result = always;
-        const int trigger = p.triggerOffset();
-        std::vector<ExprId> open{result};
-        auto here = [&](int offset) {
-            auto now = open.at(static_cast<std::size_t>(offset));
-            if (p.disable) {
-                auto [calm, isNew] = calms.try_emplace(offset == 0);
-                if (isNew)
-                    calm->second = add(Calm{*p.disable, p.disableReadsState, offset == 0});
-                now = both(now, calm->second);
-            }
-            for (const auto &test : p.lhs)
-                if (test.offset == offset) now = both(now, truth(test.test));
-            return now;
-        };
+        std::vector<ExprId> open{always};
         for (const auto &check : p.rhs) {
-            const int due = trigger + check.offset;
-            while (std::ssize(open) <= due) {
-                const auto last = here(static_cast<int>(open.size()) - 1);
-                auto [next, isNew] = chained.try_emplace(last);
-                if (isNew) next->second = remember(last, true);
-                open.push_back(next->second);
-            }
-            result = both(result, negated(both(here(due), negated(check.test))));
+            const auto now = reached(open, p.lhs, p.triggerOffset() + check.offset);
+            result = both(result, negated(atEdge(both(now, negated(check.test)))));
         }
         return result;
     }
 
-  public:
-    explicit Builder(Model &model) : model(model), pulsing(model.pulsingInputs()) {}
+    // True at each sample at which an attempt of a cover has matched.
+    ExprId hitNow(const Property &p, ExprId always) {
+        std::vector<ExprId> open{always};
+        return atEdge(reached(open, p.rhs, p.duration()));
+    }
 
-    std::vector<Helper> build() {
+  public:
+    Builder(Model &model, std::vector<ExprId> edges)
+        : model(model), pulsing(model.pulsingInputs()), ticks(std::move(edges)),
+          clocks(std::max<std::size_t>(ticks.size(), 1)) {}
+
+    void build() {
         for (auto &p : model.properties) {
             const auto attempts = p.attempts();
-            const bool assumed = p.kind == Property::Assume && p.isDelayed();
-            if (!assumed && std::ranges::none_of(attempts, &Property::open)) continue;
+            const bool whole =
+                !ticks.empty() || (p.kind == Property::Assume && p.isDelayed());
+            if (!whole && std::ranges::none_of(attempts, &Property::open)) continue;
             // The operands of $past keep their registers, but each property has its own states.
             const auto original = p;
             enter(original);
             close(p);
             for (auto &other : p.others)
                 close(other);
-            if (!assumed) continue;
+            if (!whole) continue;
             const auto always = add(true);
-            auto all = always;
-            for (auto attempt : p.attempts())
-                all = both(all, holdsNow(*attempt, always));
-            p = {Property::Assume, original.id, {}, {{0, all}}, std::nullopt, false,
+            std::optional<ExprId> all;
+            for (auto attempt : p.attempts()) {
+                const bool cover = p.kind == Property::Cover;
+                const auto one = cover ? hitNow(*attempt, always) : holdsNow(*attempt, always);
+                all = !all ? one : cover ? add(Binary{Binary::Or, *all, one}) : both(*all, one);
+            }
+            p = {original.kind, original.id, {}, {{0, *all}}, std::nullopt, false,
                  original.position};
         }
-        if (!helpers.empty()) model.sharesTerms = true;
-        return std::move(helpers);
+        if (!model.helpers.empty()) model.sharesTerms = true;
     }
 };
 } // namespace
 
-std::vector<Helper> addHelpers(Model &model) { return Builder(model).build(); }
+void addHelpers(Model &model) { Builder(model, {}).build(); }
+
+void separateClocks(Model &model) {
+    if (!model.hasSeveralClocks()) return;
+    std::vector<ExprId> ticks;
+    for (const auto &clock : model.clocks) {
+        model.inputs.emplace(clock.name, bit);
+        ticks.push_back(model.add(bit, clock.name));
+    }
+    auto limit = [&](Update &update) {
+        update.guard = model.add(bit, Binary{Binary::And, ticks[update.clock], update.guard});
+    };
+    std::ranges::for_each(model.updates, limit);
+    for (auto &[name, memory] : model.memories)
+        for (auto &write : memory.writes)
+            limit(write.update);
+    Builder(model, ticks).build();
+    // Nothing happens at a sample without an edge. This assumption has no label.
+    auto some = ticks.front();
+    for (auto tick : ticks | std::views::drop(1))
+        some = model.add(bit, Binary{Binary::Or, some, tick});
+    model.properties.push_back({Property::Assume, "", {}, {{0, some}}});
+}
 } // namespace native
