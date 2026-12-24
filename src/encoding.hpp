@@ -31,6 +31,7 @@ class Encoder {
     z3::expr encode(ExprId id, int t) const;
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
     z3::expr matches(const Sequence &sequence, int last) const;
+    void addCalm(z3::expr &result, const Calm &calm, int t) const;
     using States = std::map<std::string, z3::expr>;
     // Register values after the edge at a sample. If registers drive resets, the
     // assigned values can differ from those once the resets have acted.

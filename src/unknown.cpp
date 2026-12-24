@@ -26,6 +26,11 @@ bool Known::readsUnknown(ExprId id) {
             result = result || readsUnknown(part);
     } else if (auto m = std::get_if<Mux>(&value)) {
         result = readsUnknown(m->condition) || readsUnknown(m->yes) || readsUnknown(m->no);
+    } else if (auto since = std::get_if<Since>(&value)) {
+        // The operand can depend on the same value one sample earlier.
+        result = model.readsUnknown(since->operand);
+    } else if (auto calm = std::get_if<Calm>(&value)) {
+        result = calm->readsState && !model.outsideReads.empty();
     }
     reads.emplace(id, result);
     return result;
@@ -56,6 +61,11 @@ z3::expr Known::value(ExprId id, int t) {
     } else if (auto m = std::get_if<Mux>(&expr)) {
         result = value(m->condition, t) && z3::ite(truth(encoder.eval(m->condition, t)),
                                                    value(m->yes, t), value(m->no, t));
+    } else if (auto since = std::get_if<Since>(&expr)) {
+        result = t < since->first ? ctx.bool_val(true) : value(since->operand, t - since->back);
+    } else if (std::holds_alternative<Calm>(expr)) {
+        // The condition itself reads no unknown value, but a register can take one here.
+        result = transition(t);
     }
     cache.emplace(std::pair{id, t}, result);
     return result;
@@ -108,7 +118,7 @@ z3::expr Known::assumption(const Property &p, int t) {
 z3::expr Known::goal(const Property &property, int t, bool antecedent) {
     auto result = ctx.bool_val(false);
     for (auto p : property.attempts())
-        if (t >= (antecedent ? p->duration() : p->firstCheck()))
+        if (antecedent ? !p->lhs.empty() && t >= p->duration() : t >= p->firstCheck())
             result = result || attempt(*p, t, antecedent);
     return result;
 }

@@ -219,6 +219,16 @@ A request at sample 0 requires `ack` at samples 2 and 3. A low `ack` at sample 2
 
 With a range, the check stays open until its last chance. `req |-> ##[1:3] ack` fails only after `ack` was low at samples 1, 2 and 3, so it needs depth 4 as well. At a smaller depth `BOUNDED_SAFE` says nothing about a late `ack`.
 
+`req |-> ##[1:$] ack` allows any wait. However long `ack` stays low, it can still come later, so no counterexample has an end. A bounded check would always pass, and the checker rejects the assertion instead. Write the longest wait that the specification allows. Other questions about the time until `ack` do have such counterexamples:
+
+| Assertion | It fails |
+|---|---|
+| `req \|=> busy until ack` | When `busy` falls before the first `ack` |
+| `req ##1 (!ack)[*1:$] \|-> !req` | When a second request comes before `ack` |
+| `not (req ##1 (!ack)[*0:$] ##1 cancel)` | When `cancel` comes before `ack` or with it |
+
+A larger depth finds failures after a longer wait. The checker remembers what each attempt has seen so far, so such an assertion costs about the same at each sample.
+
 ### Q26. Why can a `STEP_SAT` path fail to reproduce after reset?
 
 The step starts in an arbitrary state. Even the control in the shared `guard.sv` example admits `10 → 11` at K=1. No path can reach `10` after reset, and K=2 gives `ALL_UNSAT`. With `ESCAPE` defined, K=3 finds a base path through `00 → 01 → 11` and reports `BASE_FAILED` at sample 3.

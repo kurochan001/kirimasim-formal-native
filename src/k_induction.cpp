@@ -11,6 +11,8 @@ namespace native {
 namespace {
 // The form of an assertion that the step checks once every target is due.
 Property stepOf(const Model &model, const Property &p) {
+    if (std::ranges::any_of(p.attempts(), &Property::open))
+        p.reject("a proof requires assertions with an upper bound");
     if (p.others.empty() && p.duration() == 0) return p;
     if (!p.others.empty() || p.firstCheck() != 1 || p.duration() != 1)
         p.reject("expected all assertion clauses due together at sample 0 or 1");

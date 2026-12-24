@@ -158,11 +158,13 @@
 | シーケンスに使う `or`、`and`、`intersect`、`within`、`a throughout s`、`first_match(s)` | 可 | 同じ上限に数える |
 | `not p`、`p and q`、`p or q`、`p implies q`、`p iff q` | 可 | `assert` と `assume` だけ。中にはどのプロパティも書ける。場合分けは、プロパティ全体で 256 通りまで |
 | `if (a) p else q`、`case (d) 0: p; default: q; endcase` | 可 | 同上。条件はプロパティの始まりのサンプルで読む |
-| `nexttime p`、`nexttime[2] p`、`always [1:3] p`、`eventually [1:3] p`、`s_` の付いた形 | 可 | 同上。範囲には上限が要る。ただし、プロパティ全体の `always p` には要らない |
+| `nexttime p`、`nexttime[2] p`、`always [1:3] p`、`eventually [1:3] p`、`s_` の付いた形 | 可 | 同上 |
+| `always p`、`always [2:$] p`、`p until a`、`p until_with a` | 可 | 同上。`a` は 1 サンプルの条件 |
 | `s #-# p`、`s #=# p` | 可 | `cover` では `p` がシーケンスのときだけ |
-| `strong(s)`、`weak(s)` | 可 | クロックが止まることはなく、`s` には上限があるので、ここでは同じ意味になる |
-| `##[1:$]`、`a[*1:$]`、`a[->1]`、`a[=1]` | 不可 | |
-| `until`、`s_eventually p`、`accept_on`、`reject_on` | 不可 | |
+| `strong(s)`、`weak(s)` | 可 | クロックが止まることはないので、ここでは同じ意味になる。`strong` には、`not` の直後を除いて上限が要る |
+| `##[1:$]`、`a[*0:$]`、`a[->2]`、`a[=2]`、`##[+]` や `a[*]` などの短い形 | 条件付き | 有界検査で使える。後件では、`a[*1:$] ##1 b` のように、失敗することがありうる形だけ。1 つのシーケンスの状態は 256 個まで。覚えるサンプルごとに 1 個が必要で、`intersect` などで組み合わせると、その積まで増えることがある。`a[->2]` と `a[=2]` の `a` では、宣言した範囲の外を指しうる添字を使えない |
+| `s_until`、`s_eventually p`、`strong(##[1:$] a)`、`not always p` | 不可 | 終わりのない経路でしか反証できない |
+| `accept_on`、`reject_on` | 不可 | |
 | `$past(q)`、`$rose`、`$fell`、`$stable`、`$changed` | 条件付き | 入れ子は不可。前のサンプルが必ずある位置で使う |
 | `$past(q, 3)` | 条件付き | `1 ##3 1 \|-> …` のように、その数のサンプルの後で使う。即時の検査では不可 |
 | `sequence s(a); … endsequence`、`property p(a); … endproperty` | 可 | 引数、クロック、`disable iff` も書ける。変数と再帰は不可 |
@@ -185,6 +187,7 @@
 | 後件 | 1 通りでも一致すればよい。どの仕方でも一致できなくなった最初のサンプルで失敗する。`req \|-> ##[1:3] ack` なら `req` の 3 サンプル後 |
 | 前件 | 一致した仕方ごとに、後件を調べる |
 | `cover` | 最初に一致したサンプルで到達とする |
+| `not s` | `s` に上限がなくても、`s` が最初に一致したサンプルで失敗する |
 | そのほかのプロパティ | この後の値によらず偽と決まった、最初のサンプルで失敗する |
 | `--antecedents` | いちばん外側の含意の前件を数える。後件の最後の検査が範囲内にあるとき、到達したと数える |
 
@@ -194,6 +197,7 @@
 |---|---|
 | 同じサンプルで終わるプロパティ | 入力とレジスタを読む式なら自由に書ける |
 | 複数サンプルにわたる `assert` と `cover` | 入力かレジスタを 1 つだけ読む項の論理和。`always_comb` の信号は不可。レジスタは 1 回の代入で次の値になること |
+| 上限のないもの | 複数サンプルにわたるときと同じ |
 | `assume` | 1 サンプルで終わるものだけに付けられる |
 | `default disable iff` | 条件を明示していない並行プロパティに適用する。即時アサーションには影響しない |
 | `--antecedents` | 取り消されなかった検査の前件だけを数える |
@@ -208,6 +212,7 @@
 | ベクターとメモリー | 可 | 可 | 不可（信号もワードも 1 ビットだけ） |
 | `disable iff`、非同期リセット | 可 | 可 | 不可 |
 | 後のサンプルに及ぶ仮定 | 可 | 不可 | 不可 |
+| 上限のないシーケンス、`until`、プロパティの中の `always p` | 可 | 不可 | 不可 |
 | 前件の始まりから後件までの長さ | 256 サンプルまで | 1 通りだけ。後件の条件がすべて同じサンプルか、すべて次のサンプル | 1 通りだけで、同じサンプルか、次のサンプル |
 
 ## 拒否されたときの書き換え方
@@ -239,9 +244,9 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
-| `req \|-> ##[1:$] ack` | `expected a delay or repetition count with an upper bound …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
+| `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
+| `req \|-> s_eventually ack`、`busy s_until ack` | `only a path without an end can break this property …` | 同上。有界検査で反証できる部分だけなら `busy until ack` |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
-| `req \|-> p until ack` | `unsupported temporal operator` | 要求が残っていることを覚えるレジスタと、それを読むアサーション |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | `rst` だけにするか、`rst \|\| flush` のような論理和にする |
 

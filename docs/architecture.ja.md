@@ -57,6 +57,7 @@
 | [frontend.cpp](../src/frontend.cpp) | slang の構文木から `Model` を作る。拒否のほとんどはここで決まる |
 | [hierarchy.cpp](../src/hierarchy.cpp) | インスタンスとその配列、`bind`、ポートの接続、`generate`、トップからの相対名 |
 | [sequence.cpp](../src/sequence.cpp) | シーケンスを一致の仕方ごとに分け、それぞれをサンプルの番号付きの条件に展開する |
+| [automaton.cpp](../src/automaton.cpp) | 上限のないシーケンスを、1 サンプルごとの状態を持つオートマトンに変換して組み合わせる。もう一致できなくなるサンプルも求める |
 | [property.cpp](../src/property.cpp) | プロパティを節に分ける。節は、条件と、それが成り立ったときに満たすべき一致の仕方からなる |
 | [memory.cpp](../src/memory.cpp) | メモリーの読み書きを、ワードごとの選択と更新に変える |
 | [range.cpp](../src/range.cpp) | 添字がとりうる値と、選択が触れうるビットを求める |

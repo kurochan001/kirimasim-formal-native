@@ -359,12 +359,9 @@ def rejected(exe):
         test(exe, "module m(input logic clk, a, b); logic q = 0; always_ff @(posedge clk) q <= a; "
                   f"p: {term}; endmodule", REJECTED, message=message)
     bound = "expected a delay or repetition count with an upper bound up to 256"
-    fails("assert property (@(posedge clk) a |-> ##[1:$] b)", bound)
-    fails("cover property (@(posedge clk) a[*1:$] ##1 b)", bound)
     fails("cover property (@(posedge clk) a ##257 b)", bound)
     fails("assert property (@(posedge clk) a[*0:2] |=> b)",
           "|=> and #=# after a sequence with an empty match")
-    fails("cover property (@(posedge clk) a[->1:2] ##1 b)", "expected a consecutive repetition")
     fails("cover property (@(posedge clk) a ##200 b ##[50:60] a)",
           "sequence exceeds 256 samples or terms")
     fails("cover property (@(posedge clk) a ##[0:20] b ##[0:20] a)",

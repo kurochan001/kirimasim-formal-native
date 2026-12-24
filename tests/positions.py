@@ -68,7 +68,18 @@ def main():
             ("  localparam logic [1:0] P = 1 ? 2'b01 : 2'b /*^*/0z;", "explicit X/Z literal"),
             ("  localparam logic [1:0] /*^*/P = 2'b0z;", "expected a known integral parameter"),
             ("  p1: assert property (@(posedge clk) a ##1 b |-> /*^*/a [->2]);",
-             "expected a consecutive repetition"),
+             "no number of samples can break this property, so it needs an upper bound"),
+            ("  p1: assert property (@(posedge clk)\n    b and (a or /*^*/(a s_until b)));",
+             "only a path without an end can break this property, so it needs an upper bound"),
+            ("  p1: assert property (@(posedge clk) a |->\n"
+             "    /*^*/(a[*1:2] ##1 b[*1:120]) or always b);",
+             "a sequence without an upper bound needs more than 256 states"),
+            ("  p1: assert property (@(posedge clk) a |->\n    x[0] until_with /*^*/(a |=> b));",
+             "expected a condition after until"),
+            ("  logic [2:0] v;\n  assign v = {x, a};\n"
+             "  p1: cover property (@(posedge clk) a ##1 /*^*/v[x][->1]);",
+             "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
+             "declared range"),
             ("  logic r = 0;\n  always_ff @(posedge clk) r <= !r;\n"
              "  p1: assert property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
              "disable iff across samples requires an OR of terms that each follow one input or "

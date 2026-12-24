@@ -20,6 +20,8 @@ struct SequenceTerm {
     const slang::ast::Expression *item = nullptr;
     // Without an expression it holds unless all of these do. None of them is later.
     std::vector<SequenceTerm> unless = {};
+    // The sequence also asks for the opposite, as b[->1] does. In simulation X is neither.
+    bool counted = false;
 };
 
 // One way to match. The terms are in the order of their offsets, and the match ends at "end",
@@ -29,12 +31,6 @@ struct Match {
     int end = -1;
 };
 using Matches = std::vector<Match>;
-
-// If "before" matches, some way must match as well. Without a way it must never match.
-struct Clause {
-    Match before;
-    Matches ways;
-};
 
 // Every sample and every alternative costs formulas, so a range must not multiply freely.
 inline constexpr int maxSamples = 256;
@@ -56,8 +52,9 @@ Match shifted(const Match &match, int shift);
 // Both match from the same start, and the later end counts.
 Match together(const Match &one, const Match &other);
 
-// A property holds if all of its clauses do.
-std::vector<Clause> property(const slang::ast::AssertionExpr &expr, const CheckClock &clock);
-// The ways to match what a cover looks for, a sequence or s1 #-# s2.
-Matches cover(const slang::ast::AssertionExpr &expr, const CheckClock &clock);
+// Whether a part of a sequence has no upper bound. It then needs an automaton.
+struct Automaton;
+bool isOpen(const slang::ast::AssertionExpr &expr);
+Automaton openSequence(const slang::ast::AssertionExpr &expr, const CheckClock &clock,
+                       int delay = 0);
 } // namespace native::frontend

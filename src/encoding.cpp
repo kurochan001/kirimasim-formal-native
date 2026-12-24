@@ -233,6 +233,13 @@ z3::expr Encoder::encode(ExprId id, int t) const {
         auto word = parts.size() == 1 ? parts[0] : z3::concat(parts);
         return nativeValue(concat->repeat == 1 ? word : word.repeat(concat->repeat));
     }
+    if (auto since = std::get_if<Since>(&expr.value))
+        return t < since->first ? ctx.bool_val(false) : eval(since->operand, t - since->back);
+    if (auto calm = std::get_if<Calm>(&expr.value)) {
+        auto result = ctx.bool_val(true);
+        addCalm(result, *calm, t);
+        return result;
+    }
     const auto &mux = std::get<Mux>(expr.value);
     return z3::ite(truth(eval(mux.condition, t)), eval(mux.yes, t), eval(mux.no, t));
 }
@@ -411,34 +418,38 @@ z3::expr Encoder::matches(const Sequence &sequence, int last) const {
 z3::expr Encoder::active(const Property &p, int start, int end) const {
     auto result = ctx.bool_val(true);
     if (!p.disable) return result;
-    for (int t = start; t <= end; ++t) {
-        auto condition = truth(eval(*p.disable, t));
-        if (t > start || !p.disableReadsState) result = result && !condition;
-        if (p.disableReadsState) {
-            auto known = edges.find(t);
-            if (known == edges.end()) known = edges.emplace(t, edge(t)).first;
-            const auto &[assigned, settled] = known->second;
-            result = result && !with(settled, condition, t);
-            if (t > start && assigned) result = result && !with(*assigned, condition, t);
-        }
-        if (t == start) continue;
-        // A reset pulse in the gap also cancels if the condition reads that input.
-        for (const auto &name : resetInputs()) {
-            z3::expr_vector from(ctx), to(ctx);
-            from.push_back(value(name, t));
-            to.push_back(!value(name, t));
-            auto during = condition;
-            during = during.substitute(from, to);
-            if (!z3::eq(during, condition)) result = result && !(pulse(name, t) && during);
-        }
-    }
+    // The first condition of an open attempt has checked all samples up to its own.
+    for (int t = p.open ? start + p.triggerOffset() + 1 : start; t <= end; ++t)
+        addCalm(result, {*p.disable, p.disableReadsState, t == start}, t);
     return result;
+}
+
+void Encoder::addCalm(z3::expr &result, const Calm &calm, int t) const {
+    auto condition = truth(eval(calm.condition, t));
+    if (!calm.start || !calm.readsState) result = result && !condition;
+    if (calm.readsState) {
+        auto known = edges.find(t);
+        if (known == edges.end()) known = edges.emplace(t, edge(t)).first;
+        const auto &[assigned, settled] = known->second;
+        result = result && !with(settled, condition, t);
+        if (!calm.start && assigned) result = result && !with(*assigned, condition, t);
+    }
+    if (calm.start) return;
+    // A reset pulse in the gap also cancels if the condition reads that input.
+    for (const auto &name : resetInputs()) {
+        z3::expr_vector from(ctx), to(ctx);
+        from.push_back(value(name, t));
+        to.push_back(!value(name, t));
+        auto during = condition;
+        during = during.substitute(from, to);
+        if (!z3::eq(during, condition)) result = result && !(pulse(name, t) && during);
+    }
 }
 
 z3::expr Encoder::antecedent(const Property &property, int t) const {
     std::optional<z3::expr> result;
     for (auto p : property.attempts()) {
-        if (t < p->duration()) continue;
+        if (p->lhs.empty() || t < p->duration()) continue;
         auto match = matches(p->lhs, t - p->rhs.back().offset);
         if (p->disable) match = match && active(*p, t - p->duration(), t);
         result = result ? *result || match : match;

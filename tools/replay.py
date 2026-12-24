@@ -254,7 +254,9 @@ def main():
         hits = simulate(sim, root, goal)
         check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"])
         if goal["kind"] == "cover":
-            require(hits == 1, "expected exactly one cover hit")
+            # Attempts that began at different samples can match together at the last one. The
+            # shorter prefix below shows that none matched before.
+            require(hits >= 1, "expected a cover hit")
             if len(rows) > 1:
                 # Coverage is cumulative. Check the shorter prefix independently.
                 prefix = root / "prefix"

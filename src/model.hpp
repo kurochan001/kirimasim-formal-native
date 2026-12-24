@@ -82,9 +82,22 @@ struct Mux {
 struct Unknown {
     std::size_t read;
 };
+// The value that the operand had "back" samples earlier, and false before sample "first".
+struct Since {
+    ExprId operand;
+    int back, first;
+};
+// The condition of a disable iff does not cancel an attempt at this sample, or between the
+// last one and this one if the attempt did not start here.
+struct Calm {
+    ExprId condition;
+    bool readsState, start;
+};
 struct Expr {
     BitType type;
-    std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux, Unknown> value;
+    std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux, Unknown, Since,
+                 Calm>
+        value;
 };
 
 // Calls the function with each direct operand.
@@ -104,6 +117,10 @@ template <typename F> void eachOperand(const Expr &expr, F visit) {
         visit(m->condition);
         visit(m->yes);
         visit(m->no);
+    } else if (auto since = std::get_if<Since>(&expr.value)) {
+        visit(since->operand);
+    } else if (auto calm = std::get_if<Calm>(&expr.value)) {
+        visit(calm->condition);
     }
 }
 
@@ -159,6 +176,9 @@ struct Property {
     bool disableReadsState = false;
     // "file:line:column" of the label, for messages.
     std::string position = {};
+    // The first condition covers all samples before it, as in a ##[1:$] b |-> c. It already
+    // contains the disable condition.
+    bool open = false;
     // "not" of a sequence has the sequence as its left-hand side, which must never match.
     bool negated = false;
     // Attempts of other lengths under the same label. With a ##[1:3] b |-> c there are three
@@ -255,12 +275,12 @@ struct Model {
         auto it = inputs.find(name);
         return it == inputs.end() ? states.at(name) : it->second;
     }
-    // The first property of each kind, or null.
+    // The first property of each kind, or null. An open one reads all earlier samples.
     const Property *delayedAssumption() const {
         for (const auto &p : properties)
             if (p.kind == Property::Assume)
                 for (auto attempt : p.attempts())
-                    if (attempt->duration() > 0) return &p;
+                    if (attempt->open || attempt->duration() > 0) return &p;
         return nullptr;
     }
     const Property *disabled() const {

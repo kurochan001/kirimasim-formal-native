@@ -5,8 +5,8 @@
 #include "hierarchy.hpp"
 #include "memory.hpp"
 #include "place.hpp"
+#include "property.hpp"
 #include "range.hpp"
-#include "sequence.hpp"
 #include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
@@ -2315,11 +2315,49 @@ struct Reader {
     }
 
     static void collect(Conditions &all, const std::vector<frontend::Clause> &clauses, int origin) {
-        for (const auto &[before, ways] : clauses) {
-            collect(all, before.terms, origin);
-            for (const auto &way : ways)
+        for (const auto &clause : clauses) {
+            collect(all, clause.before.terms, origin);
+            for (const auto &way : clause.ways)
                 collect(all, way.terms, origin);
         }
+    }
+
+    static void collect(Conditions &all, const frontend::Automaton &sequence) {
+        const auto distances = sequence.distances();
+        for (std::size_t i = 0; i < distances.size(); ++i)
+            collect(all, sequence.states[i].terms, distances[i]);
+    }
+
+    // Whether some attempt matches the whole sequence at the current sample. Each state gets a
+    // value that depends on the previous sample, in the way of a register.
+    ExprId matchesNow(Conditions &all, const frontend::Automaton &sequence, const Property &p) {
+        const BitType bit{1, false};
+        const auto distances = sequence.distances();
+        const auto base = model.definitions.size();
+        auto name = [&](std::size_t i) { return "!" + p.id + "!" + std::to_string(base + i); };
+        auto any = [&](std::optional<ExprId> &some, ExprId id) {
+            some = some ? model.add(bit, Binary{Binary::Or, *some, id}) : id;
+        };
+        auto calm = [&](ExprId id, bool start) {
+            if (!p.disable) return id;
+            return both(id, model.add(bit, Calm{*p.disable, p.disableReadsState, start}));
+        };
+        std::vector<std::optional<ExprId>> before(distances.size());
+        for (std::size_t i = 0; i < distances.size(); ++i)
+            for (auto next : sequence.states[i].next)
+                any(before[next], model.add(bit, Since{model.add(bit, name(i)), 1, 1}));
+        std::optional<ExprId> result;
+        for (std::size_t i = 0; i < distances.size(); ++i) {
+            const auto &state = sequence.states[i];
+            std::optional<ExprId> here;
+            if (before[i]) here = calm(*before[i], false);
+            if (state.first) any(here, calm(model.add(bit, true), true));
+            const auto now = both(matched(all, state.terms, 0), here.value());
+            // Its conditions can read that many samples back.
+            model.definitions.emplace(name(i), model.add(bit, Since{now, 0, distances[i]}));
+            if (state.last) any(result, model.add(bit, name(i)));
+        }
+        return result.value();
     }
 
     ExprId conditionOf(Conditions &all, const frontend::SequenceTerm &term) {
@@ -2331,6 +2369,10 @@ struct Reader {
             return known->second;
         };
         const auto id = read(*term.expression);
+        Place place(term.expression->sourceRange);
+        require(!term.counted || !model.readsUnknown(id),
+                "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
+                "declared range");
         if (!term.item) return id;
         return model.add({1, false}, Binary{Binary::Equal, id, read(*term.item)});
     }
@@ -2378,7 +2420,9 @@ struct Reader {
     Sequence checks(Conditions &all, const std::vector<frontend::Clause> &clauses) {
         const BitType bit{1, false};
         Sequence result;
-        for (const auto &[before, ways] : clauses) {
+        for (const auto &clause : clauses) {
+            if (clause.open) continue;
+            const auto &[before, ways] = std::tie(clause.before, clause.ways);
             if (before.end < 0 && ways.size() == 1) {
                 for (const auto &term : ways.front().terms)
                     result.push_back({term.offset, conditionOf(all, term)});
@@ -2485,11 +2529,49 @@ struct Reader {
         auto negation = body->as_if<UnaryAssertionExpr>();
         auto b = body->as_if<BinaryAssertionExpr>();
         const bool next = b && b->op == BinaryAssertionOperator::NonOverlappedImplication;
-        if (kind == Property::Cover) {
+        // What has no upper bound: the antecedent of all checks in "rhs", the sequence of a cover,
+        // or sequences that must never match.
+        std::optional<frontend::Automaton> open;
+        int first = 0; // Samples that every attempt has behind it at the end of "open".
+        std::vector<frontend::Automaton> never;
+        auto addNever = [&](const std::vector<frontend::Clause> &clauses, auto change) {
+            for (const auto &clause : clauses)
+                if (clause.open) {
+                    Place place(clause.place);
+                    never.push_back(change(failure(clause)));
+                    require(never.back().matches(), "no number of samples can break this "
+                                                    "property, so it needs an upper bound");
+                    collect(conditions, never.back());
+                }
+        };
+        if (kind == Property::Cover && frontend::isOpen(*body)) {
+            open = frontend::openCover(*body, clock);
+            collect(conditions, *open);
+            rhs.emplace_back();
+        } else if (kind == Property::Cover) {
             rhs = sequencesOf(conditions, frontend::cover(*body, clock));
+        } else if ((next || (b && b->op == BinaryAssertionOperator::OverlappedImplication)) &&
+                   frontend::isOpen(b->left)) {
+            open = frontend::openSequence(b->left, clock, next);
+            const auto clauses = frontend::property(b->right, clock);
+            collect(conditions, *open);
+            const auto distances = open->distances();
+            first = frontend::maxSamples;
+            for (std::size_t i = 0; i < distances.size(); ++i)
+                if (open->states[i].last) first = std::min(first, distances[i]);
+            collect(conditions, clauses, first + next);
+            addNever(clauses, [&](const auto &rest) {
+                return frontend::follow(*open, {next, next}, rest);
+            });
+            rhs = {checks(conditions, clauses)};
+            for (auto &check : rhs.front())
+                check.offset += next;
         } else if (next || (b && b->op == BinaryAssertionOperator::OverlappedImplication)) {
             const auto ways = frontend::sequence(b->left, clock, next);
             const auto clauses = frontend::property(b->right, clock);
+            addNever(clauses, [&](const auto &rest) {
+                return frontend::follow(frontend::automaton(ways), {next, next}, rest);
+            });
             const auto [first, last] = std::ranges::minmax(
                 ways | std::views::transform([](const auto &way) { return way.end; }));
             collect(conditions, clauses, first + next);
@@ -2501,30 +2583,42 @@ struct Reader {
                     "property spans more than 256 samples");
             rhs = {std::move(due)};
         } else if (negation && negation->op == UnaryAssertionOperator::Not &&
-                   frontend::isSequence(negation->expr)) {
+                   frontend::isSequence(negation->expr) && !frontend::isOpen(negation->expr)) {
             lhs = sequencesOf(conditions, frontend::sequence(negation->expr, clock));
             rhs = {{{0, model.add({1, false}, false)}}};
             result.negated = true;
         } else {
             const auto clauses = frontend::property(*body, clock);
+            addNever(clauses, std::identity{});
             collect(conditions, clauses, 0);
             rhs = {checks(conditions, clauses)};
         }
         result.lhs = lhs.front();
         result.rhs = rhs.front();
-        int duration = 0;
+        int duration = open || !never.empty();
         std::vector<Property> others;
         for (const auto &left : lhs)
             for (const auto &right : rhs) {
                 others.push_back(result);
                 others.back().lhs = left;
                 others.back().rhs = right;
-                duration = std::max(duration, others.back().duration());
+                if (!right.empty()) duration = std::max(duration, others.back().duration());
             }
         // An explicit condition replaces the default of the enclosing scope.
         auto disable = condition ? condition : scope.getCompilation().getDefaultDisable(scope);
         if (disable) result.disable = disableOf(*disable, kind, duration);
         result.disableReadsState = result.disable && model.readsState(*result.disable);
+        if (open) {
+            result.open = true;
+            (kind == Property::Cover ? result.rhs : result.lhs) =
+                {{first, matchesNow(conditions, *open, result)}};
+        }
+        for (const auto &sequence : never) {
+            others.push_back(result);
+            others.back().open = true;
+            others.back().lhs.clear();
+            others.back().rhs = {{0, negated(matchesNow(conditions, sequence, result))}};
+        }
         for (auto &other : others | std::views::drop(1)) {
             other.disable = result.disable;
             other.disableReadsState = result.disableReadsState;

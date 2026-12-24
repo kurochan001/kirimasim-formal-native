@@ -17,6 +17,8 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
     Uses uses;
     enum Mark { Unseen, Active, Done };
     std::vector<Mark> marks(expressions.size());
+    // The value at an earlier sample can depend on itself.
+    std::vector<ExprId> earlier;
     auto visit = [&](auto &self, ExprId id) -> void {
         auto &mark = marks.at(id);
         if (mark == Done) return;
@@ -37,7 +39,10 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
             ++uses.reads;
             uses.unknown = true;
         }
-        eachOperand(expressions.at(id), [&](ExprId operand) { self(self, operand); });
+        if (auto since = std::get_if<Since>(&value); since && since->back)
+            earlier.push_back(since->operand);
+        else
+            eachOperand(expressions.at(id), [&](ExprId operand) { self(self, operand); });
         mark = Done;
     };
     if (root)
@@ -45,6 +50,11 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
     else
         for (const auto &[name, id] : definitions)
             visit(visit, id);
+    while (!earlier.empty()) {
+        const auto id = earlier.back();
+        earlier.pop_back();
+        visit(visit, id);
+    }
     return uses;
 }
 } // namespace

@@ -318,6 +318,14 @@ A property becomes a list of [clauses](../src/property.cpp). Each has a conditio
 
 A [new test](../tests/properties.py) builds random properties and works out for every input history whether each attempt holds, has failed or is still open, with the rules of the standard. All 800 designs with 4,800 assertions agreed (seeds 1401 to 1404), and kirimasim 0.7.1 replayed failures of another 60 designs (seed 1405). All 39 kinds of deliberate errors were detected. A property is limited to 256 cases, which `iff` and `or` between long properties can exceed.
 
+**Sequences without an upper bound, 2026-12-24.** Sequences can use `##[1:$]`, `[*0:$]`, `[->2]` and `[=2]`, and properties `until`, `until_with` and `always` at any place. Bounded checks accept them in antecedents, consequents, covers and assumptions.
+
+A sequence with an upper bound still becomes a list of all its matches. The others become [automata](../src/automaton.cpp) with states that each take one sample. A state holds if its conditions do and some attempt came there from the sample before, so all attempts share the states, and each sample adds terms of the same size. This answers whether *some* attempt matches, which is what an antecedent, a cover and `not` ask. In a consequent *every* attempt must match. There the reader builds a second automaton that follows all states one attempt can be in at once, and ends where none is left. The property then says that this automaton never matches. `p until q` becomes such an automaton as well.
+
+Some properties have no counterexample with an end, such as `req |-> ##[1:$] ack`, `s_until` and `s_eventually`. A bounded check would always pass, so they are rejected. The proofs reject open sequences too, because a step would have to start with attempts from before its first sample. A repetition such as `b[->1]` asks for `b` and for its opposite. In simulation X is neither, so the checker rejects a `b` that can read outside a vector there.
+
+A [new test](../tests/unbounded.py) works out for all input histories where each match can end. In 360 random designs, 2,562 goals agree, 2,095 of them with a failure or hit. It also compares each form with the same one with a large number instead of `$`, on 720 designs with resets, conditions on registers and unknown bits. This showed the difference for X above during development. The tests found all 52 deliberate errors in the new code.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

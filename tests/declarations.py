@@ -325,7 +325,7 @@ def rejected(exe):
           "only @(posedge clk) is supported")
     fails("default clocking cb @(posedge clk); input a; endclocking" + goal,
           "a clocking block cannot have signals")
-    fails("sequence s; a ##[1:$] b; endsequence p: cover property (@(posedge clk) s);",
+    fails("sequence s; a ##[1:300] b; endsequence p: cover property (@(posedge clk) s);",
           "expected a delay or repetition count with an upper bound")
     fails("p: assert property (@(posedge clk) 1 |=> $past(d, 2) == d);",
           "$past requires 2 previous samples, but only 1 is certain here")

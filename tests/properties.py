@@ -196,7 +196,8 @@ def generated(exe, rng, sim, skipped):
             for label in bodies.keys() - earliest.keys():
                 if fails(bodies[label], h, canceled):
                     earliest[label] = n - 1
-        if len(earliest) == len(bodies):
+        # A rule can still contradict itself at a later sample.
+        if len(earliest) == len(bodies) and not rule:
             break
     with tempfile.TemporaryDirectory() as tmp:
         sv = Path(tmp) / "design.sv"
@@ -296,11 +297,7 @@ def rejected(exe):
         test(exe, "module m(input logic clk, a, b); logic q = 0; always_ff @(posedge clk) q <= a; "
                   f"p: {term}; endmodule", REJECTED, message=message)
     ranged = "expected a range with an upper bound up to 256"
-    fails("assert property (@(posedge clk) a |-> always q)", ranged)
-    fails("assert property (@(posedge clk) a |-> s_eventually q)", ranged)
-    fails("assert property (@(posedge clk) a |-> always [1:$] q)", ranged)
-    for word in ("until", "s_until", "until_with", "s_until_with"):
-        fails(f"assert property (@(posedge clk) a {word} b)", "unsupported temporal operator")
+    fails("assert property (@(posedge clk) a |-> always [1:300] q)", ranged)
     fails("assert property (@(posedge clk) accept_on (b) a |=> q)",
           "unsupported property expression")
     for text in ("not a", "a |-> b", "a |=> b", "(a |-> b) and q", "nexttime a", "always a",

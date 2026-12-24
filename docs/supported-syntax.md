@@ -158,11 +158,13 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 | `or`, `and`, `intersect`, `within`, `a throughout s`, `first_match(s)` with sequences | Yes | Counts toward the same limits |
 | `not p`, `p and q`, `p or q`, `p implies q`, `p iff q` | Yes | In `assert` and `assume` only, with any properties inside. Up to 256 cases for the whole property |
 | `if (a) p else q`, `case (d) 0: p; default: q; endcase` | Yes | The same. The condition is read at the start of the property |
-| `nexttime p`, `nexttime[2] p`, `always [1:3] p`, `eventually [1:3] p`, also with `s_` | Yes | The same. A range needs an upper bound, except for `always p` as the whole property |
+| `nexttime p`, `nexttime[2] p`, `always [1:3] p`, `eventually [1:3] p`, also with `s_` | Yes | The same |
+| `always p`, `always [2:$] p`, `p until a`, `p until_with a` | Yes | The same. `a` is a condition on one sample |
 | `s #-# p`, `s #=# p` | Yes | In a `cover`, `p` must be a sequence |
-| `strong(s)`, `weak(s)` | Yes | Both mean the same here, because the clock never stops and `s` has an upper bound |
-| `##[1:$]`, `a[*1:$]`, `a[->1]`, `a[=1]` | No | |
-| `until`, `s_eventually p`, `accept_on`, `reject_on` | No | |
+| `strong(s)`, `weak(s)` | Yes | Both mean the same here, because the clock never stops. `strong` needs an upper bound, except after `not` |
+| `##[1:$]`, `a[*0:$]`, `a[->2]`, `a[=2]`, also `##[+]`, `a[*]` and similar | Depends | In bounded checks. In a consequent only if something can break it, such as `a[*1:$] ##1 b`. Up to 256 states for each sequence. It needs one for each sample that it has to remember, and combinations such as `intersect` can need their product. In `a[->2]` and `a[=2]`, `a` cannot read with an index that may lie outside the declared range |
+| `s_until`, `s_eventually p`, `strong(##[1:$] a)`, `not always p` | No | Only a path without an end can break them |
+| `accept_on`, `reject_on` | No | |
 | `$past(q)`, `$rose`, `$fell`, `$stable`, `$changed` | Depends | Not nested, where a previous sample always exists |
 | `$past(q, 3)` | Depends | After as many samples, as in `1 ##3 1 \|-> …`. Not in immediate checks |
 | `sequence s(a); … endsequence`, `property p(a); … endproperty` | Yes | With arguments, a clock and `disable iff`. No variables, no recursion |
@@ -185,6 +187,7 @@ These rules apply to sequences that can match in several ways and to properties.
 | Consequent | One way is enough. The check fails at the first sample at which no way is left, so `req \|-> ##[1:3] ack` fails three samples after `req` |
 | Antecedent | Every way that matches asks for its own check of the consequent |
 | `cover` | The first way to match is the hit |
+| `not s` | The check fails at the first match of `s`, also if `s` has no upper bound |
 | Other properties | The check fails at the first sample at which the property is certain to be false, whatever follows |
 | `--antecedents` | Counts the antecedent of the outermost implication. It counts as reached once the last check of the consequent is within the bound |
 
@@ -194,6 +197,7 @@ These rules apply to the condition of a `disable iff`.
 |---|---|
 | Properties that end at the same sample | Any expression that reads inputs and registers |
 | `assert` and `cover` over several samples | An OR of terms that each read one input or one register. No `always_comb` signals. The register must take its next value in a single assignment |
+| Without an upper bound | The same as over several samples |
 | `assume` | Only if it ends within one sample |
 | `default disable iff` | Applies to concurrent properties without their own condition, not to immediate assertions |
 | `--antecedents` | Counts only antecedents whose check is not canceled |
@@ -208,6 +212,7 @@ These rules apply to the condition of a `disable iff`.
 | Vectors and memories | Yes | Yes | No, only one-bit signals and words |
 | `disable iff`, asynchronous reset | Yes | Yes | No |
 | Assumptions that reach a later sample | Yes | No | No |
+| Sequences without an upper bound, `until`, `always p` inside a property | Yes | No | No |
 | Length from the start of the antecedent to the consequent | Up to 256 samples | One length only. The consequent is due entirely at the same sample or entirely at the next one | One length only, the same sample or the next one |
 
 ## Rewriting what is rejected
@@ -239,9 +244,9 @@ The checker accepts every form in the right column.
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
-| `req \|-> ##[1:$] ack` | `expected a delay or repetition count with an upper bound …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
+| `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
+| `req \|-> s_eventually ack`, `busy s_until ack` | `only a path without an end can break this property …` | The same, or `busy until ack` for the part that a bounded check can break |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
-| `req \|-> p until ack` | `unsupported temporal operator` | A register that remembers the open request, and an assertion that reads it |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
 
