@@ -13,18 +13,16 @@ namespace {
 Property stepOf(const Model &model, const Property &p) {
     if (std::ranges::any_of(p.attempts(), &Property::open))
         p.reject("a proof requires assertions with an upper bound");
-    if (p.others.empty() && p.duration() == 0) return p;
-    if (!p.others.empty() || p.firstCheck() != 1 || p.duration() != 1)
-        p.reject("expected all assertion clauses due together at sample 0 or 1");
 
-    // Keep the smaller, memoryless step for 1'b1 |=> P when P only
-    // reads the current frame. The base still starts at sample 1. A disable
-    // condition also looks at the preceding frame.
-    if (!p.disable && p.lhs.size() == 1 && p.triggerOffset() == 0 && p.rhs.size() == 1 &&
-        !model.history(p.rhs.front().test)) {
-        auto trigger = std::get_if<bool>(&model.expressions.at(p.lhs.front().test).value);
-        if (trigger && *trigger) return {Property::Assert, p.id, {}, {{0, p.rhs.front().test}}};
-    }
+    // Keep the smaller, memoryless step for 1'b1 ##N P when P only reads the current
+    // frame. The base still starts at sample N. A disable condition also looks at the
+    // frames before.
+    auto always = [&](const TimedTest &part) {
+        return model.isConstant(part.test) && model.valueAtStart(part.test).value_or(0) != 0;
+    };
+    if (p.others.empty() && p.duration() && !p.disable && std::ranges::all_of(p.lhs, always) &&
+        p.rhs.size() == 1 && !model.history(p.rhs.front().test))
+        return {Property::Assert, p.id, {}, {{0, p.rhs.front().test}}};
     return p;
 }
 
@@ -41,8 +39,8 @@ class Step {
     // to a failure that repeats their values can be shortened, whatever the others do.
     const Cone &own;
     const Budget &budget;
-    // The step starts in an arbitrary state. A history-dependent check
-    // needs one legal predecessor before its K successful observations.
+    // The step starts in an arbitrary state. Checks that read earlier samples need that
+    // many legal predecessors before their K successful observations.
     const int first, end;
 
     z3::expr path(const Encoder &encoder, const Chosen &assumed) const {
@@ -166,8 +164,8 @@ KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels) {
     for (std::size_t i = 0; i < model.properties.size(); ++i)
         if (const auto &p = model.properties[i]; p.kind == Property::Assert) {
             plan.targets.push_back({i, stepOf(model, p)});
-            plan.firstSample = std::max(plan.firstSample, p.firstCheck());
-            plan.history = std::max(plan.history, plan.targets.back().step.firstCheck());
+            plan.firstSample = std::max(plan.firstSample, p.lastDue());
+            plan.history = std::max(plan.history, plan.targets.back().step.lastDue());
         }
     if (plan.targets.size() != labels.size())
         throw std::invalid_argument("expected an assert label");
@@ -188,8 +186,8 @@ KInduction kInduct(const Model &model, const KPlan &plan, int k, const Budget &b
     // exclude some states from which no path goes on.
     Facts facts;
     for (const auto &target : plan.targets)
-        if (target.step.duration() == 0) facts.push_back(&target.step);
-    result.paths = legalPaths(model, facts, budget);
+        if (target.step.lastDue() == 0) facts.push_back(&target.step);
+    result.paths = legalPaths(model, facts, plan.firstSample, budget);
     if (const int end = result.paths->firstIllegal; end >= 0) {
         result.paths.reset();
         result.depth = end + 1;

@@ -9,15 +9,16 @@ namespace native {
 namespace {
 z3::solver basicSolver(z3::context &ctx) { return z3::solver(ctx, z3::solver::simple()); }
 
-// Does a legal path from an initial state reach sample 1?
-bool starts(const Model &model, const Cone &legality, const Budget &budget) {
+// Does a legal path from an initial state reach the sample?
+bool reaches(const Model &model, const Cone &legality, int sample, const Budget &budget) {
     z3::context ctx;
     Encoder encoder(model, ctx, &legality);
     Queries queries(budget, basicSolver(ctx));
     encoder.initialize(queries.solver);
-    encoder.assume(queries.solver, 0);
-    encoder.transition(queries.solver, 0);
-    encoder.assume(queries.solver, 1);
+    for (int t = 0; t <= sample; ++t) {
+        if (t) encoder.transition(queries.solver, t - 1);
+        encoder.assume(queries.solver, t);
+    }
     const auto answer = queries.check();
     return answer && *answer == z3::sat;
 }
@@ -143,12 +144,13 @@ void follow(const Model &model, const Cone &legality, const Budget &budget, Lega
 }
 } // namespace
 
-LegalPaths legalPaths(const Model &model, const std::vector<const Property *> &facts,
+LegalPaths legalPaths(const Model &model, const std::vector<const Property *> &facts, int first,
                       const Budget &budget) {
     LegalPaths result;
     const auto legality = legalityOf(model);
-    // If no sample is legal, every one of them has a successor for no reason.
-    if (starts(model, legality, budget)) result.formula = continuation(model, facts, budget);
+    // If no such sample is legal, every one of them has a successor for no reason.
+    if (reaches(model, legality, first, budget))
+        result.formula = continuation(model, facts, budget);
     if (result.formula.empty()) follow(model, legality, budget, result);
     return result;
 }

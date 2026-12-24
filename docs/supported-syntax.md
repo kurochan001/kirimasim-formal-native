@@ -240,7 +240,7 @@ These rules apply to the condition of a `disable iff`.
 | `disable iff`, asynchronous reset | Yes | Yes | No |
 | Assumptions that reach a later sample | Yes | No | No |
 | Sequences without an upper bound, `until`, `always p` inside a property | Yes | No | No |
-| Length from the start of the antecedent to the consequent | Up to 256 samples | One length only. The consequent is due entirely at the same sample or entirely at the next one | One length only, the same sample or the next one |
+| Length from the start of the antecedent to the consequent | Up to 256 samples | Up to 256 samples | One length only, the same sample or the next one |
 
 ## Rewriting what is rejected
 

@@ -232,6 +232,7 @@ def main():
                "if (r) /*^*/i: cover ($past(a) == a); end")
     cancelled = "/*^*/c: cover property (@(posedge clk) disable iff (a) b);"
     far = "/*^*/f: assert property (@(posedge clk) a |-> ##2 b);"
+    endless = "/*^*/o: assert property (@(posedge clk) a |-> b until a);"
     for args, body, message in (
             (("--induct", "p", "m", "m.sv", "out"), delayed, same),
             (("--induct", "p", "m", "m.sv", "out"), cancelled,
@@ -241,8 +242,8 @@ def main():
             (("--induct", "i", "m", "m.sv", "out"), sampled,
              "induction requires a simple assertion or cover"),
             (("--k-induct", "p", "m", "2", "m.sv", "out"), delayed, same),
-            (("--k-induct", "f", "m", "2", "m.sv", "out"), far,
-             "expected all assertion clauses due together at sample 0 or 1"),
+            (("--k-induct", "o", "m", "2", "m.sv", "out"), endless,
+             "a proof requires assertions with an upper bound"),
             (("--find-invariant", "p", "m", "m.sv", "out"), delayed, same)):
         text = late.format(body)
         line, column = place(text)

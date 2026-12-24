@@ -77,6 +77,9 @@ class Encoder {
     const std::set<std::string> &resetInputs() const { return pulsing; }
     // The input visits its other level and returns between samples t - 1 and t.
     z3::expr pulse(const std::string &input, int t) const;
+    // An attempt that starts at sample 0 fails, on a path that is legal up to that check.
+    // The path has to reach sample "lastDue" of the assertion.
+    z3::expr failsFrom(const Property &property) const;
     Trace trace(const z3::model &solution, int end) const;
     std::vector<Pulse> pulses(const z3::model &solution, int end) const;
     std::vector<UnknownRead> unknownReads(const z3::model &solution, int end) const;

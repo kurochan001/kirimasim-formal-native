@@ -93,7 +93,7 @@ INVARIANT_FOUND
 | `closure` | Does it still hold after one step from a state where it holds? | Both count up, or neither changes |
 | `exclusion` | Is a failure impossible where it holds? | If `a` and `b` are equal, so are their top bits |
 
-Each check looks at one step at most. Still, no number of steps from an initial state can break the condition, so together they prove the assertion for every sample.
+Each check looks at one step at most, or at as many as the assertion spans. Still, no number of steps from an initial state can break the condition, so together they prove the assertion for every sample.
 
 ## 3. Prove it by k-induction
 
@@ -167,6 +167,6 @@ This confirms the solver only. It does not check the translation from SystemVeri
 | `STEP_SAT` again and again | The step starts in unreachable states | Add an assertion that excludes the first state of the `frames` |
 | `INCONSISTENT` | The assumptions contradict the design at some sample | Find the assumption that breaks at sample `first_illegal` |
 | `invalid or unsupported: induction requires same-cycle assumptions` | An assumption uses `\|=>` or `##N` | Restrict it to one sample and keep earlier values in a register |
-| `invalid or unsupported: expected all assertion clauses due together …` | The consequent is due two or more samples later or at different samples | Add a register that remembers the state in between and use `\|->` or `\|=>` |
+| `invalid or unsupported: a proof requires assertions with an upper bound` | The assertion uses `##[1:$]`, `[->1]` or `until` | Give the delay an upper bound, such as `##[1:8]`, or add a register that remembers the state in between |
 
 [Q26](faq.md#q26-why-can-a-step_sat-path-fail-to-reproduce-after-reset) and [Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports) have detailed examples. The [reference](reference.md) lists the meaning of every entry.

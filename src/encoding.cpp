@@ -528,6 +528,29 @@ z3::expr_vector constantsOf(const z3::expr &formula) {
     return result;
 }
 
+z3::expr Encoder::failsFrom(const Property &property) const {
+    // Attempts and their checks can end at different samples.
+    std::map<int, z3::expr> failures;
+    for (auto p : property.attempts())
+        for (const auto &step : p->rhs) {
+            const int due = p->triggerOffset() + step.offset;
+            auto one = *p;
+            one.others.clear();
+            one.rhs = {step};
+            auto [entry, added] = failures.try_emplace(due, goal(one, due));
+            if (!added) entry->second = entry->second || goal(one, due);
+        }
+    auto result = ctx.bool_val(false);
+    auto legal = ctx.bool_val(true);
+    int t = 0;
+    for (const auto &[due, failure] : failures) {
+        for (; t < due; ++t)
+            legal = legal && formula(ctx, [&](auto &solver) { assume(solver, t + 1); });
+        result = result || (legal && failure);
+    }
+    return result;
+}
+
 z3::expr Encoder::goal(const Property &p, int t) const {
     auto term = holds(p, t);
     return p.kind == Property::Assert ? !term : term;

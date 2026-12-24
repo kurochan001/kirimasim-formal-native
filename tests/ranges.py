@@ -374,16 +374,6 @@ def rejected(exe):
           "disable iff across samples requires an OR of terms")
     fails("assert property (@(posedge clk) a ##[1:2] a |-> $past(b, 2) == b)",
           "$past requires 2 previous samples, but only 1 is certain here")
-    for term in ("a ##[1:2] b |-> q", "a |-> ##[1:2] b", "(a or b) |-> q"):
-        with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "design.sv"
-            source.write_text("module m(input logic clk, a, b); logic q = 0; always_ff "
-                              "@(posedge clk) q <= a; p: assert property (@(posedge clk) "
-                              f"{term}); endmodule")
-            r = subprocess.run([exe, "--k-induct", "p", "m", "1", source, Path(tmp) / "out"],
-                               capture_output=True, text=True, timeout=60)
-            check(r.returncode == REJECTED and "expected all assertion clauses due together at "
-                  "sample 0 or 1" in r.stderr, (term, r))
 
 
 def main():

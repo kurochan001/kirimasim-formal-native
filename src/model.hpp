@@ -193,6 +193,14 @@ struct Property {
         return result;
     }
 
+    // The first sample from which every attempt that started in time has all of its checks.
+    int lastDue() const {
+        int result = duration();
+        for (const auto &other : others)
+            result = std::max(result, other.duration());
+        return result;
+    }
+
     // The property itself and the others.
     std::vector<const Property *> attempts() const {
         std::vector<const Property *> result{this};

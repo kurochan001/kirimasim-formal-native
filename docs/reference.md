@@ -136,9 +136,9 @@ The `schema` is `kirimasim-formal/k-induction/1`.
 | Entry | Meaning |
 |---|---|
 | `k` | The argument K |
-| `first_sample` | The first sample that is checked, 0 or 1 |
+| `first_sample` | The first sample that is checked. It is D if the longest assertion spans D+1 samples |
 | `simple_path` | Always `true`. Paths that visit a state twice are excluded |
-| `step_history_samples` | 1 if the step also reads one earlier sample |
+| `step_history_samples` | How many earlier samples the step also reads, 0 if every assertion looks at one sample |
 | `target`, `checks` | Name and results for a single label |
 | `targets[].id`, `targets[].checks` | Name and results of each assertion for several labels |
 | `checks.base` | The check from the initial states. `status` and `checked_samples`, with `sample` and `frames` for `SAT` |

@@ -59,8 +59,8 @@ struct KTarget {
 // them at K observations, so a single UNSAT step shows nothing by itself.
 struct KPlan {
     std::vector<KTarget> targets;
-    // The first sample at which every target is due, and the samples of history
-    // that the step needs before its first observation.
+    // The first sample from which all checks of every target are due, and the samples of
+    // history that the step needs before its first observation.
     int firstSample = 0, history = 0;
 };
 struct KInduction {

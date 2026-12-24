@@ -136,9 +136,9 @@
 | 項目 | 意味 |
 |---|---|
 | `k` | 引数の K |
-| `first_sample` | 最初に検査するサンプル。0 か 1 |
+| `first_sample` | 最初に検査するサンプル。最も長いアサーションが D+1 サンプルに及ぶなら D |
 | `simple_path` | いつも `true`。同じ状態を 2 回通る経路を除く |
-| `step_history_samples` | 帰納段階が前のサンプルも使うとき 1 |
+| `step_history_samples` | 帰納段階が前のサンプルをいくつ使うか。どのアサーションも 1 つのサンプルだけを調べるなら 0 |
 | `target`、`checks` | ラベルが 1 つのときの名前と結果 |
 | `targets[].id`、`targets[].checks` | ラベルが複数のときの、アサーションごとの名前と結果 |
 | `checks.base` | 初期状態から始まる検査。`status` と `checked_samples`、`SAT` なら `sample` と `frames` |

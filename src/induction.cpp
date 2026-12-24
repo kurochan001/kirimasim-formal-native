@@ -181,16 +181,14 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
         solver.add(!encoder.eval(predicate, 1));
     });
     for (const auto *target : targets) {
-        const int end = target->duration();
+        const int end = target->lastDue();
         result.exclusions.push_back(check(end, [&](auto &solver) {
             solver.add(holds);
             encoder.startAnywhere(solver);
             encoder.assume(solver, 0);
-            if (end) {
-                encoder.transition(solver, 0);
-                encoder.assume(solver, 1);
-            }
-            solver.add(encoder.goal(*target, end));
+            for (int t = 0; t < end; ++t)
+                encoder.transition(solver, t);
+            solver.add(encoder.failsFrom(*target));
         }));
     }
     return result;
@@ -202,7 +200,7 @@ CheckedCandidate checkCandidate(const Model &model, const Candidate &candidate,
     result.checks = induct(model, {&candidate.target}, candidate.predicate, budget);
     if (!result.checks.allUnsat()) return result;
     const Property fact{Property::Assert, "", {}, {{0, candidate.predicate}}};
-    result.paths = legalPaths(model, {&fact}, budget);
+    result.paths = legalPaths(model, {&fact}, 0, budget);
     const int end = result.paths->firstIllegal;
     if (end < 0) return result;
 

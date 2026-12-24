@@ -112,6 +112,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-relations COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/relations.py"
     $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-long-proofs COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/long_proofs.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-k-resets COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_resets.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-k-together COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/k_together.py"

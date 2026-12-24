@@ -23,7 +23,7 @@ struct LegalPaths {
     bool endless() const { return !formula.empty() || loopStart >= 0; }
 };
 
-// The facts are proven checks of one sample. Some may hold only from sample 1 on.
-LegalPaths legalPaths(const Model &model, const std::vector<const Property *> &facts,
+// The facts are proven checks of one sample. They hold at every legal sample from "first" on.
+LegalPaths legalPaths(const Model &model, const std::vector<const Property *> &facts, int first,
                       const Budget &budget);
 } // namespace native

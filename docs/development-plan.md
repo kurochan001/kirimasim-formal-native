@@ -364,6 +364,10 @@ The rule admits fewer paths than before. On 400 generated designs without histor
 
 The [replay tool](../tools/replay.py) had refused a base failure at sample 0 when another label in the same report needed a preceding sample. It now accepts it.
 
+**Assertions over several samples, 2026-12-24.** `--k-induct` and `--find-invariant` now accept every assertion with an upper bound, also one with checks at several samples such as `req |-> ##[1:3] ack`. If the longest assertion spans D+1 samples, the step of k-induction starts with D frames of history, and its first K+1 states differ. The argument above still holds, because the failing check reads nothing before the last D+1 frames. In the search for invariants a state is bad if an attempt that starts there fails on some legal path. The inputs of the later samples are extra inputs of that question. No history registers are needed, and an invariant still speaks about one state.
+
+[A search of every path](../tests/long_proofs.py) of random machines knows the first failure of each assertion or that there is none. All verdicts matched on 1,307 machines (seeds 1801 to 1805, 250 each, and 60 of seed 1806 with yices as a second solver). `--k-induct` gave 775 `ALL_UNSAT`, 247 `BASE_FAILED` and 285 `STEP_SAT`. `--find-invariant` proved 992 and found the failures of the other 315, of which 62 come after the first bounded search. The test also checks that the machine can take each of the 492 reported steps and that every invariant with clauses, 682 in all, closes under the transitions and excludes every failure. The checker declined 3 more machines because a property exceeds the limit of 256 cases or alternatives. Of 44 deliberate errors 37 were detected. The other 7 change no verdict. They only lose speed or repeat a condition that another check covers.
+
 Extend the one step of P4a to k steps, and report the base case and the inductive step separately. Add the constraint that all states on a path are distinct. A counterexample found only in the inductive step is not classified as a violation. The completion criteria are those of P4 in the shared specification.
 
 ### P5 IC3/PDR and unbounded verdicts

@@ -72,7 +72,7 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
         found.base = search(model, depth, budget);
         return found.base.allUnsat();
     };
-    if (!examine(8)) {
+    if (!examine(std::max(8, plan.firstSample + 1))) {
         // The proof does not depend on the length of the prefix.
         const int depth = shorten(model, found.base);
         if (!depth) return found;
@@ -135,7 +135,7 @@ FoundInvariant findInvariant(Model &model, const KPlan &plan, const Budget &budg
         std::vector<const Property *> known;
         for (const auto &fact : facts)
             known.push_back(&fact);
-        found.paths = legalPaths(model, known, budget);
+        found.paths = legalPaths(model, known, 0, budget);
         if (const int end = found.paths->firstIllegal; end >= 0) {
             // The proof is empty from this sample on. Report only the contradiction.
             found.paths.reset();

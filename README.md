@@ -204,7 +204,7 @@ build/kirimasim-formal-native --k-induct ap_safe guard 2 ../kirimasim-formal-tes
 cat out-k/k-induction.json
 ```
 
-In `k-induction.json`, `checks.base` checks K observations from the initialized design starting at `first_sample` (0 or 1). The independent `checks.step` starts in an arbitrary state and looks for K successful observations followed by a failure. No state may repeat on this path up to the first frame that the failing check reads.
+In `k-induction.json`, `checks.base` checks K observations from the initialized design starting at `first_sample`, the first sample at which every assertion can have finished an attempt. The independent `checks.step` starts in an arbitrary state and looks for K successful observations followed by a failure. No state may repeat on this path up to the first frame that the failing check reads.
 
 An assertion is often true but not inductive by itself. Add the assertions that support it, as for the handbook's FIFO here. The base then checks all of them. The step assumes all of them at the K successful observations and looks for a failure of each one in turn.
 
@@ -214,7 +214,7 @@ build/kirimasim-formal-native --k-induct ap_flags --k-induct ap_count fifo_forma
 
 With several labels, `targets` holds the `id` and `checks` of each assertion in place of `target` and `checks`. An `UNSAT` step relies on the other assertions, so only `ALL_UNSAT` for the whole report counts. The assertion with a `SAT` step is the one to strengthen or support.
 
-The registers and memory words that the failing assertion depends on define a state, together with those of every assumption that shares a signal with it. Inputs, reset pulses, values read outside a memory and unrelated registers do not. For a check that uses history, `step_history_samples` is 1. The step trace then has K+2 frames, starting with one frame of history, and only its last frame may repeat a state. For `1'b1 |=> P` with a current-frame P, the step needs no history unless the assertion has a `disable iff` condition. `reset_pulses` and `unknown_reads` list the pulses and the reads outside a memory that a path needs.
+The registers and memory words that the failing assertion depends on define a state, together with those of every assumption that shares a signal with it. Inputs, reset pulses, values read outside a memory and unrelated registers do not. If the longest assertion spans D+1 samples, `step_history_samples` is D. The step trace then has D+K+1 frames, starting with D frames of history, and no state may repeat in its first K+1. For `1'b1 ##N P` with a current-frame P, the step needs no history unless the assertion has a `disable iff` condition. `reset_pulses` and `unknown_reads` list the pulses and the reads outside a memory that a path needs.
 
 | Result | Exit code | Meaning |
 | --- | --- | --- |

@@ -144,6 +144,11 @@ def first_of(body):
     return Seq(f"(first_match({body.text}))", body.shortest, compute, body.unbounded)
 
 
+# Texts of parts that can never match, such as "x intersect y[->2]". The simulator rejects them
+# even if the whole sequence can match without them.
+hopeless = set()
+
+
 def combined(rng, position, deep):
     one, two = sequence(rng, position, deep - 1), sequence(rng, position, deep - 1)
     kind = rng.choice(["or", "or", "and", "intersect", "throughout", "within"])
@@ -171,8 +176,11 @@ def combined(rng, position, deep):
             return {e for e in two.ends(h, s, maybe)
                     if any(a <= e for start in range(s, e + 2)
                            for a in one.ends(h, start, maybe))}
-    return Seq(f"({one.text} {kind} {two.text})", shortest, compute,
-               one.unbounded or two.unbounded)
+    result = Seq(f"({one.text} {kind} {two.text})", shortest, compute,
+                 one.unbounded or two.unbounded)
+    if not possible(result):
+        hopeless.add(result.text)
+    return result
 
 
 def possible(node):
@@ -347,7 +355,7 @@ def generated(exe, rng, sim, skipped):
                                       for n in range(len(h))), (text, goal))
     # The simulator lacks $past of a wire and rejects sequences whose lengths cannot fit.
     replayed = [name for name in sorted(earliest)
-                if not any(word in source([name], rule) for word in ("$past", "within"))]
+                if not any(word in source([name], rule) for word in ("$past", "within", *hopeless))]
     if sim and replayed:
         name = rng.choice(replayed)
         run_replay(exe, source([name], rule).replace(

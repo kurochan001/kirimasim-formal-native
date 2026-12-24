@@ -93,7 +93,7 @@ INVARIANT_FOUND
 | `closure` | 成り立つ状態から 1 回進んでも成り立つか | 2 つとも 1 増えるか、2 つとも変わらない |
 | `exclusion` | 成り立つ状態で、違反は起こらないか | `a` と `b` が同じなら、最上位ビットも同じ |
 
-3 つとも、調べるのは 1 遷移だけです。それでも、初期状態から何回進んでも条件は崩れないので、すべてのサンプルについての証明になります。
+3 つとも、調べるのは 1 遷移か、アサーションが及ぶサンプルの分だけです。それでも、初期状態から何回進んでも条件は崩れないので、すべてのサンプルについての証明になります。
 
 ## 3. k 帰納法で示す
 
@@ -167,6 +167,6 @@ initiation.smt2 unsat
 | `STEP_SAT` が続く | 到達しない状態から始まっている | `frames` の最初の状態を除くアサーションを加える |
 | `INCONSISTENT` | 仮定が、どこかのサンプルで設計と矛盾する | `first_illegal` のサンプルで、どの仮定が破れるかを調べる |
 | `invalid or unsupported: induction requires same-cycle assumptions` | 仮定に `\|=>` や `##N` がある | 同じサンプルだけの仮定に書き換える。前のサンプルの値はレジスタに保存する |
-| `invalid or unsupported: expected all assertion clauses due together …` | 後件が 2 サンプル以上先か、複数のサンプルに分かれている | 途中の状態を覚えるレジスタを加え、`\|->` か `\|=>` で書く |
+| `invalid or unsupported: a proof requires assertions with an upper bound` | アサーションに `##[1:$]`、`[->1]`、`until` がある | `##[1:8]` のように上限を付けるか、途中の状態を覚えるレジスタを加える |
 
 読み方の詳しい例は、[Q26](faq.ja.md#q26-step_sat-の経路を再生しても失敗しないのはなぜですか)、[Q29](faq.ja.md#q29---find-invariant-が報告する不変条件はどう読みますか) にあります。すべての項目の意味は[リファレンス](reference.ja.md)を参照してください。
