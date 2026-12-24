@@ -115,9 +115,10 @@ class Dependencies {
             }
             eachOperand(expr, [&](ExprId operand) { self(self, operand); });
         };
-        for (const auto *sequence : {&p.lhs, &p.rhs})
-            for (const auto &step : *sequence)
-                visit(visit, step.test);
+        for (auto attempt : p.attempts())
+            for (const auto *sequence : {&attempt->lhs, &attempt->rhs})
+                for (const auto &step : *sequence)
+                    visit(visit, step.test);
         if (p.disable) visit(visit, *p.disable);
         while (!open.empty()) {
             const auto signal = open.back();

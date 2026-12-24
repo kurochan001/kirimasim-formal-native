@@ -1881,17 +1881,81 @@ struct Reader {
         model.properties.back().position = position(block.sourceRange.start());
     }
 
-    Sequence tests(const AssertionExpr &expr, int delay, int origin) {
-        Sequence result;
-        auto clock = [this](const TimingControl &control) { clockOf(control); };
-        for (const auto &part : frontend::sequence(expr, delay, clock)) {
-            require(origin + part.start + part.count <= 256,
+    std::vector<frontend::Alternative> alternatives(const AssertionExpr &expr) const {
+        return frontend::sequence(expr, [this](const TimingControl &tc) { clockOf(tc); });
+    }
+
+    // Read the terms of each alternative, "delay" samples after the end of what precedes
+    // them. At least "origin" samples lie before that end. A term that several alternatives
+    // share is read once, with the history that it has in all of them.
+    std::vector<Sequence> tests(const std::vector<frontend::Alternative> &alternatives, int delay,
+                                int origin, int latest) {
+        std::map<const Expression *, int> history;
+        for (const auto &one : alternatives)
+            for (const auto &term : one) {
+                const int before = origin + delay + term.offset;
+                auto known = history.try_emplace(term.expression, before).first;
+                known->second = std::min(known->second, before);
+            }
+        std::map<const Expression *, ExprId> read;
+        std::vector<Sequence> result;
+        for (const auto &one : alternatives) {
+            require(latest + delay + one.back().offset < 256,
                     "property spans more than 256 samples");
-            auto id = expression(*part.expression, origin + part.start);
-            for (int i = 0; i < part.count; ++i)
-                result.push_back({part.start + i, id});
+            auto &sequence = result.emplace_back();
+            for (const auto &term : one) {
+                if (!read.contains(term.expression))
+                    read.emplace(term.expression,
+                                 expression(*term.expression, history.at(term.expression)));
+                sequence.push_back({delay + term.offset, read.at(term.expression)});
+            }
         }
         return result;
+    }
+
+    // One list of checks for a consequent that can match in several ways. It has failed at
+    // the first sample at which each way has broken a term, so at each sample some way must
+    // have all of its terms so far.
+    Sequence consequent(const std::vector<Sequence> &ways) {
+        if (ways.size() == 1) return ways.front();
+        std::set<int> samples;
+        for (const auto &way : ways)
+            for (const auto &term : way)
+                samples.insert(term.offset);
+        const BitType bit{1, false};
+        std::map<std::pair<ExprId, int>, ExprId> earlier;
+        auto before = [&](auto &self, ExprId id, int count) -> ExprId {
+            if (count == 0) return id;
+            auto [it, added] = earlier.try_emplace({id, count});
+            if (added) {
+                const auto next = self(self, id, count - 1);
+                earlier[{id, count}] = model.add(bit, Unary{Unary::Past, next});
+            }
+            return earlier.at({id, count});
+        };
+        Sequence result;
+        for (int now : samples) {
+            std::optional<ExprId> some;
+            bool open = false;
+            for (const auto &way : ways) {
+                std::optional<ExprId> all;
+                for (const auto &term : way) {
+                    if (term.offset > now) break;
+                    const auto past = before(before, truth(term.test), now - term.offset);
+                    all = all ? both(*all, past) : past;
+                }
+                open = open || !all;
+                if (all) some = some ? model.add(bit, Binary{Binary::Or, *some, *all}) : *all;
+            }
+            if (!open) result.push_back({now, *some});
+        }
+        return result;
+    }
+
+    // A condition of more than one bit holds if some bit is set.
+    ExprId truth(ExprId id) {
+        if (model.expressions.at(id).type.width == 1) return id;
+        return model.add({1, false}, Unary{Unary::ReduceOr, id});
     }
 
     std::optional<ExprId> disableOf(const Expression &e, Property::Kind kind, int duration) {
@@ -1954,20 +2018,51 @@ struct Reader {
         }
         Property result{kind, id, {}, {}};
         result.position = position(block.sourceRange.start());
-        if (auto b = body->as_if<BinaryAssertionExpr>()) {
-            bool next = b->op == BinaryAssertionOperator::NonOverlappedImplication;
-            require(kind != Property::Cover &&
-                        (next || b->op == BinaryAssertionOperator::OverlappedImplication),
-                    "unsupported temporal operator");
-            result.lhs = tests(b->left, 0, 0);
-            result.rhs = tests(b->right, next ? 1 : 0, result.lhs.back().offset);
+        auto spans = [](const std::vector<Sequence> &ways, int first, int last) {
+            for (const auto &way : ways) {
+                first = std::min(first, way.back().offset);
+                last = std::max(last, way.back().offset);
+            }
+            return std::pair(first, last);
+        };
+        std::vector<Sequence> lhs(1), rhs;
+        auto negation = body->as_if<UnaryAssertionExpr>();
+        auto b = body->as_if<BinaryAssertionExpr>();
+        const bool next = b && b->op == BinaryAssertionOperator::NonOverlappedImplication;
+        if (next || (b && b->op == BinaryAssertionOperator::OverlappedImplication)) {
+            require(kind != Property::Cover, "unsupported temporal operator");
+            lhs = tests(alternatives(b->left), 0, 0, 0);
+            const auto [first, last] = spans(lhs, 256, 0);
+            rhs = {consequent(tests(alternatives(b->right), next ? 1 : 0, first, last))};
+        } else if (negation && negation->op == UnaryAssertionOperator::Not) {
+            require(kind != Property::Cover, "unsupported temporal operator");
+            lhs = tests(alternatives(negation->expr), 0, 0, 0);
+            rhs = {{{0, model.add({1, false}, false)}}};
+            result.negated = true;
         } else {
-            result.rhs = tests(*body, 0, 0);
+            rhs = tests(alternatives(*body), 0, 0, 0);
+            if (kind != Property::Cover) rhs = {consequent(rhs)};
         }
+        result.lhs = lhs.front();
+        result.rhs = rhs.front();
+        int duration = 0;
+        std::vector<Property> others;
+        for (const auto &left : lhs)
+            for (const auto &right : rhs) {
+                others.push_back(result);
+                others.back().lhs = left;
+                others.back().rhs = right;
+                duration = std::max(duration, others.back().duration());
+            }
         // An explicit condition replaces the default of the enclosing scope.
         auto disable = condition ? condition : scope.getCompilation().getDefaultDisable(scope);
-        if (disable) result.disable = disableOf(*disable, kind, result.duration());
+        if (disable) result.disable = disableOf(*disable, kind, duration);
         result.disableReadsState = result.disable && model.readsState(*result.disable);
+        for (auto &other : others | std::views::drop(1)) {
+            other.disable = result.disable;
+            other.disableReadsState = result.disableReadsState;
+            result.others.push_back(std::move(other));
+        }
         model.properties.push_back(std::move(result));
     }
 

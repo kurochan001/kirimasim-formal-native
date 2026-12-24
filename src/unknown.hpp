@@ -19,6 +19,9 @@ class Known {
 
     bool readsUnknown(ExprId id);
     z3::expr holds(ExprId id, int t, bool value);
+    // The same questions for attempts of one length.
+    z3::expr assumption(const Property &property, int t);
+    z3::expr attempt(const Property &property, int t, bool antecedent);
 
   public:
     Known(const Model &model, const Encoder &encoder, z3::context &ctx)

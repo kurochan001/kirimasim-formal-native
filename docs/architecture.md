@@ -56,7 +56,7 @@ The proofs ask questions of their own. Most of them need only a part of the desi
 | [main.cpp](../src/main.cpp) | Arguments, order of the work, exit code |
 | [frontend.cpp](../src/frontend.cpp) | Builds the `Model` from the slang tree. Most rejections are decided here |
 | [hierarchy.cpp](../src/hierarchy.cpp) | Instances, port connections, `generate`, names relative to the top |
-| [sequence.cpp](../src/sequence.cpp) | Expands `##N` and `[*M]` into conditions with sample numbers |
+| [sequence.cpp](../src/sequence.cpp) | Expands sequences into all their ways to match, each a list of conditions with sample numbers |
 | [memory.cpp](../src/memory.cpp) | Turns memory accesses into a selection and an update of each word |
 | [bits.cpp](../src/bits.cpp) | Keeps the value of each bit of a combinational signal while its assignments are read |
 | [place.cpp](../src/place.cpp) | Remembers the place in the source that is being read, for the message of a rejection |

@@ -142,8 +142,12 @@
 |---|---|---|
 | 名前付きの `assert`、`assume`、`cover property` | 可 | モジュール直下に置き、`@(posedge clk)` を書くか既定のクロックを使う |
 | `a \|-> b`、`a \|=> b` | 可 | `assert` と `assume` だけ |
-| `##2`、`a[*3]` | 可 | 固定の回数だけ。前件と後件は各 256 条件まで、全体で 256 サンプルまで |
-| `##[1:3]`、`[*1:3]`、`[->1]`、`throughout`、`until`、`s_eventually`、`not` | 不可 | |
+| `##2`、`a[*3]`、`(a ##1 b)[*2]` | 可 | 前件と後件は各 256 条件まで、全体で 256 サンプルまで |
+| `##[1:3]`、`a[*1:3]` | 可 | 上限が要る。反復は 1 回から。一致の仕方は、前件と後件で各 256 通りまで |
+| シーケンスどうしの `or`、`and`、`intersect`、`within`、`a throughout s` | 可 | 同じ上限に数える |
+| `not s` | 条件付き | `assert` と `assume` のプロパティ全体で、`s` がシーケンスのとき |
+| `##[1:$]`、`a[*0:2]`、`a[->1]`、`a[=1]`、`first_match` | 不可 | |
+| `until`、`s_eventually`、`nexttime`、`implies`、`iff`、`if`、プロパティどうしの演算 | 不可 | |
 | `$past(q)`、`$rose`、`$fell`、`$stable`、`$changed` | 条件付き | 入れ子は不可。前のサンプルが必ずある位置で使う |
 | `$past(q, 3)` | 条件付き | `1 ##3 1 \|-> …` のように、その数のサンプルの後で使う。即時の検査では不可 |
 | `sequence s(a); … endsequence`、`property p(a); … endproperty` | 可 | 引数、クロック、`disable iff` も書ける。変数と再帰は不可 |
@@ -158,6 +162,15 @@
 `$rose` と `$fell` は最下位ビットを、`$stable` と `$changed` は値全体を比べます。即時の検査で `$past` を使うときは、`if (past_valid)` のように、初期値からサンプル 0 で偽と分かる条件の中に置きます。
 
 `assert` と `assume` は、それぞれの条件を必要なサンプルで調べます。`cover` は、列全体が一致したサンプルで到達とします。
+
+何通りかの仕方で一致するシーケンスには、次の規則があります。
+
+| 位置 | 規則 |
+|---|---|
+| 後件 | 1 通りでも一致すればよい。どの仕方でも一致できなくなった最初のサンプルで失敗する。`req \|-> ##[1:3] ack` なら `req` の 3 サンプル後 |
+| 前件 | 一致した仕方ごとに、後件を調べる |
+| `cover` | 最初に一致したサンプルで到達とする |
+| `--antecedents` | 後件の最も長い仕方が範囲内で終わるとき、前件に到達したと数える |
 
 `disable iff` の条件には、次の規則があります。
 
@@ -179,7 +192,7 @@
 | ベクターとメモリー | 可 | 可 | 不可（信号もワードも 1 ビットだけ） |
 | `disable iff`、非同期リセット | 可 | 可 | 不可 |
 | 後のサンプルに及ぶ仮定 | 可 | 不可 | 不可 |
-| 前件の始まりから後件までの長さ | 256 サンプルまで | 後件の条件がすべて同じサンプルか、すべて次のサンプル | 同じサンプルか、次のサンプル |
+| 前件の始まりから後件までの長さ | 256 サンプルまで | 1 通りだけ。後件の条件がすべて同じサンプルか、すべて次のサンプル | 1 通りだけで、同じサンプルか、次のサンプル |
 
 ## 拒否されたときの書き換え方
 
@@ -210,7 +223,8 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
-| `req \|-> ##[1:3] ack` | `expected a fixed delay …` | 待った時間を数えるレジスタを加え、上限を調べる |
+| `req \|-> ##[1:$] ack` | `expected a delay or repetition count with an upper bound …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
+| `a[*0:1] ##1 b` | `empty sequence is not supported` | `b or (a ##1 b)` |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `disable iff (rst && en)` | `disable iff across samples requires …` | `rst` だけにするか、`rst \|\| flush` のような論理和にする |
 

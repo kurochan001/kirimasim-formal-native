@@ -91,7 +91,10 @@ class BoundShortcut {
     // No first hit can follow k hit-free samples (k = 1..4). Frame zero
     // supplies the history for a delayed assertion ending at frame one.
     bool staysClear(const Group &group) {
-        auto late = [](const Target *target) { return target->p.duration() > 1; };
+        auto late = [](const Target *target) {
+            return std::ranges::any_of(target->p.attempts(),
+                                       [](auto attempt) { return attempt->duration() > 1; });
+        };
         if (std::ranges::any_of(group.open, late)) return false;
         Encoder encoder(model, ctx, &group.cone);
         Queries queries(first);
@@ -236,8 +239,12 @@ class Search {
     bool checkGoals(Group &group, int t) {
         for (auto target : std::vector(group.open)) {
             auto &finding = result.findings[target->index];
-            auto due =
-                mode == SearchMode::Antecedents ? target->p.duration() : target->p.firstCheck();
+            auto due = target->p.firstDue();
+            if (mode == SearchMode::Antecedents) {
+                due = target->p.duration();
+                for (auto attempt : target->p.attempts())
+                    due = std::min(due, attempt->duration());
+            }
             auto reached = t < due ? false : reaches(group, *target, t);
             if (reached) {
                 finding.checkedSamples = t + 1;

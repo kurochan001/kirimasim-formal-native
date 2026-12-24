@@ -2,6 +2,7 @@
 #pragma once
 
 #include "budget.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -156,12 +157,33 @@ struct Property {
     bool disableReadsState = false;
     // "file:line:column" of the label, for messages.
     std::string position = {};
+    // "not" of a sequence has the sequence as its left-hand side, which must never match.
+    bool negated = false;
+    // Attempts of other lengths under the same label. With a ##[1:3] b |-> c there are three
+    // ways to reach the check, and with a cover each of them is a hit.
+    std::vector<Property> others = {};
+
+    // The first sample at which some attempt has a check.
+    int firstDue() const {
+        int result = firstCheck();
+        for (const auto &other : others)
+            result = std::min(result, other.firstCheck());
+        return result;
+    }
+
+    // The property itself and the others.
+    std::vector<const Property *> attempts() const {
+        std::vector<const Property *> result{this};
+        for (const auto &other : others)
+            result.push_back(&other);
+        return result;
+    }
 
     [[noreturn]] void reject(const std::string &message) const {
         throw std::invalid_argument(message + " (" + position + ")");
     }
 
-    bool hasAntecedent() const { return kind == Assert && !lhs.empty(); }
+    bool hasAntecedent() const { return kind == Assert && !lhs.empty() && !negated; }
     int triggerOffset() const { return lhs.empty() ? 0 : lhs.back().offset; }
     int duration() const { return triggerOffset() + rhs.back().offset; }
     int firstCheck() const {
@@ -223,7 +245,9 @@ struct Model {
     // The first property of each kind, or null.
     const Property *delayedAssumption() const {
         for (const auto &p : properties)
-            if (p.kind == Property::Assume && p.duration() > 0) return &p;
+            if (p.kind == Property::Assume)
+                for (auto attempt : p.attempts())
+                    if (attempt->duration() > 0) return &p;
         return nullptr;
     }
     const Property *disabled() const {

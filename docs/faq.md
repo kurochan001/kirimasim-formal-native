@@ -168,7 +168,7 @@ Look for any other `invalid or unsupported: …` in the [rewrites of the list of
 
 ### Q15. SystemVerilog that other tools accept is rejected. Why?
 
-The checker accepts only constructs that it is known to translate correctly. If it skipped the rest silently, it would report behavior as safe that it never checked. The [list of supported syntax](supported-syntax.md) gives the conditions, with [rewrites](supported-syntax.md#rewriting-what-is-rejected) for common cases. For example, give each assertion a label and count a wait of variable length with a register. If you simplify the circuit or the constraints for the check, the results apply only to that model.
+The checker accepts only constructs that it is known to translate correctly. If it skipped the rest silently, it would report behavior as safe that it never checked. The [list of supported syntax](supported-syntax.md) gives the conditions, with [rewrites](supported-syntax.md#rewriting-what-is-rejected) for common cases. For example, give each assertion a label and give each wait an upper bound. If you simplify the circuit or the constraints for the check, the results apply only to that model.
 
 ### Q16. If the result is `INCONCLUSIVE`, will a greater depth fix it?
 
@@ -215,6 +215,8 @@ The checker prefers a witness that is the same whatever these reads return. If n
 ### Q25. How much depth does `req |-> ##2 ack[*2]` need?
 
 A request at sample 0 requires `ack` at samples 2 and 3. A low `ack` at sample 2 already fails at depth 3. Use depth 4 to observe both samples. The earliest hit of `cover property (@(posedge clk) req ##2 ack[*2]);` is at sample 3.
+
+With a range, the check stays open until its last chance. `req |-> ##[1:3] ack` fails only after `ack` was low at samples 1, 2 and 3, so it needs depth 4 as well. At a smaller depth `BOUNDED_SAFE` says nothing about a late `ack`.
 
 ### Q26. Why can a `STEP_SAT` path fail to reproduce after reset?
 
