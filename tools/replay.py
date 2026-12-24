@@ -151,12 +151,17 @@ def read_witness(path, target, deposits):
     # Simulation reads X where the two-state model chose a value for the witness.
     unknown = goal.get("unknown_reads", [])
     require(isinstance(unknown, list) and all(
-        isinstance(read, dict) and read.keys() == {"memory", "sample"}
-        and isinstance(read["memory"], str) and re.fullmatch(PATH, read["memory"])
+        isinstance(read, dict) and read.keys() in ({"memory", "sample"}, {"literal", "sample"})
+        and all(isinstance(read[key], str) and read[key] for key in read if key != "sample")
+        and re.fullmatch(PATH, read.get("memory", "m"))
         and type(read["sample"]) is int and 0 <= read["sample"] < len(rows)
         for read in unknown), "invalid unknown reads")
-    require(not unknown, "the witness needs a value from outside a declared range: " + ", ".join(
-        f"{read['memory']} at sample {read['sample']}" for read in unknown))
+    needs = [f"{what}: " + ", ".join(f"{read[key]} at sample {read['sample']}"
+                                     for read in unknown if key in read)
+             for key, what in (("memory", "a value from outside a declared range"),
+                               ("literal", "a value for an X literal"))
+             if any(key in read for read in unknown)]
+    require(not unknown, "the witness needs " + " and ".join(needs))
     pulses = goal.setdefault("reset_pulses", [])
     require(isinstance(pulses, list), "invalid reset pulses")
     for pulse in pulses:

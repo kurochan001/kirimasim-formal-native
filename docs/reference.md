@@ -173,7 +173,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 |---|---|
 | `name`, `width`, `signed` | A name that the design does not use, made from the label, and the type |
 | `label` | The assumption or assertion that needs the register |
-| `next` | The value after each clock edge as a SystemVerilog expression. It is missing if the expression would be very long, reads outside a declared range or needs the new value of a register |
+| `next` | The value after each clock edge as a SystemVerilog expression. It is missing if the expression would be very long, reads an X literal or outside a declared range, or needs the new value of a register |
 | `reset` | A condition that clears the register at once, also between two edges |
 
 ## Shared entries
@@ -188,6 +188,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | A wider value | A binary string of exactly that width, starting with the leftmost declared bit |
 | `reset_pulses[].input`, `.before_sample` | An asynchronous reset, or an input of the `disable iff` of an assumption over several samples, that changed for a moment between samples, and the sample after it |
 | `unknown_reads[].memory`, `.sample` | A read outside the declared range of a memory or a vector that the evidence needs. `memory` holds the name of either |
+| `unknown_reads[].literal`, `.sample` | A literal with X bits whose value the evidence needs. `literal` holds its file, line and column, as in `arbiter.sv:12:20`. An entry has either `memory` or `literal` |
 
 ### Reasons
 

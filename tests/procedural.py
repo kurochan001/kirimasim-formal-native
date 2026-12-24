@@ -812,7 +812,8 @@ def rejected(exe):
     fails(function("case (v) 4'b1?00: return 1; default: return 0; endcase",
                    "localparam logic [3:0] K = f(4'd8); assign y = K;"), "explicit X/Z literal")
     fails(function("case (v) inside 4'b1x00: return 1; default: return 1'bx & 1'b0; endcase",
-                   "localparam logic [3:0] K = f(4'd8); assign y = K;"), "explicit X/Z literal")
+                   "localparam logic [3:0] K = f(4'd8); assign y = K;"),
+          "a constant cannot call a function with an X/Z literal: f")
 
     # In combinational logic a task is no reason to run a block again, and neither is the
     # body of a function in always @*.

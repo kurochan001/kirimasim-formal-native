@@ -350,14 +350,19 @@ def rejected(exe):
     fails("logic [3:0] t; initial t <= 0;" + tail, "expected a blocking assignment without delay")
     fails("logic [3:0] t, u; initial begin t = u; end always @(posedge clk) u <= d;" + tail,
           "read before blocking assignment: u")
-    fails("logic [3:0] t; initial t = 4'bx;" + tail, "X/Z")
+    fails("logic [3:0] t; initial t = 4'bz;" + tail, "X/Z")
+    fails("logic [3:0] t; initial t = 4'b1x00;" + tail,
+          "an initial block can only assign constants: t")
+    fails("bit [3:0] t; initial t = 4'bx;" + tail, "an initial block can only assign constants: t")
     fails("logic t; initial t = 0; always_comb t = a;" + goal,
           "expected an uninitialized combinational destination: t")
     fails("logic t; initial t = 0;" + goal, "undriven state bit: t")
     fails("logic [3:0] t; integer i = 0; initial begin $display(\"%d\", i++); t = 0; end" + tail,
           "unsupported call of $display")
     fails("logic t; always_comb begin t = a; $finish; end" + goal, "unsupported call of $finish")
-    fails("logic t [2] = '{1'b0, 1'bx}; always_ff @(posedge clk) t[a] <= b;" + goal, "X/Z")
+    fails("logic t [2] = '{1'b0, 1'bx}; always_ff @(posedge clk) t[a] <= b;" + goal,
+          "constant initializer required")
+    fails("bit t = 1'bx; always_ff @(posedge clk) t <= b;" + goal, "constant initializer required")
 
 
 def main():

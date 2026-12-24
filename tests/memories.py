@@ -316,7 +316,7 @@ def directed(exe):
         "logic q [0:1] = '{0,x}; always @(posedge clk) q[x] <= x;",
         "logic q []; always @(posedge clk) q[x] <= x;",
         "logic q [16384:0]; always @(posedge clk) q[x] <= x;",
-        "logic q [0:1]; always @(posedge clk) q[x] <= q[1'bx];",
+        "logic q [0:1]; always @(posedge clk) q[x] <= q[1'bz];",
         "logic q [2:3]; always @(posedge clk) q[x] <= 1; always @(posedge clk) q[2] <= 1;",
         "logic q [2:3]; always @(posedge clk) begin q[3] <= 1; q[2] <= q[x]; end",
         "wire q [0:1]; assign q[1] = x; wire r = q[x];",

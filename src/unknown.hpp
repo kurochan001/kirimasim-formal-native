@@ -8,8 +8,9 @@
 
 namespace native {
 // Conditions under which a path is the same for every value read outside a
-// memory. They follow X propagation: a known 0 decides an AND and a known
-// condition selects one side of a mux. All other operators need every operand.
+// memory and for every X literal. They follow X propagation: a known 0 decides an
+// AND and a known condition selects one side of a mux. All other operators need
+// every operand.
 class Known {
     const Model &model;
     const Encoder &encoder;
@@ -34,6 +35,8 @@ class Known {
     z3::expr assumptions(int t);
     // The goal is hit at sample t for a known reason.
     z3::expr goal(const Property &property, int t, bool antecedent);
+    // All of this for the path that ends with the goal.
+    z3::expr path(const Property &property, int t, bool antecedent);
 };
 
 // The reads whose value a path needs. The event is what the path shows in

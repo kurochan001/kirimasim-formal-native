@@ -244,7 +244,8 @@ def generated(exe, rng, sim):
         for h in histories:
             for label in results(h) - earliest.keys():
                 earliest[label] = n - 1
-        if len(earliest) == 4:
+        # Assumptions can contradict each other later, so follow them to the end.
+        if len(earliest) == 4 and not restrict:
             break
     code = 1 if earliest.keys() & {"p", "n"} else 0 if "c" in earliest else 4
     try:
