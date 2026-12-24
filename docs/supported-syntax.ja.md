@@ -51,7 +51,8 @@
 | `q[i]` | 条件付き | `i` の型のすべての値が、宣言した範囲に収まる場合に可 |
 | `===`、`!==`、`$isunknown`、`$countbits`、`{<<{a}}` | 不可 | |
 | `1'bx`、`'z` などの X と Z | 不可 | 例外は、上のように任意の値に一致させる場合と、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
-| `function`、`task` | 不可 | |
+| `function` の呼び出し `f(a)` | 可 | 読めるのは引数、関数内の変数、定数だけ。どの経路でも値を返すこと。引数は `input` に限り、再帰は不可 |
+| `task` | 不可 | |
 | `clk` を値として読む | 不可 | |
 
 ## 組合せ論理
@@ -63,14 +64,14 @@
 | `if`、`case`、`for` | 可 | `case` は最初に一致した項目を選ぶ |
 | `casez`、`casex`、`case (a) inside` | 可 | 項目の `?` と Z は、0 と 1 のどちらにも一致する。X も同じ扱いになるのは `casex` と `inside` だけで、`casez` では拒否する |
 | `unique`、`unique0`、`priority` | 可 | 付いていないものとして扱う。違反は検査しない。値の決まらない経路は、付いていてもラッチとみなす |
-| `y += a;`、`y <<= 1;`、`y++;` | 可 | `always_comb` の中で、独立した文として使う。それより前に `y` の値が決まっていること |
+| `y += a;`、`y <<= 1;`、`y++;` | 可 | 独立した文として使う。それより前に `y` の値が決まっていること |
+| ブロック内の `logic t;`、`automatic logic t = a;` | 可 | どの経路でも、`t` を読む前に代入すること。`trace` には出ない |
 | `y[0] = a;`、`y[3:1] = b;`、`assign y[0] = a;` | 可 | 1 つのビットを駆動できるのは 1 か所だけ。別々のビットなら、別々の `assign` やブロックで駆動できる。1 つのベクトルに、レジスタのビットと組合せ論理のビットは混ぜられない |
 | 変数 `i` を使う `y[i] = a;` | 可 | `always_comb` の中に限る。`i` のどの値も `y` の範囲に入ること。`i` がループ変数の場合も含めて、ほかの場所で `y` を駆動しないこと |
 | 代入先の連接 `{c, s} = …;`、`assign {c, q[1:0]} = …;` | 可 | 右辺を先に読む。同じビットは 1 回だけ書ける。添字は定数に限る |
-| 値が決まらない経路（ラッチ）、`always_latch` | 不可 | 先に既定値を代入する |
+| 値が決まらない経路（ラッチ）、`always_latch` | 不可 | 先に既定値を代入する。10 ビットまでの選択式の値を、定数の項目ですべて挙げた `case` には、`default` がなくてもよい |
 | 代入より前に、同じブロックの出力を読む | 不可 | |
 | 組合せループ | 不可 | `y[1]` が `y[0]` に依存する形は、別々の `assign` で駆動する場合と、1 つのブロックの中だけで完結する場合に使える。ブロックの外を通って同じベクトルの別のビットに戻る経路は、ループとみなす |
-| ブロック内の変数宣言 | 不可 | |
 
 検査器は、すべての信号が落ち着いた後の値を使います。2 つのブロックが互いの出力を読み、どちらも先に既定値を代入する回路では、シミュレーターの値が落ち着かないことがあります。最終的な値が同じでも、途中の変化が相手のブロックを起こし続けるためです。
 
@@ -84,9 +85,11 @@
 | すべてのビットに駆動元があること | 必須 | 1 ビットでも残ると拒否する。別々のプロセスで駆動するビットは重ねられない |
 | `if`、`case`、`begin … end` | 可 | |
 | `casez`、`casex`、`case (a) inside`、`unique`、`priority` | 可 | 組合せ論理と同じ |
-| `for` | 可 | 開始値、条件、更新が定数で決まれば展開する。合計 65,536 回まで |
+| `for`、`break`、`continue` | 可 | 開始値、条件、更新が定数で決まれば展開する。合計 65,536 回まで |
+| ループ内の `if (i == 0) … else q[i] <= q[i-1];` | 可 | `if`、`case`、`? :` の分岐がループ変数だけで決まれば、選ばれた側だけを読む |
+| ブロック内の `logic t;` と `t = …;` | 可 | 組合せ論理と同じ。ブロッキング代入の代入先は、この変数だけ |
 | ループ変数 | 可 | ループの中でもモジュールでも宣言できる。ループの外では読めず、`trace` にも出ない |
-| `while`、ブロック内の変数宣言、`#1`、`$display` | 不可 | |
+| `while`、`repeat`、`foreach`、`#1`、`$display` | 不可 | |
 
 ## 非同期リセット
 
@@ -198,7 +201,8 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `mem <= '{default: 0};` | `expected a scalar or one packed dimension` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
-| ブロック内の `logic [3:0] t;` | `unsupported sequential statement` | ブロックの外で `wire [3:0] t = …;` |
+| 信号 `b` を読む関数 | `a function may use only its arguments …: b` | `b` を引数で渡す |
+| `while (…)`、`repeat (4)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `$past(q, 2)` | `unsupported arguments of $past` | `q_d <= q;` を加え、`$past(q_d)` を使う |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |

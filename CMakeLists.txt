@@ -128,6 +128,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-operators COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/operators.py"
     $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-procedural COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/procedural.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-positions COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/positions.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-cones COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/cones.py"

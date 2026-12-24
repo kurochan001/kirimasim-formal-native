@@ -133,6 +133,16 @@ def main():
             ("  logic q;\n  always_comb /*^*/if (a) q = b;",
              "incomplete combinational assignment to q"),
             ("  wire v = a;\n  wire /*^*/w = !w;", "combinational cycle"),
+            # Functions and variables of a block. The place is inside, not at the call.
+            ("  function logic f(input logic v);\n    return v ^ /*^*/b;\n  endfunction\n"
+             "  wire w = f(a);",
+             "a function may use only its arguments and its own variables: b"),
+            ("  function logic /*^*/f(input logic v);\n    if (v) return 1;\n  endfunction\n"
+             "  wire w = f(a);", "a path of the function gives no value: f"),
+            ("  logic q;\n  always_ff @(posedge clk) begin\n    logic t;\n    if (a) t = b;\n"
+             "    q <= /*^*/t;\n  end", "read before blocking assignment: t"),
+            ("  logic q;\n  always_ff @(posedge clk) begin\n    static logic /*^*/t = 0;\n"
+             "    q <= t;\n  end", "expected an automatic variable with an initializer"),
             ("  wire [2:0] c;\n  assign c[0] = a;\n  assign /*^*/c[1] = c[2];\n"
              "  assign c[2] = c[1] ^ c[0];", "combinational cycle"),
             # The address of this memory shows the cycle while the read is still handled.

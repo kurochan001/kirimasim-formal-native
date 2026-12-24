@@ -347,8 +347,6 @@ def rejected(exe):
     fails("assign y = $isunknown(a);", "unsupported call of $isunknown")
     fails("assign y = $countbits(a, 1'b1);", "unsupported call of $countbits")
     fails("assign y = $past(a);", "sampled functions require a previous sample")
-    fails("function logic f(input logic v); return v; endfunction assign y = f(a[0]);",
-          "unsupported")
     fails("always_comb case (a) 4'b1?00: y = 1; default: y = 0; endcase", "X/Z bits in a constant")
     fails("always_comb casez (a) 4'b1x00: y = 1; default: y = 0; endcase",
           "X bits in an item of casez")

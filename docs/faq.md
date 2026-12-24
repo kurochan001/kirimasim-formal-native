@@ -186,7 +186,7 @@ Parts of a vector work too. A register block can start with `rdata = 32'h0;` and
 
 ### Q19. What if several `case` items match?
 
-Ordinary `case` selects the first match and uses `default` only if none match. `casez`, `casex` and `case … inside` follow the same order. `unique` and `priority` change nothing, and the checker does not report their violations. To check that at most one item can match, write an assertion. In combinational blocks provide a default value with a preceding assignment or a `default` branch.
+Ordinary `case` selects the first match and uses `default` only if none match. `casez`, `casex` and `case … inside` follow the same order. `unique` and `priority` change nothing, and the checker does not report their violations. To check that at most one item can match, write an assertion. In combinational blocks provide a default value with a preceding assignment or a `default` branch, unless constant items cover every value.
 
 ### Q20. How do I tell which instance of the same assertion failed?
 

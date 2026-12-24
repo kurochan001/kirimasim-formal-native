@@ -51,7 +51,8 @@ Widths and signs follow the types and conversions that slang determines.
 | `q[i]` | Depends | Yes if every value of the type of `i` lies in the declared range |
 | `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
 | X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
-| `function`, `task` | No | |
+| `f(a)` with a `function` | Yes | It may read only its arguments, its own variables and constants, and every path must give a value. `input` arguments only, no recursion |
+| `task` | No | |
 | Reading `clk` as a value | No | |
 
 ## Combinational logic
@@ -63,14 +64,14 @@ Widths and signs follow the types and conversions that slang determines.
 | `if`, `case`, `for` | Yes | A `case` takes the first matching item |
 | `casez`, `casex`, `case (a) inside` | Yes | `?` and Z in an item match either value. X does so only with `casex` and `inside`, and `casez` rejects it |
 | `unique`, `unique0`, `priority` | Yes | Treated as if the word were absent. Violations are not checked, and a path without a value is still a latch |
-| `y += a;`, `y <<= 1;`, `y++;` | Yes | In `always_comb`, as a statement of its own. `y` must have a value before it |
+| `y += a;`, `y <<= 1;`, `y++;` | Yes | As a statement of its own. `y` must have a value before it |
+| `logic t;`, `automatic logic t = a;` in a block | Yes | Every path must assign `t` before it is read. `t` does not appear in `trace` |
 | `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector |
 | `y[i] = a;` with a variable `i` | Yes | In `always_comb` only. Every value of `i` must be an index of `y`. No other process may drive `y`, also if `i` is a loop variable |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice, and an index must be constant |
-| A path that leaves a value open (a latch), `always_latch` | No | Assign a default first |
+| A path that leaves a value open (a latch), `always_latch` | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
 | Reading an output of a block before assigning it there | No | |
 | Combinational loops | No | `y[1]` may depend on `y[0]` if separate `assign` statements drive them, or within one block. A path that leaves a block and returns to another bit of the same vector counts as a loop |
-| Variables declared in a block | No | |
 
 The checker uses the values after all signals have settled. A simulator can fail to settle where two blocks read each other's outputs and first assign a default. Each run then wakes the other block, although the values stay the same in the end.
 
@@ -84,9 +85,11 @@ The checker uses the values after all signals have settled. A simulator can fail
 | A driver for every bit | Required | One bit without a driver is rejected. Separate processes must drive different bits |
 | `if`, `case`, `begin … end` | Yes | |
 | `casez`, `casex`, `case (a) inside`, `unique`, `priority` | Yes | As in combinational logic |
-| `for` | Yes | Unrolled if the start, condition and step are constant, up to 65,536 iterations in total |
+| `for`, `break`, `continue` | Yes | Unrolled if the start, condition and step are constant, up to 65,536 iterations in total |
+| `if (i == 0) … else q[i] <= q[i-1];` in a loop | Yes | If loop variables alone decide an `if`, a `case` or a `? :`, only the chosen branch is read |
+| `logic t;` in a block, `t = …;` | Yes | As in combinational logic. Blocking assignments may write only such variables |
 | Loop variables | Yes | Declared in the loop or in the module. They cannot be read outside and are not in `trace` |
-| `while`, variables declared in a block, `#1`, `$display` | No | |
+| `while`, `repeat`, `foreach`, `#1`, `$display` | No | |
 
 ## Asynchronous reset
 
@@ -198,7 +201,8 @@ The checker accepts every form in the right column.
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `mem <= '{default: 0};` | `expected a scalar or one packed dimension` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
-| `logic [3:0] t;` inside a block | `unsupported sequential statement` | `wire [3:0] t = …;` outside the block |
+| A function that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument |
+| `while (…)`, `repeat (4)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
 | `$past(q, 2)` | `unsupported arguments of $past` | Add `q_d <= q;` and use `$past(q_d)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
