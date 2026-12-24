@@ -123,7 +123,7 @@ def main():
         "always_ff @(posedge clk) casez(x) 1'bx:q<=x; default:q<=!x; endcase",
         "always_comb unique case(x) 1:q=x; endcase",
         "always_comb case(x) 1:q=x; endcase",
-        "parameter real A = 0.5; always_ff @(posedge clk) q<=x;",
+        "parameter real A = 0.5; always_ff @(posedge clk) q <= x && A > 0;",
         "always_ff @(posedge clk) q <= $clog2(x);",
         "always_ff @(posedge clk) q <= x; a: assert property (@(posedge clk) x) else $fatal;",
         'always_ff @(posedge clk) q <= x; a: assert property (@(posedge clk) x) else $error("%b", x);',

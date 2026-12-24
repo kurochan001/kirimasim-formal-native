@@ -4,6 +4,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 
 namespace native {
 namespace {
@@ -92,6 +94,18 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     if (const auto &[name, rising] = model.clock; name != "clk" || !rising)
         out << R"(,"clock":{"name":")" << name << R"(","edge":")"
             << (rising ? "posedge" : "negedge") << R"("})";
+    // The declared ranges of arrays among the inputs, from the left.
+    if (!model.inputArrays.empty()) {
+        out << R"(,"arrays":{)";
+        std::string_view next;
+        for (const auto &[name, ranges] : model.inputArrays) {
+            out << std::exchange(next, ",") << '"' << name << R"(":[)";
+            for (std::string_view comma; const auto &[left, right] : ranges)
+                out << std::exchange(comma, ",") << '[' << left << ',' << right << ']';
+            out << ']';
+        }
+        out << '}';
+    }
     out << R"(,"signals":{)";
     bool first = true;
     for (const auto *group : {&model.inputs, &model.states}) {

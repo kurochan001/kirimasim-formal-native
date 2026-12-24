@@ -520,12 +520,14 @@ def rejected(exe):
 
     vector = "logic [3:0] q; "
     every = "must drive every bit or none of q"
+    unread = "read of undriven bits of q"
     several = "multiple combinational drivers for q"
     early = "read before blocking assignment: q"
     incomplete = "incomplete combinational assignment to q"
-    fails(vector + "assign q[0] = a;", every)
-    fails("wire [3:0] q; assign q[3:1] = 3'd0;", every)
-    fails(vector + "always_comb q[2:0] = 3'd0;", every)
+    fails(vector + "assign q[0] = a; wire r = q[1];", unread)
+    fails("wire [3:0] q; assign q[3:1] = 3'd0; wire r = ^q;", unread)
+    fails(vector + "always_comb q[2:0] = 3'd0; wire r = q[x];", unread)
+    fails(vector + "assign q[2:0] = 3'd0; assign q[3] = q[3];", "combinational cycle")
     fails(vector + "assign q[0] = a; always_ff @(posedge clk) q[3:1] <= 3'd0;", every)
     fails("logic [3:0] q = 4'd0; assign q[3:1] = 3'd0; assign q[0] = a;", "uninitialized")
     fails("wire [3:0] q = 4'd0; assign q[0] = a;", several)
@@ -558,15 +560,16 @@ def rejected(exe):
           "expected a constant index in a concatenation")
     fails(vector + "logic c; assign {c, q[x]} = 2'd0;",
           "slang rejected source")
-    fails(vector + "logic c; assign {c, q[2:0]} = 4'd0;", every)
+    fails(vector + "logic c; assign {c, q[2:0]} = 4'd0; wire r = q[3];", unread)
     fails(vector + "logic c; assign {c, q} = 5'd0; assign q[1] = a;", several)
-    fails(vector + "logic c; always_comb {c, q[2:0]} = {q, a};", every)
+    fails(vector + "logic c; always_comb {c, q[2:0]} = {q, a};",
+          "read of bits inside and outside this block: q")
     fails("logic q, c; always_comb {c, q} = {q, a};", early)
     fails("logic q; assign {a, q} = 2'd0;", "invalid combinational assignment target")
     fails("logic q; assign {clk, q} = 2'd0;", "invalid combinational assignment target")
     fails("wire q, c; assign {c, q} = {q, c};", "combinational cycle")
-    fails("logic [1:0] w [0:1]; always_comb w[0] = x;",
-          "combinational logic must drive every bit or none of w")
+    fails("logic [1:0] w [0:1]; always_comb w[0] = x; wire r = w[a][0];",
+          "read of undriven bits of w")
     fails("logic [6:4] q; always_comb begin q = 3'd0; q[x] = a; end",
           "selection outside declared range")
     # A block can give its bits values in between, so they must not cancel or reset anything.
@@ -579,7 +582,7 @@ def rejected(exe):
     fails(vector + "always_comb begin q[2:0] = 3'd0; q++; end", early)
     fails("logic [2:0] q; always_comb begin q[1:0] = 2'd0; if (a) q[2:1]--; end", early)
     fails(vector + "integer i; always_comb begin q = 4'd0; for (i = 0; i < 2; i = i + 1) "
-          "i[0] = 1'b1; end", "must drive every bit or none of i")
+          "i[0] = 1'b1; end", "expected an uninitialized loop variable: i")
 
 
 def main():

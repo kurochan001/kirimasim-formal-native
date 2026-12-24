@@ -28,7 +28,6 @@ class Hierarchy {
     std::map<const Symbol *, std::string> aliases;
 
     void findClock(const Scope &top);
-    bool isClock(const Symbol &symbol) const;
     void connect(const slang::ast::InstanceSymbol &child);
     void instances(const Symbol &symbol, const std::string &path);
     void collect(const Scope &scope, const std::string &path);
@@ -54,6 +53,8 @@ class Hierarchy {
     std::vector<std::pair<const Symbol *, const slang::ast::AssignmentExpression *>> connections;
 
     void read(const Scope &top);
+    // The clock itself and every signal that only passes it on.
+    bool isClock(const Symbol &symbol) const;
     bool contains(const Scope *scope) const { return paths.contains(scope); }
     std::string name(const Symbol &symbol) const;
     std::string label(const Symbol &symbol) const;

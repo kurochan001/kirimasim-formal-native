@@ -140,13 +140,16 @@ def main():
              "    for (i = 0; i < 4; i++) q[i] = a;\n  end\n"
              "  wire w = i == 4;", "loop variable read outside: i"),
             # Problems that only show after everything has been read.
-            ("  wire /*^*/w;", "undriven wire: w"),
+            ("  wire /*^*/w;\n  wire v = w;", "undriven signal: w"),
             ("  logic [1:0] /*^*/q;\n  always_ff @(posedge clk) q[1] <= a;",
              "undriven state bit: q"),
-            ("  logic [1:0] /*^*/q [0:1];\n  always_ff @(posedge clk) q[1] <= x;",
-             "undriven state bit: q[0]"),
-            ("  logic [1:0] /*^*/q;\n  assign q[1] = a;",
+            ("  logic [1:0] /*^*/q [0:1];\n  always_ff @(posedge clk) q[1] <= x;\n"
+             "  wire w = q[0][1];", "undriven signal: q[0]"),
+            ("  logic [1:0] q;\n  assign q[1] = a;\n"
+             "  always_ff @(posedge clk) /*^*/q[0] <= a;",
              "combinational logic must drive every bit or none of q"),
+            ("  logic [1:0] q;\n  assign q[1] = a;\n  wire w = /*^*/q[0];",
+             "read of undriven bits of q"),
             ("  logic [1:0] q;\n  assign q = x;\n  assign /*^*/q[0] = a;",
              "multiple combinational drivers for q"),
             ("  logic q;\n  always_ff @(posedge clk) q <= a;\n"
@@ -181,7 +184,7 @@ def main():
     text = "module m(input logic clk, a, inout wire /*^*/q);" + TAIL
     line, column = place(text)
     got = rejection(exe, {"m.sv": text})
-    check(got == f"invalid or unsupported: only simple ANSI ports (m.sv:{line}:{column})\n", got)
+    check(got == f"invalid or unsupported: only simple input and output ports (m.sv:{line}:{column})\n", got)
     # The design as a whole counts at the name of the module.
     text = "module /*^*/m(input logic clk, a);\nendmodule\n"
     check(rejection(exe, {"m.sv": text}) ==
@@ -201,14 +204,14 @@ def main():
     got = rejection(exe, {"m.sv": text})
     check(got == f"{message} (real.sv:101:{place(text)[1]})\n", got)
     # The main file keeps the name from the command line.
-    got = rejection(exe, {"m.sv": HEAD + "  wire w;" + TAIL}, main="./m.sv")
-    check(got == "invalid or unsupported: undriven wire: w (./m.sv:2:8)\n", got)
-    text = HEAD + "  wire w;" + TAIL
+    got = rejection(exe, {"m.sv": HEAD + "  wire w; wire v = w;" + TAIL}, main="./m.sv")
+    check(got == "invalid or unsupported: undriven signal: w (./m.sv:2:8)\n", got)
+    text = HEAD + "  wire w; wire v = w;" + TAIL
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp).resolve() / "deep.sv"
         path.write_text(text)
         got = rejection(exe, {}, "m", "3", path, "out")
-        check(got == f"invalid or unsupported: undriven wire: w ({path}:2:8)\n", got)
+        check(got == f"invalid or unsupported: undriven signal: w ({path}:2:8)\n", got)
 
     # A child instance counts where its module is written, a port where it is connected.
     child = "module c(input logic clk, d, output logic q);\n  assign q = {body};\nendmodule\n"
@@ -251,7 +254,7 @@ def main():
     # A wrong argument has no place in the source.
     for args, message in ((("--induct", "q", "m", "m.sv", "out"),
                            "expected an assert or cover label"),
-                          (("n", "3", "m.sv", "out"), "expected exactly one matching top")):
+                          (("n", "3", "m.sv", "out"), "expected a module with the name n")):
         got = rejection(exe, {"m.sv": HEAD + TAIL}, *args)
         check(got == f"invalid or unsupported: {message}\n", got)
     print("places of rejections in expressions, statements, declarations, properties, "

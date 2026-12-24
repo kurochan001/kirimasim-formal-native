@@ -280,7 +280,8 @@ def directed(exe):
         "logic q [0:1]; always @(posedge clk) q[x] <= q[64'h100000000];",
         "logic q [0:1]; always @(posedge clk) q[x] <= q[clk];",
         "logic q [0:1]; always @(posedge clk) q[x] <= q[-1];",
-        "logic q [0:1]; always @(posedge clk) q[0] <= x;",
+        "logic q [0:1]; always @(posedge clk) q[0] <= x; wire r = q[x];",
+        "logic q [0:1]; always @(posedge clk) q[0] <= x; wire r = q[1];",
         "logic q [0:1]; always @(posedge clk) q[x] <= x; always @(posedge clk) q[0] <= x;",
         "logic q [0:1]; always_comb q[x] = x;",
         "logic q [0:1] = '{0,1'bx}; always @(posedge clk) q[x] <= x;",
@@ -290,12 +291,12 @@ def directed(exe):
         "logic q [0:1]; always @(posedge clk) q[x] <= q[1'bx];",
         "logic q [2:3]; always @(posedge clk) q[x] <= 1; always @(posedge clk) q[2] <= 1;",
         "logic q [2:3]; always @(posedge clk) begin q[3] <= 1; q[2] <= q[x]; end",
-        "wire q [0:1]; assign q[1] = x;",
+        "wire q [0:1]; assign q[1] = x; wire r = q[x];",
         "logic q [2:3]; always @(posedge clk) begin q[2] <= 1; q[3] <= 1; q[x] <= 1; end",
     ]:
         test(exe, "module m(input logic clk, x, input logic [1:0] a); " + body +
              " p: cover property (@(posedge clk) x); endmodule", 2)
-    test(exe, "module m(input logic clk, input logic a [0:1]); "
+    test(exe, "module m(input logic clk, input logic a [0:256]); "
          "p: cover property (@(posedge clk) a[0]); endmodule", 2)
 
 

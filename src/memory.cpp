@@ -53,8 +53,10 @@ Words Words::indexed(const Model &model, const std::string &base,
         choice.stride = stride;
         stride *= choice.count;
     }
-    require(model.states.contains(first), "unknown memory word: " + first);
-    words.type = model.states.at(first);
+    // An array can also be an input of the top module.
+    const auto &signals = model.inputs.contains(first) ? model.inputs : model.states;
+    require(signals.contains(first), "unknown memory word: " + first);
+    words.type = signals.at(first);
     return words;
 }
 

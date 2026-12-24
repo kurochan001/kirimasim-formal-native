@@ -327,7 +327,7 @@ def rejected(exe):
     clocked = "interface i(input logic clk); logic d; logic [3:0] v; {} endinterface "
     for source, message in (
             (clocked + "module m(input logic clk, x); i b(.clk); assign b.v = 0; "
-             "p: assert property (@(posedge clk) b.d == x); endmodule", "undriven state bit: b.d"),
+             "p: assert property (@(posedge clk) b.d == x); endmodule", "undriven signal: b.d"),
             (clocked + "module c(i b, input logic x); assign b.d = x; assign b.v = 0; endmodule "
              "module m(input logic clk, x); i b(.clk); c u(b, x); c w(b, x); "
              "p: assert property (@(posedge clk) b.d == x); endmodule",

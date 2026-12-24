@@ -251,6 +251,8 @@ struct Model {
         unsigned width;
     };
     std::map<std::string, std::vector<Dimension>> shapes;
+    // Unpacked arrays among the inputs. Each element is an input with a name such as a[1][3].
+    std::map<std::string, std::vector<std::pair<int, int>>> inputArrays;
     // Set if several expressions use one operand, so that the encoder must keep its terms.
     bool sharesTerms = false;
     // One bit of a signal as an expression of SystemVerilog, such as q[3] or a[1][7].

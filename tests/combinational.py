@@ -92,7 +92,8 @@ def main():
     chain += ["p: assert property (@(posedge clk) w48 == x);", "endmodule"]
     test(exe, "\n".join(chain))
     for snippet in [
-        "wire a;",
+        "wire a; wire b = a;",
+        "logic a; c: cover property (@(posedge clk) a);",
         "wire a = !a;",
         "wire a,b; assign a = b; assign b = a;",
         "logic a, b; always_comb a = b; assign b = x ? a : x;",
@@ -100,13 +101,13 @@ def main():
         "logic a; always @* a = !a;",
         "logic a, b; always_comb begin b = a; a = x; end",
         "logic a; always_comb a <= x;",
-        "logic a; always @(x) a = x;",
+        "logic a; always @(clk) a = x;",
         "logic a; always_comb a = x; always @(posedge clk) a <= x;",
         "logic a; always_comb a = x; always_comb a = !x;",
         "logic a = 1'b1; assign a = x;",
         "wire a; assign #1 a = x;",
         "wire a = x; assign a = !x;",
-        "wire [1:0] a; assign a[0] = x;",
+        "wire [1:0] a; assign a[0] = x; wire b = a[1];",
     ]:
         test(exe, f"module m(input logic clk,x); {snippet} "
                   "p: assert property (@(posedge clk) x); endmodule", 2)

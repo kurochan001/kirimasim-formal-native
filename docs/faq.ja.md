@@ -149,7 +149,7 @@ endmodule
 |---|---|
 | `output directory already exists` | 出力先は実行ごとに新しい名前にします。既存のレポートは前回のものです。 |
 | `depth must be 2..256 samples` | 深さは 2〜256 の整数です。 |
-| `expected exactly one matching top` | ファイル内のトップが一つで、引数とモジュール名が一致するかを確認します。 |
+| `expected a module with the name …` | そのモジュールがファイルにあるか、引数とモジュール名が一致するかを確認します。 |
 | `no assertions or cover goals` | `assume` だけでは検査できません。名前付きの `assert` か `cover` が必要です。 |
 | `only @(posedge clk) is supported` | すべてのプロセスとプロパティで、同じクロックの同じエッジを使います。`iff` は付けられません。メッセージには、検査器が見つけたクロックとエッジが出ます。 |
 | `expected one input as the clock of all processes and properties` | すべてのイベントに現れるトップの入力がありません。2 つ目のクロック、`clk && en` のように論理で作ったクロック、値としても読んでいるクロックがないか確認します。 |

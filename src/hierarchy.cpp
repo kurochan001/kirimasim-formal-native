@@ -10,6 +10,7 @@
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/ast/symbols/PortSymbols.h>
+#include <slang/ast/types/NetType.h>
 #include <slang/ast/types/Type.h>
 #include <stdexcept>
 
@@ -80,7 +81,7 @@ bool Hierarchy::isClock(const Symbol &symbol) const {
 }
 
 namespace {
-// Collects the events with an edge and the signals that are read as values, in all modules.
+// Collects the events with an edge in all modules.
 struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     struct Event {
         const Symbol *signal;
@@ -91,14 +92,35 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         slang::SourceRange place;
     };
     std::vector<Control> controls;
+    // The signals that a process with several events reads.
     std::set<const Symbol *> read;
-    // The signal of the parent that an input port stands for.
+    bool several = false;
+    // The signal that a port or a wire passes on, such as that of the parent for an input.
     std::map<const Symbol *, const Symbol *> outer;
 
     void add(const SignalEventControl &event, Control &control) {
         auto value = event.expr.as_if<ValueExpressionBase>();
         if (value && (event.edge == EdgeKind::PosEdge || event.edge == EdgeKind::NegEdge))
             control.events.push_back({&value->symbol, event.edge == EdgeKind::PosEdge});
+    }
+    void passes(const Symbol &to, const Expression &from) {
+        auto value = from.as_if<ValueExpressionBase>();
+        if (value && from.type->getBitWidth() == 1 && isPlain(to))
+            outer.emplace(&to, &value->symbol);
+    }
+    // A net with another type or strength can have another value than its driver.
+    static bool isPlain(const Symbol &symbol) {
+        auto net = symbol.as_if<NetSymbol>();
+        return !net || (net->netType.netKind == NetType::Wire && !net->getDriveStrength().first &&
+                        !net->getDriveStrength().second);
+    }
+    void handle(const ContinuousAssignSymbol &symbol) {
+        auto assign = symbol.getAssignment().as_if<AssignmentExpression>();
+        auto to = assign ? assign->left().as_if<ValueExpressionBase>() : nullptr;
+        if (to && !symbol.getDelay()) passes(to->symbol, assign->right());
+    }
+    void handle(const NetSymbol &net) {
+        if (auto init = net.getInitializer(); init && !net.getDelay()) passes(net, *init);
     }
     void handle(const SignalEventControl &event) {
         if (event.edge == EdgeKind::None) return;
@@ -115,36 +137,51 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         if (!block.isUninstantiated) visitDefault(block);
     }
     void handle(const ClockingBlockSymbol &block) { block.getEvent().visit(*this); }
-    void handle(const NamedValueExpression &value) { read.insert(&value.symbol); }
-    void handle(const HierarchicalValueExpression &value) { read.insert(&value.symbol); }
+    void handle(const TimedStatement &statement) {
+        statement.timing.visit(*this);
+        several = statement.timing.kind == TimingControlKind::EventList;
+        statement.stmt.visit(*this);
+        several = false;
+    }
+    void handle(const NamedValueExpression &value) {
+        if (several) read.insert(&value.symbol);
+    }
+    void handle(const HierarchicalValueExpression &value) {
+        if (several) read.insert(&value.symbol);
+    }
     void handle(const InstanceSymbol &child) {
         for (auto symbol : child.body.getPortList()) {
             auto port = symbol->as_if<PortSymbol>();
             auto connection = port ? child.getPortConnection(*port) : nullptr;
             auto e = connection ? connection->getExpression() : nullptr;
             if (!e) continue;
-            auto value = e->as_if<ValueExpressionBase>();
-            if (value && port->direction == ArgumentDirection::In && port->internalSymbol)
-                outer.emplace(port->internalSymbol, &value->symbol);
-            else
-                e->visit(*this);
+            if (!port->internalSymbol) continue;
+            auto assign = e->as_if<AssignmentExpression>();
+            auto to = assign ? assign->left().as_if<ValueExpressionBase>() : nullptr;
+            if (port->direction == ArgumentDirection::In)
+                passes(*port->internalSymbol, *e);
+            else if (to && port->getType().getBitWidth() == 1 && to->type->getBitWidth() == 1 &&
+                     isPlain(to->symbol))
+                outer.emplace(&to->symbol, port->internalSymbol);
         }
         child.body.visit(*this);
     }
 
     const Symbol *outermost(const Symbol *symbol) const {
-        while (true) {
+        // Wires that form a loop lead nowhere.
+        for (std::size_t steps = 0; steps <= outer.size(); ++steps) {
             symbol = &Hierarchy::signal(*symbol);
             auto it = outer.find(symbol);
-            if (it == outer.end()) return symbol;
+            if (it == outer.end()) break;
             symbol = it->second;
         }
+        return symbol;
     }
 };
 } // namespace
 
 // The clock is the input that appears in every event with an edge. An asynchronous reset can
-// do so as well, but some process also reads its value.
+// do so as well, but its processes also read its value.
 void Hierarchy::findClock(const Scope &top) {
     Events events;
     top.asSymbol().visit(events);
@@ -177,14 +214,18 @@ void Hierarchy::findClock(const Scope &top) {
         for (const auto &event : control.events)
             if (events.outermost(event.signal) == found) (event.rising ? rises : falling) = true;
     rising = rises || !falling;
+    // Another driver of such a wire is rejected later, because the clock cannot be assigned.
+    for (const auto &[symbol, from] : events.outer)
+        if (events.outermost(symbol) == found) aliases.emplace(symbol, clock);
 }
 
 static void checkPort(const PortSymbol &p) {
     Place place(p.location);
-    require(p.isAnsiPort && !p.hasInitializer() && p.internalSymbol &&
+    // The port of an older style has the name of a signal that the module declares separately.
+    require(!p.hasInitializer() && p.internalSymbol &&
                 p.internalSymbol->name == p.name &&
                 (p.direction == ArgumentDirection::In || p.direction == ArgumentDirection::Out),
-            "only simple ANSI ports");
+            "only simple input and output ports");
     ident(p.name);
 }
 
@@ -231,6 +272,10 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         auto a = e->as_if<AssignmentExpression>();
         require(a, "expected a signal for the output " + string(p->name));
         auto dest = a->left().as_if<NamedValueExpression>();
+        if (isClock(*p->internalSymbol)) {
+            require(dest && isClock(dest->symbol), "clock used as data: " + string(p->name));
+            continue;
+        }
         if (!dest ||
             (dest->symbol.kind != SymbolKind::Net && dest->symbol.kind != SymbolKind::Variable) ||
             !sameBits(*dest->type, p->getType())) {

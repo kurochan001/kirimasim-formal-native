@@ -481,7 +481,7 @@ def rejected(exe):
     fails("struct packed { logic x, y; } q; always_comb q.x = a; always_ff @(posedge clk) "
           "q.x <= a;", "q")
     fails("struct packed { logic [1:0] x; logic y; } q; always_comb q.x[0] = a; "
-          "logic r; always_ff @(posedge clk) r <= q.y;", "drive every bit or none of q")
+          "logic r; always_ff @(posedge clk) r <= q.y;", "read of undriven bits of q")
     fails("logic [1023:0][7:0] q; always_ff @(posedge clk) q <= '0;", "1..4096")
 
 

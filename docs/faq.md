@@ -149,7 +149,7 @@ First check the exit code and standard error. Common causes are the following.
 |---|---|
 | `output directory already exists` | Use a new output directory name for each run. An existing report is from a previous run. |
 | `depth must be 2..256 samples` | The depth is an integer from 2 to 256. |
-| `expected exactly one matching top` | Check that the file has one top, and that the argument matches the module name. |
+| `expected a module with the name …` | Check that the file has this module and that the argument matches its name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
 | `only @(posedge clk) is supported` | All processes and properties must use the same edge of the same clock, without `iff`. The message names the clock and the edge that the checker found. |
 | `expected one input as the clock of all processes and properties` | No input of the top appears in every event. Look for a second clock, a clock from logic such as `clk && en`, or a clock that is also read as a value. |

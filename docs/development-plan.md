@@ -302,7 +302,7 @@ A [new test](../tests/packed.py) nests random types and compares reads and write
 
 The model has two forms for them. A memory still consists of one register per word, so nothing changes for existing designs. An array driven by combinational logic becomes one long vector, in the same way as a packed array, and can have several dimensions. The choice depends on the driver and not on the declaration. It is therefore made before the first expression is read.
 
-An array as an input of the top module and an array of which only a part is driven are still rejected. Memories with several dimensions [came later](#p3-arrays-reset-sva-counterexample-replay).
+Arrays as inputs of the top module, arrays of which only a part is driven and memories with several dimensions [came later](#p3-arrays-reset-sva-counterexample-replay).
 
 A [new test](../tests/arrays.py) compares random designs with lists of elements in Python for every input. It covers different ranges and directions, slices, instances and functions. All 800 designs agreed (seeds 1201 to 1204), and kirimasim 0.7.1 replayed the witnesses of another 40 designs (seed 1205). All 25 kinds of deliberate errors were detected. The first version of the test missed some of them, such as errors in slices with a variable start, so fixed cases for these were added. The verdicts of the 429 shared reports did not change.
 
@@ -341,6 +341,27 @@ The [test](../tests/arrays.py) for unpacked arrays now also draws memories with 
 **Names and edges of the clock, 2026-12-24.** The clock of the top module can have any name, and a design can use its falling edge. No option is needed. The checker takes the one input that appears in every event of all processes and properties, also through the ports of children, interfaces and `bind`. An asynchronous reset can be in every event as well, but some process also reads its value, which a clock never allows. If no input or several inputs fit, the design is rejected. A wrong choice could not hide anything, because every event must still name exactly this clock and edge. The report names the clock only if it is not the rising edge of `clk`, so existing reports did not change, and the replay tool reads that entry.
 
 The [new test](../tests/clocks.py) runs the random designs of seven other tests with a checker behind a small program that renames the clock, or uses the falling edge, before each run. All 868 designs kept their verdicts, traces and proofs. These designs were not replayed. Five witnesses of fixed designs with other names and edges were replayed in the simulator. All 15 kinds of deliberate errors in the search for the clock and in the reports were found. The shared tests and the handbook exercises gave the same verdicts as before.
+
+**Forms of older and of large designs, 2026-12-24.** To see what real designs need, a trivial `cover` was attached to each of 525 modules of four public designs (OpenTitan, VeeR EH1, Vortex and XuanTie E902) and checked at depth 2. 171 of them could not be tried, because the script did not find a clock, all files or the right settings. Of the other 354, the version before this change accepted 104. The most frequent reasons were small things, and these forms are now accepted.
+
+- **Files with several modules.** The top is the module named on the command line.
+- **Headers of the older style**, `module m(clk, d, q); input clk; …`.
+- **Event lists**, `always @(a or b[3:0])`. The list must have every bit that the block reads. If one is missing, simulation keeps an old value until something else changes, so the design is rejected.
+- **Arrays as inputs of the top.** Each element is an input such as `a[2]`. The new entry `arrays` in the report gives the declared ranges, and the replay tool builds the array from it.
+- **Wires that only pass the clock on**, also through a child.
+- **Signals without a driver, and assignments from the clock such as `assign unused = ^{clk, en};`**, as long as nothing reads the result. Before, one unused bit was enough for a rejection.
+- **Checks of parameters** in `initial` blocks. They are evaluated, and one that fails rejects the design.
+- **Streams**, `{<<8{a}}`, type parameters, and processes that drive different members of one structure by a variable index.
+
+The version with these forms accepts 200 of the 354 modules. The rest needs several clocks (62), values with X (41), memories with more than 256 words (27) or an interface as a port of the top (7), or has one of a few rarer reasons.
+
+The [new test](../tests/styles.py) builds blocks with event lists and knows every bit that they read. A list with exactly these bits must agree with `always_comb`, and the same list without one of them must be rejected. Tests with 600 random designs of each of four kinds passed. In the simulator, all 40 random blocks agreed with `always_comb`, and 29 of them no longer did without one bit of the list. Of 56 kinds of deliberate errors the tests found 55, and the last one does not change anything.
+
+Random covers and assertions were also attached to registers of the accepted real modules. All 4,051 witnesses were replayed in the simulator without a difference. On 172 modules the fork checked the same goals. 1,799 had the same verdict and the same sample in both, 1,345 of them reached. 56 more were reached only through a reset pulse between clock edges, which the fork does not consider, and one was undecided. For this comparison, `inside` in the conditions of generate blocks was rewritten with `==`, because the fork treats such a condition as false.
+
+**Correction to blocks that nothing starts, 2026-12-24.** Unlike `always_comb`, a block with `always @*` does not run by itself at time 0. It waits until a signal that it reads changes, and a register with a first value in its declaration does not change at the start. With `logic q = 0; always @* y = ~q;`, `y` is therefore unknown in simulation until `q` changes. Every version before this one took `y` as 1 and could report `BOUNDED_SAFE` for an assertion that fails at sample 0 in simulation. The checker now rejects such a block and names `always_comb` as the way out. The same holds for first values from `initial`, where the order of the blocks at time 0 would decide.
+
+Blocks that also read an input, a wire or a combinational result run at time 0 and are still accepted. So are blocks that read only registers without a first value, because these are unknown in simulation as well. The [test](../tests/styles.py) goes through all pairs of nine kinds of signals and compares the start of each block with the simulator. No handbook exercise, no shared test and none of the accepted real modules has such a block.
 
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).

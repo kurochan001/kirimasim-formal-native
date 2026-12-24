@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import traceback
 from collections import Counter
 from pathlib import Path
 
@@ -25,7 +26,20 @@ from native_wave import Clock, check_wave  # noqa: E402
 NAMES = [("clk", True), ("clk_i", False), ("aclk", False), ("clk", False)]
 
 
-def translated(source, name, everywhere, edge):
+# A signal that only passes the clock on, declared before or after it is used.
+WIRES = {
+    "none": "",
+    "wire": "wire kf_tick = {0};",
+    "assign": "logic kf_tick; assign kf_tick = {0};",
+    "chain": "wire kf_next, kf_tick; assign kf_tick = kf_next; assign kf_next = {0};",
+    "cell": "wire kf_tick; kf_buffer kf_cell(.i({0}), .o(kf_tick));",
+}
+BUFFER = """
+module kf_buffer(input logic i, output logic o); wire w = i; assign o = w; endmodule
+"""
+
+
+def translated(source, name, everywhere, edge, wire="none"):
     """Rename the clock in all modules or only in the top module, which must be the last one."""
     start = 0 if everywhere else source.rindex("\nmodule ") if "\nmodule " in source else 0
     head, top = source[:start], source[start:]
@@ -38,17 +52,27 @@ def translated(source, name, everywhere, edge):
         top = re.sub(r"\.clk\b(?!\s*\()", ".clk(clk)", top)
         top = re.sub(r"\.\*", ".*, .clk(clk)", top)
         top = re.sub(r"(?<!\.)\bclk\b", name, top)
+    text = head + top + bind + attached
+    if wire != "none":
+        start = text.index(";", re.search(r"^module m\b", text, flags=re.M).start()) + 1
+        end = text.index("endmodule", start)
+        body = [line if line.startswith("bind ") else
+                re.sub(rf"(?<!\.)\b{name}\b", "kf_tick",
+                       re.sub(rf"\.{name}\b(?!\s*\()", f".{name}({name})", line))
+                for line in text[start:end].split("\n")]
+        text = (text[:start] + " " + WIRES[wire].format(name) + "\n".join(body) + text[end:]
+                + BUFFER)
     # The clock ports of children have names such as aclk.
-    return re.sub(r"\bposedge(\s+(?:\w+\.)*\w*clk\w*\b)", rf"{edge}\1",
-                  head + top + bind + attached)
+    return re.sub(r"\bposedge(\s+(?:\w+\.)*(?:\w*clk\w*|kf_tick)\b)", rf"{edge}\1", text)
 
 
-def stand_in(exe, name, everywhere, edge, *args):
+def stand_in(exe, name, everywhere, edge, wire, *args):
     """Run the checker on the changed source and compare the entry for the clock."""
     with tempfile.TemporaryDirectory() as tmp:
         at, = [i for i, arg in enumerate(args) if arg.endswith(".sv")]
         source = Path(tmp) / Path(args[at]).name
-        source.write_text(translated(Path(args[at]).read_text(), name, everywhere == "1", edge))
+        source.write_text(
+            translated(Path(args[at]).read_text(), name, everywhere == "1", edge, wire))
         code = subprocess.run([exe, *args[:at], source, *args[at + 1:]]).returncode
         wanted = None if (name, edge) == ("clk", "posedge") else {"name": name, "edge": edge}
         for path in Path(args[at + 1]).glob("*.json") if Path(args[at + 1]).is_dir() else []:
@@ -82,10 +106,11 @@ def random_designs(args, rng):
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(args.count):
             name, everywhere = NAMES[i % len(NAMES)]
-            edge = "negedge" if name == "clk" or rng.random() < 0.5 else "posedge"
+            wire = list(WIRES)[i % len(WIRES)]
+            edge = rng.choice(["negedge", "posedge"])
             exe = Path(tmp) / f"checker{i}"
             exe.write_text(f"#!/bin/sh\nexec '{sys.executable}' -B '{Path(__file__).resolve()}' "
-                           f"--as '{args.exe}' {name} {int(everywhere)} {edge} \"$@\"\n")
+                           f"--as '{args.exe}' {name} {int(everywhere)} {edge} {wire} \"$@\"\n")
             exe.chmod(0o755)
             for make in makers.values():
                 make(exe)
@@ -190,8 +215,32 @@ endmodule"""
     fails("module m; endmodule", "missing input clk")
     fails(q + process.format("posedge a") + goal.format("posedge a", "negedge a") + "endmodule",
           "only @(posedge a) is supported (design.sv:2:95)")
-    fails(q + "wire n = !a; " + process.format("negedge a") + "endmodule",
-          "unknown signal or clock used as data: a")
+    # A signal that nothing reads may still be assigned from the clock.
+    for unused in ("wire n = !a;", "logic n; assign n = ^{a, b};", "wire n; assign n = a;",
+                   "wire n; buffer w(.i(a), .o(n));", "logic n, k; assign k = !a, n = k && b;",
+                   "logic n; assign n = a; always @(posedge a) $display(\"%b\", a);"):
+        text = q + f"{unused} always_ff @(posedge a or posedge b) if (b) q <= 0; else q <= d; "
+        both = "module buffer(input logic i, output logic o); assign o = i; endmodule\n" + text
+        clock, _ = clock_of(both + "c: cover property (@(posedge a) q); endmodule")
+        check(clock == "posedge a", text)
+        fails(both + "c: cover property (@(posedge a) n); endmodule",
+              "unknown signal or clock used as data: ")
+    # Both signals are in every event. Only the reset is read by a process with both.
+    text = q + ("initial $display(\"%b\", a); always_ff @(posedge a or posedge b) if (b) q <= 0; "
+                "else begin q <= d; c: assert (!q || d || !d); end endmodule")
+    check(clock_of(text)[0] == "posedge a", text)
+    for wrong, message in (
+            ("wire g = a; assign g = d;", "invalid combinational assignment target"),
+            ("logic g; assign g = a; always_ff @(posedge a) g <= d;", "assignment to non-state"),
+            ("wire g = !a;", one), ("wire g = a && b;", one),
+            ("wire g, h; assign g = h, h = g;", one), ("wire g; assign #1 g = a;", one),
+            ("wire g; buffer w(.i(!a), .o(g));", one), ("supply0 g; assign g = a;", one),
+            ("wire (highz1, strong0) g = a;", one), ("wand g; buffer w(.i(a), .o(g));", one),
+            ("wire [1:0] g; assign g[0] = a;", one)):
+        event = "posedge g[0]" if "[1:0]" in wrong else "posedge g"
+        fails("module buffer(input logic i, output logic o); assign o = i; endmodule\n" + q
+              + wrong + process.format("posedge a")
+              + f"c: cover property (@({event}) q); endmodule", message)
     fails(head.format("clk, b") + process.format("posedge clk") +
           goal.format("posedge b", "posedge b") + "endmodule", "only @(posedge clk) is supported")
     child = ("module part(input logic clk, output logic q); always_ff @(posedge clk) q <= 1; "
@@ -234,8 +283,9 @@ endmodule
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "design.sv").write_text(source)
-            subprocess.run([exe, "m", "6", root / "design.sv", root / "out", "--details"],
-                           capture_output=True, timeout=60)
+            r = subprocess.run([exe, "m", "6", root / "design.sv", root / "out", "--details"],
+                               capture_output=True, text=True, timeout=60)
+            check(r.returncode == 1, (source, r))
             report = json.loads((root / "out/report.json").read_text())
             states = [f"--deposit={state}" for state, meta in report["signals"].items()
                       if meta["kind"] == "state"]
@@ -280,5 +330,9 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--as"]:
-        sys.exit(stand_in(*sys.argv[2:]))
+        try:
+            sys.exit(stand_in(*sys.argv[2:]))
+        except Exception:  # The usual exit code 1 would mean a failed assertion.
+            traceback.print_exc()
+            sys.exit(99)
     main()
