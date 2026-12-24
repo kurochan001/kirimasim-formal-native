@@ -210,7 +210,8 @@ An unsigned two-bit address can equal 3, outside `mem[0:2]`. A write there chang
 
 The checker prefers a witness that is the same whatever these reads return. If none exists at that sample, the report lists the reads that the witness needs, for example `"unknown_reads":[{"memory":"mem","sample":3}]`. The [replay tool](../tools/replay.py) refuses such a witness because simulation would show X. Assert that the address is in range whenever it is used to find the cause.
 
-`--k-induct` also allows any value for such a read. `--induct` accepts only addresses that always select a word. A variable index into a packed vector must still fit for every value of its type. A two-bit unsigned index can select a bit of `logic [3:0] q` or `logic [0:3] q`.
+`--k-induct` also allows any value for such a read. `--induct` accepts only addresses that always select a word. 
+The same rules hold for the bits of a vector. With `logic [7:0] q` and a three-bit `i`, the index of `q[i + 1]` can be 8, and that read appears as `{"memory":"q","sample":3}`. In a selection such as `q[i + 1 +: 4]` only the bits outside the range are unknown, and a write to it changes only the bits inside. The checker works out the possible values of the index from its expression. `q[i[0] * 4 +: 4]`, `q[i % 8]` and `q[i]` always fit and need no such value.
 
 ### Q25. How much depth does `req |-> ##2 ack[*2]` need?
 

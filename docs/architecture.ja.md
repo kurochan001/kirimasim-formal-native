@@ -58,6 +58,7 @@
 | [hierarchy.cpp](../src/hierarchy.cpp) | インスタンス、ポートの接続、`generate`、トップからの相対名 |
 | [sequence.cpp](../src/sequence.cpp) | シーケンスを一致の仕方ごとに分け、それぞれをサンプルの番号付きの条件に展開する |
 | [memory.cpp](../src/memory.cpp) | メモリーの読み書きを、ワードごとの選択と更新に変える |
+| [range.cpp](../src/range.cpp) | 添字がとりうる値と、選択が触れうるビットを求める |
 | [bits.cpp](../src/bits.cpp) | 組合せ論理の代入を読む間、信号の値を 1 ビットずつ保持する |
 | [place.cpp](../src/place.cpp) | 読んでいるソースの位置を覚え、拒否のメッセージに付ける |
 | [dependencies.cpp](../src/dependencies.cpp) | 組合せループ、定数、リセットの元になる信号を調べる |

@@ -303,8 +303,13 @@ bool Model::writtenOnce(const std::string &state, std::optional<BitLevel> level)
             continue;
         auto &write = writes.emplace_back(update.guard);
         if (level)
-            if (auto bits = constantBits(update.rhs))
-                write.value = bits->at(update.index ? 0 : level->bit - update.offset);
+            if (auto bits = constantBits(update.rhs)) {
+                const auto bit = update.index ? 0 : level->bit - update.offset;
+                // Any bit of the value may go to the one at the level.
+                if (!update.index || std::ranges::count(*bits, bits->front()) ==
+                                         static_cast<std::ptrdiff_t>(bits->size()))
+                    write.value = bits->at(bit);
+            }
         // The branches of one statement share the condition and its negation.
         auto collect = [&](auto &self, ExprId id) -> void {
             const auto &value = expressions.at(id).value;

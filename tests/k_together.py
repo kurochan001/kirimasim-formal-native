@@ -424,7 +424,7 @@ def replayed(exe, sim):
             proc = subprocess.run(command, capture_output=True, text=True, timeout=75)
             check(proc.returncode == (0 if name in ("pn", "ps", "p0") else 2), (name, proc))
             if name == "px":
-                check("needs a value from outside a memory: mem at sample 0" in proc.stderr, proc)
+                check("needs a value from outside a declared range: mem at sample 0" in proc.stderr, proc)
 
 
 def main():

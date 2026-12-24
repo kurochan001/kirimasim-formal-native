@@ -150,8 +150,9 @@ z3::expr Encoder::eval(ExprId id, int t) const {
 }
 
 z3::expr Encoder::bitOffset(const BitIndex &bit, unsigned size, int t) const {
-    // Bounds were checked for the entire subscript type. Extend before
-    // subtracting so a negative index retains its sign.
+    // Only values that select bits of the signal matter here. The guard or the condition
+    // around the selection covers the others. Extend before subtracting so that a negative
+    // index retains its sign.
     auto sign = model.expressions.at(bit.selector).type.isSigned;
     auto index = resize(eval(bit.selector, t), size, sign);
     auto right = ctx.bv_val(bit.right, size);
@@ -206,7 +207,7 @@ z3::expr Encoder::encode(ExprId id, int t) const {
         auto arg = bits(eval(selection->operand, t));
         if (selection->index) {
             auto pos = bitOffset(*selection->index, arg.get_sort().bv_size(), t);
-            return nativeValue(z3::lshr(arg, pos).extract(0, 0));
+            return nativeValue(z3::lshr(arg, pos).extract(expr.type.width - 1, 0));
         }
         return nativeValue(arg.extract(selection->offset + expr.type.width - 1, selection->offset));
     }
@@ -234,8 +235,13 @@ void Encoder::write(States &states, const Update &update, const z3::expr &guard,
         if (!update.index) return replace(dest, rhs, update.offset, width, size);
         // The index and RHS come from the old frame. Apply the mask to
         // the accumulated destination, including any earlier writes.
-        auto mask = z3::shl(ctx.bv_val(1, size), bitOffset(*update.index, size, t));
-        return z3::ite(rhs, dest | mask, dest & ~mask);
+        const auto offset = bitOffset(*update.index, size, t);
+        if (width == 1) {
+            auto mask = z3::shl(ctx.bv_val(1, size), offset);
+            return z3::ite(rhs, dest | mask, dest & ~mask);
+        }
+        auto mask = z3::shl(resize(ctx.bv_val(-1, width), size, false), offset);
+        return (dest & ~mask) | z3::shl(resize(rhs, size, false), offset);
     }();
     dest = z3::ite(guard, updated, dest);
 }

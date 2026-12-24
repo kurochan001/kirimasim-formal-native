@@ -59,7 +59,8 @@ struct Binary {
     } op;
     ExprId left, right;
 };
-// The rightmost declared index always denotes the least significant bit.
+// The place of the lowest selected bit. It is the distance of the selector from "right",
+// which is the rightmost declared index for a single bit.
 struct BitIndex {
     ExprId selector;
     int right;
@@ -131,7 +132,8 @@ struct AsyncReset {
     bool startsActive = false;
 };
 
-// A memory read whose address can select no word. Simulation then returns X.
+// A read whose index can select no word of a memory or no bit of a signal. Simulation then
+// returns X.
 struct OutsideRead {
     std::string memory;
     ExprId value, condition;

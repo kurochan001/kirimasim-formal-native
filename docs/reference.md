@@ -174,7 +174,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | A one-bit value | The number `0` or `1` |
 | A wider value | A binary string of exactly that width, starting with the leftmost declared bit |
 | `reset_pulses[].input`, `.before_sample` | An asynchronous reset that was active only between samples, and the sample after it |
-| `unknown_reads[].memory`, `.sample` | A read outside a memory that the evidence needs |
+| `unknown_reads[].memory`, `.sample` | A read outside the declared range of a memory or a vector that the evidence needs. `memory` holds the name of either |
 
 ### Reasons
 

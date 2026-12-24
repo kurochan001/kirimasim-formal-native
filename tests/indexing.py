@@ -84,13 +84,11 @@ def directed(exe):
       last: cover property (@(posedge clk) q[4095]);
       first: cover property (@(posedge clk) q[0]);
     endmodule""", 2, 0)
+    # selections.py checks indices that can lie outside the range for some values.
     for body in (
-        "logic [1:0] q; always @(posedge clk) q <= q[idx];",
-        "logic [1:0] q; always @(posedge clk) q[idx] <= x;",
-        "logic [1:0] q; always @(posedge clk) q <= q[$signed(x)];",
-        "logic [2:1] q; always @(posedge clk) q[x] <= x;",
-        "logic [2:0] q; always @(posedge clk) q[x] <= x;",
-        "logic [3:0] q; always @(posedge clk) q <= q[x +: 2];",
+        "logic [5:4] q; always @(posedge clk) q <= q[idx];",
+        "logic [-1:-2] q; always @(posedge clk) q[idx] <= x;",
+        "logic [3:0] q; always @(posedge clk) q <= q[idx:idx];",
         "wire loop = idx[loop];",
     ):
         run_case(exe, "module m(input logic clk, x, input logic [1:0] idx); " + body +

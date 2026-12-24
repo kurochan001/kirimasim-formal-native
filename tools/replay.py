@@ -112,7 +112,7 @@ def read_witness(path, target, deposits):
         and isinstance(read["memory"], str) and re.fullmatch(PATH, read["memory"])
         and type(read["sample"]) is int and 0 <= read["sample"] < len(rows)
         for read in unknown), "invalid unknown reads")
-    require(not unknown, "the witness needs a value from outside a memory: " + ", ".join(
+    require(not unknown, "the witness needs a value from outside a declared range: " + ", ".join(
         f"{read['memory']} at sample {read['sample']}" for read in unknown))
     pulses = goal.setdefault("reset_pulses", [])
     require(isinstance(pulses, list), "invalid reset pulses")
