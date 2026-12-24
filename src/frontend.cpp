@@ -2615,7 +2615,7 @@ struct Reader {
         if (open) {
             result.open = true;
             (kind == Property::Cover ? result.rhs : result.lhs) =
-                {{first, matchesNow(conditions, *open, result)}};
+                Sequence{{first, matchesNow(conditions, *open, result)}};
         }
         for (const auto &sequence : never) {
             others.push_back(result);

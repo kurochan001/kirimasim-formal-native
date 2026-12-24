@@ -177,9 +177,9 @@ Matches expand(const AssertionExpr &part, const CheckClock &clock) {
     }
     auto simple = part.as_if<SimpleAssertionExpr>();
     require(simple, "unsupported property expression");
-    auto use = instance(part);
-    return repeat(consecutive(simple->repetition),
-                  use ? expand(use->body, clock) : Matches{{{{0, &simple->expr}}, 0}});
+    const auto count = consecutive(simple->repetition);
+    if (auto use = instance(part)) return repeat(count, expand(use->body, clock));
+    return repeat(count, {{{{0, &simple->expr}}, 0}});
 }
 } // namespace
 
@@ -298,9 +298,8 @@ static Automaton build(const AssertionExpr &part, const CheckClock &clock) {
     }
     auto simple = part.as_if<SimpleAssertionExpr>();
     require(simple, "unsupported property expression");
-    auto use = instance(part);
-    return repeated(simple->repetition,
-                    use ? build(use->body, clock) : sample({{0, &simple->expr}}));
+    if (auto use = instance(part)) return repeated(simple->repetition, build(use->body, clock));
+    return repeated(simple->repetition, sample({{0, &simple->expr}}));
 }
 
 Automaton openSequence(const AssertionExpr &expr, const CheckClock &clock, int delay) {
