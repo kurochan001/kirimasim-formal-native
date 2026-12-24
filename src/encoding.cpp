@@ -139,17 +139,29 @@ z3::expr Encoder::eval(ExprId id, int t) const {
     if (model.definitions.empty() && model.outsideReads.empty() && !model.sharesTerms)
         return encode(id, t);
     if (t < 0) throw std::logic_error("expression before sample zero");
-    // A shared expression graph can have exponentially many paths. Keep the
-    // current and preceding sample so $past also shares computed terms.
-    auto &frame = cache[t % 2];
-    if (frame.sample != t) {
-        frame.terms.clear();
-        frame.sample = t;
-    }
-    if (auto it = frame.terms.find(id); it != frame.terms.end()) return it->second;
+    // A shared expression graph can have exponentially many paths, so keep the terms of
+    // some samples.
+    auto &terms = termsAt(t);
+    if (auto it = terms.known.find(id); it != terms.known.end()) return it->second;
+    ++terms.users;
     auto result = encode(id, t);
-    frame.terms.emplace(id, result);
+    --terms.users;
+    terms.known.emplace(id, result);
     return result;
+}
+
+// $past($past(x)) reads x two samples back while the terms of both later samples are still
+// being built, so a set in use must keep its sample. Two sets are enough for $past(x).
+Encoder::Terms &Encoder::termsAt(int t) const {
+    Terms *free = nullptr;
+    for (auto &terms : cache) {
+        if (terms.sample == t) return terms;
+        if (!terms.users && (!free || terms.sample < free->sample)) free = &terms;
+    }
+    if (!free) free = &cache.emplace_back();
+    free->sample = t;
+    free->known.clear();
+    return *free;
 }
 
 z3::expr Encoder::bitOffset(const BitIndex &bit, unsigned size, int t) const {

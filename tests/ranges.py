@@ -32,9 +32,12 @@ def leaf(rng, position):
         return "(x || y)", lambda h, t: h[t]["x"] or h[t]["y"]
     if kind == 3:
         return "(x == y)", lambda h, t: h[t]["x"] == h[t]["y"]
-    back = rng.randint(1, position)
-    return (f"($past({name}, {back}) == {other})",
-            lambda h, t: h[t - back][name] == h[t][other])
+    # "w" is a wire with the value of x. Terms that read wires are kept for some samples, and the
+    # last operand that is read decides which ones.
+    back = rng.randint(max(1, position - 1), position)
+    past = f"$past({'w' if name == 'x' else name}, {back})"
+    text = f"{past} == {other}" if rng.random() < 0.5 else f"{other} == {past}"
+    return f"({text})", lambda h, t: h[t - back][name] == h[t][other]
 
 
 class Node:
@@ -168,7 +171,7 @@ def generated(exe, rng, sim):
         f"{rhs.text});",
         f"  c: cover property (@(posedge clk) {iff}{seen.text});",
         f"  n: assert property (@(posedge clk) {iff}not {never.text});"]
-    source = "\n".join(["module m(input logic clk, x, y);", *lines, "endmodule"])
+    source = "\n".join(["module m(input logic clk, x, y);", "  wire w = x;", *lines, "endmodule"])
 
     def fails(h, now, before, after, wait):
         for start in range(now + 1):
@@ -232,6 +235,34 @@ def generated(exe, rng, sim):
     return len(earliest.keys() - {"trigger"})
 
 
+def shared(exe, rng):
+    """Conditions that reach far back, repeated in several ways. The checker keeps terms that
+    several of them share. Each cover needs a match in which one repetition was false, which
+    registers with the earlier values show, so it can never be reached."""
+    covers = []
+    for number in range(4):
+        first = rng.randint(2, 4)
+        back, low = rng.randint(2, first), rng.randint(1, 3)
+        high = low + rng.randint(0, 2)
+        ways = [f"(1 ##{first + count - 1} " + (
+                    "0)" if rng.random() < 0.3 else
+                    f"y{(ago := rng.randrange(count))} != x{back + ago})")
+                for count in range(low, high + 1)]
+        rng.shuffle(ways)
+        past = f"$past(w, {back})"
+        term = f"{past} == y" if rng.random() < 0.3 else f"y == {past}"
+        covers.append(f"  c{number}: cover property (@(posedge clk) ({' or '.join(ways)}) "
+                      f"intersect (1 ##{first} ({term})[*{low}:{high}]));")
+    names = [f"{name}{i}" for name in "xy" for i in range(9)]
+    body = ["wire w = x, x0 = x, y0 = y;",
+            f"logic {', '.join(name for name in names if name[1] != '0')};",
+            "always_ff @(posedge clk) begin", *(f"{name[0]}{int(name[1]) + 1} <= {name};"
+                                                for name in names if name[1] != "8"), "end"]
+    source = "\n".join(["module m(input logic clk, x, y);", " ".join(body), *covers, "endmodule"])
+    data = test(exe, source, 4, depth=9)
+    check(all(p["status"] == "NOT_REACHED" for p in data["properties"]), (source, data))
+
+
 def goals(exe, body, code, depth=6, options=()):
     data = test(exe, "module m(input logic clk, a, b, input logic [1:0] d); logic q = 0, s = 0; "
                      "always_ff @(posedge clk) begin q <= a; s <= q; end "
@@ -259,6 +290,14 @@ def directed(exe):
                 4) == {"c": None}, "within")
     check(goals(exe, "c: cover property (@(posedge clk) q within (1 ##1 1));", 0) == {"c": 1},
           "within, later start")
+    # A shared condition from three samples back, read in the second way after the first one. The
+    # condition at the end of the longer way can never hold with it.
+    for wire in ("wire w = a;", "logic w; always_comb w = a;"):
+        check(goals(exe, f"{wire} logic e1, e2, w1, w2, w3, w4, w5; "
+                         "always_ff @(posedge clk) begin e1 <= b; e2 <= e1; w1 <= a; w2 <= w1; "
+                         "w3 <= w2; w4 <= w3; w5 <= w4; end c: cover property (@(posedge clk) "
+                         "((1 ##4 0) or (1 ##5 e2 != w5)) intersect "
+                         "(1 ##3 (b == $past(w, 3))[*1:3]));", 4, depth=8) == {"c": None}, wire)
     # The second way of an assumption is due first.
     check(goals(exe, "r: assume property (@(posedge clk) (1 ##1 0) or a |-> 0); "
                      "c: cover property (@(posedge clk) a);", 4) == {"c": None}, "assumption")
@@ -349,6 +388,8 @@ def main():
     directed(exe)
     rejected(exe)
     found = sum(generated(exe, rng, args.sim) for _ in range(args.count))
+    for _ in range(args.count):
+        shared(exe, rng)
     print(f"{args.count} designs with sequences of several lengths checked, "
           f"{found} of {3 * args.count} goals reached")
 
