@@ -566,7 +566,7 @@ def rejected(exe):
           "read of bits inside and outside this block: q")
     fails("logic q, c; always_comb {c, q} = {q, a};", early)
     fails("logic q; assign {a, q} = 2'd0;", "invalid combinational assignment target")
-    fails("logic q; assign {clk, q} = 2'd0;", "invalid combinational assignment target")
+    fails("logic q; assign {clk, q} = 2'd0;", "expected one driver of the clock clk")
     fails("wire q, c; assign {c, q} = {q, c};", "combinational cycle")
     fails("logic [1:0] w [0:1]; always_comb w[0] = x; wire r = w[a][0];",
           "read of undriven bits of w")

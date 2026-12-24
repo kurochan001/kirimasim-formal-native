@@ -94,6 +94,7 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
 | Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks) |
 | `always_latch if (!clk) held = en;` with `assign gclk = clk & held;` | Yes | A [gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock), also as a cell in a module of its own, with several enables or behind another gate. For the falling edge, `clk \| held` with a latch that is open while `clk` is 1 |
+| `@(posedge ck[1])`, `.clk(bank_clk[i])` | Yes | A clock can be one bit of a vector, a structure or an array, also one that goes through ports as a whole. Each index must be constant. An input must be packed. Nothing can read the other bits of a signal with a clock |
 | `wire n = ~clk;` with `@(posedge n)` | Yes | The same as `@(negedge clk)` |
 | Both edges of one clock, a gate without a latch, such as `clk && en`, a clock made by a register or a multiplexer | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |

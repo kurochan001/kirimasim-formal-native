@@ -13,6 +13,7 @@ import argparse
 import itertools
 import json
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,8 +28,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from native_wave import Clock, check_wave  # noqa: E402
 
-# Names without any order, and the edge that each clock uses.
+# Names without any order. In the vector the clocks can be any bits.
 NAMES = ("wclk", "ck_b", "a0")
+VECTOR = "cks"
+RANGES = ((2, 0), (0, 2), (5, 3), (1, 4))
 
 
 class Clocks(Machine):
@@ -90,8 +93,21 @@ class Several(Design):
         """The name of a clock in a report."""
         return name
 
+    def entry(self, name):
+        """How a report describes a clock."""
+        vector, bracket, index = name.rstrip("]").partition("[")
+        left, right = self.range
+        return {"name": name, "edge": self.edges[name]} | ({"vector": {
+            "name": vector, "width": abs(left - right) + 1, "bit": abs(int(index) - right)}}
+            if bracket else {})
+
     def __init__(self, rng, simple, count):
         self.names = rng.sample(NAMES, count)
+        # Some of the clocks can be bits of a vector.
+        self.range = left, right = rng.choice(RANGES)
+        some = rng.sample(range(min(left, right), max(left, right) + 1), count)
+        for i in range(rng.choice([count, count, 0, rng.randrange(count)]), count):
+            self.names[i] = f"{VECTOR}[{some[i]}]"
         self.edges = {name: rng.choice(["posedge", "posedge", "negedge"]) for name in self.names}
         # Each clock has at least one check, so that all of them are clocks of the design.
         behind = self.gated()
@@ -113,7 +129,12 @@ class Several(Design):
             label = line.strip().partition(":")[0]
             if label in self.clocks:
                 lines[i] = line.replace("posedge clk", self.event(self.clocks[label]))
-        self.source = "\n".join(lines).replace("logic clk,", f"logic {', '.join(self.names)},")
+        scalars = [name for name in self.names if "[" not in name]
+        ports = [f"logic [{left}:{right}] {VECTOR}"] * (len(scalars) < count)
+        ports += [f"logic {', '.join(scalars)}"] if scalars else []
+        # The next names in the list of ports must not get the type of a vector.
+        ports += ["logic kf_unused"] if not scalars else []
+        self.source = "\n".join(lines).replace("logic clk,", ", input ".join(ports) + ",")
         check("clk," not in self.source.replace("wclk,", ""), self.source)
         self.machine = Clocks(self.machine.rng, self.blocks, self.initial)
         legal = self.legal
@@ -200,11 +221,22 @@ def run(exe, source, args, code=None):
         return line, report
 
 
+def with_scalars(source):
+    """kirimasim 0.7.1 has no property at one bit of a vector, only at a wire with its value."""
+    at = re.compile(r"(?<=property \(@\(posedge )\w+(?:\[-?\d+\])+")
+    bits = list(dict.fromkeys(at.findall(source)))
+    if not bits:
+        return source
+    start = source.rindex("\n", 0, at.search(source).start())
+    return (source[:start] + "".join(f"\n  wire kf_bit{i} = {bit};" for i, bit in enumerate(bits))
+            + at.sub(lambda bit: f"kf_bit{bits.index(bit[0])}", source[start:]))
+
+
 def replay(sim, source, report, key, registers=()):
     """Run a witness in the simulator, or only export it, and check the wave of the export."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        (root / "design.sv").write_text(source)
+        (root / "design.sv").write_text(with_scalars(source))
         (root / "report.json").write_text(json.dumps(report))
         command = [sys.executable, "-B", ROOT / "tools/replay.py", root / "report.json", key,
                    root / "out", *(f"--deposit={name}" for name in registers)]
@@ -215,7 +247,9 @@ def replay(sim, source, report, key, registers=()):
         goal, = [p for p in report["properties"] if p["id"] == key]
         wave = (root / "out/witness.vcd").read_text()
         used = report.get("clocks") or [report.get("clock") or {"name": "clk", "edge": "posedge"}]
-        clocks = [Clock(one["name"], one["edge"] == "posedge") for one in used]
+        clocks = [Clock(one["name"], one["edge"] == "posedge",
+                        *map(one.get("vector", {"name": None, "width": 1, "bit": 0}).get,
+                             ("name", "width", "bit"))) for one in used]
         signals = {n: s for n, s in report["signals"].items() if s["kind"] != "clock"}
         check_wave(wave, signals, goal["trace"], [report["top"]], clocks)
 
@@ -241,7 +275,7 @@ def bounded(exe, rng, sim, make=Several, count=None):
     failed = any(kind == "assert" and key in first for key, (kind, *_) in design.goals.items())
     code = 2 if not going else 1 if failed else 0 if "k" in first else 4
     _, report = run(exe, design.source, ["--details", "m", str(depth)], code)
-    used = [{"name": n, "edge": design.edges[n]} for n in sorted(design.names)]
+    used = [design.entry(name) for name in sorted(design.names)]
     kinds = {n: signal["kind"] for n, signal in report.get("signals", {}).items()}
     # A single clock is no signal. The report has its name if it is an unusual one.
     check((report.get("clocks"), report.get("clock")) ==
@@ -563,6 +597,15 @@ module m(input logic a, b); logic u, w; part one(.ck(a), .q(u)), two(.ck(b), .q(
       s: assert property (@(posedge a) q && !rst |=> 1);
       endmodule""", 4, 0)
     check([one["name"] for one in report["clocks"]] == ["a", "b"], report)
+    # The process reads its reset, also under another name or as a bit of a register.
+    for event, test in (("rst", "r"), ("r", "rst"), ("two[1]", "two[1]")):
+        found, report = results(exe, head + f"""
+      wire r = rst; logic [1:0] two = 0; always_ff @(posedge a) two <= {{two[0], x}};
+      always_ff @(posedge b or posedge {event}) if ({test}) p <= 0; else p <= x;
+      r0: assert property (@(posedge a) {test} |-> !p);
+      r1: assert property (@(posedge a) {test} |-> p); endmodule""", 4, 1)
+        check(found == {"r0": ("BOUNDED_SAFE", None), "r1": ("FAILED", 2 if "[" in test else 0)}
+              and [one["name"] for one in report["clocks"]] == ["a", "b"], (event, found, report))
     # Immediate checks run at the edges of their process.
     found, report = results(exe, head + """
       always_ff @(posedge a) begin q <= x; if (y) no: assert (!q || !x); end
@@ -600,9 +643,10 @@ def rejected(exe):
     fails(one + "wire g = b ^ x; always_ff @(posedge g) p <= y;" + goal,
           top + "g (design.sv:2:60)")
     fails(one + "always_ff @(posedge q) p <= y;" + goal, top + "q (")
-    fails(one + "always_ff @(posedge two[1]) p <= y;" + goal, "expected a signal (design.sv:2:52)")
-    fails(one + "always_ff @(posedge two[1] or posedge rst) if (rst) p <= 0; else p <= y;" + goal,
+    fails(one + "always_ff @(posedge two[x]) p <= y;" + goal, "expected a signal (design.sv:2:52)")
+    fails(one + "always_ff @(posedge two[x] or posedge rst) if (rst) p <= 0; else p <= y;" + goal,
           "expected a signal (design.sv:2:52)")
+    fails(one + "always_ff @(posedge two) p <= y;" + goal, "expected a signal (design.sv:2:52)")
     fails(one + "always_ff @(edge b) p <= y;" + goal, "expected posedge or negedge of a clock")
     fails(one + "always_ff @(negedge a) p <= y; u: cover property (@(posedge b) p);" + goal,
           "only @(posedge a) is supported (design.sv:2:44)")

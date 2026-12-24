@@ -225,6 +225,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 |---|---|
 | `clock.name`, `.edge` | Clock port of the top and `posedge` or `negedge`. Missing for the rising edge of `clk` |
 | `clocks[].name`, `.edge` | The same for each clock, in place of `clock`, if there are several. Gated clocks are not listed |
+| `clock.vector`, `clocks[].vector` | Only if the clock is one bit of an input, such as `ck[1]`: `name` and `width` of the input, and the place of the `bit`, counted from the right |
 | `arrays.<name>` | Declared bounds of an unpacked array among the inputs, such as `[[3, 0]]` for `a [3:0]`, one pair for each dimension. Its elements are inputs with names such as `a[2]`. Missing without such an input |
 | `signals.<name>.kind` | `input` or `state`, or `clock` if there are several. In `trace` such a clock is 1 at each sample at which it has an edge. A single clock and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |

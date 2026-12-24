@@ -2,7 +2,10 @@
 #include "hierarchy.hpp"
 #include "place.hpp"
 #include <algorithm>
+#include <ranges>
 #include <slang/ast/ASTVisitor.h>
+#include <slang/ast/EvalContext.h>
+#include <slang/ast/ValuePath.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/ConversionExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
@@ -76,9 +79,49 @@ string Hierarchy::label(const Symbol &symbol) const {
     return it->second + id;
 }
 
-std::optional<std::size_t> Hierarchy::clockOf(const Symbol &symbol) const {
-    const auto it = ticks.find(&signal(symbol));
+static std::uint64_t widthOf(const Type &type) { return type.getSelectableWidth(); }
+
+// The signal that an expression selects from, or null for any other value.
+static const Symbol *rootOf(const Expression &expr) {
+    if (auto value = expr.as_if<ValueExpressionBase>()) return &Hierarchy::signal(value->symbol);
+    if (auto element = expr.as_if<ElementSelectExpression>()) return rootOf(element->value());
+    if (auto part = expr.as_if<RangeSelectExpression>()) return rootOf(part->value());
+    if (auto access = expr.as_if<MemberAccessExpression>()) return rootOf(access->value());
+    return nullptr;
+}
+
+// The bit of a signal at one place of an expression, if all indices are constant.
+static std::optional<Bit> bitOf(const Expression &expr, std::uint64_t place,
+                                const Symbol &scope) {
+    const auto root = rootOf(expr);
+    if (!root || place >= widthOf(*expr.type)) return std::nullopt;
+    EvalContext context(scope);
+    const ValuePath path(expr, context);
+    if (!path.isFullyStatic()) return std::nullopt;
+    return Bit{root, path.lspBounds.first + place};
+}
+
+std::optional<std::size_t> Hierarchy::clockOf(const Bit &bit) const {
+    const auto it = ticks.find({&signal(*bit.symbol), bit.place});
     return it == ticks.end() ? std::nullopt : std::optional(it->second);
+}
+
+std::optional<std::size_t> Hierarchy::clockOf(const Expression &expr) const {
+    const auto bit = widthOf(*expr.type) == 1 ? bitOf(expr, 0, *root) : std::nullopt;
+    return bit ? clockOf(*bit) : std::nullopt;
+}
+
+bool Hierarchy::isClock(const Symbol &symbol) const {
+    const auto it = ticks.lower_bound({&signal(symbol)});
+    return it != ticks.end() && it->first.symbol == &signal(symbol);
+}
+
+bool Hierarchy::drivesClocks(const Expression &left) const {
+    if (auto parts = left.as_if<ConcatenationExpression>())
+        return std::ranges::all_of(parts->operands(),
+                                   [&](auto part) { return drivesClocks(*part); });
+    const auto symbol = rootOf(left);
+    return symbol && isClock(*symbol);
 }
 
 std::size_t Hierarchy::inputOf(std::size_t clock) const {
@@ -87,30 +130,40 @@ std::size_t Hierarchy::inputOf(std::size_t clock) const {
     return clock;
 }
 
-bool Hierarchy::isLogicOfClock(const Expression &expr) const {
-    return std::ranges::any_of(gates, [&](const auto &gate) { return gate.second.logic == &expr; });
-}
-
-// The operands that all have to have a certain value so that the whole expression has it.
-static void split(const Expression &expr, bool value, std::vector<Term> &terms) {
+// The bits that all have to have a certain value so that one bit of an expression has it.
+static void split(const Term &whole, std::vector<Term> &terms) {
+    const auto [expr, place, value] = whole;
     auto isBit = [](const Expression &e) { return e.type->getBitWidth() == 1; };
-    if (auto c = expr.as_if<ConversionExpression>(); c && isBit(expr) && isBit(c->operand()))
-        return split(c->operand(), value, terms);
-    if (auto u = expr.as_if<UnaryExpression>();
-        u && isBit(u->operand()) &&
-        (u->op == UnaryOperator::LogicalNot || u->op == UnaryOperator::BitwiseNot))
-        return split(u->operand(), !value, terms);
-    if (auto b = expr.as_if<BinaryExpression>(); b && isBit(b->left()) && isBit(b->right())) {
-        const bool both = value ? b->op == BinaryOperator::LogicalAnd ||
-                                      b->op == BinaryOperator::BinaryAnd
-                                : b->op == BinaryOperator::LogicalOr ||
-                                      b->op == BinaryOperator::BinaryOr;
-        if (both) {
-            split(b->left(), value, terms);
-            return split(b->right(), value, terms);
+    // The bits above the operand are 0 or copies of its sign.
+    if (auto c = expr->as_if<ConversionExpression>();
+        c && expr->type->isIntegral() && c->operand().type->isIntegral() &&
+        place < widthOf(*c->operand().type))
+        return split({&c->operand(), place, value}, terms);
+    if (auto parts = expr->as_if<ConcatenationExpression>(); parts && expr->type->isIntegral()) {
+        auto at = place;
+        for (auto part : parts->operands() | std::views::reverse) {
+            const auto width = widthOf(*part->type);
+            if (at < width) return split({part, at, value}, terms);
+            at -= width;
         }
     }
-    terms.push_back({&expr, value});
+    if (auto copies = expr->as_if<ReplicationExpression>(); copies && expr->type->isIntegral())
+        return split({&copies->concat(), place % widthOf(*copies->concat().type), value}, terms);
+    if (auto u = expr->as_if<UnaryExpression>();
+        u && (u->op == UnaryOperator::BitwiseNot ||
+              (u->op == UnaryOperator::LogicalNot && isBit(u->operand()))))
+        return split({&u->operand(), place, !value}, terms);
+    if (auto b = expr->as_if<BinaryExpression>()) {
+        const bool single = isBit(b->left()) && isBit(b->right());
+        if (value ? b->op == BinaryOperator::BinaryAnd ||
+                        (b->op == BinaryOperator::LogicalAnd && single)
+                  : b->op == BinaryOperator::BinaryOr ||
+                        (b->op == BinaryOperator::LogicalOr && single)) {
+            split({&b->left(), place, value}, terms);
+            return split({&b->right(), place, value}, terms);
+        }
+    }
+    terms.push_back(whole);
 }
 
 std::optional<Latch> latchOf(const ProceduralBlockSymbol &block) {
@@ -124,18 +177,21 @@ std::optional<Latch> latchOf(const ProceduralBlockSymbol &block) {
     if (!branch || branch->ifFalse || branch->conditions.size() != 1 ||
         branch->conditions[0].pattern)
         return std::nullopt;
+    const auto &condition = *branch->conditions[0].expr;
+    if (widthOf(*condition.type) != 1) return std::nullopt;
     std::vector<Term> terms;
-    split(*branch->conditions[0].expr, true, terms);
-    auto signal = terms.size() == 1 ? terms[0].expr->as_if<ValueExpressionBase>() : nullptr;
-    if (!signal || signal->type->getBitWidth() != 1) return std::nullopt;
-    return Latch{&signal->symbol, terms[0].value, &branch->ifTrue};
+    split({&condition, 0, true}, terms);
+    const auto signal =
+        terms.size() == 1 ? bitOf(*terms[0].expr, terms[0].place, block) : std::nullopt;
+    if (!signal) return std::nullopt;
+    return Latch{*signal, terms[0].value, &branch->ifTrue};
 }
 
 namespace {
 // Collects the events with an edge in all modules.
 struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     struct Event {
-        const Symbol *signal;
+        Bit signal;
         bool rising;
     };
     struct Control {
@@ -143,30 +199,40 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         slang::SourceRange place;
         // The signals that the process reads if it has several events.
         std::set<const Symbol *> read = {};
-        // An event with an edge of something else, such as one bit of a vector.
+        // An event with an edge of something else, such as an element with a variable index.
         std::optional<slang::SourceRange> other = std::nullopt;
     };
-    std::vector<Control> controls;
+    // What drives some bits of a signal: an expression or the port of a child, from one of their
+    // bits on, or anything else.
+    struct Source {
+        std::uint64_t first, width, from = 0;
+        const Expression *value = nullptr;
+        const Symbol *port = nullptr;
+    };
+    const Symbol &top;
+    std::vector<Control> controls = {};
     // The events of the process with several events around the present place.
-    std::optional<std::size_t> process;
-    // The signal that a port or a wire passes on, such as that of the parent for an input.
-    std::map<const Symbol *, const Symbol *> outer;
-    // The logic that drives any other wire or port of one bit.
-    std::map<const Symbol *, const Expression *> logic;
+    std::optional<std::size_t> process = std::nullopt;
+    std::map<const Symbol *, std::vector<Source>> sources = {};
+    mutable std::map<Bit, Bit> origins = {};
 
+    Events(const Symbol &top, const std::set<const Symbol *> &inputs) : top(top) {
+        // Something outside the design drives its inputs.
+        for (auto input : inputs) sources[input].push_back({0, widthOf(*input)});
+        top.visit(*this);
+    }
+
+    static std::uint64_t widthOf(const Symbol &symbol) {
+        return frontend::widthOf(symbol.as<ValueSymbol>().getType());
+    }
     void add(const SignalEventControl &event, Control &control) {
         if (event.edge != EdgeKind::PosEdge && event.edge != EdgeKind::NegEdge) return;
-        if (auto value = event.expr.as_if<ValueExpressionBase>())
-            control.events.push_back({&value->symbol, event.edge == EdgeKind::PosEdge});
+        const auto bit = frontend::widthOf(*event.expr.type) == 1 ? bitOf(event.expr, 0, top)
+                                                                  : std::nullopt;
+        if (bit)
+            control.events.push_back({*bit, event.edge == EdgeKind::PosEdge});
         else
             control.other = event.expr.sourceRange;
-    }
-    void passes(const Symbol &to, const Expression &from) {
-        if (from.type->getBitWidth() != 1 || !isPlain(to)) return;
-        if (auto value = from.as_if<ValueExpressionBase>())
-            outer.emplace(&to, &value->symbol);
-        else
-            logic.emplace(&to, &from);
     }
     // A net with another type or strength can have another value than its driver.
     static bool isPlain(const Symbol &symbol) {
@@ -174,13 +240,40 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         return !net || (net->netType.netKind == NetType::Wire && !net->getDriveStrength().first &&
                         !net->getDriveStrength().second);
     }
+    void drive(const Expression &left, const Expression *value, const Symbol *port,
+               std::uint64_t from = 0) {
+        if (auto parts = left.as_if<ConcatenationExpression>()) {
+            for (auto part : parts->operands() | std::views::reverse) {
+                drive(*part, value, port, from);
+                from += frontend::widthOf(*part->type);
+            }
+            return;
+        }
+        if (const auto bit = bitOf(left, 0, top); bit && isPlain(*bit->symbol)) {
+            const auto width = frontend::widthOf(*left.type);
+            sources[bit->symbol].push_back({bit->place, width, from, value, port});
+            return;
+        }
+        // This can drive any bit of the signals here.
+        auto all = [&](auto &, const auto &e) {
+            const auto &symbol = Hierarchy::signal(e.symbol);
+            if (ValueSymbol::isKind(symbol.kind))
+                sources[&symbol].push_back({0, widthOf(symbol)});
+        };
+        left.visit(makeVisitor([&](auto &self, const NamedValueExpression &e) { all(self, e); },
+                               [&](auto &self, const HierarchicalValueExpression &e) {
+                                   all(self, e);
+                               }));
+    }
     void handle(const ContinuousAssignSymbol &symbol) {
         auto assign = symbol.getAssignment().as_if<AssignmentExpression>();
-        auto to = assign ? assign->left().as_if<ValueExpressionBase>() : nullptr;
-        if (to && !symbol.getDelay()) passes(to->symbol, assign->right());
+        if (assign) drive(assign->left(), symbol.getDelay() ? nullptr : &assign->right(), nullptr);
     }
     void handle(const NetSymbol &net) {
-        if (auto init = net.getInitializer(); init && !net.getDelay()) passes(net, *init);
+        const auto init = net.getInitializer();
+        if (!init) return;
+        const auto value = net.getDelay() || !isPlain(net) ? nullptr : init;
+        sources[&net].push_back({0, widthOf(net), 0, value});
     }
     void handle(const SignalEventControl &event) {
         if (event.edge == EdgeKind::None) return;
@@ -208,58 +301,152 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     void handle(const NamedValueExpression &value) { reads(value.symbol); }
     void handle(const HierarchicalValueExpression &value) { reads(value.symbol); }
     void reads(const Symbol &symbol) {
-        if (process) controls.at(*process).read.insert(&symbol);
+        if (process) controls.at(*process).read.insert(&Hierarchy::signal(symbol));
     }
     void handle(const InstanceSymbol &child) {
         for (auto symbol : child.body.getPortList()) {
             auto port = symbol->as_if<PortSymbol>();
             auto connection = port ? child.getPortConnection(*port) : nullptr;
             auto e = connection ? connection->getExpression() : nullptr;
-            if (!e) continue;
-            if (!port->internalSymbol) continue;
+            if (!e || !port->internalSymbol) continue;
+            const auto &inside = Hierarchy::signal(*port->internalSymbol);
             auto assign = e->as_if<AssignmentExpression>();
-            auto to = assign ? assign->left().as_if<ValueExpressionBase>() : nullptr;
             if (port->direction == ArgumentDirection::In)
-                passes(*port->internalSymbol, *e);
-            else if (to && port->getType().getBitWidth() == 1 && to->type->getBitWidth() == 1 &&
-                     isPlain(to->symbol))
-                outer.emplace(&to->symbol, port->internalSymbol);
+                sources[&inside].push_back(
+                    {0, widthOf(inside), 0, isPlain(inside) ? e : nullptr});
+            else if (assign)
+                drive(assign->left(), nullptr, &inside);
         }
         child.body.visit(*this);
     }
 
-    const Symbol *outermost(const Symbol *symbol) const {
+    std::ptrdiff_t driversOf(const Bit &bit) const {
+        const auto it = sources.find(bit.symbol);
+        return it == sources.end() ? 0 : std::ranges::count_if(it->second, [&](const auto &one) {
+            return bit.place - one.first < one.width;
+        });
+    }
+    // The bits that all have to have a certain value so that this one has it. Nothing unless
+    // the bit has one driver, which has to be an expression or a port.
+    std::vector<Term> termsOf(const Bit &bit, bool value) const {
+        std::vector<Term> terms;
+        if (driversOf(bit) != 1) return terms;
+        for (const auto &one : sources.at(bit.symbol))
+            if (bit.place - one.first < one.width && one.value)
+                split({one.value, bit.place - one.first + one.from, value}, terms);
+        return terms;
+    }
+    // The bit that a port or a wire passes on, such as that of the parent for an input.
+    std::optional<Bit> before(const Bit &bit) const {
+        if (driversOf(bit) != 1) return std::nullopt;
+        for (const auto &one : sources.at(bit.symbol))
+            if (const auto place = bit.place - one.first; place < one.width && one.port)
+                return place + one.from < widthOf(*one.port)
+                           ? std::optional(Bit{one.port, place + one.from})
+                           : std::nullopt;
+        const auto terms = termsOf(bit, true);
+        return terms.size() == 1 && terms[0].value ? bitOf(*terms[0].expr, terms[0].place, top)
+                                                   : std::nullopt;
+    }
+    const Bit &outermost(const Bit &bit) const {
+        if (auto it = origins.find(bit); it != origins.end()) return it->second;
         // Wires that form a loop lead nowhere.
-        for (std::size_t steps = 0; steps <= outer.size(); ++steps) {
-            symbol = &Hierarchy::signal(*symbol);
-            auto it = outer.find(symbol);
-            if (it == outer.end()) break;
-            symbol = it->second;
-        }
-        return symbol;
+        std::set<Bit> seen{bit};
+        auto last = bit;
+        for (auto next = before(last); next && seen.insert(*next).second; next = before(last))
+            last = *next;
+        return origins.emplace(bit, last).first->second;
+    }
+    // Whether the process reads the signal of one of its events, also under another name.
+    bool isRead(const Control &control, const Bit &event) const {
+        auto same = [&](const Symbol *symbol) {
+            return ValueSymbol::isKind(symbol->kind) && widthOf(*symbol) == 1 &&
+                   outermost({symbol}) == outermost(event);
+        };
+        std::set<Bit> seen;
+        for (std::optional at = event; at && seen.insert(*at).second; at = before(*at))
+            if (control.read.contains(at->symbol)) return true;
+        return std::ranges::any_of(control.read, same);
     }
 
     // The clock of a process or a property. A process reads the value of its reset, but not
     // that of its clock. Nothing if this does not decide it.
-    const Symbol *clockOf(const Control &control) const {
-        std::set<const Symbol *> result;
+    std::optional<Bit> clockOf(const Control &control) const {
+        const bool several = control.events.size() > 1 || control.other;
+        std::set<Bit> result;
         for (const auto &event : control.events)
-            result.insert(outermost(event.signal));
-        if (control.events.size() > 1 || control.other)
-            for (auto symbol : control.read)
-                result.erase(outermost(symbol));
-        return result.size() == 1 ? *result.begin() : nullptr;
+            if (!several || !isRead(control, event.signal))
+                result.insert(outermost(event.signal));
+        return result.size() == 1 ? std::optional(*result.begin()) : std::nullopt;
+    }
+
+    // Call the function with each bit that takes its value from one of those bits.
+    void forward(std::map<Bit, std::size_t> &ticks) const {
+        std::map<const Symbol *, std::vector<std::pair<const Symbol *, const Source *>>> readers;
+        for (const auto &[to, list] : sources)
+            for (const auto &one : list) {
+                auto add = [&](const Symbol &from) {
+                    readers[&Hierarchy::signal(from)].emplace_back(to, &one);
+                };
+                if (one.port) add(*one.port);
+                if (one.value)
+                    one.value->visit(makeVisitor(
+                        [&](auto &, const NamedValueExpression &e) { add(e.symbol); },
+                        [&](auto &, const HierarchicalValueExpression &e) { add(e.symbol); }));
+            }
+        std::set<const Symbol *> seen;
+        std::vector<const Symbol *> rest;
+        auto visit = [&](const Symbol *symbol) {
+            if (seen.insert(symbol).second) rest.push_back(symbol);
+        };
+        for (const auto &[bit, clock] : ticks)
+            visit(bit.symbol);
+        while (!rest.empty()) {
+            const auto from = readers.find(rest.back());
+            rest.pop_back();
+            if (from == readers.end()) continue;
+            for (const auto &[to, one] : from->second)
+                for (auto place = one->first; place < one->first + one->width; ++place)
+                    if (auto it = ticks.find(outermost({to, place})); it != ticks.end()) {
+                        ticks.emplace(Bit{to, place}, it->second);
+                        visit(to);
+                    }
+        }
     }
 };
+
+// The path of a signal without the top module, with the indices of a bit.
+string nameOf(const Bit &bit) {
+    const auto path = bit.symbol->getHierarchicalPath();
+    auto name = path.substr(path.find('.') + 1);
+    auto type = &bit.symbol->as<ValueSymbol>().getType();
+    for (auto place = bit.place; widthOf(*type) > 1;) {
+        const bool isArray = type->isPackedArray() || type->isUnpackedArray();
+        const auto next = isArray ? type->getArrayElementType() : nullptr;
+        const auto width = next ? widthOf(*next) : 1;
+        const auto [left, right] = type->getFixedRange();
+        const auto index = static_cast<int>(place / width);
+        name += "[" +
+                std::to_string(type->isUnpackedArray() ? left + (left <= right ? index : -index)
+                               : left < right          ? right - index
+                                                       : right + index) +
+                "]";
+        if (!next) break;
+        place %= width;
+        type = next;
+    }
+    return name;
+}
 
 // The inputs that are clocks and the gated clocks that logic makes from them.
 struct ClockTree {
     struct Input {
-        const Symbol *symbol;
+        Bit bit;
+        string name;
         bool rises = false, falls = false;
     };
     struct Gated {
-        const Symbol *symbol, *source;
+        Bit bit, source;
         // The edges of the gated clock and of its source.
         bool rising, sourceRises;
         std::vector<Term> enables;
@@ -270,55 +457,55 @@ struct ClockTree {
     std::vector<Input> found = {};
     std::vector<Gated> gated = {};
 
-    // The operands of the logic behind a signal, or nothing if it is no such wire.
-    std::vector<Term> termsOf(const Symbol *symbol, bool value) const {
-        std::vector<Term> terms;
-        if (auto it = events.logic.find(symbol); it != events.logic.end())
-            split(*it->second, value, terms);
-        return terms;
+    std::optional<Bit> bitOf(const Term &term) const {
+        return frontend::bitOf(*term.expr, term.place, events.top);
     }
 
-    // Whether an edge of the signal can be that of an input.
-    bool follows(const Term &term, std::set<const Symbol *> &seen) const {
-        auto value = term.expr->as_if<ValueExpressionBase>();
-        if (!value) return false;
-        const auto symbol = events.outermost(&value->symbol);
-        if (inputs.contains(symbol)) return true;
-        return seen.insert(symbol).second &&
-               std::ranges::any_of(termsOf(symbol, term.value),
+    // Whether an edge of the bit can be that of an input.
+    bool follows(const Term &term, std::set<Bit> &seen) const {
+        const auto from = bitOf(term);
+        if (!from) return false;
+        const auto &bit = events.outermost(*from);
+        if (inputs.contains(bit.symbol)) return true;
+        return seen.insert(bit).second &&
+               std::ranges::any_of(events.termsOf(bit, term.value),
                                    [&](const Term &next) { return follows(next, seen); });
     }
 
-    void add(const Symbol *symbol, bool rising) {
-        symbol = events.outermost(symbol);
-        if (inputs.contains(symbol)) {
-            auto it = std::ranges::find(found, symbol, &Input::symbol);
-            if (it == found.end()) it = found.insert(found.end(), {symbol});
+    void add(const Bit &signal, bool rising) {
+        const auto bit = events.outermost(signal);
+        const auto name = nameOf(bit);
+        require(events.driversOf(bit) <= 1, "expected one driver of the clock " + name);
+        if (inputs.contains(bit.symbol)) {
+            Place place(bit.symbol->location);
+            require(bit.symbol->as<ValueSymbol>().getType().isIntegral(),
+                    "expected a packed vector of clocks: " + string(bit.symbol->name));
+            auto it = std::ranges::find(found, bit, &Input::bit);
+            if (it == found.end()) it = found.insert(found.end(), {bit, name});
             (rising ? it->rises : it->falls) = true;
             return;
         }
-        if (std::ranges::contains(gated, symbol, &Gated::symbol)) return;
+        if (std::ranges::contains(gated, bit, &Gated::bit)) return;
         auto isClock = [&](const Term &term) {
-            std::set<const Symbol *> seen{symbol};
+            std::set<Bit> seen{bit};
             return follows(term, seen);
         };
         std::vector<Term> enables;
         std::vector<Term> clocks;
-        for (const auto &term : termsOf(symbol, rising))
+        for (const auto &term : events.termsOf(bit, rising))
             (isClock(term) ? clocks : enables).push_back(term);
-        // The path starts with the name of the top module.
-        const auto path = symbol->getHierarchicalPath();
-        const auto name = path.substr(path.find('.') + 1);
         // At its other edge the gate already takes the next enable.
-        require(!clocks.empty() || std::ranges::none_of(termsOf(symbol, !rising), isClock),
+        require(!clocks.empty() || std::ranges::none_of(events.termsOf(bit, !rising), isClock),
                 "only @(" + string(rising ? "negedge " : "posedge ") + name + ") is supported");
         require(!clocks.empty(), "expected an input of the top module as a clock: " + name);
-        const auto logic = events.logic.at(symbol);
+        const auto logic = std::ranges::find_if(events.sources.at(bit.symbol), [&](auto &one) {
+                               return bit.place - one.first < one.width;
+                           })->value;
         Place place(logic->sourceRange);
         require(clocks.size() == 1, needsLatch(name));
-        const auto source = &clocks[0].expr->as<ValueExpressionBase>().symbol;
+        const auto source = *bitOf(clocks[0]);
         add(source, clocks[0].value);
-        gated.push_back({symbol, events.outermost(source), rising, clocks[0].value,
+        gated.push_back({bit, events.outermost(source), rising, clocks[0].value,
                          std::move(enables), logic});
     }
 };
@@ -332,79 +519,86 @@ string needsLatch(const string &clock) {
 // can do so as well, but its processes also read its value. Without such an input each process
 // and each property names its own clock.
 void Hierarchy::findClock(const Scope &top) {
-    Events events;
-    top.asSymbol().visit(events);
-    auto common = inputs;
-    for (const auto &control : events.controls) {
-        std::set<const Symbol *> here;
+    const Events events(top.asSymbol(), inputs);
+    std::set<Bit> common;
+    for (bool first = true; const auto &control : events.controls) {
+        std::set<Bit> here;
         for (const auto &event : control.events)
-            here.insert(events.outermost(event.signal));
-        std::erase_if(common, [&](auto symbol) { return !here.contains(symbol); });
+            if (const auto &bit = events.outermost(event.signal); inputs.contains(bit.symbol))
+                here.insert(bit);
+        if (std::exchange(first, false))
+            common = here;
+        else
+            std::erase_if(common, [&](const auto &bit) { return !here.contains(bit); });
     }
-    auto named = [&](const std::set<const Symbol *> &symbols) {
-        return std::ranges::find(symbols, "clk", &Symbol::name);
+    auto named = [&] {
+        return std::ranges::find(common, "clk", [](const Bit &bit) { return bit.symbol->name; });
     };
-    if (!events.controls.empty() && named(common) == common.end())
-        for (const auto &control : events.controls)
-            for (auto symbol : control.read)
-                common.erase(events.outermost(symbol));
-    ClockTree tree{events, inputs};
-    auto use = [&](const Symbol *symbol) {
+    if (named() == common.end())
         for (const auto &control : events.controls)
             for (const auto &event : control.events)
-                if (events.outermost(event.signal) == symbol) tree.add(symbol, event.rising);
+                if (const auto &bit = events.outermost(event.signal);
+                    common.contains(bit) && events.isRead(control, event.signal))
+                    common.erase(bit);
+    ClockTree tree{events, inputs};
+    auto use = [&](const Bit &bit) {
+        for (const auto &control : events.controls)
+            for (const auto &event : control.events)
+                if (events.outermost(event.signal) == bit) {
+                    Place place(control.place);
+                    tree.add(bit, event.rising);
+                }
     };
-    if (auto it = named(common); it != common.end()) {
+    if (auto it = named(); it != common.end()) {
         use(*it);
-    } else if (common.size() == 1 && !events.controls.empty()) {
+    } else if (common.size() == 1) {
         use(*common.begin());
     } else if (events.controls.empty()) {
-        it = named(inputs);
-        require(it != inputs.end(), "missing input clk");
-        tree.add(*it, true);
+        const auto clk = std::ranges::find(inputs, "clk", &Symbol::name);
+        require(clk != inputs.end() && Events::widthOf(**clk) == 1, "missing input clk");
+        tree.add({*clk}, true);
     } else {
         require(common.empty(), "expected one input as the clock of all processes and properties");
         for (const auto &control : events.controls) {
-            const auto symbol = events.clockOf(control);
-            const bool isOther = !symbol && control.other;
+            const auto bit = events.clockOf(control);
+            const bool isOther = !bit && control.other;
             Place place(isOther ? *control.other : control.place);
             require(!isOther, "expected a signal");
             require(!control.events.empty(), "expected posedge or negedge of a clock");
-            require(symbol, "expected a clock and one asynchronous reset");
-            use(symbol);
+            require(bit.has_value(), "expected a clock and one asynchronous reset");
+            use(*bit);
         }
     }
-    std::ranges::sort(tree.found, {}, [](const auto &input) { return input.symbol->name; });
-    for (const auto &[symbol, rises, falls] : tree.found) {
-        ticks.emplace(symbol, clocks.size());
-        clocks.push_back({string(symbol->name), rises || !falls});
+    std::ranges::sort(tree.found, {}, &ClockTree::Input::name);
+    for (const auto &[bit, name, rises, falls] : tree.found) {
+        ticks.emplace(bit, clocks.size());
+        clocks.push_back({name, rises || !falls});
+        if (const auto width = Events::widthOf(*bit.symbol); width > 1)
+            clocks.back().vector = {string(bit.symbol->name), static_cast<unsigned>(width),
+                                    static_cast<unsigned>(bit.place)};
     }
-    for (auto &[symbol, source, rising, sourceRises, enables, logic] : tree.gated) {
+    for (auto &[bit, source, rising, sourceRises, enables, logic] : tree.gated) {
         Place place(logic->sourceRange);
         const auto from = ticks.at(source);
-        require(clocks[from].rising == sourceRises, "expected one edge of the clock " +
-                                                        string(source->name));
+        require(clocks[from].rising == sourceRises,
+                "expected one edge of the clock " + nameOf(source));
         gates.emplace(clocks.size(), Gate{from, std::move(enables), logic});
-        ticks.emplace(symbol, clocks.size());
+        ticks.emplace(bit, clocks.size());
         clocks.push_back({"", rising});
     }
-    // Another driver of such a wire is rejected later, because a clock cannot be assigned.
-    for (const auto &[symbol, from] : events.outer)
-        if (auto it = ticks.find(events.outermost(symbol)); it != ticks.end())
-            ticks.emplace(symbol, it->second);
+    events.forward(ticks);
     // A gated clock has the shortest of its names, such as that of the wire behind an output.
-    for (const auto &[symbol, clock] : ticks) {
+    for (const auto &[bit, clock] : ticks) {
         if (!gates.contains(clock)) continue;
-        const auto path = symbol->getHierarchicalPath();
-        const auto name = path.substr(path.find('.') + 1);
+        const auto name = nameOf(bit);
         auto order = [](const string &text) {
             return std::tuple(std::ranges::count(text, '.'), text.size(), text);
         };
         auto &best = clocks[clock].name;
         if (best.empty() || order(name) < order(best)) best = name;
     }
-    for (const auto &[symbol, clock] : ticks)
-        aliases.emplace(symbol, clocks[clock].name);
+    for (const auto &[bit, clock] : ticks)
+        if (Events::widthOf(*bit.symbol) == 1) aliases.emplace(bit.symbol, clocks[clock].name);
 }
 
 static void checkPort(const PortSymbol &p) {
@@ -444,27 +638,17 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         }
         Place connected(e->sourceRange);
         if (p->direction == ArgumentDirection::In) {
-            auto n = e->as_if<ValueExpressionBase>();
             // Every signal in an event is a clock or a reset, so any other port is data.
-            if (const auto clock = clockOf(n ? n->symbol : *p->internalSymbol)) {
-                require(p->getType().getBitWidth() == 1, "expected a clock port of one bit");
-                ticks.emplace(p->internalSymbol, *clock);
-                aliases.emplace(p->internalSymbol, clocks[*clock].name);
-                inputs.insert(p->internalSymbol);
-            } else {
-                childInputs.emplace(p->internalSymbol, e);
-            }
+            if (!isClock(*p->internalSymbol)) childInputs.emplace(p->internalSymbol, e);
             continue;
         }
         // Keep one state value, with the parent's visible name, if both sides agree.
         auto a = e->as_if<AssignmentExpression>();
         require(a, "expected a signal for the output " + string(p->name));
+        // The clock tree has checked what drives such a signal, and nothing reads its other bits.
+        if (drivesClocks(a->left())) continue;
         auto dest = a->left().as_if<NamedValueExpression>();
-        if (isClock(*p->internalSymbol)) {
-            require(dest && isClock(dest->symbol), "clock used as data: " + string(p->name));
-            continue;
-        }
-        if (!dest ||
+        if (!dest || isClock(*p->internalSymbol) ||
             (dest->symbol.kind != SymbolKind::Net && dest->symbol.kind != SymbolKind::Variable) ||
             !sameBits(*dest->type, p->getType())) {
             connections.emplace_back(p->internalSymbol, a);
@@ -517,6 +701,7 @@ void Hierarchy::collect(const Scope &scope, const string &path) {
 }
 
 void Hierarchy::read(const Scope &top) {
+    root = &top.asSymbol();
     for (const auto &s : top.members()) {
         Place place(s.location);
         require(s.kind != SymbolKind::InterfacePort,

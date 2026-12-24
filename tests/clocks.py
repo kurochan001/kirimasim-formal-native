@@ -239,15 +239,16 @@ endmodule"""
                 "else begin q <= d; c: assert (!q || d || !d); end endmodule")
     check(clock_of(text)[0] == "posedge a", text)
     for wrong, message in (
-            ("wire g = a; assign g = d;", "invalid combinational assignment target"),
+            ("wire g = a; assign g = d;", "expected one driver of the clock g"),
             ("logic g; assign g = a; always_ff @(posedge a) g <= d;", "assignment to non-state"),
             ("wire g = !a;", both_edges), ("wire g = a && b;", latch + "g"),
             ("wire g = a ^ b;", no),
             ("wire g, h; assign g = h, h = g;", no), ("wire g; assign #1 g = a;", no),
             ("wire g; buffer w(.i(!a), .o(g));", both_edges), ("supply0 g; assign g = a;", no),
             ("wire (highz1, strong0) g = a;", no), ("wand g; buffer w(.i(a), .o(g));", no),
-            ("wire [1:0] g; assign g[0] = a;", "expected a signal")):
-        event = "posedge g[0]" if "[1:0]" in wrong else "posedge g"
+            ("wire [1:0] g; assign g[0] = a;", no + "g[1]"),
+            ("wire [1:0] g = {2{a}}; assign g[1] = b;", "expected one driver of the clock g[1]")):
+        event = "posedge g[1]" if "[1:0]" in wrong else "posedge g"
         fails("module buffer(input logic i, output logic o); assign o = i; endmodule\n" + q
               + wrong + process.format("posedge a")
               + f"c: cover property (@({event}) q); endmodule", message)

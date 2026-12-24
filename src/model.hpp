@@ -277,6 +277,12 @@ struct Clock {
         ExprId enable;
     };
     std::optional<Gate> gate = std::nullopt;
+    // The input of which it is one bit, counted from the right.
+    struct Vector {
+        std::string name;
+        unsigned width, bit;
+    };
+    std::optional<Vector> vector = std::nullopt;
 };
 
 // A register that the checker adds. It starts at 0 and takes the value of "next" at each edge of

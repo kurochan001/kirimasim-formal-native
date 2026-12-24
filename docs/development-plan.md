@@ -433,6 +433,18 @@ The survey of public designs turns gating off where it can. For this change, 108
 
 The [new test](../tests/gated_clocks.py) puts random gates, cells and inverters between the clocks and the processes, and compares the designs with the event simulator. All verdicts and samples agreed on 240 designs in bounded checks and on 240 in proofs. It also puts the designs of ten other tests behind a gate that is always open, behind a free gate and behind two inverters, which may not change any result. Of 51 kinds of deliberate errors the tests detected 49. The other two change no verdict, because another place already does the same.
 
+**Clocks in vectors, 2026-12-25.** A design with many parts often keeps their clocks in one vector and connects `.clk(bank_clk[i])` to each part. The checker now accepts such a clock. It can be one bit of a vector, a structure or an array, as an input of the top or behind a gate.
+
+- Each bit is a clock of its own and has its own driver. Ports, concatenations, `{4{clk}} & held` and arrays of instances can pass on the whole vector.
+- The indices must be constant. Nothing can read a signal that has a clock in one of its bits, because its value between two edges is not part of the model.
+- In the report, a clock that is one bit of an input also has the entry [`vector`](reference.md#signal-table-limits-and-versions). The replay tool uses it to drive the input as a whole.
+
+**This change also corrects an error in every version since [#49](https://github.com/kurochan001/kirimasim-formal-native/pull/49).** With `assign g = clk_a; assign g = clk_b;` on a wire `g`, the checker followed only the first driver. Processes at `g` then ran at the edges of `clk_a` alone, and the verdict could be `BOUNDED_SAFE` for a clock that is unknown whenever the two inputs differ. Two outputs of children on one wire were read in the same way, and so was an input of the top that the design also drives, as with `input wire clk` and `assign clk = x;`. All of these are now rejected with `expected one driver of the clock g`.
+
+Of the 108 modules of the three processor cores, 76 are accepted instead of 66, and none is lost. No module stops at one bit of a vector any more. The other 32 stop for other reasons, such as signals without a driver, source that slang rejects, or more than 4,096 bits. 360 witnesses from 63 modules were replayed in the simulator with the real gating cells and without a difference. In the survey of public designs, 949 of 1,054 modules are accepted instead of 948, and none is lost.
+
+The tests of several and of gated clocks now also put their clocks into vectors, structures and arrays with any range. Of 44 kinds of deliberate errors they detected 41. The other three change no verdict, because another place checks the same.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -672,7 +684,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
-| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs and gated clocks are implemented |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs and gated clocks are implemented, also as bits of a vector |
 
 ## 8. Risks and mitigations
 

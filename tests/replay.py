@@ -102,6 +102,25 @@ def bad_reports(tmp, original):
         report.write_text(json.dumps(data))
         invoke(report, "cp_pattern", dest, code=2)
         check(not dest.exists(), path)
+    # One bit of an input as the clock. Only the first of these entries is right.
+    entry = {"name": "ck[1]", "edge": "posedge", "vector": {"name": "ck", "width": 4, "bit": 1}}
+    for number, (changes, vector) in enumerate([
+        ({}, {}), ({}, {"bit": 4}), ({}, {"bit": -1}), ({}, {"bit": True}), ({}, {"width": 1}),
+        ({}, {"width": "4"}), ({}, {"name": "ks"}), ({}, {"left": 3}), ({"name": "ck"}, {}),
+        ({"name": "ck[x]"}, {}), ({"vector": None}, {}), ({"bit": 1}, {}),
+    ]):
+        clock = {**entry, "vector": {**entry["vector"], **vector}, **changes}
+        report.write_text(json.dumps({**original, "clock": clock}))
+        target = tmp / f"clock-{number}"
+        invoke(report, "cp_pattern", target, code=2 if number else 0)
+        check(target.exists() == (not number), clock)
+    # Two clocks that are the same bit, and two widths for one input.
+    other = {**entry, "name": "ck[0]", "vector": {**entry["vector"], "bit": 0}}
+    for vector in ({"bit": 1}, {"width": 5}):
+        clocks = [entry, {**other, "vector": {**other["vector"], **vector}}]
+        report.write_text(json.dumps({**original, "clocks": clocks}))
+        r = invoke(report, "cp_pattern", dest, code=2)
+        check("invalid vector of clocks" in r.stderr and not dest.exists(), (clocks, r))
     report.write_text('{"depth":7,' + json.dumps(original)[1:])
     invoke(report, "cp_pattern", dest, code=2)
     report.write_text(json.dumps(original))
