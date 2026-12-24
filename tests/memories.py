@@ -275,6 +275,25 @@ def directed(exe):
       cp: cover property (@(posedge clk) mem[a]);
     endmodule""", options=("--details",))
     check(len(report["signals"]) == 257 and report["properties"][1]["sample"] == 0, report)
+    # Nothing has to search for the words that a witness does not need.
+    report = test(exe, """module m(input logic clk, we, input logic [11:0] wa, ra,
+                               input logic [31:0] d);
+      logic [31:0] mem [4096], q; logic [1:0] n = 0;
+      always_ff @(posedge clk) begin
+        if (we) begin mem[wa] <= d; n <= n + 1; end
+        q <= mem[ra];
+      end
+      third: cover property (@(posedge clk) n == 3);
+      stored: cover property (@(posedge clk) we ##1 mem[7] == 32'd77);
+      kept: assert property (@(posedge clk) !we |=> $stable(mem[4095]));
+      written: assert property (@(posedge clk) we && wa == 4095 |=> mem[4095] == $past(d));
+    endmodule""", options=("--details",), depth=4)
+    goals = {p["id"]: p for p in report["properties"]}
+    check([p["status"] for p in goals.values()] == ["COVERED"] * 2 + ["BOUNDED_SAFE"] * 2 and
+          goals["third"]["sample"] == 3 and len(report["signals"]) == 4102, goals.keys())
+    for row in goals["third"]["trace"]:
+        check(all(int(row[name]) == 0 for name in ("wa", "ra", "d", "mem[0]", "mem[4095]")),
+              (row["wa"], row["ra"], row["d"]))
     for body in [
         "logic q [0:1]; always @(posedge clk) q[2] <= x;",
         "logic q [0:1]; always @(posedge clk) q[x] <= q[64'h100000000];",
@@ -287,7 +306,7 @@ def directed(exe):
         "logic q [0:1] = '{0,1'bx}; always @(posedge clk) q[x] <= x;",
         "logic q [0:1] = '{0,x}; always @(posedge clk) q[x] <= x;",
         "logic q []; always @(posedge clk) q[x] <= x;",
-        "logic q [256:0]; always @(posedge clk) q[x] <= x;",
+        "logic q [16384:0]; always @(posedge clk) q[x] <= x;",
         "logic q [0:1]; always @(posedge clk) q[x] <= q[1'bx];",
         "logic q [2:3]; always @(posedge clk) q[x] <= 1; always @(posedge clk) q[2] <= 1;",
         "logic q [2:3]; always @(posedge clk) begin q[3] <= 1; q[2] <= q[x]; end",

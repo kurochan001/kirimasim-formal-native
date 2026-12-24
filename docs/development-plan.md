@@ -361,6 +361,22 @@ Random covers and assertions were also attached to registers of the accepted rea
 
 **Correction to blocks that nothing starts, 2026-12-24.** Unlike `always_comb`, a block with `always @*` does not run by itself at time 0. It waits until a signal that it reads changes, and a register with a first value in its declaration does not change at the start. With `logic q = 0; always @* y = ~q;`, `y` is therefore unknown in simulation until `q` changes. Every version before this one took `y` as 1 and could report `BOUNDED_SAFE` for an assertion that fails at sample 0 in simulation. The checker now rejects such a block and names `always_comb` as the way out. The same holds for first values from `initial`, where the order of the blocks at time 0 would decide.
 
+**Memories with up to 16,384 words, 2026-12-24.** A memory could have 256 words, and even those could hide a result. The solver of a group found a hit, and then the whole design had to supply the values of all other signals. Z3 searched over every word of the unrelated memories, often until the time limit, and the hit was reported as `INCONCLUSIVE`. Next to a memory of 256 words with 32 bits, a cover that does not read it gave no result even with 20 s for a query instead of the default 3 s.
+
+The checker now chooses these values itself. The part of the goal is fixed, the signals of the other assumptions come from the solver that has all of them, and every other input and first value is zero. The rest is computed, and the complete path is checked once more against all assumptions and the goal. The [architecture page](architecture.md#groups-of-goals) shows the steps. A hit counts as soon as this is done. If a signal or a limit stops the run while needless reset pulses are removed, the hit stays in the report.
+
+| Memory beside the goal, 32 bits | Before | After |
+|---|---|---|
+| 256 words | `INCONCLUSIVE` | Hit in 0.02 s, 42 MiB |
+| 4,096 words | Rejected | Hit in 0.4 s, 195 MiB |
+| 16,384 words | Rejected | Hit in 2.1 s, 666 MiB |
+
+Times are CPU times at depth 8. The new limit is where the report and the memory use are still reasonable. A similar check with 65,536 words took 7 s and 1.4 GB. The limit does not promise a verdict for goals that read such a memory. Reads and writes are still expanded for each word, and with 1,024 words of 32 bits a goal about written data needed 18 s at depth 6, far more than the default limit for one query.
+
+In a survey of 2,218 modules of public designs, 64 had been rejected only because of the number of words. 28 of them are now accepted, and a cover on each was reached in 0.1 to 4.4 s. Five have even larger memories, and the others contain values with X or another unsupported form. Random goals were attached to registers and words of these 28 modules. All 464 witnesses were replayed in the simulator without a difference. The fork decided 142 of the same goals, all with the same verdict and sample.
+
+The replay tool now takes the name of a memory, as in `--deposit mem`, instead of one option for each word.
+
 Blocks that also read an input, a wire or a combinational result run at time 0 and are still accepted. So are blocks that read only registers without a first value, because these are unknown in simulation as well. The [test](../tests/styles.py) goes through all pairs of nine kinds of signals and compares the start of each block with the simulator. No handbook exercise, no shared test and none of the accepted real modules has such a block.
 
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.

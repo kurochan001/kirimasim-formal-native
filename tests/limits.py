@@ -230,7 +230,7 @@ def incomplete(exe):
 def memory(exe):
     for name, options in MODES.items():
         # --induct accepts no vectors. The smallest limit is reached before its first query.
-        source, limit = (HARD, 1) if name == "induction.json" else (WORDS, 30)
+        source, limit = (HARD, 1) if name == "induction.json" else (WORDS, 10)
         code, report = Run(exe, source, ["--memory-limit-mb", str(limit),
                                          *options("slow")]).finish(name)
         check(code == 4 and report["status"] == "INCONCLUSIVE" and
@@ -239,7 +239,7 @@ def memory(exe):
 
     # A larger limit keeps the first witness and lets the search get further.
     reached = []
-    for limit in ("130", "200"):
+    for limit in ("60", "200"):
         code, report = Run(exe, WORDS, ["--memory-limit-mb", limit, "--query-timeout-ms", "60000",
                                         "m", "12"]).finish("report.json")
         hit, slow = report["properties"]

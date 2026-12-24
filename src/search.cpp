@@ -176,8 +176,11 @@ class Search {
     // Tells whether a path is legal. The solvers with goals are faster without this
     // question, for which they would have to find values for everything they have.
     Group legality;
-    // The whole design, once there is a witness.
+    // How the assumptions that share no signal with a goal hold up to the present sample.
+    std::optional<Witness> rest;
+    // The whole design, once there is a witness, with its constraints for each sample.
     std::optional<Encoder> encoder;
+    std::vector<z3::expr> path;
     std::optional<Queries> whole;
     int wholeSamples = 0;
     unsigned questions = 0;
@@ -185,31 +188,89 @@ class Search {
     Result result;
 
     // The solver of a group chose a path for its part of the design. Since the other
-    // assumptions share no signal with it, the rest of a legal path always fits.
-    std::optional<Stop> complete(const Target &target, const Trace &part, int t) {
-        if (!whole) {
-            encoder.emplace(model, ctx);
-            whole.emplace(first);
-            encoder->initialize(whole->solver);
+    // assumptions share no signal with it, the rest of a legal path always fits. With all
+    // inputs fixed the other registers follow, so that nothing is left to search for.
+    std::expected<Witness, Stop> complete(const Target &target, const Cone &cone,
+                                          const Witness &part, int t) {
+        if (!encoder) encoder.emplace(model, ctx);
+        while (path.size() <= static_cast<std::size_t>(t))
+            path.push_back(formula(ctx, [&](auto &solver) {
+                const int sample = static_cast<int>(path.size());
+                if (sample)
+                    encoder->transition(solver, sample - 1);
+                else
+                    encoder->initialize(solver);
+                encoder->assume(solver, sample);
+            }));
+        // Remove the known values first. The solver is slow with thousands of them.
+        const auto steps = z3::tactic(ctx, "propagate-values") & z3::tactic(ctx, "solve-eqs") &
+                           z3::tactic(ctx, "smt");
+        Queries queries(first, steps.mk_solver());
+        auto &solver = queries.solver;
+        auto signals = cone.signals;
+        signals.insert(legality.cone.signals.begin(), legality.cone.signals.end());
+        encoder->quiet(solver, t, signals);
+        for (int i = 0; i <= t; ++i) {
+            solver.add(encoder->matches(part.trace[i], i, true, true));
+            auto others = rest->trace[i];
+            std::erase_if(others, [&](const auto &entry) {
+                return cone.signals.contains(entry.first);
+            });
+            solver.add(encoder->matches(others, i, true, true));
+            for (const auto &name : encoder->resetInputs()) {
+                const auto &pulses = cone.signals.contains(name) ? part.pulses : rest->pulses;
+                const bool pulsed = std::ranges::any_of(pulses, [&](const Pulse &pulse) {
+                    return pulse.input == name && pulse.sample == i;
+                });
+                solver.add(pulsed ? encoder->pulse(name, i) : !encoder->pulse(name, i));
+            }
         }
-        auto &solver = whole->solver;
-        for (; wholeSamples <= t; ++wholeSamples) {
-            if (wholeSamples) encoder->transition(solver, wholeSamples - 1);
-            encoder->assume(solver, wholeSamples);
-        }
+        for (int i = 0; i <= t; ++i)
+            solver.add(path[static_cast<std::size_t>(i)]);
+        solver.add(target.event(*encoder, t));
+        auto answer = queries.check();
+        if (!answer) return std::unexpected(answer.error());
+        if (*answer != z3::sat) throw std::logic_error("witness does not fit the design");
+        Witness witness;
+        record(*encoder, solver.get_model(), witness, t);
+        return witness;
+    }
+
+    // Record a hit that the solver of a group has found.
+    std::optional<Stop> add(const Target &target, Group &group, Witness &part, int t) {
+        if (!rest)
+            record(legality.encoder, legality.queries.solver.get_model(), rest.emplace(), t);
+        auto witness = complete(target, group.cone, part, t);
+        if (!witness) return witness.error();
         auto &finding = result.findings[target.index];
+        static_cast<Witness &>(finding) = *witness;
+        if (!witness->unknownReads.empty()) {
+            avoidUnknown(target, finding, t);
+        } else if (!witness->pulses.empty()) {
+            // The hit counts from here on, even if the run ends while pulses are removed.
+            auto &solver = group.queries.solver;
+            solver.push();
+            solver.add(target.event(group.encoder, t));
+            simplify(group.encoder, group.queries, part, t);
+            solver.pop();
+            simplify(legality.encoder, legality.queries, *rest, t);
+            witness = complete(target, group.cone, part, t);
+            if (witness && witness->unknownReads.empty())
+                static_cast<Witness &>(finding) = *witness;
+        }
+        return std::nullopt;
+    }
+
+    // Only the whole design shows whether another value changes some register.
+    void avoidUnknown(const Target &target, Finding &finding, int t) {
+        if (!whole) whole.emplace(first);
+        auto &solver = whole->solver;
+        for (; wholeSamples <= t; ++wholeSamples)
+            solver.add(path[static_cast<std::size_t>(wholeSamples)]);
         solver.push();
         solver.add(target.event(*encoder, t));
-        solver.push();
-        for (int i = 0; i <= t; ++i)
-            solver.add(encoder->matches(part[i], i, true, true));
-        auto answer = whole->check();
-        if (answer && *answer != z3::sat) throw std::logic_error("witness does not fit the design");
-        if (answer) record(*encoder, solver.get_model(), finding, t);
+        refine(model, *encoder, *whole, target, finding, t, budget);
         solver.pop();
-        if (answer) refine(model, *encoder, *whole, target, finding, t, budget);
-        solver.pop();
-        return answer ? std::nullopt : std::optional(answer.error());
     }
 
     // Look for a path of the group that reaches the goal at a sample.
@@ -225,11 +286,11 @@ class Search {
         asked.push_back(question);
         auto answer = group.queries.check(asked);
         if (!answer || *answer == z3::sat) {
-            std::optional<Trace> part;
-            if (answer) part = group.encoder.trace(solver.get_model(), t);
+            Witness part;
+            if (answer) record(group.encoder, solver.get_model(), part, t);
             solver.add(!question);
             if (!answer) return std::unexpected(answer.error());
-            if (auto stop = complete(target, *part, t)) return std::unexpected(*stop);
+            if (auto stop = add(target, group, part, t)) return std::unexpected(*stop);
             return true;
         }
         // No legal path has the event here. This can help with later questions.
@@ -300,6 +361,7 @@ class Search {
             }
             // Earlier witnesses remain valid if no legal path reaches this sample.
             legality.reach(t);
+            rest.reset();
             auto paths = legality.queries.check();
             if (!paths) {
                 result.pathStop = paths.error();

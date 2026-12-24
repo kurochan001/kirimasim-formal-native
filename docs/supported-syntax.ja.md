@@ -141,7 +141,7 @@
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| `logic [7:0] mem [0:3];`、`mem [4]`、`mem [2][1:4]` | 可 | 何次元でもよく、合わせて 256 ワードまで |
+| `logic [7:0] mem [0:3];`、`mem [4]`、`mem [2][1:4]` | 可 | 何次元でもよく、合わせて 16384 ワードまで。約 1000 ワードを超えるメモリーを読む検査は、`INCONCLUSIVE` になりやすい |
 | `mem[a] <= d;`、`mem[i][j] <= d;`、`mem[a]` の読み出し | 可 | アドレスの幅は自由。読み出しは更新前の値 |
 | 範囲外のアドレス | 可 | 書き込みは無視し、読み出しは不明な値になる（[Q24](faq.ja.md#q24-メモリーの範囲外のアドレスはどう扱われますか)） |
 | 定数の添字が範囲外 | 不可 | |
@@ -149,7 +149,7 @@
 | `logic [7:0] mem [4] = '{default: 0};`、`initial for (…) mem[i] = 0;` | 可 | 初期値がなければ、各ワードは任意の値から始まる |
 | `mem <= '{default: 0};`、`mem <= next;`、`mem[0:1] <= mem[2:3];` | 可 | 宣言した範囲が違っても、左端のワードから順に対応する |
 | `mem == other`、`en ? mem : other`、`$past(mem)`、`$stable(mem)` | 可 | 両側のワードの数と型をそろえる |
-| 256 ワードを超えるメモリー | 不可 | パラメーターを小さくする。`logic [511:0][7:0] mem` のような 4096 ビットまでのパックド配列でもよいが、検査は遅くなる |
+| 16384 ワードを超えるメモリー | 不可 | パラメーターを小さくする |
 
 各ワードは `mem[0]` や `mem[1][3]` のような名前で `trace` に現れます。
 
@@ -278,7 +278,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `always_ff` のレジスタへの `initial q = 0;` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
-| `logic [7:0] mem [512];` への `mem[a] <= d;` | `at most 256 memory words` | `logic [511:0][7:0] mem;` |
+| `logic [7:0] mem [65536];` への `mem[a] <= d;` | `at most 16384 memory words` | `parameter N = 65536` と `mem [N]` にして、検査のときだけ `N` を小さくする |
 | 信号 `b` を読む関数を `assign` で呼ぶ | `a function may use only its arguments …: b` | `b` を引数で渡すか、`always_comb` から呼ぶ |
 | 信号 `b` を読むタスクを `always_comb` で呼ぶ | `a task in combinational logic may read only …: b` | `task` を `function void` にするか、`b` を引数で渡す |
 | `always_ff` の `t(q);` で、レジスタ `q` に出力を受け取る | `in a clocked process a task can only return variables …` | タスクの中で `q <= v;` とするか、`logic v; t(v); q <= v;` と書く |

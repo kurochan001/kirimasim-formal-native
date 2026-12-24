@@ -458,6 +458,37 @@ def links(exe):
         check(report.get("first_illegal") == (3 if sample is None else None), report)
 
 
+def quiet(exe):
+    """A witness leaves the parts at zero that do not matter, but keeps to all assumptions."""
+    report = run_case(exe, """module m(input logic clk, rst, clear, a, b, input logic [3:0] x, d);
+      logic [2:0] n = 0, k, free; logic [3:0] last, next;
+      always_ff @(posedge clk) begin
+        if (a) n <= n + 1;
+        if (d[0]) free <= d[3:1];
+        next <= d + 1;
+      end
+      always_ff @(posedge clk or posedge clear) if (clear) last <= 0; else last <= x;
+      always_ff @(posedge clk or posedge rst) if (rst) k <= 1; else if (b) k <= k + 1;
+      g: cover property (@(posedge clk) n == 3);
+      h: cover property (@(posedge clk) !rst && k == 1 ##1 !rst && k == 2 ##1 !rst && k == 1);
+      for (genvar i = 1; i < 6; i++) l: cover property (@(posedge clk) n == i);
+      some: assume property (@(posedge clk) x > 4 && x[0]);
+      more: assume property (@(posedge clk) 1 |=> x != last && last != 0);
+    endmodule""", 6, 0, ())
+    g, h = report["properties"][:2]
+    late = report["properties"][2:7]
+    check([p["sample"] for p in late] == [1, 2, 3, 4, 5] and
+          not any("reset_pulses" in p for p in late), report)
+    check((g["sample"], h["sample"]) == (3, 2) and "reset_pulses" not in g and
+          {p["input"] for p in h["reset_pulses"]} == {"rst"}, report)
+    for goal, others in ((g, ("b", "d", "rst", "free")), (h, ("a", "d", "n", "free"))):
+        for row in goal["trace"]:
+            check(not any(int(row[name]) for name in others), (goal["id"], row))
+        values = [int(row["x"], 2) for row in goal["trace"]]
+        check(all(x > 4 and x % 2 for x in values) and
+              all(x != y for x, y in zip(values, values[1:])), (goal["id"], values))
+
+
 def many(exe):
     """More independent parts than solvers, two of which an assumption connects."""
     count = 40
@@ -512,6 +543,7 @@ def main():
     exe = args.native.resolve()
     sim = args.sim.resolve(strict=True) if args.sim else None
     links(exe)
+    quiet(exe)
     many(exe)
     long(exe)
     supported(args)

@@ -25,9 +25,10 @@ class Queries {
         solver.set("timeout", configuredMs);
     }
     // An empty solver next to another one.
-    explicit Queries(const Queries &other)
+    explicit Queries(const Queries &other) : Queries(other, z3::solver(other.solver.ctx())) {}
+    Queries(const Queries &other, z3::solver chosen)
         : budget(other.budget), configuredMs(budget.queryMs), watchdog(other.watchdog),
-          solver(other.solver.ctx()) {
+          solver(std::move(chosen)) {
         solver.set("timeout", configuredMs);
     }
 

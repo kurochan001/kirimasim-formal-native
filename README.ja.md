@@ -285,8 +285,10 @@ tmp=$(mktemp -d build/ram.XXXXXX)
 build/kirimasim-formal-native --details ram 5 examples/ram.sv "$tmp/run"
 python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
   --source examples/ram.sv --sim "$KIRIMASIM" \
-  --deposit 'mem[0]' --deposit 'mem[1]' --deposit 'mem[2]' --deposit 'mem[3]'
+  --deposit mem
 ```
+
+メモリーの名前だけを書くと、全ワードが対象になります。`--deposit 'mem[0]'` のように、1ワードだけを指定することもできます。
 
 ## 対応範囲
 
@@ -300,7 +302,7 @@ python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
 | [クロック付きの論理](docs/supported-syntax.ja.md#クロック付きの論理) | `@(posedge clk)` のノンブロッキング代入、部分更新 | すべてのビットに駆動元が必要 |
 | [関数とタスク](docs/supported-syntax.ja.md#関数とタスク) | 出力の引数、信号への代入。`always_comb`、クロック付きのプロセス、アサーションから呼べる | `assign` とアサーションで呼ぶ関数が読めるのは引数だけ。再帰は不可 |
 | [非同期リセット](docs/supported-syntax.ja.md#非同期リセット) | プロセスごとに1つ。入力とレジスタのビットから作れる | 複数の信号がそろって有効になるものは不可 |
-| [メモリー](docs/supported-syntax.ja.md#メモリー) | 何次元でも可、合わせて256ワードまで。初期値、行と配列全体への代入 | これより大きいものはパックド配列だけ |
+| [メモリー](docs/supported-syntax.ja.md#メモリー) | 何次元でも可、合わせて16384ワードまで。初期値、行と配列全体への代入 | これより大きいもの |
 | [階層](docs/supported-syntax.ja.md#階層) | 子のインスタンスとその配列、任意の接続、つながない出力、`generate`、`bind`、`u.q` の読み出し、interface と modport | ほかのモジュールの信号への代入と、トップのポートの interface は不可 |
 | [アサーション](docs/supported-syntax.ja.md#アサーション) | `\|->`、`\|=>`、`##N`、`##[1:$]`、`[*M]`、`[->2]`、`throughout` など、`not`、`if`、`until` など、`$past` など、名前付きのシーケンスとプロパティ、`disable iff`、即時アサーション | `s_eventually` と、いつまでも待てる後件、名前のないアサーションは不可 |
 
