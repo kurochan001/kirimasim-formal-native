@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Sequences that can match in several ways: ##[1:3], [*1:3], or, and, intersect, throughout,
-within, and "not" of a sequence.
+"""Sequences that can match in several ways: ##[1:3], [*0:3], or, and, intersect, throughout,
+within, first_match, and "not" of a sequence.
 
 The expected result comes from all input histories up to the bound. For each start the test
 keeps the set of samples at which a match can still end. An attempt has failed once this set is
-empty, and a match is complete if it holds the present sample.
+empty, and a match is complete if it holds the present sample. An empty match from sample s
+ends at s - 1.
 """
 import argparse
 import itertools
@@ -23,7 +24,7 @@ REJECTED = 2
 def leaf(rng, position):
     """A test of the present inputs or of one that every attempt has behind it."""
     name, other = rng.sample("xy", 2)
-    kind = rng.randrange(5 if position else 4)
+    kind = rng.randrange(5 if position > 0 else 4)
     if kind == 0:
         return name, lambda h, t: h[t][name]
     if kind == 1:
@@ -65,10 +66,10 @@ def condition(rng, position):
 
 
 def repeated(rng, body):
-    low, high = limits(rng, 1, 3 if body.longest == 0 else 2)
+    low, high = limits(rng, 0, 3 if body.longest <= 0 else 2)
 
     def ends(h, s, now):
-        result, last = set(), body.ends(h, s, now)
+        result, last = {s - 1} if low == 0 else set(), body.ends(h, s, now)
         for count in range(1, high + 1):
             if count > 1:
                 last = {e for one in last for e in body.ends(h, one + 1, now)}
@@ -77,7 +78,16 @@ def repeated(rng, body):
         return result
     return Node(f"{body.text}[*{span(low, high).strip('[]')}]", (body.shortest + 1) * low - 1,
                 (body.longest + 1) * high - 1, ends,
-                sum(body.ways ** count for count in range(1, high + 1)))
+                1 + sum(body.ways ** count for count in range(1, high + 1)))
+
+
+def first(body):
+    def ends(h, s, now):
+        found = body.ends(h, s, now)
+        # An empty match needs no sample.
+        sure = [e for e in found if e <= now or e < s]
+        return {e for e in found if not sure or e <= min(sure)}
+    return Node(f"(first_match({body.text}))", body.shortest, body.longest, ends, body.ways)
 
 
 def joined(rng, first, position, deep):
@@ -85,8 +95,10 @@ def joined(rng, first, position, deep):
     second = sequence(rng, position + first.shortest + low, deep - 1)
 
     def ends(h, s, now):
+        # Nothing can overlap with an empty match.
         return {e for one in first.ends(h, s, now) for wait in range(low, high + 1)
-                for e in second.ends(h, one + wait, now)}
+                if wait or one >= s
+                for e in second.ends(h, one + wait, now) if wait or e >= one}
     return Node(f"({first.text} ##{span(low, high)} {second.text})",
                 first.shortest + low + second.shortest, first.longest + high + second.longest,
                 ends, first.ways * second.ways * (high - low + 1))
@@ -119,7 +131,7 @@ def combined(rng, position, deep):
     else:
         def ends(h, s, now):
             return {e for e in two.ends(h, s, now)
-                    if any(a <= e for shift in range(e - s + 1)
+                    if any(a <= e for shift in range(e - s + 2)
                            for a in one.ends(h, s + shift, now))}
         # The inner sequence may also begin later, never earlier.
         shortest, longest = max(one.shortest, two.shortest), two.longest
@@ -142,7 +154,10 @@ def sequence(rng, position, deep):
         result = joined(rng, sequence(rng, position, deep - 1), position, deep)
     else:
         result = combined(rng, position, deep)
-    return repeated(rng, result) if rng.random() < 0.25 else result
+    if rng.random() < 0.1:
+        result = first(result)
+    result = repeated(rng, result) if rng.random() < 0.25 else result
+    return result if lengths(result) else sequence(rng, position, deep)
 
 
 def generated(exe, rng, sim):
@@ -155,7 +170,8 @@ def generated(exe, rng, sim):
         seen, never = sequence(rng, 0, 3), sequence(rng, 0, 2)
         first, second = sequence(rng, 0, 1), sequence(rng, 0, 1)
         nodes = [lhs, rhs, seen, never, first, second]
-        if any(max(lengths(node)) >= depth - 1 or node.ways > 256 for node in nodes):
+        if any(max(lengths(node)) >= depth - 1 or min(lengths(node)) < 0 or node.ways > 256
+               for node in nodes):
             continue
         if lhs.longest + delay + rhs.longest < depth - 1:
             break
@@ -222,9 +238,12 @@ def generated(exe, rng, sim):
             check(label in results(h) and all(legal(h[:n + 1]) for n in range(len(h))),
                   (source, goal))
     trigger = data["properties"][0]["antecedent"]
-    check(trigger.get("completion_sample") == earliest.get("trigger")
-          and "antecedent" not in data["properties"][2], (source, earliest, trigger))
-    if "trace" in trigger:
+    check("antecedent" not in data["properties"][2], source)
+    # After an empty repetition a consequent can end without a check at its last sample.
+    if "[*0" not in rhs.text:
+        check(trigger.get("completion_sample") == earliest.get("trigger"),
+              (source, earliest, trigger))
+    if "trace" in trigger and "[*0" not in rhs.text:
         h = [{name: row[name] for name in "xy"} for row in trigger["trace"]]
         check("trigger" in results(h) and trigger["sample"] == earliest["trigger"] - last,
               (source, trigger))
@@ -343,7 +362,8 @@ def rejected(exe):
     fails("assert property (@(posedge clk) a |-> ##[1:$] b)", bound)
     fails("cover property (@(posedge clk) a[*1:$] ##1 b)", bound)
     fails("cover property (@(posedge clk) a ##257 b)", bound)
-    fails("cover property (@(posedge clk) a[*0:2] ##1 b)", "empty sequence is not supported")
+    fails("assert property (@(posedge clk) a[*0:2] |=> b)",
+          "|=> and #=# after a sequence with an empty match")
     fails("cover property (@(posedge clk) a[->1:2] ##1 b)", "expected a consecutive repetition")
     fails("cover property (@(posedge clk) a ##200 b ##[50:60] a)",
           "sequence exceeds 256 samples or terms")
@@ -351,14 +371,6 @@ def rejected(exe):
           "sequence has more than 256 alternatives")
     fails("cover property (@(posedge clk) (a ##1 b) intersect (a ##2 b))",
           "the lengths of the two sequences never fit")
-    fails("cover property (@(posedge clk) first_match(a ##[1:2] b))",
-          "unsupported property expression")
-    fails("cover property (@(posedge clk) not a)", "unsupported temporal operator")
-    fails("assert property (@(posedge clk) a |-> not (b ##1 a))",
-          "unsupported property expression")
-    fails("assert property (@(posedge clk) a until b)", "unsupported temporal operator")
-    fails("assert property (@(posedge clk) a implies b)", "unsupported temporal operator")
-    fails("assert property (@(posedge clk) (a |=> b) and b)", "unsupported temporal operator")
     fails("cover property (@(posedge clk) a ##[1:2] ($past(b, 2) == b))",
           "$past requires 2 previous samples, but only 1 is certain here")
     fails("cover property (@(posedge clk) disable iff (a && b) a or (a ##1 b))",

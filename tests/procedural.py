@@ -408,7 +408,12 @@ def generated(exe, rng, clocked, sim):
     (x, y), total = rng.choice(list(table.items()))
     checks.append(f"  bad: assert property (@(posedge clk) {start}{{x}} == 3'd{x} && {{y}} == "
                   f"2'd{y} {arrow} all == {size}'d{total ^ 1 << rng.randrange(size)});")
-    report = test(exe, "\n".join([source, *checks, "endmodule"]), FAILED)
+    try:
+        report = test(exe, "\n".join([source, *checks, "endmodule"]), FAILED)
+    except RuntimeError as e:
+        # A few designs call functions with nested loops very often.
+        check("loops need more than 65536 iterations" in str(e), e)
+        return generated(exe, rng, clocked, sim)
     status = {p["id"]: p["status"] for p in report["properties"]}
     wrong = [name for name, state in status.items() if (state == "FAILED") != (name == "bad")]
     check(not wrong and len(status) == 34, (source, wrong))

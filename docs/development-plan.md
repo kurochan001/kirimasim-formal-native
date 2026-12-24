@@ -312,6 +312,12 @@ slang resolves the names and the connection of each element, so the model did no
 
 A [new test](../tests/scopes.py) puts random modules alone, in arrays and in generate blocks, binds a second module to each and compares all connections with the signals inside. All 600 designs with 3,281 instances agreed (seeds 1301 to 1304), and kirimasim 0.7.1 replayed a failure of another 40 designs (seed 1305). A FIFO with bound properties is checked in all modes. Of 7 kinds of deliberate errors, 6 were detected. The other one cannot change a verdict. The replay tool rejected names with two indices, such as `u[1][0].q`, and now accepts them. The verdicts of the 429 shared reports did not change.
 
+**Operators on properties, 2026-12-24.** Assertions and assumptions can combine whole properties with `not`, `and`, `or`, `implies`, `iff`, `if` and `case`, put an implication inside another one, and shift a property with `nexttime`, `always [1:3]` and `eventually [1:3]`. Sequences can use `first_match` and repetitions of zero, such as `[*0:3]`. `s1 #-# s2`, `s1 #=# s2`, `cover sequence` and `restrict property` work as well.
+
+A property becomes a list of [clauses](../src/property.cpp). Each has a condition and the ways to satisfy it once the condition has matched. Every operator turns clauses into clauses, so the search and the proofs did not change. A clause fails at the first sample at which its condition has matched and no way is left. The result does not depend on how a property is written, and the report gives the earliest failure.
+
+A [new test](../tests/properties.py) builds random properties and works out for every input history whether each attempt holds, has failed or is still open, with the rules of the standard. All 800 designs with 4,800 assertions agreed (seeds 1401 to 1404), and kirimasim 0.7.1 replayed failures of another 60 designs (seed 1405). All 39 kinds of deliberate errors were detected. A property is limited to 256 cases, which `iff` and `or` between long properties can exceed.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

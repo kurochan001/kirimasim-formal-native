@@ -4,7 +4,41 @@
 
 ## ここから再開する（2026年12月23日）
 
-**基準は `main` の [`a9ef35d`](https://github.com/kurochan001/kirimasim-formal-native/commit/a9ef35dea4fe28199ef75260f3083c2a6c9c2e4f) です。** `ccab7a2` からの26コミットを反映済みです。その後、`ed94c7e` に続く [PR #2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) で `disable iff` を追加したので、これを含む `main` を使います。[PR #3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) で非同期リセットを加えました。[PR #4](https://github.com/kurochan001/kirimasim-formal-native/pull/4) でループ、メモリーの範囲外のアドレス、教材の比較を加えました。[PR #5](https://github.com/kurochan001/kirimasim-formal-native/pull/5) で複数アサーションの k 帰納法を加えました。[PR #6](https://github.com/kurochan001/kirimasim-formal-native/pull/6) で k 帰納法に `disable iff` と非同期リセットを加えました。[PR #7](https://github.com/kurochan001/kirimasim-formal-native/pull/7) で P5 の方式の比較を記録しました。検査器の変更はありません。[PR #8](https://github.com/kurochan001/kirimasim-formal-native/pull/8) で `--find-invariant` を加えました。[PR #9](https://github.com/kurochan001/kirimasim-formal-native/pull/9) で、後で矛盾する仮定も報告するようにしました。[PR #10](https://github.com/kurochan001/kirimasim-formal-native/pull/10) で、`--k-induct` にも同じ検査を加えました。[PR #11](https://github.com/kurochan001/kirimasim-formal-native/pull/11) で `--induct` にも加えました。[PR #12](https://github.com/kurochan001/kirimasim-formal-native/pull/12) で、不変条件の探索にレジスタ間の関係を加えました。[PR #13](https://github.com/kurochan001/kirimasim-formal-native/pull/13) で、レジスタを使うリセットと `disable iff` を加えました。PR #3 以降のすべての版にある[リセット値の誤り](docs/development-plan.ja.md#p3配列リセットsva反例の再生)も直しています。[PR #15](https://github.com/kurochan001/kirimasim-formal-native/pull/15) で、メモリーの上限と、シグナルを受けたときのレポートを加えました。[PR #20](https://github.com/kurochan001/kirimasim-formal-native/pull/20) で、検査器を変えずに性能の基準を作り、[対応構文の一覧](docs/supported-syntax.ja.md)、[リファレンス](docs/reference.ja.md)、[証明の手引き](docs/unbounded-proofs.ja.md)、[実装の構成](docs/architecture.ja.md)を加えました。構文や出力を変えるときは、これらも日英ともに直します。続いて [PR #21](https://github.com/kurochan001/kirimasim-formal-native/pull/21) で、再生ツールの `--deposit` を列挙型のレジスタに対応させ（[issue #19](https://github.com/kurochan001/kirimasim-formal-native/issues/19)）、深い検査の補助検査の上限を時間から計算量に変えました。[PR #22](https://github.com/kurochan001/kirimasim-formal-native/pull/22) で、組合せ論理でベクトルの一部に代入できるようにしました（[issue #14](https://github.com/kurochan001/kirimasim-formal-native/issues/14)）。[PR #23](https://github.com/kurochan001/kirimasim-formal-native/pull/23) で、拒否のメッセージの末尾にソースの位置を付けました。[PR #24](https://github.com/kurochan001/kirimasim-formal-native/pull/24) で、有界検査に[関連する目標の組](docs/architecture.ja.md#目標の組分け)ごとのソルバーを使うようにしました。[PR #25](https://github.com/kurochan001/kirimasim-formal-native/pull/25) で、証明のモードの問いでも設計の一部だけを使うようにしました。[PR #26](https://github.com/kurochan001/kirimasim-formal-native/pull/26) で、子の出力を任意の形でつなぐか、つながないままにでき、連接に代入でき、package をどこでも使えるようにしました。[PR #28](https://github.com/kurochan001/kirimasim-formal-native/pull/28) では、式でシフト、積、定数での割り算、`inside`、ワイルドカード、`$countones` を、文で `casez` と `y += a` を使えるようにしました。[PR #29](https://github.com/kurochan001/kirimasim-formal-native/pull/29) では、ブロックの中で変数を宣言し、関数を呼び、ループを途中で抜けられるようにしました。すべての値を挙げた `case` には `default` が要りません。[PR #30](https://github.com/kurochan001/kirimasim-formal-native/pull/30) で、名前付きのシーケンスとプロパティ、既定のクロック、`$past(x, n)` をアサーションで使えるようにし、`initial` とメモリーの初期値に対応しました。[PR #31](https://github.com/kurochan001/kirimasim-formal-native/pull/31) で、`##[1:3]`、`[*1:3]`、`or`、`throughout` のように、何通りかの仕方で一致するシーケンスを使えるようにしました。[PR #32](https://github.com/kurochan001/kirimasim-formal-native/pull/32) では、宣言範囲の外になりうるものも含めて、任意の添字でビットと範囲を選べるようにしました。[PR #33](https://github.com/kurochan001/kirimasim-formal-native/pull/33) では、パックドの構造体、共用体、多次元の配列を受け付けるようにしました。[PR #34](https://github.com/kurochan001/kirimasim-formal-native/pull/34) で、アンパックド配列を全体のまま、組合せ論理、ポート、関数でも使えるようにし、`foreach` と `repeat` を受け付けるようにしました。[PR #35](https://github.com/kurochan001/kirimasim-formal-native/pull/35) は PR #30 以降の誤りを直しました。`y == $past(w, 3)` のような条件を、[違うサンプル](docs/development-plan.ja.md#p3配列リセットsva反例の再生)で検査することがありました。`feature/bind` では、`bind`、インスタンス配列、`u.q` のようなほかのモジュールの信号の読出しを受け付けるようにしました。PR #2 より前では、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。[検証記録](docs/notes/validation-2026-12-17.ja.md)は実行した版ごとに結果と再現手順をまとめています。
+**最新の `main` から始めます。** 構文や出力を変えるときは、文書を日英ともに直します。[検証記録](docs/notes/validation-2026-12-17.ja.md)は、次の表の PR より前の版について、結果と再現手順をまとめています。その時点で、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。
+
+| PR | 追加と変更 |
+|---|---|
+| [#2](https://github.com/kurochan001/kirimasim-formal-native/pull/2) | `disable iff` |
+| [#3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) | 非同期リセット |
+| [#4](https://github.com/kurochan001/kirimasim-formal-native/pull/4) | ループ、メモリーの範囲外のアドレス、教材の比較 |
+| [#5](https://github.com/kurochan001/kirimasim-formal-native/pull/5) | 複数アサーションの k 帰納法 |
+| [#6](https://github.com/kurochan001/kirimasim-formal-native/pull/6) | k 帰納法での `disable iff` と非同期リセット |
+| [#7](https://github.com/kurochan001/kirimasim-formal-native/pull/7) | P5 の方式の比較。検査器の変更はなし |
+| [#8](https://github.com/kurochan001/kirimasim-formal-native/pull/8) | `--find-invariant` |
+| [#9](https://github.com/kurochan001/kirimasim-formal-native/pull/9) | 後で矛盾する仮定を `--find-invariant` が報告 |
+| [#10](https://github.com/kurochan001/kirimasim-formal-native/pull/10) | `--k-induct` での同じ検査 |
+| [#11](https://github.com/kurochan001/kirimasim-formal-native/pull/11) | `--induct` での同じ検査 |
+| [#12](https://github.com/kurochan001/kirimasim-formal-native/pull/12) | 不変条件の探索でのレジスタ間の関係 |
+| [#13](https://github.com/kurochan001/kirimasim-formal-native/pull/13) | レジスタを使うリセットと `disable iff`。#3 以降のすべての版にある[リセット値の誤り](docs/development-plan.ja.md#p3配列リセットsva反例の再生)も修正 |
+| [#15](https://github.com/kurochan001/kirimasim-formal-native/pull/15) | メモリーの上限と、シグナルを受けたときのレポート |
+| [#20](https://github.com/kurochan001/kirimasim-formal-native/pull/20) | 性能の基準、[対応構文の一覧](docs/supported-syntax.ja.md)、[リファレンス](docs/reference.ja.md)、[証明の手引き](docs/unbounded-proofs.ja.md)、[実装の構成](docs/architecture.ja.md) |
+| [#21](https://github.com/kurochan001/kirimasim-formal-native/pull/21) | 再生ツールの `--deposit` で列挙型のレジスタを設定（[issue #19](https://github.com/kurochan001/kirimasim-formal-native/issues/19)）。深い検査の補助検査の上限を時間から計算量に変更 |
+| [#22](https://github.com/kurochan001/kirimasim-formal-native/pull/22) | 組合せ論理でのベクトルの一部への代入（[issue #14](https://github.com/kurochan001/kirimasim-formal-native/issues/14)） |
+| [#23](https://github.com/kurochan001/kirimasim-formal-native/pull/23) | 拒否のメッセージの末尾にソースの位置 |
+| [#24](https://github.com/kurochan001/kirimasim-formal-native/pull/24) | 有界検査で[関連する目標の組](docs/architecture.ja.md#目標の組分け)ごとのソルバー |
+| [#25](https://github.com/kurochan001/kirimasim-formal-native/pull/25) | 設計の一部だけを使う証明 |
+| [#26](https://github.com/kurochan001/kirimasim-formal-native/pull/26) | 子の出力の任意の接続と未接続、連接への代入、どこでも使える package |
+| [#28](https://github.com/kurochan001/kirimasim-formal-native/pull/28) | シフト、積、定数での割り算、`inside`、ワイルドカード、`$countones`、`casez`、`y += a` |
+| [#29](https://github.com/kurochan001/kirimasim-formal-native/pull/29) | ブロックの変数、関数、`break`、`continue`、`return`、すべての値を挙げた `default` のない `case` |
+| [#30](https://github.com/kurochan001/kirimasim-formal-native/pull/30) | 名前付きのシーケンスとプロパティ、既定のクロック、`$past(x, n)`、`initial` での初期値 |
+| [#31](https://github.com/kurochan001/kirimasim-formal-native/pull/31) | `##[1:3]`、`[*1:3]`、`or`、`throughout` のように、何通りかの仕方で一致するシーケンス |
+| [#32](https://github.com/kurochan001/kirimasim-formal-native/pull/32) | 宣言範囲の外になりうるものも含む、任意の添字でのビット選択と部分選択 |
+| [#33](https://github.com/kurochan001/kirimasim-formal-native/pull/33) | パックドの構造体、共用体、多次元の配列 |
+| [#34](https://github.com/kurochan001/kirimasim-formal-native/pull/34) | アンパックド配列の全体での代入、組合せ論理、ポート、関数、`foreach`、`repeat` |
+| [#35](https://github.com/kurochan001/kirimasim-formal-native/pull/35) | #30 以降の誤りの修正。`y == $past(w, 3)` のような条件を、[違うサンプル](docs/development-plan.ja.md#p3配列リセットsva反例の再生)で検査することがあった |
+| [#36](https://github.com/kurochan001/kirimasim-formal-native/pull/36) | `bind`、インスタンス配列、`u.q` のようなほかのモジュールの信号の読出し |
+
+`feature/properties` では、アサーションで `not`、`if`、`implies`、`nexttime` のようなプロパティの演算子を、シーケンスで `first_match` と `[*0:3]` を使えるようにしました。
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題には D6 の判断が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 
@@ -12,7 +46,7 @@
 |---|---|---|
 | P1.2・P1.3 | Linux CI、時間予算、`--details`、前件の到達性 | 共通仕様 0.3 の合意 |
 | P2 | M0〜M7 の例題。1ビット317件、多ビット100件、階層12件で判定と証拠を照合 | 構文を広げる際も従来の1ビット出力を維持し、追加事例を分けて集計 |
-| P3 | パックドの構造体・共用体・配列、小規模メモリー、組合せ論理とポートのアンパックド配列、即時検査、上限のあるシーケンス、名前付きのシーケンスとプロパティ、サンプル比較、`disable iff` と非同期リセット（どちらもレジスタに対応）、`for` ループ、組合せ論理でのベクトルの一部への代入、インスタンス配列、`bind`、`u.q` の読出し、波形再生、教材38課題のうち36課題 | 複数の信号がそろって有効になるリセット、X と比べる2課題（D6） |
+| P3 | パックドの構造体・共用体・配列、小規模メモリー、組合せ論理とポートのアンパックド配列、即時検査、上限のあるシーケンス、名前付きのシーケンスとプロパティ、プロパティの演算子、サンプル比較、`disable iff` と非同期リセット（どちらもレジスタに対応）、`for` ループ、組合せ論理でのベクトルの一部への代入、インスタンス配列、`bind`、`u.q` の読出し、波形再生、教材38課題のうち36課題 | 複数の信号がそろって有効になるリセット、X と比べる2課題（D6） |
 | P4a・P4・P5 | 候補検査 `--induct`、複数のアサーションを扱う `--k-induct`、不変条件を探す `--find-invariant` は試験機能。後の2つは1周期の履歴、`disable iff`、非同期リセットを扱い、どちらでも教材の証明8課題が成立 | 複数周期の履歴、遅延を含む仮定、大きい設計での探索、証明書検査 |
 | P6・P7 | 深い有界検査の探索短縮、[目標の組ごとのソルバー](docs/notes/performance-2026-12-24.ja.md)、メモリーの上限、シグナルを受けたときのレポート、[性能の基準](docs/notes/performance-2026-12-23.ja.md)、共通の参照モデルとフォークとの比較 | 単独で重い目標の高速化、配布時のライセンス確認、同じ仮定と観測点での外部ツール比較 |
 
@@ -27,7 +61,7 @@ cmake --build "$b" --target kirimasim-formal-native -j2
 ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|loops|memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|limits|replay)$' --output-on-failure
 ```
 
-上記は17試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら45本、[共通テスト](#共通テストの使い方)を設定すれば53本です。`bind` とインスタンス配列を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各53本が通りました。アンパックド配列を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各52本が通りました。パックド型を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各51本が通りました。任意の添字による選択を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各50本が通りました。何通りかの長さを持つシーケンスを加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各49本が通りました。名前付きのプロパティと初期値を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各48本が通りました。関数とブロック内の変数を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各47本が通りました。演算子を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各46本が通りました。子の出力の接続と連接への代入を加えた版、証明で設計の一部だけを使う版、目標の組ごとにソルバーを分けた版は、macOS arm64 の通常版・ASan/UBSan 版で各45本が通りました。拒否のメッセージに位置を付けた版は、macOS arm64 の通常版・ASan/UBSan 版で各44本が通りました。ベクトルの一部への代入を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各43本が通りました。性能の測定を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各42本が通りました。メモリーの上限とシグナルを加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各41本が通りました。レジスタを使うリセットを加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各40本が通りました。レジスタ間の関係を加えた版は、macOS arm64 の通常版・ASan/UBSan 版で各39本が通りました。最初の `--find-invariant` の版は、macOS arm64 の通常版・ASan/UBSan 版で各38本が通りました。リセットを含む k 帰納法を加えた版は、macOS arm64 の通常版・ASan/UBSan 版と [CI](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/51176924240) で各37本が通りました。追加前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は17試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら46本、[共通テスト](#共通テストの使い方)を設定すれば54本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -80,7 +114,8 @@ cat "$tmp/run/report.json"
 | `long-bound`、`long-random` | 深さ32以上での経路延長と遅い違反、補助検査の上限に達した場合の判定、短縮が働くこと |
 | `cones` | 入力、リセット、条件、仮定でつながることのある複数の部分を持つ設計を、設計全体の探索と照合。証拠は設計全体でたどる。依存の種類ごとの例、ソルバーの数より多い部分、部分ごとに終わり方の違う深い検査。同じ種類の設計での証明と、関係のないカウンターや、まとめたときだけ意味を持つアサーションの例 |
 | `temporal`、`random-temporal`、`sampled`、`sequences` | 次周期の仮定、サンプル比較、固定遅延、連続反復 |
-| `ranges` | 範囲、`or`、`and`、`intersect`、`throughout`、`within`、`not` を無作為に入れ子にしたシーケンスと、すべての入力履歴との比較。`disable iff`、仮定、前件の到達も含む。上限と、拒否する書き方 |
+| `properties` | `not`、`and`、`or`、`implies`、`iff`、`if`、`case`、含意、`nexttime`、範囲付きの `always` と `eventually` を無作為に入れ子にしたプロパティを、すべての入力履歴で規格どおりの計算と比べる。証明、名前付きプロパティ、上限、拒否する書き方 |
+| `ranges` | 範囲、`[*0:2]`、`or`、`and`、`intersect`、`throughout`、`within`、`first_match`、`not` を無作為に入れ子にしたシーケンスと、すべての入力履歴との比較。`disable iff`、仮定、前件の到達も含む。違うサンプルを読まない限り一致しない、何サンプルも前の条件。上限と、拒否する書き方 |
 | `disable` | 検査の各サンプルでの取り消し、既定の条件の範囲、対象外の条件 |
 | `async-reset` | サンプル時点とその間のリセット、`reset_pulses`、`disable iff` との組合せ、対象外の書き方 |
 | `register-resets` | すべてのモードでのレジスタを使うリセットと `disable iff`、連鎖、一瞬だけの値、開始時、定数の分岐、拒否する形 |
@@ -150,9 +185,9 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | 文を読む `execute`、`either`、`join`（[frontend](src/frontend.cpp)） | `always_comb`、クロック付きのプロセス、関数を、同じコードで読みます。経路の条件は、`break`、`continue`、`return` の後でも、そこに着く条件と正確に一致させます。レジスタへの代入と、その後の脱出が、この条件に依存するためです。ループや関数を抜けた経路は `exits` で待たせ、その条件は互いに重なりません。変数は、ブロックに入るたびに値のない状態から始めます。 |
 | [Place](src/place.hpp) | 式、文、宣言を読み始める所で位置を宣言します。例外が起きたときの最も内側の位置を使うので、読み取りの途中で拒否を捕まえてはいけません。読み終えた後に見つかる問題では、信号の宣言を示します。ほかのツールが確かめるので、理由は決まった書き出しで1行に収めます。 |
 | [Model](src/model.hpp) | 幅と符号を持つ式、初期値、順序付きの条件付き代入、仮定と目標を保持します。slang と Z3 への参照を持ちません。 |
-| [シーケンス](src/sequence.cpp)と `property`（[frontend](src/frontend.cpp)） | 名前付きのシーケンスとプロパティでは、slang が引数を本体に当てはめています。別の宣言の中で使われるものも含めて、クロックをすべて確かめます。`$past` が戻れるのは、どの試行でも必ず過ぎているサンプルまでです。このため、各項に確実なサンプル数を渡します。前件と `cover` は、一致の仕方ごとに1つの試行を持ちます。後件はすべての仕方を1つの検査の列にまとめます。どの仕方でも一致できなくなったときに初めて失敗するからです。 |
+| [シーケンス](src/sequence.cpp)、[プロパティ](src/property.cpp)、`property`（[frontend](src/frontend.cpp)） | 名前付きのシーケンスとプロパティでは、slang が引数を本体に当てはめています。別の宣言の中で使われるものも含めて、クロックをすべて確かめます。`$past` が戻れるのは、どの試行でも必ず過ぎているサンプルまでです。このため、各項に確実なサンプル数を渡します。前件と `cover` は、一致の仕方ごとに1つの試行を持ちます。プロパティは節に分けます。節は、条件と、それが成り立ったときに満たすべき一致の仕方からなり、演算子は節から節を作ります。節は1つの検査の列にまとめます。節が失敗するのは、条件が成り立っていて、どの仕方でも一致できなくなった最初のサンプルです。演算子は、失敗を後のサンプルにずらしてはいけません。空の一致は、始まりの1つ前のサンプルで終わるとみなします。 |
 | `initialize`（[frontend](src/frontend.cpp)） | `initial` で与えられるのは定数だけで、レジスタのすべてのビットに値が要ります。時刻0の順序に結果が左右されるので、別の `initial` や `always_ff` が代入するレジスタは拒否します。 |
-| [Encoder](src/encoding.cpp) | 代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。[シーケンスの読み取り](src/sequence.cpp)で各条件の位置を決め、直前の時点が必ずある場合に `$past` を許します。`disable iff` の条件は検査の両端を含めて調べます。非同期リセットは有効になったサンプルの状態に反映し、立ち上がりの間ごとに、リセット入力のパルスを表す自由な1ビットを持ちます。立ち上がりごとに、レジスタは代入された値と落ち着いた後の値を持ちます。リセットは依存する順に反映します。すぐに戻される一瞬の値も、リセットと `disable iff` の両方で数えます。 |
+| [Encoder](src/encoding.cpp) | 計算した項は、前のサンプルの計算が途中に挟まっても、1つのサンプルだけのものとして扱います。代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。[シーケンスの読み取り](src/sequence.cpp)で各条件の位置を決め、直前の時点が必ずある場合に `$past` を許します。`disable iff` の条件は検査の両端を含めて調べます。非同期リセットは有効になったサンプルの状態に反映し、立ち上がりの間ごとに、リセット入力のパルスを表す自由な1ビットを持ちます。立ち上がりごとに、レジスタは代入された値と落ち着いた後の値を持ちます。リセットは依存する順に反映します。すぐに戻される一瞬の値も、リセットと `disable iff` の両方で数えます。 |
 | [依存する部分と組分け](src/cone.cpp) | 信号に影響するもの（条件、右辺、添字、リセットの元、`disable iff`）をすべて含めます。信号を共有する仮定も、増えなくなるまで加えます。`Model` に新しい種類の依存を増やしたら、ここにも加えます。組の分け方で変わるのは速さだけです。どこかのレジスタを初期化する入力は、どの範囲でもパルスを持ちます。帰納段階で仮定するアサーションも取り消すからです。 |
 | [search](src/search.cpp) | 各時点で、すべての仮定を持つソルバーで仮定を先に調べます。目標は組のソルバーで探し、証拠は設計全体で仕上げます。両者が合わなければエラーで止めます。目標ごとに最初の証拠を保存します。後で経路が消えても保存済みの証拠は有効です。証拠に不要な[リセットパルス](src/witness.cpp)は取り除きます。[不明な値](src/unknown.cpp)に左右されない経路を優先します。 |
 | [induct](src/induction.cpp) | 候補は状態だけを参照します。それぞれの式を新しいコンテキストで解き、初期値は包含の検査だけに課します。ほかの検査は、見えているリセットと矛盾しない状態から始めます。 |

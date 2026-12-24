@@ -399,7 +399,7 @@ SV
 | Add files | List more `` `include `` lines. Modules and packages can come in any order. Paths are relative to the file that contains the line. |
 | Define a macro | There is no option like `-D`. Write `` `define FORMAL `` or similar before the `` `include ``. |
 | Reduce widths and depths | Override parameters, as in `#(.W(4))`. The result then applies only to a design of that size. |
-| Check an internal signal | References such as `u.state` are not supported. Put the assertion inside the design or add an output port. |
+| Check an internal signal | Write its path in the assertion, such as `u.state`, or put the assertion into a module of its own and attach it with `bind`. |
 | Use only some of the outputs | Connect every output to a signal of the same width. Declare a signal for unused outputs too. |
 
 A file with only the top module stops with `slang rejected source`, because the child modules are missing.

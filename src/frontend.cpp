@@ -2256,8 +2256,10 @@ struct Reader {
             case AssertionKind::Assert:
                 return {Property::Assert, id};
             case AssertionKind::Assume:
+            case AssertionKind::Restrict:
                 return {Property::Assume, id};
             case AssertionKind::CoverProperty:
+            case AssertionKind::CoverSequence:
                 return {Property::Cover, id};
             default:
                 throw std::invalid_argument("unsupported property kind");
@@ -2291,74 +2293,118 @@ struct Reader {
         model.properties.back().position = position(block.sourceRange.start());
     }
 
-    std::vector<frontend::Alternative> alternatives(const AssertionExpr &expr) const {
-        return frontend::sequence(expr, [this](const TimingControl &tc) { clockOf(tc); });
+    // The conditions of one property. Terms can share an expression. It is read once, with the
+    // history that it has in all of them.
+    struct Conditions {
+        std::map<const Expression *, int> history;
+        std::map<const Expression *, ExprId> read;
+        std::map<std::pair<ExprId, int>, ExprId> earlier;
+    };
+
+    // Every attempt has at least "origin" samples before the start of these terms.
+    static void collect(Conditions &all, const std::vector<frontend::SequenceTerm> &terms,
+                        int origin) {
+        for (const auto &term : terms) {
+            for (auto e : {term.expression, term.item}) {
+                if (!e) continue;
+                auto known = all.history.try_emplace(e, origin + term.offset).first;
+                known->second = std::min(known->second, origin + term.offset);
+            }
+            collect(all, term.unless, origin);
+        }
     }
 
-    // Read the terms of each alternative, "delay" samples after the end of what precedes
-    // them. At least "origin" samples lie before that end. A term that several alternatives
-    // share is read once, with the history that it has in all of them.
-    std::vector<Sequence> tests(const std::vector<frontend::Alternative> &alternatives, int delay,
-                                int origin, int latest) {
-        std::map<const Expression *, int> history;
-        for (const auto &one : alternatives)
-            for (const auto &term : one) {
-                const int before = origin + delay + term.offset;
-                auto known = history.try_emplace(term.expression, before).first;
-                known->second = std::min(known->second, before);
-            }
-        std::map<const Expression *, ExprId> read;
+    static void collect(Conditions &all, const std::vector<frontend::Clause> &clauses, int origin) {
+        for (const auto &[before, ways] : clauses) {
+            collect(all, before.terms, origin);
+            for (const auto &way : ways)
+                collect(all, way.terms, origin);
+        }
+    }
+
+    ExprId conditionOf(Conditions &all, const frontend::SequenceTerm &term) {
+        if (!term.expression) return negated(matched(all, term.unless, term.offset));
+        auto read = [&](const Expression &e) {
+            auto known = all.read.find(&e);
+            if (known == all.read.end())
+                known = all.read.emplace(&e, expression(e, all.history.at(&e))).first;
+            return known->second;
+        };
+        const auto id = read(*term.expression);
+        if (!term.item) return id;
+        return model.add({1, false}, Binary{Binary::Equal, id, read(*term.item)});
+    }
+
+    // Whether all terms up to the sample "now" hold, seen from there.
+    ExprId matched(Conditions &all, const std::vector<frontend::SequenceTerm> &terms, int now) {
+        std::optional<ExprId> result;
+        for (const auto &term : terms) {
+            if (term.offset > now) break;
+            const auto id = past(all, truth(conditionOf(all, term)), now - term.offset);
+            result = result ? both(*result, id) : id;
+        }
+        return result ? *result : model.add({1, false}, true);
+    }
+
+    ExprId past(Conditions &all, ExprId id, int count) {
+        if (count == 0) return id;
+        auto known = all.earlier.find({id, count});
+        if (known == all.earlier.end()) {
+            const auto next = model.add({1, false}, Unary{Unary::Past, past(all, id, count - 1)});
+            known = all.earlier.emplace(std::pair{id, count}, next).first;
+        }
+        return known->second;
+    }
+
+    // Matches from the start of an attempt.
+    std::vector<Sequence> sequencesOf(Conditions &all, const frontend::Matches &ways) {
+        for (const auto &way : ways)
+            collect(all, way.terms, 0);
         std::vector<Sequence> result;
-        for (const auto &one : alternatives) {
-            require(latest + delay + one.back().offset < 256,
-                    "property spans more than 256 samples");
+        for (const auto &way : ways) {
             auto &sequence = result.emplace_back();
-            for (const auto &term : one) {
-                if (!read.contains(term.expression))
-                    read.emplace(term.expression,
-                                 expression(*term.expression, history.at(term.expression)));
-                sequence.push_back({delay + term.offset, read.at(term.expression)});
-            }
+            for (const auto &term : way.terms)
+                sequence.push_back({term.offset, conditionOf(all, term)});
+            // The last term is at the end of the match.
+            if (sequence.empty() || sequence.back().offset < way.end)
+                sequence.push_back({way.end, model.add({1, false}, true)});
         }
         return result;
     }
 
-    // One list of checks for a consequent that can match in several ways. It has failed at
-    // the first sample at which each way has broken a term, so at each sample some way must
-    // have all of its terms so far.
-    Sequence consequent(const std::vector<Sequence> &ways) {
-        if (ways.size() == 1) return ways.front();
-        std::set<int> samples;
-        for (const auto &way : ways)
-            for (const auto &term : way)
-                samples.insert(term.offset);
+    // What must hold at which sample. A clause has failed at the first sample at which its
+    // condition has matched and each way has broken a term, so at each sample from the end of
+    // the condition on some way must have all of its terms so far.
+    Sequence checks(Conditions &all, const std::vector<frontend::Clause> &clauses) {
         const BitType bit{1, false};
-        std::map<std::pair<ExprId, int>, ExprId> earlier;
-        auto before = [&](auto &self, ExprId id, int count) -> ExprId {
-            if (count == 0) return id;
-            auto [it, added] = earlier.try_emplace({id, count});
-            if (added) {
-                const auto next = self(self, id, count - 1);
-                earlier[{id, count}] = model.add(bit, Unary{Unary::Past, next});
-            }
-            return earlier.at({id, count});
-        };
         Sequence result;
-        for (int now : samples) {
-            std::optional<ExprId> some;
-            bool open = false;
-            for (const auto &way : ways) {
-                std::optional<ExprId> all;
-                for (const auto &term : way) {
-                    if (term.offset > now) break;
-                    const auto past = before(before, truth(term.test), now - term.offset);
-                    all = all ? both(*all, past) : past;
-                }
-                open = open || !all;
-                if (all) some = some ? model.add(bit, Binary{Binary::Or, *some, *all}) : *all;
+        for (const auto &[before, ways] : clauses) {
+            if (before.end < 0 && ways.size() == 1) {
+                for (const auto &term : ways.front().terms)
+                    result.push_back({term.offset, conditionOf(all, term)});
+                continue;
             }
-            if (!open) result.push_back({now, *some});
+            std::set<int> samples;
+            if (ways.empty()) samples.insert(before.end);
+            for (const auto &way : ways)
+                for (const auto &term : way.terms)
+                    samples.insert(std::max(term.offset, before.end));
+            for (int now : samples) {
+                if (std::ranges::any_of(ways, [&](const frontend::Match &way) {
+                        return way.terms.empty() || way.terms.front().offset > now;
+                    }))
+                    continue;
+                std::optional<ExprId> some;
+                if (before.end >= 0) some = negated(matched(all, before.terms, now));
+                for (const auto &way : ways) {
+                    const auto id = matched(all, way.terms, now);
+                    some = some ? model.add(bit, Binary{Binary::Or, *some, id}) : id;
+                }
+                result.push_back({now, *some});
+            }
         }
+        if (result.empty()) result.push_back({0, model.add(bit, true)});
+        std::ranges::stable_sort(result, {}, &TimedTest::offset);
         return result;
     }
 
@@ -2418,6 +2464,11 @@ struct Reader {
             } else if (auto use = frontend::instance(*body);
                        use && !body->as<SimpleAssertionExpr>().repetition)
                 body = &use->body;
+            // An attempt starts at each sample, so this asks for the same at all of them.
+            else if (auto every = body->as_if<UnaryAssertionExpr>();
+                     every && every->op == UnaryAssertionOperator::Always && !every->range &&
+                     kind != Property::Cover)
+                body = &every->expr;
             else
                 break;
         }
@@ -2428,30 +2479,36 @@ struct Reader {
         }
         Property result{kind, id, {}, {}};
         result.position = position(block.sourceRange.start());
-        auto spans = [](const std::vector<Sequence> &ways, int first, int last) {
-            for (const auto &way : ways) {
-                first = std::min(first, way.back().offset);
-                last = std::max(last, way.back().offset);
-            }
-            return std::pair(first, last);
-        };
+        const frontend::CheckClock clock = [this](const TimingControl &tc) { clockOf(tc); };
+        Conditions conditions;
         std::vector<Sequence> lhs(1), rhs;
         auto negation = body->as_if<UnaryAssertionExpr>();
         auto b = body->as_if<BinaryAssertionExpr>();
         const bool next = b && b->op == BinaryAssertionOperator::NonOverlappedImplication;
-        if (next || (b && b->op == BinaryAssertionOperator::OverlappedImplication)) {
-            require(kind != Property::Cover, "unsupported temporal operator");
-            lhs = tests(alternatives(b->left), 0, 0, 0);
-            const auto [first, last] = spans(lhs, 256, 0);
-            rhs = {consequent(tests(alternatives(b->right), next ? 1 : 0, first, last))};
-        } else if (negation && negation->op == UnaryAssertionOperator::Not) {
-            require(kind != Property::Cover, "unsupported temporal operator");
-            lhs = tests(alternatives(negation->expr), 0, 0, 0);
+        if (kind == Property::Cover) {
+            rhs = sequencesOf(conditions, frontend::cover(*body, clock));
+        } else if (next || (b && b->op == BinaryAssertionOperator::OverlappedImplication)) {
+            const auto ways = frontend::sequence(b->left, clock, next);
+            const auto clauses = frontend::property(b->right, clock);
+            const auto [first, last] = std::ranges::minmax(
+                ways | std::views::transform([](const auto &way) { return way.end; }));
+            collect(conditions, clauses, first + next);
+            lhs = sequencesOf(conditions, ways);
+            auto due = checks(conditions, clauses);
+            for (auto &check : due)
+                check.offset += next;
+            require(last + due.back().offset < frontend::maxSamples,
+                    "property spans more than 256 samples");
+            rhs = {std::move(due)};
+        } else if (negation && negation->op == UnaryAssertionOperator::Not &&
+                   frontend::isSequence(negation->expr)) {
+            lhs = sequencesOf(conditions, frontend::sequence(negation->expr, clock));
             rhs = {{{0, model.add({1, false}, false)}}};
             result.negated = true;
         } else {
-            rhs = tests(alternatives(*body), 0, 0, 0);
-            if (kind != Property::Cover) rhs = {consequent(rhs)};
+            const auto clauses = frontend::property(*body, clock);
+            collect(conditions, clauses, 0);
+            rhs = {checks(conditions, clauses)};
         }
         result.lhs = lhs.front();
         result.rhs = rhs.front();
