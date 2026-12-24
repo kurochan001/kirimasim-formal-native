@@ -59,6 +59,13 @@ static void checkPort(const PortSymbol &p) {
     ident(p.name);
 }
 
+// Whether both types number their bits in the same way, also with several dimensions.
+static bool sameBits(const Type &a, const Type &b) {
+    const auto range = a.getFixedRange();
+    return a.isSigned() == b.isSigned() && a.getBitWidth() == b.getBitWidth() &&
+           range == b.getFixedRange() && (range.fullWidth() == a.getBitWidth() || a.isMatching(b));
+}
+
 void Hierarchy::connect(const InstanceSymbol &child) {
     Place place(child.location);
     require(child.isModule() && !child.body.flags.has(InstanceFlags::FromBind),
@@ -94,8 +101,7 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         auto dest = a->left().as_if<NamedValueExpression>();
         if (!dest ||
             (dest->symbol.kind != SymbolKind::Net && dest->symbol.kind != SymbolKind::Variable) ||
-            dest->type->isSigned() != p->getType().isSigned() ||
-            dest->type->getFixedRange() != p->getType().getFixedRange()) {
+            !sameBits(*dest->type, p->getType())) {
             connections.emplace_back(p->internalSymbol, a);
             continue;
         }

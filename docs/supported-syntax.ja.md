@@ -16,7 +16,9 @@
 | 複数のファイル | 可 | 渡せるのは 1 ファイル。`` `include `` でまとめる（[Q32](faq.ja.md#q32-複数のファイルに分かれた設計はどう検査しますか)） |
 | `logic`、`bit`、`int` などの整数型 | 可 | 1〜4096 ビット。どれも 2 値で扱う |
 | `logic [7:0] q`、`logic [0:7] q`、`logic [9:2] q` | 可 | 昇順でも降順でもよく、下限は 0 でなくてもよい |
-| `logic [1:0][3:0] q`、`struct`、`union`、`real` | 不可 | 1 次元のベクターに分ける |
+| `logic [3:0][7:0] q` | 可 | パックドの次元はいくつでもよい。全体で 4096 ビットまで |
+| `struct packed`、`union packed` | 可 | 入れ子、配列の要素、ポート、引数にも使える。`trace` には、全体のビットを 1 つのベクターとして入れる |
+| `packed` のない `struct` と `union`、`union tagged`、`real`、`string` | 不可 | 構造体には `packed` を付ける |
 | 宣言の初期値 `logic q = 0;` | 可 | 定数式に限る。初期値がなければ、任意の値から始まる |
 | `initial q = 0;`、`initial begin … end` | 可 | `always @(posedge clk)` のレジスタに定数を与える。レジスタのすべてのビットに値を与えること。`always_ff` では、規格が許す宣言の初期値を使う |
 | `enum` | 可 | `trace` には基底型のビットが入る |
@@ -49,6 +51,8 @@
 | `$clog2` | 条件付き | 引数は定数に限る |
 | `q[3]`、`q[6:4]`、`q[2 +: 4]`、`q[5 -: 4]` | 可 | 定数の添字は、宣言した範囲に収まること |
 | `q[i]`、`q[i * 4 +: 4]`、`mem[a][i -: 2]` | 可 | 添字は任意の式、幅は定数。範囲外のビットは不明な値になる（[Q24](faq.ja.md#q24-メモリーの範囲外のアドレスはどう扱われますか)）。添字の型のどの値も範囲に入らないときは拒否する |
+| `s.valid`、`q[i].data[3:0]`、`q[i][j +: 2]` | 可 | メンバーと添字はどの順でも続けられる。その次元の範囲を外れた添字は不明な値を読み、隣の要素には及ばない |
+| `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
 | `===`、`!==`、`$isunknown`、`$countbits`、`{<<{a}}` | 不可 | |
 | `1'bx`、`'z` などの X と Z | 不可 | 例外は、上のように任意の値に一致させる場合と、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
 | `function` の呼び出し `f(a)` | 可 | 読めるのは引数、関数内の変数、定数だけ。どの経路でも値を返すこと。引数は `input` に限り、再帰は不可 |
@@ -217,7 +221,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `always_ff` のレジスタへの `initial q = 0;` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
-| `mem <= '{default: 0};` | `expected a scalar or one packed dimension` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
+| `mem <= '{default: 0};` | `expected a packed type` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
 | 信号 `b` を読む関数 | `a function may use only its arguments …: b` | `b` を引数で渡す |
 | `while (…)`、`repeat (4)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |

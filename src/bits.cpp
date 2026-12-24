@@ -23,18 +23,23 @@ void Bits::assign(unsigned offset, unsigned width, ExprId value) {
         bits.at(offset + i) = Source{value, i};
 }
 
-void Bits::assign(Model &model, const Moving &part, ExprId value) {
-    const BitType bit{1, false};
-    for (int place : part.touching()) {
-        const auto selected = part.at(model, place);
-        for (int i = std::max(place, 0); i < place + static_cast<int>(part.width); ++i) {
-            const auto offset = static_cast<unsigned>(i);
-            // Bits without a value may stay without one, since another may be selected.
-            if (offset >= bits.size() || !bits[offset]) continue;
-            const auto one = part.width == 1 ? value
-                                             : model.add(bit, Select{value, offset - place});
-            assign(offset, 1, model.add(bit, Mux{selected, one, read(model, bit, offset)}));
+void Bits::assign(Model &model, unsigned offset, unsigned width, ExprId condition, ExprId value) {
+    const auto end = offset + width;
+    for (auto i = offset; i < end;) {
+        if (!bits.at(i)) {
+            ++i;
+            continue;
         }
+        auto last = i + 1;
+        while (last < end && bits[last])
+            ++last;
+        const auto count = last - i;
+        const BitType type{count, false, static_cast<int>(count) - 1, 0};
+        const auto one = count == model.expressions.at(value).type.width
+                             ? value
+                             : model.add(type, Select{value, i - offset});
+        assign(i, count, model.add(type, Mux{condition, one, read(model, type, i)}));
+        i = last;
     }
 }
 

@@ -215,9 +215,13 @@ class Guesses {
     std::pair<ExprId, std::string> low(const Column &column, unsigned width) {
         const auto &type = column.type;
         if (type.width == width) return {reference(column), column.name};
+        const auto value = model.add({width, false}, Select{reference(column), 0});
+        // A range would select elements of the first of several dimensions.
+        if (model.shapes.contains(column.name))
+            return {value, std::to_string(width) + "'(" + column.name + ")"};
         const int last = static_cast<int>(width) - 1;
         const int left = type.right + (type.left < type.right ? -last : last);
-        return {model.add({width, false}, Select{reference(column), 0}),
+        return {value,
                 column.name + "[" + std::to_string(left) + ":" + std::to_string(type.right) + "]"};
     }
 

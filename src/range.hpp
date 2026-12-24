@@ -20,24 +20,28 @@ struct Range {
 Range rangeOf(BitType type);
 Range rangeOf(const Model &model, ExprId id);
 
-// The place of a part select with an index that is not constant, as in q[i] or q[i +: 4].
+// The place of a selection with an index that is not constant, as in q[i] or q[i +: 4]. It
+// counts elements, which are single bits or, with several dimensions, wider.
 struct Moving {
     BitIndex index;
     unsigned width;
-    // Where the lowest selected bit can lie in a signal of "size" bits, before and after it too.
+    // Where the lowest selected element can lie in a value of "size" elements, also before and
+    // after it.
     Range places;
     unsigned size;
 
     Moving(const Model &model, ExprId selector, int right, bool ascending, unsigned width,
            unsigned size);
 
-    // Whether every value of the index selects only bits that exist.
+    // Whether every value of the index selects only elements that exist.
     bool inside() const;
-    // The places with at least one bit in the signal, and those of them with only some.
+    // The places with at least one element in the value, and those of them with only some.
     std::vector<int> touching() const;
     std::vector<int> partial() const;
-    // Whether the index selects this place, and whether it selects one with all bits in the
-    // signal.
+    // The place for each bit pattern of the index if all of them select an element.
+    std::vector<int> all(const Model &model) const;
+    // Whether the index selects this place, and whether it selects one with all elements in
+    // the value.
     ExprId at(Model &model, int place) const;
     ExprId wholly(Model &model) const;
 

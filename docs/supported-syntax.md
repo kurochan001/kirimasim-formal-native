@@ -16,7 +16,9 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | Several files | Yes | The checker takes one file. Combine others with `` `include `` ([Q32](faq.md#q32-how-do-i-check-a-design-that-is-split-over-several-files)) |
 | `logic`, `bit`, `int` and other integral types | Yes | 1 to 4096 bits, all two-valued |
 | `logic [7:0] q`, `logic [0:7] q`, `logic [9:2] q` | Yes | Ascending or descending. The lower bound need not be 0 |
-| `logic [1:0][3:0] q`, `struct`, `union`, `real` | No | Split it into one-dimensional vectors |
+| `logic [3:0][7:0] q` | Yes | Any number of packed dimensions, up to 4096 bits in total |
+| `struct packed`, `union packed` | Yes | Also nested, in arrays, as ports and as arguments. `trace` holds the bits of the whole value as one vector |
+| `struct` and `union` without `packed`, `union tagged`, `real`, `string` | No | Add `packed` to a structure |
 | Declaration initializer `logic q = 0;` | Yes | A constant expression. Without one, the register starts with any value |
 | `initial q = 0;`, `initial begin … end` | Yes | Constant values for registers of `always @(posedge clk)`. Every bit of a register must get a value. With `always_ff` the standard allows only a declaration initializer |
 | `enum` | Yes | `trace` holds the bits of the base type |
@@ -49,6 +51,8 @@ Widths and signs follow the types and conversions that slang determines.
 | `$clog2` | Depends | Only with a constant argument |
 | `q[3]`, `q[6:4]`, `q[2 +: 4]`, `q[5 -: 4]` | Yes | A constant index must lie in the declared range |
 | `q[i]`, `q[i * 4 +: 4]`, `mem[a][i -: 2]` | Yes | Any index and a constant width. A bit outside the declared range reads as an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)). Rejected if no value of the type of the index lies in the range |
+| `s.valid`, `q[i].data[3:0]`, `q[i][j +: 2]` | Yes | Members and indices in any order. An index outside its own dimension reads an unknown value and never reaches the next element |
+| `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types. A `default` must fit the type of every member that it covers |
 | `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
 | X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
 | `f(a)` with a `function` | Yes | It may read only its arguments, its own variables and constants, and every path must give a value. `input` arguments only, no recursion |
@@ -217,7 +221,7 @@ The checker accepts every form in the right column.
 | `initial q = 0;` with `always_ff` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
-| `mem <= '{default: 0};` | `expected a scalar or one packed dimension` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
+| `mem <= '{default: 0};` | `expected a packed type` | `for (int i = 0; i < 4; i++) mem[i] <= 0;` |
 | A function that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument |
 | `while (…)`, `repeat (4)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |

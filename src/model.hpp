@@ -203,6 +203,17 @@ struct CombinationalCycle : std::invalid_argument {
 struct Model {
     std::string top;
     std::map<std::string, BitType> inputs, states;
+    // The dimensions of a signal with several of them, from the left. "width" is the number
+    // of bits that an index selects.
+    struct Dimension {
+        int left, right;
+        unsigned width;
+    };
+    std::map<std::string, std::vector<Dimension>> shapes;
+    // Set if several expressions use one operand, so that the encoder must keep its terms.
+    bool sharesTerms = false;
+    // One bit of a signal as an expression of SystemVerilog, such as q[3] or a[1][7].
+    std::string bitName(const std::string &signal, unsigned offset) const;
     std::vector<Expr> expressions;
     std::map<std::string, ExprId> initial;
     // Output ports can expose a child's register under a different name.

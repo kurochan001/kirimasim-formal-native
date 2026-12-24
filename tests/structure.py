@@ -82,9 +82,9 @@ def packages(exe):
              signal),
             (head.format("", "logic hidden = 0; always_ff @(posedge clk) hidden <= 0; "
                              "a: assert property (@(posedge clk) p::hidden != hidden);"), signal),
-            (head.format("", "typedef struct packed {logic a, b;} s_t; s_t s; always_ff @(posedge "
-                             "clk) s <= 0; a: assert property (@(posedge clk) s == 0);"),
-             "expected a scalar or one packed dimension")):
+            (head.format("", "typedef struct {logic a, b;} s_t; s_t s; always_ff @(posedge clk) "
+                             "s.a <= 0; a: assert property (@(posedge clk) s.a == 0);"),
+             "expected a packed type")):
         test(exe, package + text + " endmodule", 2, message=message)
     # The value of a constant must be known, also in a package that is only used by name.
     for value, message in (("2'b1x", "X/Z bits in a constant"),

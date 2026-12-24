@@ -287,6 +287,14 @@ To keep designs with a fitting index free of unknown values, the reader works ou
 
 A [new test](../tests/selections.py) compares reads and writes with an evaluator for every input. It also checks that unknown bits can take both values and that known ones cannot. All 240 designs and 1,920 further indices agreed (seeds 1001 to 1004), and kirimasim 0.7.1 replayed the witnesses of another 30 designs (seed 1005). Of 41 kinds of deliberate errors, 38 were detected. The other three cannot change a verdict. The first version of the test missed 13 of them, most in the calculation of the lowest and highest values, so a part with chosen indices was added. The verdicts of the 429 shared reports did not change.
 
+**Packed types, 2026-12-24.** Packed structures, unions and arrays with several dimensions are accepted as signals, ports, arguments of functions and words of a memory. Members and indices can follow each other in any order, as in `q[i].data[3:0]`, and assignment patterns such as `'{valid: 1, data: a}` can give the values.
+
+Each value stays one vector in the model. The reader follows a path such as `q[i].data[3:0]` step by step and works out which bits of the vector each step can select. An index outside its own dimension selects nothing, even if the vector has bits at that place, because these bits belong to another element. A reported invariant names single bits as the source does, such as `q[1][3]`, so that it can be used as an assertion.
+
+The first version was slow for large arrays, because each write to one element built the whole vector again. The encoder now computes such registers in pieces, and reads choose the element with a balanced tree. An array of this kind now takes about as long as the same memory.
+
+A [new test](../tests/packed.py) nests random types and compares reads and writes of random paths with an evaluator for every input. It finds the bits of a path from the declarations alone. All 600 designs agreed (seeds 1101 to 1104), and kirimasim 0.7.1 replayed the witnesses of another 40 designs (seed 1105). Of 37 kinds of deliberate errors, 36 were detected. The other one cannot change a verdict. The verdicts of the 429 shared reports did not change.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

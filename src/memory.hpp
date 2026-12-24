@@ -12,6 +12,9 @@ ExprId indexLiteral(Model &model, BitType type, std::int64_t index);
 // True exactly if the address has this value, which its type must be able to represent.
 ExprId selects(Model &model, ExprId address, std::int64_t index);
 
+// The word for each bit pattern of the address, as a balanced tree of multiplexers.
+ExprId choose(Model &model, ExprId address, std::vector<ExprId> words);
+
 // A constant selection contains a single word. Dynamic selections are indexed
 // by the raw address bits, including the sign bit for signed addresses.
 struct Words {

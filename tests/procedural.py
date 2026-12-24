@@ -568,7 +568,7 @@ def rejected(exe):
     fails("always_comb begin static logic t = 0; y = t; t = 1; end",
           "expected an automatic variable with an initializer")
     fails("always_comb begin logic t [2]; t[0] = 1; y = t[0]; end",
-          "expected a scalar or one packed dimension")
+          "expected a packed type")
     # Outputs of the block still need a value on every path.
     fails("typedef enum logic [1:0] {A, B, C} t; always_comb case (t'(a[1:0])) A: y = 1; B: y = 2; "
           "C: y = 3; endcase", "incomplete combinational assignment to y")

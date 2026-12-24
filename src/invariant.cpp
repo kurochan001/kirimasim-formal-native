@@ -36,14 +36,8 @@ ExprId predicateOf(Model &model, const Clause &clause) {
 std::string render(const Model &model, const Clause &clause) {
     std::string text;
     for (const auto &[state, offset, value] : clause) {
-        const auto &type = model.states.at(state);
         text += text.empty() ? "" : " || ";
-        text += (value ? "" : "!") + state;
-        if (type.width > 1) {
-            const auto distance = static_cast<int>(offset);
-            const int index = type.right + (type.left < type.right ? -distance : distance);
-            text += "[" + std::to_string(index) + "]";
-        }
+        text += (value ? "" : "!") + model.bitName(state, offset);
     }
     return text.empty() ? "1'b0" : text;
 }

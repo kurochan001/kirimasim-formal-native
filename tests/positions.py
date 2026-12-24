@@ -110,7 +110,7 @@ def main():
              "an asynchronous reset that starts active requires equal initial and reset values "
              "of q"),
             # A declaration or another member of the module.
-            ("  logic [1:0][1:0] /*^*/q;", "expected a scalar or one packed dimension"),
+            ("  struct { logic x; } /*^*/q;", "expected a packed type"),
             ("  /*^*/final $display(\"hello\");", "clocked RTL or labelled SVA required"),
             # Initial blocks and named properties. The place is inside the declaration.
             ("  logic q;\n  initial begin\n    /*^*/#1 q = 0;\n  end\n"

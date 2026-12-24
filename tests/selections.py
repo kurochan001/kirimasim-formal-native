@@ -30,7 +30,11 @@ class Vector:
         self.left, self.right = (end + size - 1, end) if rng.random() < 0.6 else (end - size + 1,
                                                                                 end)
         self.start = rng.getrandbits(size)
-        self.type = f"logic [{self.left}:{self.right}]"
+        self.type, self.typedefs = f"logic [{self.left}:{self.right}]", ""
+
+    def fill(self, rng, ex):
+        """A value for all bits, as text and as a function of the inputs."""
+        return f"{self.size}'d{self.start}", lambda env: self.start
 
     def bit(self, index):
         """The place of a declared index, counted from the right, or None."""
@@ -108,16 +112,20 @@ def index(rng, ex):
             return a
 
 
-def generated(exe, rng, sim):
+def plain(rng, ex, name):
+    vector = Vector(rng, name)
+    return vector, Selection(rng, ex, vector)
+
+
+def generated(exe, rng, sim, make=plain):
     ex = Expressions(rng, SIGNALS)
     source, table, parts, clocked = [], {i: [] for i in range(len(ENVIRONMENTS))}, [], []
     selections = []
     for number in range(rng.randint(1, 3)):
-        v = Vector(rng, f"q{number}")
-        sel = Selection(rng, ex, v)
+        v, sel = make(rng, ex, f"q{number}")
         selections.append(sel)
         read = f"r{number}"
-        source.append(f"{v.type} {v.name}; logic [{sel.width - 1}:0] {read};")
+        source += [v.typedefs, f"{v.type} {v.name}; logic [{sel.width - 1}:0] {read};"]
         kind = rng.choice(["register", "wire", "word"])
         base = v.name
         if kind == "register":
@@ -126,7 +134,7 @@ def generated(exe, rng, sim):
         elif kind == "wire":
             source.append(f"assign {v.name} = {v.size}'d{v.start};")
         else:
-            source[-1] = source[-1].replace(";", f" [2] = '{{default: {v.size}'d{v.start}}};", 1)
+            source[-1] = source[-1].replace(";", f" [2] = '{{2{{{v.size}'d{v.start}}}}};", 1)
             source.append(f"always_ff @(posedge clk) {v.name}[y[1]] <= {v.size}'d{v.start};")
             base += "[y[0]]"
         source.append(rng.choice([f"assign {read} = {base}{sel.text};",
@@ -136,14 +144,15 @@ def generated(exe, rng, sim):
             bits = ["x" if p is None else str(v.start >> p & 1) for p in sel.places(env)]
             table[i].append(("".join(reversed(bits)), v.name))
     for number in range(rng.randint(1, 3)):
-        v = Vector(rng, f"w{number}")
-        sel = Selection(rng, ex, v)
+        v, sel = make(rng, ex, f"w{number}")
         selections.append(sel)
+        source.append(v.typedefs)
+        fill, before = v.fill(rng, ex)
         data = ex.expr(1)
         kind = rng.choice(["always_comb", "always_ff", "word"])
         value = f"{sel.width}'({data.text})"
         if kind == "always_comb":
-            source.append(f"{v.type} {v.name}; always_comb begin {v.name} = {v.size}'d{v.start}; "
+            source.append(f"{v.type} {v.name}; always_comb begin {v.name} = {fill}; "
                           f"{v.name}{sel.text} = {value}; end")
             parts.append(v.name)
         else:
@@ -151,10 +160,10 @@ def generated(exe, rng, sim):
             other = f"{v.name}[!y[0]] <= 0; " if memory else ""
             word = "[y[0]]" if memory else ""
             source.append(f"{v.type} {v.name}{' [2]' * memory}; always_ff @(posedge clk) begin "
-                          f"{other}{v.name}{word} <= {v.size}'d{v.start}; "
+                          f"{other}{v.name}{word} <= {fill}; "
                           f"{v.name}{word}{sel.text} <= {value}; end")
         for i, env in enumerate(ENVIRONMENTS):
-            result = v.start
+            result = before(env)
             written = Expressions.resize(data, env, sel.width)
             for n, place in enumerate(sel.places(env)):
                 if place is not None:
