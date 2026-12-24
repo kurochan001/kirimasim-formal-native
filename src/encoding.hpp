@@ -58,6 +58,8 @@ class Encoder {
     // The registers that the constraints cover.
     const std::map<std::string, BitType> &allRegisters() const { return registers; }
     bool hasResets() const { return !resets.empty(); }
+    // The value of a register before the first resets act.
+    z3::expr start(const std::string &name) const;
     // The variable for an input or a register at a sample.
     z3::expr value(const std::string &name, int t) const;
     void initialize(z3::solver &solver) const;
@@ -68,6 +70,9 @@ class Encoder {
     // No two samples from 0 through last have the same values in the registers of a cone.
     void simplePath(z3::solver &solver, int last, const Cone &state) const;
     void repeatInputs(z3::solver &solver, int t) const;
+    // Give the value zero to every input, and to the first state where it is open, except
+    // for the signals that have other constraints.
+    void quiet(z3::solver &solver, int last, const std::set<std::string> &others) const;
     z3::expr eval(ExprId id, int t) const;
     z3::expr antecedent(const Property &property, int t) const;
     z3::expr holds(const Property &property, int t) const;

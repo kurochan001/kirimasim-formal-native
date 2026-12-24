@@ -369,6 +369,12 @@ z3::expr Encoder::with(const States &states, const z3::expr &term, int t) const 
     return result.substitute(from, to);
 }
 
+z3::expr Encoder::start(const std::string &name) const {
+    const auto symbol = name + "!start";
+    const auto width = model.states.at(name).width;
+    return width == 1 ? ctx.bool_const(symbol.c_str()) : ctx.bv_const(symbol.c_str(), width);
+}
+
 void Encoder::initialize(z3::solver &solver) const {
     States first;
     for (const auto &[name, type] : registers) {
@@ -376,9 +382,7 @@ void Encoder::initialize(z3::solver &solver) const {
         if (init != model.initial.end()) {
             first.emplace(name, eval(init->second, 0));
         } else if (!resets.empty()) {
-            auto start = name + "!start";
-            first.emplace(name, type.width == 1 ? ctx.bool_const(start.c_str())
-                                                : ctx.bv_const(start.c_str(), type.width));
+            first.emplace(name, start(name));
         }
     }
     settle(first, 0);
@@ -515,6 +519,16 @@ void Encoder::simplePath(z3::solver &solver, int last, const Cone &state) const 
 void Encoder::repeatInputs(z3::solver &solver, int t) const {
     for (const auto &[name, type] : inputs)
         solver.add(value(name, t + 1) == value(name, t));
+}
+
+void Encoder::quiet(z3::solver &solver, int last, const std::set<std::string> &others) const {
+    auto clear = [&](const z3::expr &term) { solver.add(!truth(term)); };
+    for (const auto &[name, type] : inputs)
+        for (int t = 0; t <= last && !others.contains(name); ++t)
+            clear(value(name, t));
+    for (const auto &[name, type] : registers)
+        if (!others.contains(name) && !model.initial.contains(name))
+            clear(resets.empty() ? value(name, 0) : start(name));
 }
 
 z3::expr_vector constantsOf(const z3::expr &formula) {

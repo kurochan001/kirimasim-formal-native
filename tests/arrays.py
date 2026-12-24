@@ -591,6 +591,9 @@ endmodule"""
           ["BOUNDED_SAFE", "BOUNDED_SAFE", "COVERED", "COVERED", "NOT_REACHED"] and
           all(found[g]["unknown_reads"] == [{"memory": "q", "sample": 0}] for g in ("c", "d_")),
           found)
+    # Logic without a register can use more elements than a memory may have words.
+    goals("""logic w [16385]; assign w[16384] = d[0]; assign w[3] = d[1];
+  wide: assert property (@(posedge clk) w[16384] == d[0] && w[3] == d[1]);""")
     # A register keeps what it read. Only a miss makes that unknown, also one of an index from
     # the sample before.
     found = goals("""logic [2:0] q [3][2:4], u [3], r; logic w [300];
@@ -656,10 +659,10 @@ def rejected(exe):
           "always @(posedge clk) q[i][1] <= 1;", "multiple drivers for q[0][1]")
     fails("logic q [2][2]; always_ff @(posedge clk) q[0] <= '{x[0], 1}; assign q[1] = '{0, 1};",
           "combinational logic must drive every bit or none of q")
-    fails("logic q [16][17]; always_ff @(posedge clk) q <= '{default: x[0]};",
-          "at most 256 memory words")
-    fails("logic q [16][17] = '{default: 1}; always_ff @(posedge clk) q[x][i] <= 1;",
-          "at most 256 memory words")
+    fails("logic q [128][129]; always_ff @(posedge clk) q <= '{default: x[0]};",
+          "at most 16384 memory words")
+    fails("logic q [128][129] = '{default: 1}; always_ff @(posedge clk) q[x][i] <= 1;",
+          "at most 16384 memory words")
     fails("logic q [2][2]; always_ff @(posedge clk) q[x][2] <= 1;", "selection outside memory: q")
     fails("logic q [4:5][2]; always_ff @(posedge clk) q[x][i] <= 1;",
           "no address selects a word of memory: q")
@@ -674,7 +677,7 @@ def rejected(exe):
     fails(one + "int n; always_comb begin w = '{x, x}; repeat (x) w[0] = 0; end",
           "expected a constant number of repetitions")
     fails("int q []; always_comb foreach (q[i]) q[i] = 0;", "expected a packed type")
-    fails("logic w [300]; always_ff @(posedge clk) w[x] <= 1;", "at most 256 memory words")
+    fails("logic w [16385]; always_ff @(posedge clk) w[x] <= 1;", "at most 16384 memory words")
     fails(one + "assign w = '{x, x}; logic y; assign y = x inside {w};",
           "expected no array in a set of values")
 

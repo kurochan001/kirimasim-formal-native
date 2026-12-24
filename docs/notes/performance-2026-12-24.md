@@ -4,7 +4,7 @@
 
 The bounded search no longer puts all goals into one solver. It also asks its questions in another way. This record compares `877edc7` with the version after the change. The [record of 2026-12-23](performance-2026-12-23.md) explains how to measure and what the circuits are for.
 
-**27 bounded checks took 8 s of CPU time instead of 44 s.** Most of them need 3 to 24 times fewer instructions. `pipeline` and the smallest cases stay about the same. Five of the seven proofs need 3 to 21 % fewer. The two shortest, below 0.5 × 10⁹, need 1 and 5 % more. A [second change](#proofs-over-parts-of-the-design) then made the proofs faster.
+**27 bounded checks took 8 s of CPU time instead of 44 s.** Most of them need 3 to 24 times fewer instructions. `pipeline` and the smallest cases stay about the same. Five of the seven proofs need 3 to 21 % fewer. The two shortest, below 0.5 × 10⁹, need 1 and 5 % more. A [second change](#proofs-over-parts-of-the-design) then made the proofs faster, and a [third one](#witnesses-without-a-search) the witnesses.
 
 ## What changed
 
@@ -113,6 +113,21 @@ A second change lets the [questions of the proofs](../architecture.md#groups-of-
 | The step starts without unrelated assertions | With every assertion that shares an input, `lanes 64 k=8` needs 101 × 10⁹ instructions, because `en` connects all lanes |
 | Random paths for all groups at once | A set of paths for each group took 77 instead of 16 × 10⁹ for 64 assertions of `lanes` |
 | A search for an invariant for each group | One search for eight independent arbiters took 10.4 instead of 8.0 × 10⁹. If the random paths already show the whole invariant, both cost the same |
+
+## Witnesses without a search
+
+In a third change the checker itself chooses the values that a goal does not need, instead of asking Z3 for them. The [plan](../development-plan.md#p3-arrays-reset-sva-counterexample-replay) explains why. The table compares it with `a849875`.
+
+| Case | Before, 10⁹ instr. | After | Factor |
+|---|---:|---:|---:|
+| `buffer 256 @12`, a memory that the covers do not read | No result in 120 s | 0.53 | – |
+| `buffer 4096 @12` | Rejected | 7.22 | – |
+| `lanes 128 @6` | 11.96 | 8.21 | 1.5 |
+| `queues 16 @8` | 6.06 | 4.52 | 1.3 |
+| `lanes 64 @8` | 4.46 | 3.60 | 1.2 |
+| `fifo 4x32 @10` | 1.92 | 2.18 | 0.9 |
+
+The other 23 bounded checks changed by at most 15 % and the proofs by less than 1 %. `buffer` is new in the benchmarks. Z3 first removes all known values and equations and then has little left to solve. Without the step for equations the time grew with the square of the number of words.
 
 ## What limits the speed now
 

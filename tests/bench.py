@@ -208,6 +208,25 @@ def queues(n):
     return "\n".join(text) + "\nendmodule\n"
 
 
+def buffer(words):
+    """A large memory beside the logic that most of the goals are about."""
+    return f"""module buffer(input logic clk, push, input logic [31:0] d,
+              input logic [{words.bit_length() - 2}:0] to, from);
+  logic [31:0] mem [{words}], q;
+  logic [3:0] n = 0;
+  always_ff @(posedge clk) begin
+    if (push) mem[to] <= d;
+    if (push && n != 9) n <= n + 1;
+    q <= mem[from];
+  end
+  limit: assert property (@(posedge clk) n <= 9);
+  five: cover property (@(posedge clk) n == 5);
+  eight: cover property (@(posedge clk) n == 8 && !push);
+  keeps: assert property (@(posedge clk) !push |=> $stable(mem[0]));
+endmodule
+"""
+
+
 def bounded(name, source, top, depth, hits=(), quick=False):
     """All goals are safe or covered except those in hits."""
     labels = re.findall(r"^  (\w+): (assert|cover) property", source, re.M)
@@ -253,6 +272,9 @@ def cases():
     for n, depth in ((4, 10), (16, 8)):
         yield bounded(f"queues {n}", queues(n), "queues", depth,
                       {f"full{i}": 4 for i in range(n)})
+    for words in (256, 4096):
+        yield bounded(f"buffer {words}", buffer(words), "buffer", 12, {"five": 5, "eight": 8},
+                      words == 256)
     for n, k in ((8, 2), (32, 2), (32, 8)):
         yield k_induct(f"arbiter {n}", arbiter(n), "arbiter", k, ["one", "asked", "busy"], n == 8)
     # Many assertions that hold together, each about a small part of the design.

@@ -320,9 +320,17 @@ endmodule
     deposit = [arg for name in [*words, "o"] for arg in ("--deposit", name)]
     invoke(report, "seen", tmp / "tables" / "export", *deposit)
     compiles(args.native, source, tmp / "tables" / "export")
+    # The name of a memory stands for its words, but not for anything else.
+    together = ["--deposit", "u.mem", "--deposit", "u.bits", "--deposit", "o"]
+    invoke(report, "seen", tmp / "tables" / "together", *together)
+    first, second = (sorted((tmp / "tables" / name / "stimulus.sv").read_text().splitlines())
+                     for name in ("export", "together"))
+    check(first == second, (first, second))
+    for wrong in ("u", "u.me", "u.mem[0]", "i", "o"):
+        invoke(report, "seen", tmp / "tables" / "wrong", *together, "--deposit", wrong, code=2)
     if args.sim:
         sim = ["--sim", args.sim, "--source", source]
-        invoke(report, "seen", tmp / "tables" / "simulation", *sim, *deposit)
+        invoke(report, "seen", tmp / "tables" / "simulation", *sim, *together)
         others = [arg for name in [*words, "o"] if name != "u.mem[2][5]"
                   for arg in ("--deposit", name)]
         error = invoke(report, "seen", tmp / "tables" / "without", *sim, *others, code=1)
@@ -495,7 +503,7 @@ endmodule
             dest = folder / "export"
             deposit = {"toggle": ["--deposit", "q"], "outer": ["--deposit", "observed"]}.get(name, [])
             if name == "ram":
-                deposit = [arg for i in range(4) for arg in ("--deposit", f"mem[{i}]")]
+                deposit = ["--deposit", "mem"]
             invoke(report, label, dest, *deposit)
             wave = (dest / "witness.vcd").read_text()
             check_wave(wave, data["signals"], goal["trace"], [name])

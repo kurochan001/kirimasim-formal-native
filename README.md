@@ -285,8 +285,10 @@ tmp=$(mktemp -d build/ram.XXXXXX)
 build/kirimasim-formal-native --details ram 5 examples/ram.sv "$tmp/run"
 python3 -B tools/replay.py "$tmp/run/report.json" cp_read "$tmp/waves" \
   --source examples/ram.sv --sim "$KIRIMASIM" \
-  --deposit 'mem[0]' --deposit 'mem[1]' --deposit 'mem[2]' --deposit 'mem[3]'
+  --deposit mem
 ```
+
+The name of a memory stands for all of its words. `--deposit 'mem[0]'` sets only one.
 
 ## Scope
 
@@ -300,7 +302,7 @@ Unsupported syntax is rejected with exit code 2 before solving. It is never igno
 | [Clocked logic](docs/supported-syntax.md#clocked-logic) | Nonblocking assignments at `@(posedge clk)`, partial updates | Every bit needs a driver |
 | [Functions and tasks](docs/supported-syntax.md#functions-and-tasks) | Outputs, assignments to signals, calls in `always_comb`, clocked processes and assertions | In `assign` and in assertions a function reads only its arguments. No recursion |
 | [Asynchronous reset](docs/supported-syntax.md#asynchronous-reset) | One per process, from inputs and register bits | None that needs several signals at once |
-| [Memories](docs/supported-syntax.md#memories) | Any number of dimensions, up to 256 words in all, initial values, assignments to rows and to the whole array | Larger ones only as packed arrays |
+| [Memories](docs/supported-syntax.md#memories) | Any number of dimensions, up to 16,384 words in all, initial values, assignments to rows and to the whole array | Larger ones |
 | [Hierarchy](docs/supported-syntax.md#hierarchy) | Child instances and arrays of them with any connection, open outputs, `generate`, `bind`, reading `u.q`, interfaces with modports | No assignments to signals of another module, no interface as a port of the top |
 | [Assertions](docs/supported-syntax.md#assertions) | `\|->`, `\|=>`, `##N`, `##[1:$]`, `[*M]`, `[->2]`, `throughout` and similar, `not`, `if`, `until` and similar, `$past` and similar, named sequences and properties, `disable iff`, immediate assertions | No `s_eventually` and no consequent that can wait forever, no assertions without a label |
 

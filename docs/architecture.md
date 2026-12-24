@@ -37,6 +37,8 @@ Most goals read only a part of the design. The bounded search therefore finds ou
 
 ![Four goals of an example. count0 and young0 read signals of queue 0 and take along the assumption env, which reads n0. count1 reads queue 1, and one reads the arbiter. The first two share logic and get solver 1. The others get solvers 2 and 3. A separate solver with all assumptions decides whether a legal path exists. If a solver finds a hit, its path is fixed and the whole design adds the values of all other signals.](diagrams/goal-groups.svg)
 
+To add the other values, the checker takes the part that limits only other signals from the solver with all assumptions and sets all remaining inputs and first values to zero. The rest follows by computation, so a memory of thousands of words costs little if the goal does not read it. The assumptions and the goal are checked once more on the complete path.
+
 A search in a part of the design is exact because the part has every assumption that shares a signal with it. The other assumptions only limit signals outside. The [performance record](notes/performance-2026-12-24.md) lists the rules and what they save.
 
 The proofs ask questions of their own. Most of them need only a part of the design as well.

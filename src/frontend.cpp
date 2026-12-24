@@ -61,6 +61,10 @@ using frontend::require;
 
 using SyntaxNodes = std::set<const slang::syntax::SyntaxNode *>;
 
+// Each word of a memory is a register of its own, and each element of an input an input.
+constexpr std::uint64_t maxWords = 16384, maxInputWords = 256;
+constexpr auto tooManyWords = "at most 16384 memory words";
+
 // Digits of a constant that match any value: none, z and ? as in casez, or x as well.
 enum class Wildcards { None, Z, XZ };
 
@@ -703,7 +707,7 @@ struct Reader {
         while (auto array = element->getCanonicalType().as_if<FixedSizeUnpackedArrayType>()) {
             ranges.push_back(array->range);
             count *= array->range.fullWidth();
-            if (count > 256) return false;
+            if (count > (input ? maxInputWords : maxWords)) return false;
             element = &array->elementType;
         }
         const auto type = typeOf(*element);
@@ -2468,7 +2472,7 @@ struct Reader {
 
     void write(const string &key, unsigned offset, unsigned width, ExprId guard, ExprId rhs,
                std::optional<BitIndex> index = std::nullopt) {
-        require(!wireArrays.contains(key), "at most 256 memory words");
+        require(!wireArrays.contains(key), tooManyWords);
         require(!parts.contains(key),
                 "combinational logic must drive every bit or none of " + key);
         require(model.states.contains(key) && !model.definitions.contains(key),
@@ -3191,7 +3195,7 @@ struct Reader {
                     !hierarchy.childInputs.contains(&s) && !hierarchy.childOutputs.contains(&s)) {
                     if (declareMemory(v)) continue;
                     // Only combinational logic can use more words.
-                    require(!v.getInitializer(), "at most 256 memory words");
+                    require(!v.getInitializer(), tooManyWords);
                     wireArrays.insert(hierarchy.name(s));
                 }
                 auto type = typeOf(v.getType());

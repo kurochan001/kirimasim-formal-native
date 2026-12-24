@@ -131,9 +131,14 @@ def read_witness(path, target, deposits):
     require(all(name in elements for name, meta in signals.items()
                 if meta["kind"] == "input" and "[" in name), "missing array")
     goal["arrays"] = report.get("arrays", {})
+    # The name of a memory stands for all of its words.
+    deposits = [name for given in deposits for name in ([given] if given in signals else [
+        word for word in signals if re.fullmatch(re.escape(given) + r"(?:\[-?[0-9]+\])+", word)
+    ] or [given])]
     require(len(set(deposits)) == len(deposits) and
             all(name in signals and signals[name]["kind"] == "state" for name in deposits),
-            "each --deposit must name a distinct state signal")
+            "each --deposit must name a distinct state signal or a memory")
+    goal["deposits"] = deposits
     rows = goal["trace"]
     require(isinstance(rows, list) and len(rows) == goal["sample"] + 1, "invalid trace length")
     for t, row in enumerate(rows):
@@ -270,14 +275,15 @@ def main():
     parser.add_argument("label")
     parser.add_argument("new_dir", type=Path)
     parser.add_argument("--deposit", action="append", default=[], metavar="STATE",
-                        help="initialize this all-X state from sample zero before the first edge")
+                        help="initialize this all-X state, or all words of this memory, from "
+                             "sample zero before the first edge")
     parser.add_argument("--source", type=Path, help="trusted, self-contained SystemVerilog source")
     parser.add_argument("--sim", type=Path, help="kirimasim executable to replay and verify")
     args = parser.parse_args()
     root = args.new_dir
     try:
         top, signals, goal = read_witness(args.report, args.label, args.deposit)
-        rows = goal["trace"]
+        rows, deposits = goal["trace"], goal["deposits"]
         require(bool(args.source) == bool(args.sim), "provide both --source and --sim to replay")
         if args.sim:
             sim = args.sim.resolve(strict=True)
@@ -285,7 +291,7 @@ def main():
             source = args.source.read_bytes()
         pulses, clock = goal["reset_pulses"], goal["clock"]
         wave = witness_vcd(top, signals, rows, clock)
-        stimulus = bench(top, signals, rows, args.deposit, pulses, clock, goal["arrays"])
+        stimulus = bench(top, signals, rows, deposits, pulses, clock, goal["arrays"])
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
         (root / "stimulus.sv").write_text(stimulus)
@@ -308,7 +314,7 @@ def main():
                 prefix.mkdir()
                 (prefix / "design.sv").write_bytes(source)
                 (prefix / "stimulus.sv").write_text(
-                    bench(top, signals, rows[:-1], args.deposit, pulses, clock, goal["arrays"]))
+                    bench(top, signals, rows[:-1], deposits, pulses, clock, goal["arrays"]))
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)
