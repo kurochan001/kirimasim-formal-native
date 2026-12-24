@@ -226,6 +226,15 @@ def directed(exe):
     p = {item["id"]: item for item in report["properties"]}
     check(p["seen"]["unknown_reads"] == [{"memory": "u.q", "sample": 0}], p)
     check("unknown_reads" not in p["free"], p)
+    # Only a path on which the cover is canceled could do without the unknown value.
+    report = test(exe, """module m(input logic clk, dis, x, input logic [1:0] a);
+      logic q [0:2]; always @(posedge clk) q[a] <= x;
+      out: assume property (@(posedge clk) dis || a == 3);
+      met: cover property (@(posedge clk) disable iff (dis) q[a]);
+    endmodule""", options=("--details",))
+    p = report["properties"][0]
+    check(p["sample"] == 0 and p["trace"][0]["dis"] == 0 and
+          p["unknown_reads"] == [{"memory": "q", "sample": 0}], p)
     # Addresses of 32 and 40 bits, and one that is never negative as an unsigned value.
     report = test(exe, """module m(input logic clk, x, input logic [39:0] a, input logic signed [32:0] b);
       logic [1:0] q [0:3], r [-1:1];
