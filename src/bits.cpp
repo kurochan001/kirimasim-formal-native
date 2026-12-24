@@ -23,15 +23,18 @@ void Bits::assign(unsigned offset, unsigned width, ExprId value) {
         bits.at(offset + i) = Source{value, i};
 }
 
-void Bits::assign(Model &model, unsigned offset, unsigned width, const BitIndex &index,
-                  ExprId value) {
-    for (auto i = offset; i < offset + width; ++i) {
-        // Bits without a value may stay without one, since another bit may be selected.
-        if (!bits.at(i)) continue;
-        const auto position = static_cast<int>(i);
-        auto selected = selects(model, index.selector,
-                                index.ascending ? index.right - position : index.right + position);
-        assign(i, 1, model.add({1, false}, Mux{selected, value, read(model, {1, false}, i)}));
+void Bits::assign(Model &model, const Moving &part, ExprId value) {
+    const BitType bit{1, false};
+    for (int place : part.touching()) {
+        const auto selected = part.at(model, place);
+        for (int i = std::max(place, 0); i < place + static_cast<int>(part.width); ++i) {
+            const auto offset = static_cast<unsigned>(i);
+            // Bits without a value may stay without one, since another may be selected.
+            if (offset >= bits.size() || !bits[offset]) continue;
+            const auto one = part.width == 1 ? value
+                                             : model.add(bit, Select{value, offset - place});
+            assign(offset, 1, model.add(bit, Mux{selected, one, read(model, bit, offset)}));
+        }
     }
 }
 

@@ -384,8 +384,9 @@ endmodule
         r = subprocess.run([sim, "--timescale=1ns/1ps", "--state=4", "--top=tb", "tb.sv"],
                            cwd=tmp, capture_output=True, text=True, timeout=60)
         got = re.findall(r"ROW ([01xz]+)", r.stdout)
-        check(r.returncode == 0 and got == [format(table[row], f"0{width}b") for row in rows],
-              (source, r, got))
+        # A value may be given as text if some of its bits are X.
+        wanted = [v if isinstance(v, str) else f"{v:0{width}b}" for v in map(table.get, rows)]
+        check(r.returncode == 0 and got == wanted, (source, r, got, wanted))
 
 
 ADDER = """module m(input logic clk, input logic [3:0] a, b, input logic ci);
@@ -552,15 +553,14 @@ def rejected(exe):
     fails("wire q, c; assign {c, q} = {q, c};", "combinational cycle")
     fails("logic [1:0] w [0:1]; always_comb w[0] = x;",
           "invalid combinational assignment target")
-    fails("logic [2:0] q; always_comb begin q = 3'd0; q[x] = a; end",
-          "subscript may be out of range")
+    fails("logic [6:4] q; always_comb begin q = 3'd0; q[x] = a; end",
+          "selection outside declared range")
     # A block can give its bits values in between, so they must not cancel or reset anything.
     mixed = "logic [1:0] r; assign r[1] = 1'b0; always_comb r[0] = a; logic n = 0; "
     fails(mixed + "always_ff @(posedge clk) n <= !n; d: assert property (@(posedge clk) "
           "disable iff (r[0]) n |=> !n);", "cannot read always_comb logic")
     fails(mixed + "always_ff @(posedge clk or posedge r[0]) if (r[0]) n <= 0; else n <= !n;",
           "cannot come from always_comb logic")
-    fails(vector + "always_comb begin q = 4'd0; q[x +: 2] = x; end", "expected a constant index")
     fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] ^= a; end", early)
     fails(vector + "always_comb begin q[2:0] = 3'd0; q++; end", early)
     fails("logic [2:0] q; always_comb begin q[1:0] = 2'd0; if (a) q[2:1]--; end", early)

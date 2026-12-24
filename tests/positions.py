@@ -51,7 +51,7 @@ def main():
             ("  wire w = /*^*/$isunknown(x);", "unsupported call of $isunknown"),
             ("  wire w = a\n    && /*^*/$rose(b);", "sampled functions require a previous sample"),
             (vector + "  always_comb begin\n    q = 0;\n    for (int i = 0; i < 2; i++)\n"
-             "      if (a) q[/*^*/x +: 2] = x;\n  end", "expected a constant index"),
+             "      if (a) /*^*/q[i + 3 +: 2] = x;\n  end", "selection outside declared range"),
             (vector + "  assign {/*^*/q[3:1], q[1:0]} = 5'd0;",
              "a concatenation may assign one bit twice: q"),
             (vector + "  always_comb begin\n    q = 0;\n    {q[0], /*^*/q[x]} = x;\n  end",

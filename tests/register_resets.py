@@ -640,7 +640,7 @@ def rejections(exe):
 
     across = "disable iff across samples requires an OR of terms"
     block = "disable iff across samples cannot read always_comb logic"
-    memory = "disable iff cannot read a memory with an address"
+    memory = "disable iff cannot read with an index that may lie"
     design = head + """ logic a, b, e; logic [1:0] n; logic [1:0] mem [0:2];
       wire w = a && b; wire l = a; logic z; always_comb z = a;
       always_ff @(posedge clk) begin a <= d; b <= rst; n <= n + 1; if (rst) n <= 0;

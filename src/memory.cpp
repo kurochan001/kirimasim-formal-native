@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "memory.hpp"
 #include "hierarchy.hpp"
+#include "range.hpp"
 #include <cstdint>
 
 namespace native::frontend {
@@ -9,46 +10,21 @@ std::string Words::name(const std::string &base, int index) {
     return base + "[" + std::to_string(index) + "]";
 }
 
-std::pair<int, int> indexRange(BitType type, int lower, int upper) {
-    // No declaration has more than 4096 elements. Reject wide subscripts
-    // before shifting. Out-of-range bit reads would need four-state semantics.
-    require(type.width <= 12, "subscript too wide");
-    int count = 1 << type.width;
-    int start = type.isSigned ? -count / 2 : 0;
-    int end = start + count - 1;
-    require(lower <= start && upper >= end, "subscript may be out of range");
-    return {start, end};
-}
-
-static bool represents(BitType type, int index) {
-    if (!type.isSigned)
-        return index >= 0 && (type.width >= 31 || index < (std::int64_t{1} << type.width));
-    if (type.width >= 32) return true;
-    auto half = std::int64_t{1} << (type.width - 1);
-    return index >= -half && index < half;
-}
-
-Words Words::indexed(const std::string &base, int lower, int upper, ExprId address, BitType type) {
-    bool complete = false;
-    if (type.width <= 12) {
-        int count = 1 << type.width;
-        int first = type.isSigned ? -count / 2 : 0;
-        complete = lower <= first && upper >= first + count - 1;
-    }
-    if (!complete) {
-        Words words{{}, address, {}, base};
-        for (int i = lower;; ++i) {
-            if (represents(type, i)) {
-                words.names.push_back(name(base, i));
-                words.indices.push_back(i);
-            }
-            if (i == upper) break;
-        }
-        require(!words.names.empty(), "no address selects a word of memory: " + base);
+Words Words::indexed(const Model &model, const std::string &base, int lower, int upper,
+                     ExprId address) {
+    const auto type = model.expressions.at(address).type;
+    const auto all = rangeOf(type);
+    if (lower > all.low || upper < all.high) {
+        require(!all.within(lower, upper).empty(), "no address selects a word of memory: " + base);
+        const auto values = rangeOf(model, address);
+        const bool incomplete = lower > values.low || upper < values.high;
+        Words words{{},   address, values.within(lower, upper), incomplete,
+                    base, model.states.at(name(base, lower))};
+        for (int index : words.indices)
+            words.names.push_back(name(base, index));
         return words;
     }
-    auto [start, end] = indexRange(type, lower, upper);
-    int count = end - start + 1;
+    const int count = static_cast<int>(all.high - all.low + 1);
     Words words{{}, address};
     for (int pos = 0; pos < count; ++pos) {
         int index = type.isSigned && pos >= count / 2 ? pos - count : pos;
@@ -58,12 +34,18 @@ Words Words::indexed(const std::string &base, int lower, int upper, ExprId addre
 }
 
 ExprId Words::read(Model &model) const {
-    if (!indices.empty()) {
-        auto type = model.states.at(names.front());
+    if (incomplete || !indices.empty()) {
+        auto i = static_cast<unsigned>(names.size());
+        if (!incomplete) {
+            auto value = model.add(type, names[--i]);
+            while (i--)
+                value = model.add(type, Mux{selects(model, i), model.add(type, names[i]), value});
+            return value;
+        }
         auto unknown = model.add(type, Unknown{model.outsideReads.size()});
         auto value = unknown;
         auto outside = model.add({1, false}, true);
-        for (auto i = static_cast<unsigned>(names.size()); i--;) {
+        while (i--) {
             auto selected = selects(model, i);
             value = model.add(type, Mux{selected, model.add(type, names[i]), value});
             auto missed = model.add({1, false}, Unary{Unary::Not, selected});
@@ -88,20 +70,20 @@ ExprId Words::read(Model &model) const {
     return level.front();
 }
 
-ExprId selects(Model &model, ExprId address, std::int64_t index) {
-    auto type = model.expressions.at(address).type;
-    ExprId value;
-    if (type.width == 1) {
-        value = model.add(type, index != 0);
-    } else if (type.width <= 32) {
+ExprId indexLiteral(Model &model, BitType type, std::int64_t index) {
+    if (type.width == 1) return model.add(type, index != 0);
+    if (type.width <= 32) {
         if (index < 0) index += std::int64_t{1} << type.width;
-        value = model.add(type, Literal{std::to_string(index)});
-    } else {
-        // Extend the 32-bit pattern. A negative index only reaches signed addresses.
-        auto low = index < 0 ? index + (std::int64_t{1} << 32) : index;
-        value = model.add({32, true}, Literal{std::to_string(low)});
-        value = model.add(type, Unary{Unary::SignExtend, value});
+        return model.add(type, Literal{std::to_string(index)});
     }
+    // Extend the 32-bit pattern. A negative index only reaches signed addresses.
+    auto low = index < 0 ? index + (std::int64_t{1} << 32) : index;
+    auto value = model.add({32, true}, Literal{std::to_string(low)});
+    return model.add(type, Unary{Unary::SignExtend, value});
+}
+
+ExprId selects(Model &model, ExprId address, std::int64_t index) {
+    auto value = indexLiteral(model, model.expressions.at(address).type, index);
     return model.add({1, false}, Binary{Binary::Equal, address, value});
 }
 

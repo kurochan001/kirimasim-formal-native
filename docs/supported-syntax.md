@@ -47,8 +47,8 @@ Widths and signs follow the types and conversions that slang determines.
 | `$countones`, `$onehot`, `$onehot0` | Yes | |
 | `$bits`, `$size`, `$left`, `$right`, `$low`, `$high` | Yes | |
 | `$clog2` | Depends | Only with a constant argument |
-| `q[3]`, `q[6:4]`, `q[2 +: 4]`, `q[5 -: 4]` | Yes | The base of a range must be constant |
-| `q[i]` | Depends | Yes if every value of the type of `i` lies in the declared range |
+| `q[3]`, `q[6:4]`, `q[2 +: 4]`, `q[5 -: 4]` | Yes | A constant index must lie in the declared range |
+| `q[i]`, `q[i * 4 +: 4]`, `mem[a][i -: 2]` | Yes | Any index and a constant width. A bit outside the declared range reads as an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)). Rejected if no value of the type of the index lies in the range |
 | `===`, `!==`, `$isunknown`, `$countbits`, `{<<{a}}` | No | |
 | X and Z, as in `1'bx` or `'z` | No | Except where they match any value, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
 | `f(a)` with a `function` | Yes | It may read only its arguments, its own variables and constants, and every path must give a value. `input` arguments only, no recursion |
@@ -67,7 +67,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `y += a;`, `y <<= 1;`, `y++;` | Yes | As a statement of its own. `y` must have a value before it |
 | `logic t;`, `automatic logic t = a;` in a block | Yes | Every path must assign `t` before it is read. `t` does not appear in `trace` |
 | `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector |
-| `y[i] = a;` with a variable `i` | Yes | In `always_comb` only. Every value of `i` must be an index of `y`. No other process may drive `y`, also if `i` is a loop variable |
+| `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice, and an index must be constant |
 | A path that leaves a value open (a latch), `always_latch` | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
 | Reading an output of a block before assigning it there | No | |
@@ -81,7 +81,7 @@ The checker uses the values after all signals have settled. A simulator can fail
 |---|---|---|
 | `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | One clock, named `clk` |
 | `negedge clk`, several clocks, clock gating | No | |
-| `q <= d;`, `q[3:1] <= …;`, `q[i] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
+| `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | A driver for every bit | Required | One bit without a driver is rejected. Separate processes must drive different bits |
 | `if`, `case`, `begin … end` | Yes | |
 | `casez`, `casex`, `case (a) inside`, `unique`, `priority` | Yes | As in combinational logic |

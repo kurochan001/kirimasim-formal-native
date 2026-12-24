@@ -74,7 +74,7 @@ else()
   add_library(kf_z3 ALIAS libz3)
 endif()
 add_executable(kirimasim-formal-native
-  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/bits.cpp src/place.cpp src/sequence.cpp src/dependencies.cpp src/cone.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
+  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/range.cpp src/bits.cpp src/place.cpp src/sequence.cpp src/dependencies.cpp src/cone.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
   src/induction.cpp src/k_induction.cpp src/pdr.cpp src/paths.cpp src/relations.cpp src/invariant.cpp src/report.cpp
   src/budget.cpp src/signals.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
@@ -145,6 +145,8 @@ if(BUILD_TESTING)
   add_test(NAME native-long-random COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/random_diff.py"
     $<TARGET_FILE:kirimasim-formal-native> 60 44 40)
   add_test(NAME native-indexing COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/indexing.py"
+    $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-selections COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/selections.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-sequences COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sequences.py"
     $<TARGET_FILE:kirimasim-formal-native>)

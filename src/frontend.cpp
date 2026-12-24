@@ -276,10 +276,12 @@ struct Reader {
 
     struct Slice {
         const Expression &base;
-        // The footprint for driver conflicts can include more than the one
-        // bit written by a variable selector on a particular edge.
+        // The footprint for driver conflicts can include more than the bits that an index
+        // selects on a particular edge.
         unsigned offset, width;
-        std::optional<BitIndex> bit = std::nullopt;
+        std::optional<frontend::Moving> moving = std::nullopt;
+
+        unsigned selected() const { return moving ? moving->width : width; }
     };
 
     slang::ConstantValue constant(const Expression &expr) const {
@@ -370,6 +372,84 @@ struct Reader {
                     "a concatenation may assign one bit twice: " + name);
     }
 
+    Slice moving(const Expression &base, const Expression &selector, int right, unsigned width,
+                 int past) {
+        const auto range = base.type->getFixedRange();
+        const frontend::Moving part(model, expression(selector, past), right,
+                                    range.left < range.right, width, typeOf(*base.type).width);
+        const auto places = part.touching();
+        if (places.empty()) return {base, 0, 0, part};
+        const int first = std::max(places.front(), 0);
+        const int last = std::min(places.back() + static_cast<int>(width),
+                                  static_cast<int>(part.size));
+        return {base, static_cast<unsigned>(first), static_cast<unsigned>(last - first), part};
+    }
+
+    // Read the bits that an index selects. Those outside the signal are unknown.
+    ExprId read(const Slice &dest, BitType type, int past) {
+        const auto &part = *dest.moving;
+        const auto operand = expression(dest.base, past);
+        // A selection as wide as the signal has only one place.
+        const auto selected =
+            model.add(type, part.width == part.size ? Select{operand, 0}
+                                                    : Select{operand, dest.offset, part.index});
+        if (part.inside()) return selected;
+        const auto unknown = model.add(type, Unknown{model.outsideReads.size()});
+        auto value = unknown;
+        const int width = static_cast<int>(part.width), size = static_cast<int>(part.size);
+        auto bits = [&](ExprId from, int first, int last) {
+            return model.add({static_cast<unsigned>(last - first), false, last - first - 1, 0},
+                             Select{from, static_cast<unsigned>(first)});
+        };
+        for (int place : part.partial()) {
+            const int first = std::max(place, 0), last = std::min(place + width, size);
+            Concat word;
+            if (last < place + width) word.parts.push_back(bits(unknown, last - place, width));
+            word.parts.push_back(bits(operand, first, last));
+            if (first > place) word.parts.push_back(bits(unknown, 0, first - place));
+            value = model.add(type, Mux{part.at(model, place), model.add(type, std::move(word)),
+                                        value});
+        }
+        const auto wholly = part.wholly(model);
+        const auto outside = model.add({1, false}, Unary{Unary::Not, wholly});
+        model.outsideReads.push_back(
+            {sourceName(dest.base), unknown, outside, model.history(part.index.selector)});
+        return model.add(type, Mux{wholly, selected, value});
+    }
+
+    string sourceName(const Expression &e) const {
+        if (auto word = e.as_if<ElementSelectExpression>()) return sourceName(word->value());
+        return shown(nameOf(e));
+    }
+
+    // The writes that make up an assignment to the bits that an index selects. Nothing happens
+    // to bits outside the signal.
+    struct Piece {
+        Slice dest;
+        ExprId value;
+        std::optional<ExprId> condition = std::nullopt;
+    };
+    std::vector<Piece> pieces(const Slice &dest, ExprId value) {
+        if (!dest.moving || dest.moving->inside()) return {{dest, value}};
+        const auto &part = *dest.moving;
+        std::vector<Piece> result;
+        const auto wholly = part.wholly(model);
+        const Slice whole{dest.base, 0, part.size};
+        if (!model.isConstant(wholly))
+            result.push_back({part.width == part.size ? whole : dest, value, wholly});
+        const int width = static_cast<int>(part.width), size = static_cast<int>(part.size);
+        for (int place : part.partial()) {
+            const int first = std::max(place, 0), last = std::min(place + width, size);
+            const auto offset = static_cast<unsigned>(first);
+            const auto count = static_cast<unsigned>(last - first);
+            const BitType type{count, false, last - first - 1, 0};
+            result.push_back({{dest.base, offset, count},
+                              model.add(type, Select{value, static_cast<unsigned>(first - place)}),
+                              part.at(model, place)});
+        }
+        return result;
+    }
+
     Slice slice(const Expression &e, int past = false) {
         auto locate = [&](const Expression &base, int left, int right) -> Slice {
             auto range = base.type->getFixedRange();
@@ -390,17 +470,23 @@ struct Reader {
                 require(i.has_value(), "invalid bit index");
                 return locate(sel->value(), *i, *i);
             }
-            auto selector = expression(sel->selector(), past);
-            auto range = sel->value().type->getFixedRange();
-            auto [lo, hi] = frontend::indexRange(model.expressions.at(selector).type, range.lower(),
-                                                 range.upper());
-            bool ascending = range.left < range.right;
-            auto first = range.translateIndex(ascending ? hi : lo);
-            return {sel->value(), static_cast<unsigned>(first), static_cast<unsigned>(hi - lo + 1),
-                    BitIndex{selector, range.right, ascending}};
+            const auto right = sel->value().type->getFixedRange().right;
+            return moving(sel->value(), sel->selector(), right, 1, past);
         }
         if (auto sel = e.as_if<RangeSelectExpression>()) {
             auto kind = sel->getSelectionKind();
+            if (kind != RangeSelectionKind::Simple && !constant(sel->left()).isInteger()) {
+                const int width = index(sel->right());
+                require(width > 0 && width <= 4096, "invalid part select");
+                const auto range = sel->value().type->getFixedRange();
+                // The index names the lowest bit for +: with a range such as [7:0] and for
+                // -: with a range such as [0:7]. Otherwise it names the highest one.
+                const bool descending = range.isDescending();
+                const bool lowest = descending == (kind == RangeSelectionKind::IndexedUp);
+                const int far = lowest ? 0 : descending ? width - 1 : 1 - width;
+                return moving(sel->value(), sel->left(), range.right + far,
+                              static_cast<unsigned>(width), past);
+            }
             int left = index(sel->left()), right = index(sel->right());
             if (kind != RangeSelectionKind::Simple) {
                 // For base +: width and base -: width, order the bounds as declared.
@@ -456,8 +542,7 @@ struct Reader {
             return {{frontend::Words::name(name, *i)}, std::nullopt};
         }
         auto address = expression(sel.selector(), past);
-        return frontend::Words::indexed(name, range.lower(), range.upper(), address,
-                                        model.expressions.at(address).type);
+        return frontend::Words::indexed(model, name, range.lower(), range.upper(), address);
     }
 
     ExprId unary(const UnaryExpression &u, BitType type, int past) {
@@ -928,14 +1013,15 @@ struct Reader {
         if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>()) {
             auto part = slice(e, past);
             // Only the selected bits need a value, and only their drivers are read.
-            if (auto ref = part.base.as_if<NamedValueExpression>(); ref && !part.bit)
+            if (part.moving) return read(part, type, past);
+            if (auto ref = part.base.as_if<NamedValueExpression>())
                 if (ref->symbol.kind == SymbolKind::Variable ||
                     ref->symbol.kind == SymbolKind::FormalArgument ||
                     ref->symbol.kind == SymbolKind::Net)
                     if (!bindings || !bindings->findLocal(&ref->symbol))
                         if (auto value = combinationalBits(nameOf(*ref), type, part.offset))
                             return *value;
-            return model.add(type, Select{expression(part.base, past), part.offset, part.bit});
+            return model.add(type, Select{expression(part.base, past), part.offset});
         }
         if (e.kind == ExpressionKind::EmptyArgument) {
             // slang leaves the value of a connected output empty.
@@ -991,7 +1077,7 @@ struct Reader {
         for (const auto &target : parts) {
             Place part(target.expr.sourceRange);
             places.push_back(slice(target.expr));
-            require(!places.back().bit, "expected a constant index in a continuous assignment");
+            require(!places.back().moving, "expected a constant index in a continuous assignment");
             once(written, nameOf(places.back().base), places.back());
         }
         port = one.output;
@@ -1558,7 +1644,7 @@ struct Reader {
                                   : "invalid combinational assignment target");
             if (parts.size() > 1) {
                 // The other parts could change the index.
-                require(!dest.bit, "expected a constant index in a concatenation");
+                require(!dest.moving, "expected a constant index in a concatenation");
                 once(written, name, dest);
             }
             places.emplace_back(std::move(name), std::move(dest));
@@ -1567,11 +1653,11 @@ struct Reader {
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const auto &[name, dest] = places[i];
             auto part = valueFor(parts[i], rhs, parts.size() > 1);
-            require(model.expressions.at(part).type.width == (dest.bit ? 1u : dest.width),
+            require(model.expressions.at(part).type.width == dest.selected(),
                     "blocking assignment width mismatch");
             auto &bits = frame.path.locals.at(name);
-            if (dest.bit) {
-                bits.assign(model, dest.offset, dest.width, *dest.bit, part);
+            if (dest.moving) {
+                bits.assign(model, *dest.moving, part);
                 continue;
             }
             if (&dest.base == &parts[i].expr)
@@ -1653,7 +1739,9 @@ struct Reader {
             require(!owner || owner == frame.process, "multiple drivers for " + key);
             owner = frame.process;
         }
-        model.updates.push_back({key, guard, rhs, dest.offset, dest.bit});
+        std::optional<BitIndex> index;
+        if (dest.moving) index = dest.moving->index;
+        model.updates.push_back({key, guard, rhs, dest.offset, index});
     }
 
     // Every right-hand side sees the registers before the edge. Later assignments override
@@ -1674,19 +1762,21 @@ struct Reader {
             Place target(parts[i].expr.sourceRange);
             const auto &dest = places[i];
             const auto value = valueFor(parts[i], rhs, parts.size() > 1);
-            require(model.expressions.at(value).type.width == (dest.bit ? 1u : dest.width),
+            require(model.expressions.at(value).type.width == dest.selected(),
                     "assignment width mismatch");
+            const auto writes = pieces(dest, value);
+            auto put = [&](const string &name, ExprId enabled) {
+                if (parts.size() > 1) once(written, name, dest);
+                for (const auto &[place, part, condition] : writes)
+                    write(name, place, condition ? both(enabled, *condition) : enabled, part);
+            };
             if (auto sel = dest.base.as_if<ElementSelectExpression>();
                 sel && sel->value().type->isUnpackedArray()) {
                 auto words = memory(*sel, false);
-                for (unsigned j = 0; j < words.names.size(); ++j) {
-                    if (parts.size() > 1) once(written, words.names[j], dest);
-                    write(words.names[j], dest, words.enable(model, guard, j), value);
-                }
+                for (unsigned j = 0; j < words.names.size(); ++j)
+                    put(words.names[j], words.enable(model, guard, j));
             } else {
-                auto name = nameOf(dest.base, true);
-                if (parts.size() > 1) once(written, name, dest);
-                write(name, dest, guard, value);
+                put(nameOf(dest.base, true), guard);
             }
         }
         if (resetBranch)
@@ -1966,7 +2056,7 @@ struct Reader {
         // After an edge the address can differ from its sampled value, but the model
         // has one unknown value per read and sample.
         require(!model.readsUnknown(id),
-                "disable iff cannot read a memory with an address that may select no word");
+                "disable iff cannot read with an index that may lie outside the declared range");
         // A pulse between edges releases the environment from a pending
         // obligation. Without it the search would miss legal input histories.
         require(kind != Property::Assume || duration == 0,
