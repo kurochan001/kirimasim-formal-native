@@ -225,6 +225,8 @@ endmodule"""
           "endmodule", "only @(posedge a) is supported (design.sv:2:95)")
     # A signal that nothing reads may still be assigned from the clock.
     for unused in ("wire n = !a;", "logic n; assign n = ^{a, b};", "wire n; assign n = a;",
+                   "logic [1:0] n; logic k; assign {n[1], {k, n[0]}} = {d, b, !a};",
+                   "logic n, k, l; assign {n, k} = {l, b}; assign l = a;",
                    "wire n; buffer w(.i(a), .o(n));", "logic n, k; assign k = !a, n = k && b;",
                    "logic n; assign n = a; always @(posedge a) $display(\"%b\", a);"):
         text = q + f"{unused} always_ff @(posedge a or posedge b) if (b) q <= 0; else q <= d; "

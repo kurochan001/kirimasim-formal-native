@@ -76,6 +76,7 @@ Wildcards wildcardsOf(const slang::syntax::SyntaxNode &parent,
     using slang::syntax::SyntaxKind;
     switch (parent.kind) {
         case SyntaxKind::ParenthesizedExpression:
+        case SyntaxKind::ScopedName:
             return outer;
         case SyntaxKind::RangeList:
             return Wildcards::XZ;
@@ -100,8 +101,40 @@ Wildcards wildcardsOf(const slang::syntax::SyntaxNode &parent,
 }
 
 // Who evaluates an expression: slang while it builds the design, a property, or the design
-// itself while it runs.
-enum class Evaluation { Elaboration, Property, Design };
+// itself while it runs. The value of a constant may only pass on its bits. Who evaluates it is
+// then decided where something reads the constant.
+enum class Evaluation { Elaboration, Constant, Property, Design };
+
+// A parameter or a value of an enumeration that is declared with the value in this clause.
+const slang::syntax::DeclaratorSyntax *constantWith(const slang::syntax::SyntaxNode &value) {
+    using namespace slang::syntax;
+    if (value.kind != SyntaxKind::EqualsValueClause || !value.parent) return nullptr;
+    const auto declarator = value.parent->as_if<DeclaratorSyntax>();
+    const auto list = declarator ? declarator->parent : nullptr;
+    return list && (list->kind == SyntaxKind::ParameterDeclaration ||
+                    list->kind == SyntaxKind::EnumType)
+               ? declarator
+               : nullptr;
+}
+
+// Whether the value of an expression of this kind is made of the bits of its operands.
+bool passesBits(slang::syntax::SyntaxKind kind) {
+    using slang::syntax::SyntaxKind;
+    switch (kind) {
+        case SyntaxKind::ParenthesizedExpression:
+        case SyntaxKind::ConcatenationExpression:
+        case SyntaxKind::MultipleConcatenationExpression:
+        case SyntaxKind::AssignmentPatternExpression:
+        case SyntaxKind::SimpleAssignmentPattern:
+        case SyntaxKind::StructuredAssignmentPattern:
+        case SyntaxKind::ReplicatedAssignmentPattern:
+        case SyntaxKind::AssignmentPatternItem:
+        case SyntaxKind::ScopedName:
+            return true;
+        default:
+            return false;
+    }
+}
 
 Evaluation evaluationOf(const slang::syntax::SyntaxNode &parent,
                         const slang::syntax::SyntaxNode &child, Evaluation outer) {
@@ -109,6 +142,8 @@ Evaluation evaluationOf(const slang::syntax::SyntaxNode &parent,
     auto only = [&](bool selected, Evaluation inside, Evaluation others) {
         return selected ? inside : others;
     };
+    if (constantWith(parent)) return Evaluation::Constant;
+    if (outer == Evaluation::Constant && !passesBits(parent.kind)) return Evaluation::Elaboration;
     switch (parent.kind) {
         case SyntaxKind::ContinuousAssign:
         case SyntaxKind::NamedPortConnection:
@@ -157,15 +192,44 @@ Evaluation evaluationOf(const slang::syntax::SyntaxNode &parent,
     }
 }
 
-// The functions of a source whose result can depend on an X, by their names.
-struct XFunctions {
-    std::set<string, std::less<>> names;
+// The functions of a source whose result can depend on an X, and the constants with X or Z
+// bits, by their names.
+struct XSources {
+    using Names = std::set<string, std::less<>>;
+    Names functions, constants;
     // Whether the source has any X at all.
     bool any = false;
 
-    explicit XFunctions(const slang::syntax::SyntaxNode &root) {
-        std::map<string, std::set<string>> uses;
-        collect(root, uses, nullptr);
+    explicit XSources(const slang::syntax::SyntaxNode &root) {
+        Uses reads, calls;
+        findConstants(root, reads, nullptr);
+        spread(constants, reads);
+        collect(root, calls, nullptr);
+        spread(functions, calls);
+    }
+    static string calledBy(const slang::syntax::InvocationExpressionSyntax &call) {
+        return string(call.left->getLastToken().valueText());
+    }
+
+    // The name of a constant with X or Z bits if the node is one.
+    std::optional<string> constantAt(const slang::syntax::SyntaxNode &node) const {
+        auto name = nameAt(node);
+        return name && constants.contains(*name) ? std::move(name) : std::nullopt;
+    }
+
+  private:
+    // What each function or constant uses.
+    using Uses = std::map<string, std::set<string>>;
+
+    static std::optional<string> nameAt(const slang::syntax::SyntaxNode &node) {
+        using namespace slang::syntax;
+        if (auto name = node.as_if<IdentifierNameSyntax>())
+            return string(name->identifier.valueText());
+        if (auto name = node.as_if<IdentifierSelectNameSyntax>())
+            return string(name->identifier.valueText());
+        return std::nullopt;
+    }
+    static void spread(Names &names, const Uses &uses) {
         for (bool more = true; more;) {
             more = false;
             for (const auto &[name, used] : uses)
@@ -174,15 +238,30 @@ struct XFunctions {
                     more = names.insert(name).second;
         }
     }
-    static string calledBy(const slang::syntax::InvocationExpressionSyntax &call) {
-        return string(call.left->getLastToken().valueText());
-    }
-
-  private:
-    void collect(const slang::syntax::SyntaxNode &node, std::map<string, std::set<string>> &uses,
-                 const string *function, Wildcards wildcards = Wildcards::None) {
-        using namespace slang::syntax;
+    static bool isUnknown(const slang::parsing::Token &token) {
         using slang::parsing::TokenKind;
+        return (token.kind == TokenKind::IntegerLiteral && token.intValue().hasUnknown()) ||
+               (token.kind == TokenKind::UnbasedUnsizedLiteral && token.bitValue().isUnknown());
+    }
+    // The value of a constant does not depend on the X and Z bits of a pattern in it.
+    void findConstants(const slang::syntax::SyntaxNode &node, Uses &uses, const string *constant,
+                       Wildcards wildcards = Wildcards::None) {
+        string name;
+        if (auto declared = constantWith(node)) {
+            name = string(declared->name.valueText());
+            constant = &name;
+        }
+        const bool counts = constant && wildcards == Wildcards::None;
+        if (auto used = nameAt(node); used && counts) uses[*constant].insert(std::move(*used));
+        for (uint32_t i = 0; i < node.getChildCount(); ++i)
+            if (auto child = node.childNode(i))
+                findConstants(*child, uses, constant, wildcardsOf(node, *child, wildcards));
+            else if (auto token = node.childToken(i); token && counts && isUnknown(token))
+                constants.insert(*constant);
+    }
+    void collect(const slang::syntax::SyntaxNode &node, Uses &uses, const string *function,
+                 Wildcards wildcards = Wildcards::None) {
+        using namespace slang::syntax;
         string name;
         if (node.kind == SyntaxKind::FunctionDeclaration) {
             const auto &prototype = *node.as<FunctionDeclarationSyntax>().prototype;
@@ -191,18 +270,17 @@ struct XFunctions {
         }
         if (function && node.kind == SyntaxKind::InvocationExpression)
             uses[*function].insert(calledBy(node.as<InvocationExpressionSyntax>()));
-        for (uint32_t i = 0; i < node.getChildCount(); ++i) {
-            if (auto child = node.childNode(i)) {
+        auto found = [&] {
+            any = true;
+            if (function) functions.insert(*function);
+        };
+        if (wildcards == Wildcards::None && constantAt(node)) found();
+        for (uint32_t i = 0; i < node.getChildCount(); ++i)
+            if (auto child = node.childNode(i))
                 collect(*child, uses, function, wildcardsOf(node, *child, wildcards));
-            } else if (auto token = node.childToken(i); token && wildcards == Wildcards::None) {
-                if ((token.kind == TokenKind::IntegerLiteral && token.intValue().hasUnknown()) ||
-                    (token.kind == TokenKind::UnbasedUnsizedLiteral &&
-                     token.bitValue().isUnknown())) {
-                    any = true;
-                    if (function) names.insert(*function);
-                }
-            }
-        }
+            else if (auto token = node.childToken(i);
+                     token && wildcards == Wildcards::None && isUnknown(token))
+                found();
     }
 };
 
@@ -211,7 +289,7 @@ struct XFunctions {
 // Skip only patterns, operands that no instance or loop iteration evaluates, and X bits that
 // the reader sees because the design evaluates them while it runs.
 void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unused,
-                   const XFunctions &functions, Wildcards wildcards = Wildcards::None,
+                   const XSources &sources, Wildcards wildcards = Wildcards::None,
                    Evaluation evaluation = Evaluation::Elaboration) {
     using slang::parsing::TokenKind;
     using slang::syntax::SyntaxKind;
@@ -219,13 +297,21 @@ void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unu
     auto known = [&](slang::logic_t digit) {
         const bool z = digit.value == slang::logic_t::Z_VALUE;
         return !digit.isUnknown() || wildcards == Wildcards::XZ ||
-               (wildcards == Wildcards::Z && z) || (evaluation == Evaluation::Design && !z);
+               evaluation == Evaluation::Constant || (wildcards == Wildcards::Z && z) ||
+               (evaluation == Evaluation::Design && !z);
     };
-    if (evaluation == Evaluation::Elaboration && node.kind == SyntaxKind::InvocationExpression) {
-        const auto name =
-            XFunctions::calledBy(node.as<slang::syntax::InvocationExpressionSyntax>());
+    // The reader has looked at the bits of each constant in a pattern or in the design.
+    if (auto name = sources.constantAt(node); name && wildcards == Wildcards::None) {
         Place place(node.sourceRange());
-        require(!functions.names.contains(name),
+        require(evaluation == Evaluation::Design || evaluation == Evaluation::Constant,
+                "a constant with X/Z bits can only be a value or a pattern: " + *name);
+    }
+    // slang computes the call itself, also as the whole value of a constant.
+    if ((evaluation == Evaluation::Elaboration || evaluation == Evaluation::Constant) &&
+        node.kind == SyntaxKind::InvocationExpression) {
+        const auto name = XSources::calledBy(node.as<slang::syntax::InvocationExpressionSyntax>());
+        Place place(node.sourceRange());
+        require(!sources.functions.contains(name),
                 "a constant cannot call a function with an X/Z literal: " + name);
     }
     // A sum or a concatenation of literals is no pattern.
@@ -233,7 +319,7 @@ void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unu
                          slang::syntax::LiteralExpressionSyntax::isKind(node.kind);
     for (uint32_t i = 0; i < node.getChildCount(); ++i) {
         if (auto child = node.childNode(i)) {
-            checkLiterals(*child, unused, functions, wildcardsOf(node, *child, wildcards),
+            checkLiterals(*child, unused, sources, wildcardsOf(node, *child, wildcards),
                           evaluationOf(node, *child, evaluation));
         } else if (auto token = node.childToken(i)) {
             Place place(token.location());
@@ -337,7 +423,7 @@ struct Reader {
     // Right operands of && and || that a constant left operand decides, or not.
     SyntaxNodes skipped, evaluated;
     // The functions with X bits, and what is known about expressions with such bits.
-    std::optional<XFunctions> functionsWithX;
+    std::optional<XSources> sourcesOfX;
     mutable std::map<const Expression *, bool> hasX;
     // Values of the enclosing loop variables while a loop is unrolled.
     EvalContext *bindings = nullptr;
@@ -500,9 +586,12 @@ struct Reader {
         if (dimensions.size() > 1) model.shapes.emplace(name, std::move(dimensions));
     }
 
-    // A literal in the design. Each X bit has any value at each sample, as in hardware.
+    // A literal in the design, or the value of a constant that it reads. Each X bit has any
+    // value at each sample, as in hardware.
     ExprId literal(const Expression &e, const slang::SVInt &v) {
-        const auto type = typeOf(*e.type);
+        return literal(e, typeOf(*e.type), v);
+    }
+    ExprId literal(const Expression &e, BitType type, const slang::SVInt &v) {
         if (!v.hasUnknown()) return literal(type, v);
         require(type.width == v.getBitWidth(), "invalid literal width");
         const auto digit = [&](unsigned i) { return v[static_cast<int>(i)]; };
@@ -562,7 +651,7 @@ struct Reader {
     // condition or compare it with ===. So an expression with an X is no constant, unless the
     // X is part of a pattern.
     bool dependsOnX(const Expression &expr) const {
-        if (!functionsWithX || !functionsWithX->any) return false;
+        if (!sourcesOfX || !sourcesOfX->any) return false;
         if (auto it = hasX.find(&expr); it != hasX.end()) return it->second;
         bool found = false;
         auto visitor = makeVisitor(
@@ -570,6 +659,7 @@ struct Reader {
             [&](auto &, const UnbasedUnsizedIntegerLiteral &n) {
                 found |= n.getLiteralValue().isUnknown();
             },
+            [&](auto &, const ValueExpressionBase &ref) { found |= isUnknown(ref.symbol); },
             [&](auto &self, const BinaryExpression &b) {
                 b.left().visit(self);
                 if (b.op != BinaryOperator::WildcardEquality &&
@@ -579,12 +669,82 @@ struct Reader {
             [&](auto &self, const InsideExpression &in) { in.left().visit(self); },
             [&](auto &self, const CallExpression &call) {
                 found |= !call.isSystemCall() &&
-                         functionsWithX->names.contains(call.getSubroutineName());
+                         sourcesOfX->functions.contains(call.getSubroutineName());
                 self.visitDefault(call);
             });
         expr.visit(visitor);
         hasX.emplace(&expr, found);
         return found;
+    }
+
+    // Whether a type has a two-state bit at a place with an X or Z.
+    static bool erasesX(const Type &type, const slang::ConstantValue &value) {
+        if (!value.hasUnknown()) return false;
+        if (value.isInteger())
+            return erasesX(type, value.integer().resize(static_cast<unsigned>(widthOf(type))));
+        const auto element = type.getArrayElementType();
+        return value.isUnpacked() && element &&
+               std::ranges::any_of(value.elements(),
+                                   [&](auto &one) { return erasesX(*element, one); });
+    }
+    static bool erasesX(const Type &type, const slang::SVInt &value, unsigned offset = 0) {
+        const auto &canonical = type.getCanonicalType();
+        if (canonical.isStruct() || canonical.isPackedUnion())
+            return std::ranges::any_of(
+                canonical.as<Scope>().membersOfType<FieldSymbol>(), [&](auto &field) {
+                    return erasesX(field.getType(), value,
+                                   offset + static_cast<unsigned>(field.bitOffset));
+                });
+        const auto width = widthOf(type);
+        if (canonical.isPackedArray() && !canonical.isSimpleBitVector()) {
+            const auto &element = *canonical.getArrayElementType();
+            for (std::uint64_t i = 0; i < width; i += widthOf(element))
+                if (erasesX(element, value, offset + static_cast<unsigned>(i))) return true;
+            return false;
+        }
+        for (std::uint64_t i = 0; i < width && !canonical.isFourState(); ++i)
+            if (value[static_cast<int>(offset + i)].isUnknown()) return true;
+        return false;
+    }
+
+    // Whether X or Z bits of this constant come from literals. Others, such as those of a
+    // division by zero, are a mistake.
+    bool namesX(const Symbol &symbol) const {
+        return sourcesOfX && sourcesOfX->constants.contains(symbol.name);
+    }
+
+    // Whether an X or Z in the declaration of a constant went through a two-state type, which
+    // made it a 0 in the value that slang computes.
+    bool erasesX(const Symbol &symbol) const {
+        if (symbol.kind != SymbolKind::Parameter && symbol.kind != SymbolKind::EnumValue)
+            return false;
+        if (!namesX(symbol)) return false;
+        const auto value = symbol.as<ValueSymbol>().getInitializer();
+        const auto item = symbol.as_if<EnumValueSymbol>();
+        bool found = erasesX(symbol.as<ValueSymbol>().getType(),
+                             item ? item->getValue() : symbol.as<ParameterSymbol>().getValue());
+        if (!value) return found;
+        auto visitor = makeVisitor(
+            [&](auto &, const ValueExpressionBase &ref) { found |= erasesX(ref.symbol); },
+            [&](auto &self, const ConversionExpression &c) {
+                found |= erasesX(*c.type, computed(c.operand()));
+                c.operand().visit(self);
+            },
+            // The members, whose types a default does not have.
+            [&](auto &self, const StructuredAssignmentPatternExpression &pattern) {
+                for (auto element : pattern.elements()) element->visit(self);
+            });
+        value->visit(visitor);
+        return found;
+    }
+
+    // Whether a constant has X or Z bits, or had some.
+    bool isUnknown(const Symbol &symbol) const {
+        if (!namesX(symbol)) return false;
+        auto item = symbol.as_if<EnumValueSymbol>();
+        auto parameter = symbol.as_if<ParameterSymbol>();
+        return (item && item->getValue().hasUnknown()) ||
+               (parameter && parameter->getValue().hasUnknown()) || erasesX(symbol);
     }
 
     // The value that slang computes, with any X bits.
@@ -622,14 +782,14 @@ struct Reader {
         return literal(type, value.integer());
     }
 
-    // A constant, also one for a whole array.
-    ExprId literal(const Type &type, const slang::ConstantValue &value) {
-        if (value.isInteger()) return literal(typeOf(type), value.integer());
+    // A constant that the design reads, also one for a whole array.
+    ExprId literal(const Expression &e, const Type &type, const slang::ConstantValue &value) {
+        if (value.isInteger()) return literal(e, typeOf(type), value.integer());
         require(value.isUnpacked() && type.isUnpackedArray(),
                 "expected a known integral parameter");
         Concat all;
         for (const auto &element : value.elements())
-            all.parts.push_back(literal(*type.getArrayElementType(), element));
+            all.parts.push_back(literal(e, *type.getArrayElementType(), element));
         return model.add(typeOf(type), std::move(all));
     }
 
@@ -1653,10 +1813,16 @@ struct Reader {
         if (auto n = e.as_if<UnbasedUnsizedIntegerLiteral>()) return literal(e, n->getValue());
         if (auto ref = e.as_if<ValueExpressionBase>()) {
             // Constants may come from a package. Signals may not, see Hierarchy::path.
-            if (auto item = ref->symbol.as_if<EnumValueSymbol>())
-                return literal(type, item->getValue().integer());
-            if (auto p = ref->symbol.as_if<ParameterSymbol>())
-                return literal(p->getType(), p->getValue());
+            // An X in a two-state type would become 0, so it is most likely a mistake.
+            require(!erasesX(ref->symbol),
+                    "X/Z bits in a two-state constant: " + string(ref->symbol.name));
+            const auto item = ref->symbol.as_if<EnumValueSymbol>();
+            const auto parameter = ref->symbol.as_if<ParameterSymbol>();
+            if (item || parameter) {
+                const auto &value = item ? item->getValue() : parameter->getValue();
+                require(!value.hasUnknown() || namesX(ref->symbol), "X/Z bits in a constant");
+                return literal(e, item ? item->getType() : parameter->getType(), value);
+            }
             if (auto value = bindings ? bindings->findLocal(&ref->symbol) : nullptr)
                 return literal(type, value->integer());
             return valueOf(nameOf(e), type);
@@ -3660,8 +3826,7 @@ struct Reader {
         };
         // Return whether the value goes to a signal that has no value. A signal has none either if
         // it takes one of its bits from here.
-        auto passes = [&](const Expression &left, bool copied) {
-            if (!copied && copies.empty()) return false;
+        auto passesTo = [&](const Expression &left, bool copied) {
             const auto &root = rootOf(left);
             const auto word = memoryOf(root);
             auto to = (word ? *word : root).as_if<NamedValueExpression>();
@@ -3670,6 +3835,17 @@ struct Reader {
             if (copied && isMemory(*to)) becomeWire(name);
             if (!copies.contains(name) && !(copied && model.states.contains(name))) return false;
             drop(name);
+            return true;
+        };
+        auto passes = [&](const Expression &left, bool copied) {
+            if (!copied && copies.empty()) return false;
+            if (!left.as_if<ConcatenationExpression>()) return passesTo(left, copied);
+            // Without one of its parts the assignment gives no value to the others either.
+            const auto parts = targets(left);
+            if (std::ranges::none_of(parts, [&](auto &one) { return passesTo(one.expr, copied); }))
+                return false;
+            for (const auto &one : parts)
+                passesTo(one.expr, true);
             return true;
         };
         // A copy can pass through several signals in any order.
@@ -3738,7 +3914,8 @@ struct Reader {
                 if (!param->getType().isIntegral() && !param->getType().isUnpackedArray()) continue;
                 typeOf(param->getType());
                 const auto &value = param->getValue();
-                require((value.isInteger() && !value.integer().hasUnknown()) || value.isUnpacked(),
+                require((value.isInteger() && (!value.hasUnknown() || namesX(s))) ||
+                            value.isUnpacked(),
                         "expected a known integral parameter");
                 continue;
             }
@@ -4002,12 +4179,12 @@ Model readDesign(const std::string &top, const std::string &source) {
         throw std::invalid_argument(string(e.what()) + " (" + reader.position(location) + ")");
     };
     Place::rejected.reset();
-    reader.functionsWithX.emplace((*tree)->root());
+    reader.sourcesOfX.emplace((*tree)->root());
     try {
         // Problems of the design as a whole are reported at the name of the module.
         Place place(root.topInstances.front()->body.getDefinition().location);
         reader.read(root.topInstances.front()->body);
-        checkLiterals((*tree)->root(), reader.unusedOperands(), *reader.functionsWithX);
+        checkLiterals((*tree)->root(), reader.unusedOperands(), *reader.sourcesOfX);
     } catch (const CombinationalCycle &e) {
         // A memory address can also reveal a cycle while an expression is read.
         reject(e, reader.declared.at(e.signal));

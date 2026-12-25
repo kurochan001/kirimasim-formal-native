@@ -469,6 +469,7 @@ If `state` can never leave the two values, the X is never used and the assertion
 The [replay tool](../tools/replay.py) refuses a witness of the last kind, because simulation has an X there instead of the value. Look at how the design gets to that line.
 
 - Simulation can hide such an error. With an X as its condition, `if` takes the `else` branch. The checker tries both.
+- A parameter or a value of an enumeration can have X bits too, as in `localparam logic [1:0] NONE = 'x;`. Each place that reads it counts like a place with the literal, and `literal` in the report names that place. A constant such as `7'b1??0011` can also be an item of `casez`, where `?` matches either value.
 - The value of `bit'(1'bx)` is 0 in simulation. For the checker it is any value as well, because the circuit has no X that it could turn into 0.
 - `===` and `$isunknown` ask whether a value is X. Without an X in the model the answer would always be no, so the checker rejects them. An item of `case` compares in the same way.
 - In a property an X is most likely a mistake, since `y != 1'bx` is never true in simulation. The checker rejects it there.

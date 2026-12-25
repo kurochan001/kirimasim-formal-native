@@ -57,7 +57,8 @@
 | `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型とアンパックド配列に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
 | `y = {<<{a}};`、`y = {<<8{a, b}};`、`y = {>>{a, b}};` | 可 | 右辺の全体として使う場合だけ。`y` の幅のほうが広ければ、右側を 0 で埋める |
 | `===`、`!==`、`$isunknown`、`$countbits` | 不可 | |
-| `1'bx`、`'x`、`4'b1xx0`、`{4{1'bx}}` | 条件付き | X の各ビットは、サンプルごとに任意の値になる（[Q35](faq.ja.md#q35-1bx-はどう扱われますか)）。使えるのは、代入、条件、ポート接続、関数の本体など、設計が動作中に評価する場所。プロパティ、パラメーター、列挙型の値、範囲、generate の条件、ループの見出し、非同期リセットの値には使えない |
+| `1'bx`、`'x`、`4'b1xx0`、`{4{1'bx}}` | 条件付き | X の各ビットは、サンプルごとに任意の値になる（[Q35](faq.ja.md#q35-1bx-はどう扱われますか)）。使えるのは、代入、条件、ポート接続、関数の本体など、設計が動作中に評価する場所。プロパティ、範囲、generate の条件、ループの見出し、非同期リセットの値には使えない |
+| `localparam logic [1:0] P = 'x;`、`enum logic [1:0] {A, NONE = 'x}`、`parameter OP = 7'b1??0011` | 条件付き | X のリテラルを書ける場所で値として読める。`casez` の項目のようなパターンにも使える。X と Z の意味はリテラルと同じ。値に書けるのは、リテラル、ほかの定数、連接、代入パターン。ほかの演算子は使えない。`bit` のような 2 値の型には X を入れられない |
 | `1'bz`、`'z` | 不可 | 例外は、上のパターンと、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
 | `function` の呼び出し `f(a)` | 可 | [関数とタスク](#関数とタスク)を参照 |
 | クロックを値として読む | 不可 | `assign unused = ^{clk, en};` のような代入は、`unused` をどこからも読まなければ使える |
@@ -289,7 +290,9 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |
 | `case (a) 2'b1x: …` | `X/Z bits in an item of case` | どちらの値でもよいなら `casez (a) 2'b1?: …` |
-| `localparam logic [3:0] P = 'x;` と `assign y = P;` | `expected a known integral parameter` | `assign y = 'x;` |
+| `localparam logic P = 1'bx;` と、インスタンスを囲む `if (P) …` | `a constant with X/Z bits can only be a value or a pattern: P` | X を含まない定数 |
+| `localparam bit P = 1'bx;` と `assign y = P;` | `X/Z bits in a two-state constant: P` | `localparam logic P = 1'bx;` |
+| `localparam logic P = 1'bz;` と `assign y = P;` | `X/Z bits in a constant` | どの値でもよいなら `1'bx` |
 | `assert property (@(posedge clk) y != 1'bx);` | `explicit X/Z literal` | X になる条件そのものを調べるアサーション |
 | `logic [7:0] mem [65536];` への `mem[a] <= d;` | `at most 16384 memory words` | `parameter N = 65536` と `mem [N]` にして、検査のときだけ `N` を小さくする |
 | 信号 `b` を読む関数を `assign` で呼ぶ | `a function may use only its arguments …: b` | `b` を引数で渡すか、`always_comb` から呼ぶ |

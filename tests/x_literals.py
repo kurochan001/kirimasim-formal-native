@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Literals with X bits, which have any value at each sample.
+"""Literals and constants with X bits, which have any value at each sample.
 
 A second version of each random design has a free input for every X bit, so both must give the
 same verdicts and samples. Witnesses that name no literal must not depend on any of these
@@ -35,6 +35,7 @@ class Node:
 class Design:
     def __init__(self, rng):
         self.rng, self.free = rng, 0
+        self.package, self.constants = [], []
         self.widths = {**INPUTS, **STATES}
         self.steps, self.declared, self.lines = [], [], []
         body = [self.block, self.wire, self.function, self.loop]
@@ -65,8 +66,27 @@ class Design:
         if digits == "x" * width and rng.randrange(2):
             text = f"{{{width}{{1'bx}}}}"
         check(self.free > first, digits)
+        if rng.randrange(2):
+            text = self.constant(width, text)
         return Node(width, text, "{" + ", ".join(parts) + "}", lambda env: known | sum(
             (env["u"] >> bit & 1) << at for at, bit in places))
+
+    def constant(self, width, value):
+        """Give the value a name. Each place that reads it still has X bits of its own."""
+        i, kind = len(self.package) + len(self.constants), f"logic [{width - 1}:0]"
+        form = self.rng.randrange(5)
+        if form == 0:
+            self.constants.append(f"  localparam {kind} K{i} = {value};")
+            return f"K{i}"
+        name, extra = f"pk::P{i}", self.rng.randrange(2)
+        self.package.append([
+            f"  parameter {kind} P{i} = {value};",
+            f"  typedef enum {kind} {{P{i} = {value}}} e{i};",
+            f"  typedef struct packed {{logic k; {kind} v;}} s{i};\n"
+            f"  localparam s{i} P{i} = '{{v: {value}, default: 1'b{extra}}};",
+            f"  localparam {kind} P{i}_{extra} = {value};\n"
+            f"  localparam {kind} P{i} = {{P{i}_{extra}}};"][form - 1])
+        return name + ".v" if form == 3 else name
 
     def expr(self, width, depth=2, x=True):
         rng = self.rng
@@ -227,7 +247,10 @@ class Design:
         ports += [f"input logic [{self.free - 1}:0] u"] if twin else []
         rows = [line[twin] for line in self.declared + self.lines]
         rows += [f"  g{i}: {text};" for i, (text, _) in enumerate(self.goals)]
-        return "\n".join([f"module m(input logic clk, {', '.join(ports)});", *rows, "endmodule\n"])
+        head = [] if twin else ["package pk;", *self.package, "endpackage"]
+        rows = rows if twin else self.constants + rows
+        return "\n".join([*head, f"module m(input logic clk, {', '.join(ports)});", *rows,
+                          "endmodule\n"])
 
     def follows(self, trace, hit, rng):
         """Whether the trace and its end are the same for other values of the X bits."""
@@ -269,11 +292,11 @@ def generated(exe, rng, sim, count):
                 continue
             reads = p.get("unknown_reads", [])
             for read in reads:
-                # The place is where a literal with X bits starts.
+                # The place is where a literal with X bits or the name of a constant starts.
                 path, line, column = read["literal"].rsplit(":", 2)
                 text = source.splitlines()[int(line) - 1][int(column) - 1:]
                 check(read.keys() == {"literal", "sample"} and path == str(Path(tmp) / "x.sv")
-                      and re.match(r"\d'b[01x]*x", text)
+                      and re.match(r"\d'b[01x]*x|K\d|pk::P\d", text)
                       and 0 <= read["sample"] <= p["sample"], (source, read))
             if reads:
                 count["needs an X"] += 1
@@ -398,6 +421,123 @@ def directed(exe):
         check(r.returncode and "the witness needs a value for an X literal: " in r.stderr, r)
 
 
+# Constants with a use for each kind of bits. Nothing reads some of them.
+CONSTANTS = """package pk;
+  typedef enum logic [1:0] {IDLE = 0, BUSY = 1, NONE = 'x, OPEN = 'z} state_t;
+  typedef struct packed {bit known; logic [1:0] v; state_t s;} pair_t;
+  localparam pair_t PAIR = '{known: 1, v: 2'bx1, s: IDLE};
+  localparam pair_t FLAT = {1'b1, PAIR.v, NONE};
+  localparam pair_t LOST = '{known: 1'bx, v: 0, s: BUSY};
+  localparam logic [4:0] TYPED = pair_t'{1'bx, 2'b0, IDLE};
+  localparam logic FROM = LOST.known, LOW = PAIR.v[0];
+  localparam pair_t WHOLE = 5'b1xx01, HOLE = 5'bx0001;
+  typedef pair_t [1:0] row_t;
+  localparam pair_t FEW [2] = '{5'b1xx01, 5'bx0000};
+  localparam bit [1:0] FILL = 'x, EACH = '{default: 'x}, ONE = '{1: 1'b1, default: 1'bx};
+  localparam pair_t REST = '{v: 1, s: IDLE, default: 'x};
+  localparam row_t ROW = 10'b0xx01_1x100, GAP = 10'bx0000_00000;
+  localparam bit TWO = 1'bx;
+  localparam logic [1:0] LIST [2] = '{2'bx0, {NONE}}, SAME [2] = '{2{(2'b1x)}};
+  localparam logic [3:0] LOAD = 4'b1??0, STORE = 4'b1xx1;
+  localparam logic [1:0] ODD = 2'd1 / 2'd0;
+endpackage
+"""
+
+
+def constants(exe):
+    def found(body, code=0):
+        report = test(exe, CONSTANTS + HEAD + body + "\nendmodule\n", code)
+        return {p["id"]: (p["status"], p.get("sample")) for p in report["properties"]}
+
+    def fails(body, message):
+        test(exe, f"{CONSTANTS}{HEAD}{body}\np: assert property (@(posedge clk) a);\nendmodule\n",
+             2, message=message)
+
+    safe, hit = ("BOUNDED_SAFE", None), ("COVERED", 0)
+    # A value with X bits can be any value there, but the other bits are known. Slang alone would
+    # compute 0 or take one branch.
+    for value, sure in (("pk::PAIR.v", "y[0]"), ("pk::PAIR", "y[4] && y[2] && y[1:0] == 0"),
+                        ("pk::FLAT", "y[4] && y[2]"), ("pk::LIST[0]", "!y[0]"),
+                        ("pk::LIST[a]", "a || !y[0]"), ("pk::PAIR.known", "y == 1"),
+                        ("pk::SAME[a]", "y[1]"), ("pk::WHOLE", "y[4] && y[1:0] == 1"),
+                        ("pk::ROW[a]", "a ? !y[4] && y[0] : y[4] && y[2]"),
+                        ("{2{pk::PAIR.v}}", "y[2] && y[0]"), ("pk::PAIR.v[0]", "y == 1")):
+        check(found(f"wire [4:0] y = {value}; p: assert property (@(posedge clk) {sure});") ==
+              {"p": safe}, value)
+    for value in ("pk::NONE == 1", "bit'(pk::NONE)", "d[pk::NONE]", "(4'd1 << pk::NONE) == 8",
+                  "pk::LIST[1][0]", "K", "(2'd1 << bit'(K[1])) == 2'd2", "y",
+                  "f(pk::PAIR.v[1])", "pk::NONE[1]", "pk::ROW[1][3]", "pk::NONE ? 1 : 0",
+                  "^pk::FLAT", "pk::LIST[a] > 1"):
+        check(found(f"""localparam logic [1:0] K = pk::NONE; logic x, y;
+          always_comb if (bit'(K[1])) x = 1; else x = 0;
+          always_comb y = {value.replace("y", "x")};
+          function automatic logic f(logic v); return v; endfunction
+          one: cover property (@(posedge clk) y); zero: cover property (@(posedge clk) !y);""") ==
+              {"one": hit, "zero": hit}, value)
+    # The usual state machine, whose next state is unknown where nothing assigns it.
+    check(found("""pk::state_t q = pk::IDLE, next;
+      always_comb begin
+        next = pk::NONE;
+        case (q) pk::IDLE: next = a ? pk::BUSY : pk::IDLE; pk::BUSY: next = pk::IDLE; endcase
+      end
+      always_ff @(posedge clk) q <= next;
+      p: assert property (@(posedge clk) q == pk::IDLE || q == pk::BUSY);""") == {"p": safe}, "")
+    # Patterns with a name, also as the default of a parameter.
+    check(found("""logic y, z; always_comb casez (d) pk::LOAD: y = 1; default: y = 0; endcase
+      always_comb casex (d) pk::STORE, pk::LOAD: z = 1; default: z = 0; endcase
+      wire i = d inside {pk::LOAD, 4'd1}, w = d ==? pk::STORE, o; decode u(.d, .hit(o));
+      p: assert property (@(posedge clk) y == (d ==? pk::LOAD) && z == d[3]);
+      q: assert property (@(posedge clk) i == (y || d == 1) && w == (d[3] && d[0]) && o == !d[1]);
+    endmodule
+    module decode #(parameter logic [3:0] OP = 4'b??0?)(input logic [3:0] d, output logic hit);
+      if (4'd13 ==? OP) assign hit = d ==? OP;""") == {"p": safe, "q": safe}, "")
+    # The X bits of a pattern are not in the result, so such a constant can be used anywhere.
+    check(found("""localparam bit A = 4'd9 ==? 4'b1??1, B = 4'd9 ==? pk::STORE, C = A && B;
+      localparam logic [1:0] N = 2'd2 + (4'd9 inside {4'b0???, pk::LOAD});
+      wire y;
+      if (A && N == 2) assign y = a; else assign y = !a;
+      p: assert property (@(posedge clk) C && y == a);""") ==
+          {"p": safe}, "")
+    # A constant without X that shares its name with one in a package.
+    check(found("""localparam logic [1:0] OPEN = 3; localparam bit TWO = 1;
+      wire [1:0] y = d[0] ? OPEN : a & TWO;
+      p: assert property (@(posedge clk) y == (d[0] ? 3 : a));""") == {"p": safe}, "")
+
+    once = "a constant with X/Z bits can only be a value or a pattern: "
+    two = "X/Z bits in a two-state constant: "
+    for name in ("TWO", "LOST", "LOST.s", "FROM", "TYPED", "HOLE", "GAP", "GAP[0]", "FEW[0]",
+                 "FILL", "EACH", "ONE[1]", "REST.v"):
+        fails(f"wire [4:0] y = pk::{name};", two + re.match(r"\w+", name)[0])
+    for value in ("!pk::TWO", "d[pk::TWO]", "d[pk::TWO +: 2]", "d << pk::TWO", "pk::TWO && d[0]"):
+        fails(f"wire [1:0] y = {value};", two + "TWO")
+    fails("logic y; always_comb if (pk::TWO) y = 1; else y = 0;", two + "TWO")
+    for value in ("pk::OPEN", "a ? pk::OPEN : 2'b0", "pk::LOAD"):
+        fails(f"wire [4:0] y = {value};", "X/Z bits in a constant")
+    fails("localparam logic K = pk::TWO === 1'b0;", once + "TWO")
+    fails("localparam logic K = 1'b0 === 1'bx;", "explicit X/Z literal")
+    # X bits that no literal has.
+    fails("localparam logic [1:0] K = 2'd1 / 2'd0;", "expected a known integral parameter")
+    fails("wire [1:0] y = pk::ODD;", "X/Z bits in a constant")
+    fails("function automatic bit f(); return pk::PAIR.v[1]; endfunction localparam bit K = f();",
+          "a constant cannot call a function with an X/Z literal: f")
+    fails("part #(pk::NONE) u(.*); endmodule "
+          "module part #(parameter logic [1:0] P = 0)(input logic clk, a);",
+          "expected a known integral parameter")
+    for body in ("localparam logic K = pk::NONE === pk::NONE; wire y = K;",
+                 "localparam logic [1:0] K = pk::NONE | 2'd3; wire [1:0] y = K;",
+                 "if (pk::NONE == 0) wire y = a; else wire z = a;",
+                 "if (pk::NONE[0]) wire y = a; else wire z = a;",
+                 "localparam logic K = pk::NONE[1] & 1'b0;", "localparam logic K = f(pk::NONE); "
+                 "function automatic logic f(logic v); return v; endfunction",
+                 "wire [$bits(pk::NONE):0] y = d;",
+                 "q: assert property (@(posedge clk) s != pk::NONE);"):
+        fails(body, once + "NONE")
+    fails("logic y; always_comb case (s) pk::NONE: y = 1; default: y = 0; endcase",
+          "X/Z bits in an item of case")
+    fails("logic y; always_comb casez (d) pk::STORE: y = 1; default: y = 0; endcase",
+          "X bits in an item of casez")
+
+
 def rejected(exe):
     def fails(body, message, goal="p: assert property (@(posedge clk) a);"):
         test(exe, f"{HEAD}{body}\n{goal}\nendmodule\n", 2, message=message)
@@ -415,10 +555,11 @@ def rejected(exe):
     fails("wire y = d ==? {a, 3'b1x0};", "X bits in a pattern that is not constant")
     # What slang computes while it builds the design.
     explicit = "explicit X/Z literal"
-    fails("localparam bit K = 1'bx; wire y = K;", explicit)
     fails("localparam bit K = 1'bx === 1'bx; wire y = K;", explicit)
     fails("if (1'bx) wire y = a; else wire z = a;", explicit)
-    fails("typedef enum logic [1:0] {A = 0, B = 2'bx1} e; e v; assign v = A;", explicit)
+    fails("localparam logic [1:0] K = 2'bx1 + 2'd1; wire [1:0] y = K;", explicit)
+    fails("part #(1'bx) u(.*); endmodule module part #(parameter logic P = 0)(input logic clk, a);",
+          "expected a known integral parameter")
     fails("wire [bit'(1'bx):0] y = a;", explicit)
     fails("function automatic logic f(logic v); return v ? 1'b1 : g(v); endfunction\n"
           "function automatic logic g(logic v); return v ? 1'b0 : 1'bx; endfunction\n"
@@ -455,6 +596,7 @@ def main():
     args = parser.parse_args()
     exe, rng, count = args.exe.resolve(), random.Random(args.seed), Counter()
     directed(exe)
+    constants(exe)
     rejected(exe)
     for _ in range(args.count):
         generated(exe, rng, args.sim, count)
