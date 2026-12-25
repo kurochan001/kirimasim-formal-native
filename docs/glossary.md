@@ -53,6 +53,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | Asynchronous reset | A reset that acts when its signal changes, without waiting for the clock, as in `always_ff @(posedge clk or posedge rst)`. |
 | Clock domain crossing (CDC) | A signal that registers of one clock drive and registers of another clock read. The checker tries [every order of the edges](faq.md#q36-how-does-the-checker-treat-several-clocks), but does not model metastability. |
 | Clock gating | Stopping the clock of some registers while an enable is 0, to save power. A gating cell holds the enable in a latch, so that [the gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) gets no additional edges. |
+| Balanced clock tree | The buffers that carry a clock through a chip, tuned so that its edge reaches all registers at almost the same time. If they also balance [a clock that a register makes](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes), its edge comes together with that of the source. |
 | Vacuous success | The rule is satisfied without the consequent ever being checked, because the antecedent never holds. Check for it by writing a `cover` of the antecedent. |
 | Overconstraint | Excluding, through assumptions, behavior that should be allowed. It can happen even when legal paths remain. |
 

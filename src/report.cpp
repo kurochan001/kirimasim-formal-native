@@ -114,6 +114,9 @@ void writeUnknownReads(std::ostream &out, const Model &model,
             reads.emplace(sample, "before_start", one.start);
         else if (!one.comparison.empty())
             reads.emplace(sample, "comparison", one.comparison);
+        else if (!one.late.empty())
+            reads.emplace(sample, digits == "1" ? "read_before_change" : "read_after_change",
+                          one.late);
         else
             reads.emplace(sample, "memory", one.memory);
     }
@@ -171,6 +174,8 @@ void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
         out << ']';
     }
     writeUnknownReads(out, model, witness.unknownReads);
+    if (witness.isBalanced(model))
+        out << R"(,"balanced_clocks":true)";
     if (witness.mayBeCanceled) out << R"(,"may_be_canceled":true)";
 }
 

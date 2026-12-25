@@ -600,6 +600,18 @@ The [new test](../tests/free.py) takes input ports away from designs of 13 other
 
 In the survey with assertions 13 modules still had a signal without a driver in the way. With what the messages name in `--free` and `--skip`, 11 of them are checked, with 476 goals. The other two have a memory without a driver that is larger than the 256 words that the option allows. In 7 of the 11 some assertion fails for some inputs. The simulator does not support a form in each of these seven, so the failures were not replayed.
 
+**Clocks from registers, 2026-12-26.** A register can now be a clock, as in a clock divider or a ripple counter. [FAQ Q42](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) shows an example. This is one more step of D10.
+
+- Such a clock is no new clock. It has an edge where the edge of its source changes the register, so the samples stay the edges of the input. This also holds for a register that is a clock of the next one, and for a gate behind one.
+- The edge that changes the clock can change other registers as well. In simulation the process at the new clock runs afterwards and reads their new values. In hardware with a balanced clock tree both edges come at the same time, and it reads the old ones. The checker tries both, each for a whole run. `balanced_clocks` marks evidence that only the second case has.
+- In simulation the new value is certain only for a register that is read directly. We tried three simulators with a wire, a block or a port in between. Two always gave the new value. kirimasim gave the old one in some orders. So both count as possible, and `unknown_reads` names the wire if the evidence needs one of them.
+- The clock must not have an edge that the model cannot see. So the checker rejects two assignments in one branch, a first value or a reset that makes an edge of its own, and different delays.
+- `--k-induct` and `--find-invariant` work as before. `--induct` and `--antecedents` work with properties at the input.
+
+The [new test](../tests/register_clocks.py) has a model that runs the processes one after the other and tries every order. On 590 random designs in bounded checks and 590 in proofs (seeds 1 to 7 and 61 to 64) all verdicts, samples and named wires agreed. The simulator confirmed 275 witnesses. It also ran 350 designs for 60 samples each, and the model knew every order that it took. Designs of other tests behind a divider gave the same results in all 1,625 runs, with two samples in place of each. Of 51 kinds of deliberate errors the test detected 49. The other two only make the formulas larger.
+
+In a survey of 3,080 modules of public designs this step alone adds none. 1,579 are accepted as before, and 17 stop at their clocks. 8 of these choose a clock with a multiplexer, for example for a scan mode behind a divider. Another 8 have a constant in place of an oscillator, and one gets its clock from a module without source. Clocks behind multiplexers are the next step.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -839,7 +851,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
-| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs and gated clocks are implemented, also as bits of a vector and with both edges |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks and clocks from registers are implemented, also as bits of a vector and with both edges |
 
 ## 8. Risks and mitigations
 

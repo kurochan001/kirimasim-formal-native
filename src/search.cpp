@@ -16,10 +16,13 @@ struct Target {
     SearchMode mode;
     // Only paths on which no moment between two samples can cancel the attempt.
     bool always = false;
+    // Only paths with this value of Model::balanced. A simulator can show those with false.
+    std::optional<bool> balanced = std::nullopt;
 
     z3::expr event(const Encoder &encoder, int t) const {
-        return mode == SearchMode::Antecedents ? encoder.antecedent(p, t, always)
-                                               : encoder.goal(p, t, always);
+        const auto result = mode == SearchMode::Antecedents ? encoder.antecedent(p, t, always)
+                                                            : encoder.goal(p, t, always);
+        return balanced ? result && encoder.isBalanced(*balanced) : result;
     }
 };
 
@@ -288,6 +291,9 @@ class Search {
             solver.add(path[static_cast<std::size_t>(wholeSamples)]);
         solver.push();
         solver.add(target.event(*encoder, t));
+        // The goal need not depend on the order of the clocks, but the path keeps it.
+        if (!model.balanced.empty())
+            solver.add(encoder->isBalanced(finding.isBalanced(model)));
         refine(model, *encoder, *known, *whole, target, finding, t, budget);
         solver.pop();
     }
@@ -314,6 +320,11 @@ class Search {
         if (!answer) return std::unexpected(answer.error());
         if (*answer == z3::sat) {
             auto chosen = target;
+            if (group.cone.signals.contains(model.balanced)) {
+                chosen.balanced = false;
+                const auto better = ask(chosen.event(group.encoder, t));
+                chosen.balanced = !better || *better != z3::sat;
+            }
             if (group.encoder.canFlicker(target.p)) {
                 chosen.always = true;
                 const auto better = ask(chosen.event(group.encoder, t));

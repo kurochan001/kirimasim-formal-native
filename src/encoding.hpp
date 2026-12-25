@@ -142,6 +142,8 @@ class Encoder {
     z3::expr antecedent(const Property &property, int t, bool always = false) const;
     z3::expr holds(const Property &property, int t, bool always = false) const;
     z3::expr goal(const Property &property, int t, bool always = false) const;
+    // Whether the paths have this value of Model::balanced.
+    z3::expr isBalanced(bool expected) const;
     // No sample or pulse from start through end cancels the attempt.
     z3::expr active(const Property &property, int start, int end, bool always = false) const;
     // The order of the changes between two samples can matter for the condition.

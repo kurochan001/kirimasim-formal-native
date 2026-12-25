@@ -183,7 +183,8 @@ Uncertain::Uncertain(const Model &m) : model(m) {
         if (registers.try_emplace(name, why).second) changed.push_back(name);
     };
     for (const auto &[name, type] : model.states)
-        if (!model.initial.contains(name) && !model.definitions.contains(name))
+        if (!model.initial.contains(name) && !model.definitions.contains(name) &&
+            name != model.balanced)
             lose(name, name + " has no first value");
     for (const auto &[name, memory] : model.large)
         if (!memory.initial) lose(name, name + " has no first value");
@@ -223,8 +224,8 @@ Uncertain::Uncertain(const Model &m) : model(m) {
 const std::string *Uncertain::cause(std::size_t read) {
     while (reads.size() <= read) {
         const auto &one = model.outsideReads.at(reads.size());
-        // The order of two processes is open, but each gives a value.
-        reads.push_back(!one.processes.empty() ? ""
+        // The order of two processes or of a process and a wire is open, but each gives a value.
+        reads.push_back(!one.processes.empty() || !one.late.empty() ? ""
                         : one.memory.empty()   ? "there is an X at " + one.literal + one.start + one.comparison
                                                : "an index can lie outside " + one.memory);
     }

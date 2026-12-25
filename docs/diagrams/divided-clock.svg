@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="440" viewBox="0 0 960 440">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">What a process at a divided clock reads</title>
+  <desc id="desc">Waveforms of a design with always_ff @(posedge clk) begin div &lt;= !div; n &lt;= n + 1; end and always_ff @(posedge div) q &lt;= n;. clk rises at samples 0 to 4. div rises just after samples 0, 2 and 4 and falls just after samples 1 and 3. The values of n at samples 0 to 4 are 0, 1, 2, 3 and 4. In simulation q takes the new value of n, so it is 0 at sample 0, 1 at samples 1 and 2 and 3 at samples 3 and 4. With a balanced clock tree q takes the old value, so it is 0 up to sample 2 and 2 at samples 3 and 4.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="438" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">What a process at a divided clock reads</text>
+  <text x="32" y="74" class="note">always_ff @(posedge clk) begin div &lt;= !div; n &lt;= n + 1; end  always_ff @(posedge div) q &lt;= n;</text>
+  <text x="32" y="94" class="note">One edge of clk changes n and makes div rise. Which n the process at div reads depends on delays.</text>
+  <rect x="498" y="138" width="48" height="242" rx="4" class="band"/>
+  <text x="230" y="126" class="small middle">Sample 0</text>
+  <path d="M230 138 V380" class="grid"/>
+  <text x="370" y="126" class="small middle">Sample 1</text>
+  <path d="M370 138 V380" class="grid"/>
+  <text x="510" y="126" class="small middle">Sample 2</text>
+  <path d="M510 138 V380" class="grid"/>
+  <text x="650" y="126" class="small middle">Sample 3</text>
+  <path d="M650 138 V380" class="grid"/>
+  <text x="790" y="126" class="small middle">Sample 4</text>
+  <path d="M790 138 V380" class="grid"/>
+  <text x="140" y="167" class="step end mono">clk</text>
+  <text x="140" y="215" class="step end mono">div</text>
+  <text x="140" y="263" class="step end mono">n</text>
+  <text x="140" y="304" class="step end mono">q</text>
+  <text x="140" y="321" class="small end">in simulation</text>
+  <text x="140" y="352" class="step end mono">q</text>
+  <text x="140" y="369" class="small end">balanced clock tree</text>
+  <path d="M165 176 H230 V148 H300 V176 H370 V148 H440 V176 H510 V148 H580 V176 H650 V148 H720 V176 H790 V148 H860 V176 H925" class="wave"/>
+  <path d="M165 224 H238 V196 H378 V224 H518 V196 H658 V224 H798 V196 H925" class="wave"/>
+  <path d="M165 244 H228 L238 272" class="wave"/>
+  <path d="M165 272 H228 L238 244" class="wave"/>
+  <text x="199" y="263" class="code middle">0</text>
+  <path d="M238 244 H368 L378 272" class="wave"/>
+  <path d="M238 272 H368 L378 244" class="wave"/>
+  <text x="303" y="263" class="code middle">1</text>
+  <path d="M378 244 H508 L518 272" class="wave"/>
+  <path d="M378 272 H508 L518 244" class="wave"/>
+  <text x="443" y="263" class="code middle">2</text>
+  <path d="M518 244 H648 L658 272" class="wave"/>
+  <path d="M518 272 H648 L658 244" class="wave"/>
+  <text x="583" y="263" class="code middle">3</text>
+  <path d="M658 244 H788 L798 272" class="wave"/>
+  <path d="M658 272 H788 L798 244" class="wave"/>
+  <text x="723" y="263" class="code middle">4</text>
+  <path d="M798 244 H925" class="wave"/>
+  <path d="M798 272 H925" class="wave"/>
+  <text x="859" y="263" class="code middle">5</text>
+  <path d="M165 292 H236 L246 320" class="wave"/>
+  <path d="M165 320 H236 L246 292" class="wave"/>
+  <text x="203" y="311" class="code middle">0</text>
+  <path d="M246 292 H516 L526 320" class="wave"/>
+  <path d="M246 320 H516 L526 292" class="wave"/>
+  <text x="381" y="311" class="code middle">1</text>
+  <path d="M526 292 H796 L806 320" class="wave"/>
+  <path d="M526 320 H796 L806 292" class="wave"/>
+  <text x="661" y="311" class="code middle">3</text>
+  <path d="M806 292 H925" class="wave"/>
+  <path d="M806 320 H925" class="wave"/>
+  <text x="863" y="311" class="code middle">5</text>
+  <path d="M165 340 H516 L526 368" class="wave"/>
+  <path d="M165 368 H516 L526 340" class="wave"/>
+  <text x="343" y="359" class="code middle">0</text>
+  <path d="M526 340 H796 L806 368" class="wave"/>
+  <path d="M526 368 H796 L806 340" class="wave"/>
+  <text x="661" y="359" class="code middle">2</text>
+  <path d="M806 340 H925" class="wave"/>
+  <path d="M806 368 H925" class="wave"/>
+  <text x="863" y="359" class="code middle">4</text>
+  <text x="32" y="414" class="small">Colored band: at this edge n changes from 2 to 3. In simulation q becomes 3, with a balanced clock tree 2.</text>
+</svg>

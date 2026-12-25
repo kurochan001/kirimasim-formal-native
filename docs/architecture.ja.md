@@ -80,13 +80,14 @@
 | [place.cpp](../src/place.cpp) | 読んでいるソースの位置を覚え、拒否のメッセージに付ける |
 | [dependencies.cpp](../src/dependencies.cpp) | 組合せループ、定数、リセットの元になる信号を調べる |
 | [reset.cpp](../src/reset.cpp) | 複数の信号がそろって有効になるリセットを調べ、信号の値の積の和に変える |
+| [late.cpp](../src/late.cpp) | レジスタが作るクロックのプロセスが読む値を、シミュレーションの場合と、クロックの遅延をそろえた回路の場合とで求める |
 | [model.hpp](../src/model.hpp) | `Model` の型。式、代入、リセット、プロパティ、結果 |
 | [encoding.cpp](../src/encoding.cpp)、[moment.cpp](../src/moment.cpp) | `Model` を、サンプルごとの Z3 の式と、信号が変わる途中の式に変える |
 | [cone.cpp](../src/cone.cpp) | 目標ごとに依存する部分を調べ、目標を組に分ける |
 | [search.cpp](../src/search.cpp) | 有界検査。組ごとにソルバーを使う。深さ 32 以上の短縮も含む |
 | [induction.cpp](../src/induction.cpp) | 不変条件の 3 つの検査と、`--invariant` の式の読み取り |
 | [k_induction.cpp](../src/k_induction.cpp) | k 帰納法の帰納段階。基底は `search` を使う |
-| [helper.cpp](../src/helper.cpp)、[text.cpp](../src/text.cpp) | 証明のために、試行が覚えておくことを持つレジスタを加え、その次の値を SystemVerilog の式で書く。クロックが複数あるか、1 つのクロックの両方のエッジを使うか、ゲートされたクロックのプロパティがあれば、すべてのレジスタとプロパティがサンプルに従う設計に直す |
+| [helper.cpp](../src/helper.cpp)、[text.cpp](../src/text.cpp) | 証明のために、試行が覚えておくことを持つレジスタを加え、その次の値を SystemVerilog の式で書く。クロックが複数あるか、1 つのクロックの両方のエッジを使うか、ゲートされたクロックやレジスタが作るクロックのプロパティがあれば、すべてのレジスタとプロパティがサンプルに従う設計に直す |
 | [invariant.cpp](../src/invariant.cpp) | 不変条件の探索の全体の流れ |
 | [relations.cpp](../src/relations.cpp) | 乱択した経路から、レジスタ間の関係を推測する |
 | [pdr.cpp](../src/pdr.cpp) | 1 ビットごとの節を探す（PDR） |

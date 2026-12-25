@@ -697,7 +697,7 @@ def rejected(exe):
     top = "expected an input of the top module as a clock: "
     fails(one + "wire g = b ^ x; always_ff @(posedge g) p <= y;" + goal,
           top + "g (design.sv:2:60)")
-    fails(one + "always_ff @(posedge q) p <= y;" + goal, top + "q (")
+    fails(one + "always_comb p = q; logic z; always_ff @(posedge p) z <= y;" + goal, top + "p (")
     fails(one + "always_ff @(posedge two[x]) p <= y;" + goal, "expected a signal (design.sv:2:52)")
     fails(one + "always_ff @(posedge two[x] or posedge rst) if (rst) p <= 0; else p <= y;" + goal,
           "expected a signal (design.sv:2:52)")

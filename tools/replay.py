@@ -30,7 +30,8 @@ def unique(pairs):
 def failure_of(target, base):
     return dict(id=target, kind="assert", sample=base["sample"], trace=base["frames"],
                 unknown_reads=base.get("unknown_reads", []),
-                reset_pulses=base.get("reset_pulses", []))
+                reset_pulses=base.get("reset_pulses", []),
+                balanced_clocks=base.get("balanced_clocks", False))
 
 
 def ranges_of(value, name):
@@ -234,7 +235,8 @@ def read_witness(path, target, deposits):
     unknown = goal.get("unknown_reads", [])
     require(isinstance(unknown, list) and all(
         isinstance(read, dict) and read.keys() - {"sample"} in (
-            {"memory"}, {"literal"}, {"last_writer"}, {"before_start"}, {"comparison"}) and "sample" in read
+            {"memory"}, {"literal"}, {"last_writer"}, {"before_start"}, {"comparison"},
+            {"read_before_change"}, {"read_after_change"}) and "sample" in read
         and all(isinstance(read[key], str) and read[key] for key in read if key != "sample")
         and re.fullmatch(PATH, read.get("memory", "m"))
         and type(read["sample"]) is int and 0 <= read["sample"] < len(rows)
@@ -245,9 +247,13 @@ def read_witness(path, target, deposits):
                                ("literal", "a value for an X literal"),
                                ("last_writer", "a certain process to assign last"),
                                ("before_start", "a value from before the first sample"),
-                               ("comparison", "a certain result of a comparison with X"))
+                               ("comparison", "a certain result of a comparison with X"),
+                               ("read_before_change", "a late change of a wire"),
+                               ("read_after_change", "an early change of a wire"))
              if any(key in read for read in unknown)]
     require(not unknown, "the witness needs " + " and ".join(needs))
+    require(goal.get("balanced_clocks") is not True,
+            "the witness needs a balanced clock tree, which no simulator has (balanced_clocks)")
     pulses = goal.setdefault("reset_pulses", [])
     require(isinstance(pulses, list), "invalid reset pulses")
     for pulse in pulses:

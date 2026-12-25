@@ -200,7 +200,10 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | `unknown_reads[].literal`, `.sample` | A literal or a constant with X bits whose value the evidence needs. `literal` holds the file, line and column at which the design reads it, as in `arbiter.sv:12:20` |
 | `unknown_reads[].last_writer`, `.sample` | Two processes assign the same bits after this sample, and the evidence needs this one to run last. The file, line and column of the process, followed by ` in port[0]` if several instances or passes of a loop have the same place. |
 | `unknown_reads[].before_start`, `.sample` | A function such as `$past` reads a value from before the first sample, and [no declaration gives it](supported-syntax.md#assertions). The file, line and column of the function |
-| `unknown_reads[].comparison`, `.sample` | A value that `===`, `!==` or `$isunknown` compares can still be X at this sample, and the evidence needs [a certain result](faq.md#q35-what-does-the-checker-do-with-1bx). The file, line and column of the comparison. An entry has only one of `memory`, `literal`, `last_writer`, `before_start` and `comparison` |
+| `unknown_reads[].comparison`, `.sample` | A value that `===`, `!==` or `$isunknown` compares can still be X at this sample, and the evidence needs [a certain result](faq.md#q35-what-does-the-checker-do-with-1bx). The file, line and column of the comparison |
+| `unknown_reads[].read_before_change`, `.sample` | A process at [a clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) reads this wire or latch after the sample, and the evidence needs the value from before the edge |
+| `unknown_reads[].read_after_change`, `.sample` | The same, but the evidence needs the value from after the edge. An entry has `sample` and only one of these kinds, from `memory` to this one |
+| `balanced_clocks` | Only if `true`. The design has a clock from a register, and the evidence needs hardware in which its edge comes together with that of the source. A simulator does not show such a path |
 
 ### Reasons
 
@@ -235,7 +238,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | Entry | Meaning |
 |---|---|
 | `clock.name`, `.edge` | Clock port of the top and `posedge` or `negedge`. Missing for the rising edge of `clk` |
-| `clocks[].name`, `.edge` | The same for each clock, in place of `clock`, if there are several. A clock has two entries if the design uses both of its edges. Gated clocks are not listed |
+| `clocks[].name`, `.edge` | The same for each clock, in place of `clock`, if there are several. A clock has two entries if the design uses both of its edges. Gated clocks and clocks from registers are not listed |
 | `clock.vector`, `clocks[].vector` | Only if the clock is one bit of an input, such as `ck[1]`: `name` and `width` of the input, and the place of the `bit`, counted from the right |
 | `arrays.<name>` | Declared bounds of an unpacked array among the inputs, such as `[[3, 0]]` for `a [3:0]`, one pair for each dimension. Its elements are inputs with names such as `a[2]`. Missing without such an input |
 | `interfaces.<name>.type`, `.modport`, `.ranges` | An interface at a port of the top, its modport and, for an array of interfaces, the declared bounds as in `arrays`. Its signals have names such as `b.valid` or `b[2].valid`. Missing without such a port |

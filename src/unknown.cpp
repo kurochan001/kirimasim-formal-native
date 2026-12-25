@@ -69,8 +69,13 @@ z3::expr Known::value(ExprId id, int t) {
         for (auto part : c->parts)
             result = result && value(part, t);
     } else if (auto m = std::get_if<Mux>(&expr)) {
-        result = value(m->condition, t) && z3::ite(truth(encoder.eval(m->condition, t)),
-                                                   value(m->yes, t), value(m->no, t));
+        const auto yes = value(m->yes, t), no = value(m->no, t);
+        const auto unknown = std::get_if<Unknown>(&model.expressions.at(m->condition).value);
+        // Often a wire has the same value before and after the edge.
+        result = unknown && !model.outsideReads.at(unknown->read).late.empty()
+                     ? yes && no && encoder.eval(m->yes, t) == encoder.eval(m->no, t)
+                     : value(m->condition, t) &&
+                           z3::ite(truth(encoder.eval(m->condition, t)), yes, no);
     } else if (auto since = std::get_if<Since>(&expr)) {
         result = t < since->first ? ctx.bool_val(true) : value(since->operand, t - since->back);
     } else if (auto early = std::get_if<Early>(&expr)) {
