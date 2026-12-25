@@ -676,3 +676,48 @@ endmodule
 - 1 つのレジスタか 1 つのメモリーに代入できるプロセスは 2 つまでです。3 つになると調べない順序が残るため、`more than two processes assign q` と報告します。
 - このようなレジスタに、非同期リセットと遅延は使えません。
 - 順序はシミュレーターが決めるので、再生ツールは `last_writer` のある証拠を再生しません。`--induct` はこのような設計を拒否します。`--k-induct` と `--find-invariant` では使えます。
+
+### Q41. どの項目でも、どの値でも成り立つことはどう検査しますか？
+
+どれを選ぶかは決めずに、項目を 1 つだけ追いかけます。よく使われるのは、駆動元のない信号と、その値を変えない仮定を組にする書き方です。アサーションは、どの選び方でも成り立つ必要があります。
+
+```systemverilog
+module store_checks(input logic clk, we, input logic [3:0] wa, ra,
+                    input logic [7:0] d, q);
+  logic [3:0] pick;
+  logic [7:0] last = 0;
+  same: assume property (@(posedge clk) ##1 $stable(pick));
+  always_ff @(posedge clk) if (we && wa == pick) last <= d;
+  read: assert property (@(posedge clk) ra == pick |-> q == last);
+endmodule
+
+module store(input logic clk, we, input logic [3:0] wa, ra,
+             input logic [7:0] d, output logic [7:0] q);
+  logic [7:0] mem [16] = '{default: 0};
+  always_ff @(posedge clk) if (we) mem[wa] <= d;
+  assign q = mem[ra];
+  store_checks checks(.*);
+endmodule
+```
+
+`last` は、項目 `pick` に最後に書いた値を覚えます。`read` は、その項目を読むたびに値を比べます。8 ビットのレジスタ 1 本で、16 個の項目をすべて調べられます。
+
+多くの設計では、駆動元のない信号はつなぎ忘れです。そのため検査器は、最初は `pick` を拒否します。
+
+```text
+invalid or unsupported: undriven signal: checks.pick (store.sv:3:15)
+```
+
+わざと駆動元を付けていないなら、その名前を `--free` に渡します。
+
+```bash
+build/kirimasim-formal-native --free checks.pick store 10 store.sv out
+```
+
+結果は `BOUNDED_SAFE` です。レポートに `"free":["checks.pick"]` が入るので、何を任意の値にしたかが後からでも分かります。
+
+- `same` がなければ、信号は入力と同じように、サンプルごとに別の値を取れます。`last` が別の項目の値になるので、`read` は失敗します。
+- 信号は、メッセージに出るとおりの名前で 1 つずつ挙げます。まとめて指定するオプションはありません。つなぎ忘れた信号まで隠れてしまうためです。
+- 駆動元のある信号、入力、レジスタを挙げると `--free expects a signal without a driver, not q` で拒否します。`logic f = 0;` のように初期値のある信号も同じです。配列は 256 ワードまでで、全体の名前を挙げます。クロックは、トップの入力でなければなりません。
+- どの検査でも使えます。この例は `--find-invariant checks.read` で、サンプル数によらず成り立つことも証明できます。
+- [再生ツール](../tools/replay.py)は、テストベンチからこの信号を駆動します。ふつうのシミュレーションでは X か Z になります。

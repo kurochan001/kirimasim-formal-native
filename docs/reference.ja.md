@@ -33,6 +33,7 @@
 |---|---|---|---|---|
 | `--details` | なし | 付けない | 有界検査 | 理由、上限、信号表、版を `report.json` に加える |
 | `--skip` | ラベル | なし | すべて | このラベルの `assert` か `cover` を外す。検査器が対応していないアサーションなどに使う。複数あれば、その数だけ付ける。レポートの `skipped` に載り、判定には含まれない。仮定、`initial` ブロックの検査、`assert (a) else q <= 0;` のように設計を変え得るアサーションは外せない。ソースは変えないので、再生では外したものも動く |
+| `--free` | 信号 | なし | すべて | この信号を、入力と同じように、サンプルごとに任意の値を取るものとして読む。わざと駆動元を付けていない信号に使う。付けなければ、そのような信号はエラーになる。名前は、メッセージ `undriven signal: u.pick` に出るとおりに書く。配列は全体を指定する。複数あれば、その数だけ付ける。レポートの `free` に載る。[FAQ の Q41](faq.ja.md#q41-どの項目でもどの値でも成り立つことはどう検査しますか) を参照 |
 | `--antecedents` | なし | 付けない | 有界検査 | アサーションの前件が成り立つかも調べる。`--details` も有効になる。クロックが 1 つで、ゲートされたクロックのプロパティがない設計だけ |
 | `--query-timeout-ms` | 1〜2147483647 | 3000 | すべて | ソルバーへの 1 問の上限（ミリ秒） |
 | `--total-timeout-s` | 1〜2147483647 | なし | すべて | 起動からの上限（秒） |
@@ -45,7 +46,7 @@
 - オプションはどの位置にも書けます。値は `--total-timeout-s 60` でも `--total-timeout-s=60` でも渡せます。
 - `--` より後は、`-` で始まる語も位置の引数として読みます。
 - 上限のオプションは、有界検査では `--details` も有効にします。ほかの検査の JSON には、いつも詳細が入ります。
-- 同じオプションの繰り返しは、`--k-induct` と `--find-invariant` に別のラベルを渡す場合だけ認めます。
+- 同じオプションの繰り返しは、`--k-induct`、`--find-invariant`、`--skip` に別のラベルを渡す場合と、`--free` に別の信号を渡す場合だけ認めます。
 
 ## 終了値
 
@@ -87,6 +88,7 @@
 | `top`、`depth` | いつも | 引数の値 |
 | `assumptions` | いつも | 使った `assume` の名前 |
 | `skipped` | `--skip` を付けたとき | 外したアサーションと `cover` のラベル。このファイルの判定には含まれない |
+| `free` | `--free` を付けたとき | 任意の値を取るものとして読んだ、駆動元のない信号。つなぎ忘れの信号を入れると、判定は別の設計についてのものになる |
 | `properties` | いつも | 目標ごとの結果。次の表を参照 |
 | `status` | いつも | 全体の判定 |
 | `first_illegal` | `INCONSISTENT` | 合法な経路がなくなった最初のサンプル |
@@ -119,7 +121,7 @@
 
 ## induction.json
 
-`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`skipped`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
+`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`skipped`、`free`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
 
 | 項目 | 意味 |
 |---|---|
@@ -238,9 +240,9 @@
 | `arrays.<名前>` | 入力にあるアンパックド配列の、宣言した範囲。`a [3:0]` なら `[[3, 0]]` で、次元ごとに 1 組ある。各要素は `a[2]` のような名前の入力になる。配列の入力がなければ省く |
 | `interfaces.<名前>.type`、`.modport`、`.ranges` | トップのポートにある interface の名前と modport。interface の配列なら、`arrays` と同じ形で宣言した範囲も入る。中の信号は `b.valid` や `b[2].valid` のような名前になる。このポートがなければ省く |
 | `large_memories.<名前>` | 16384 ワードを超えるメモリーの、宣言した範囲。形は `arrays` と同じ。`signals` と `trace` には、証拠が使うワードだけが出る。このようなメモリーがなければ省く |
-| `signals.<名前>.kind` | `input` か `state`。`clocks` が出るときは `clock` もあり、`trace` では、エッジのあるサンプルで 1 になる。`clk` の両方のエッジを使う設計では、名前が `posedge clk` と `negedge clk` になる。`clock` に出るクロックと組合せ論理の信号は入らない |
+| `signals.<名前>.kind` | `input` か `state`。`--free` の信号は `free`。`clocks` が出るときは `clock` もあり、`trace` では、エッジのあるサンプルで 1 になる。`clk` の両方のエッジを使う設計では、名前が `posedge clk` と `negedge clk` になる。`clock` に出るクロックと組合せ論理の信号は入らない |
 | `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字。構造体と多次元の配列では `[幅 - 1:0]` とする |
-| `signals.<名前>.storage` | 子のレジスタを親の信号名で記録したときの、レジスタの階層名（詳細） |
+| `signals.<名前>.storage` | 子のレジスタや駆動元のない信号を、親の信号名で記録したときの、子の側の階層名（詳細） |
 | `budget.query_timeout_ms`、`.total_timeout_s` | 使った上限。制限なしは `null` |
 | `budget.memory_limit_mb` | メモリーの上限。指定したときだけ出る |
 | `versions.native`、`.slang`、`.slang_revision`、`.z3` | 検査器と依存の版 |

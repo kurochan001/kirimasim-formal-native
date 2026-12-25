@@ -186,12 +186,12 @@ def read_witness(path, target, deposits):
         kind = meta["kind"]
         pattern = IDENT + INDICES + "*" if kind == "input" else register
         # The value of a clock tells whether it has an edge at the sample.
-        require(kind in ("input", "state") and name not in names
+        require(kind in ("input", "free", "state") and name not in names
                 and (re.fullmatch(pattern, name) or places.owns(name))
                 or kind == "clock" and len(names) > 1 and name in names and meta["width"] == 1,
                 f"invalid signal {name}")
         if "storage" in meta:
-            require(kind == "state" and re.fullmatch(register, meta["storage"]),
+            require(kind in ("free", "state") and re.fullmatch(register, meta["storage"]),
                     f"invalid register path for {name}")
         width, left, right = meta["width"], meta["left"], meta["right"]
         require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))
@@ -255,7 +255,7 @@ def read_witness(path, target, deposits):
                 and pulse.keys() - {"moment", "bit"} == {"input", "before_sample"}
                 and type(pulse["before_sample"]) is int and 0 <= pulse["before_sample"] < len(rows)
                 and type(pulse.get("moment", 0)) is int and 0 <= pulse.get("moment", 0) < 1000
-                and signals.get(pulse["input"], {}).get("kind") == "input"
+                and signals.get(pulse["input"], {}).get("kind") in ("input", "free")
                 and type(pulse.get("bit", 0)) is int
                 and 0 <= pulse.get("bit", 0) < signals[pulse["input"]]["width"]
                 and ("bit" in pulse) == (signals[pulse["input"]]["width"] > 1),
@@ -300,7 +300,7 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
           places=Places()):
     clocks = clocks_in(clock)
     vectors = ports_of(clocks)
-    inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
+    inputs = [name for name, meta in signals.items() if meta["kind"] in ("input", "free")]
     lines, ports, ticks = ["`timescale 1ns/1ps", "module kf_tb;"], [], {}
     ports += [f".{name}(port_{name})" for name in places.interfaces]
     lines += places.lines()
@@ -322,12 +322,18 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
     drives = {}
     for i, name in enumerate(inputs):
         meta = signals[name]
+        signed = " signed" if meta["signed"] else ""
+        if meta["kind"] == "free":
+            # Nothing in the design drives this signal, so the testbench can.
+            drives[name] = f"drive_{i}"
+            lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] drive_{i};")
+            connect[True](meta.get("storage", name), f"{{>>{{drive_{i}}}}}")
+            continue
         array, bracket, place = (name, "", "") if places.owns(name) else name.partition("[")
         variable = f"array_{sorted(arrays).index(array)}" if bracket else f"drive_{i}"
         drives[name] = variable + bracket + place
         if f".{array}({variable})" in ports:
             continue
-        signed = " signed" if meta["signed"] else ""
         ranges = "".join(f" [{left}:{right}]" for left, right in arrays[array]) if bracket else ""
         lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] {variable}{ranges};")
         connect[places.owns(name)](array, variable if bracket else f"{{>>{{{variable}}}}}")
