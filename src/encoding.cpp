@@ -675,27 +675,35 @@ z3::expr Encoder::matches(const Sequence &sequence, int last) const {
 // Both ends count: a reset at the first or the last sample cancels the attempt.
 // It starts after the edge at its first sample and ends after that at its last.
 // The registers therefore count with their new values at both.
-z3::expr Encoder::active(const Property &p, int start, int end) const {
+z3::expr Encoder::active(const Property &p, int start, int end, bool always) const {
     auto result = ctx.bool_val(true);
     if (!p.disable) return result;
     // The first condition of an open attempt has checked all samples up to its own.
     for (int t = p.open ? start + p.triggerOffset() + 1 : start; t <= end; ++t)
         addCalm(result, {*p.disable, p.disableReadsState, t == start}, t);
-    return result;
+    return always && canFlicker(p) ? result && steady(p, start, end) : result;
+}
+
+const Encoder::Edge &Encoder::edgeAt(int t) const {
+    auto known = edges.find(t);
+    // The next value of a helper can depend on the condition of a disable iff itself.
+    if (known == edges.end()) known = edges.emplace(t, edge(t, false)).first;
+    return known->second;
 }
 
 void Encoder::addCalm(z3::expr &result, const Calm &calm, int t) const {
     auto condition = truth(eval(calm.condition, t));
     if (!calm.start || !calm.readsState) result = result && !condition;
     if (calm.readsState) {
-        auto known = edges.find(t);
-        // The next value of a helper can depend on this condition itself.
-        if (known == edges.end()) known = edges.emplace(t, edge(t, false)).first;
-        const auto &[assigned, settled] = known->second;
+        const auto &[assigned, settled] = edgeAt(t);
         result = result && !with(settled, condition, t);
         if (!calm.start && assigned) result = result && !with(*assigned, condition, t);
     }
     if (calm.start) return;
+    if (!mixedTerms(calm.condition).empty()) {
+        result = result && !canceledByPulse(condition, t);
+        return;
+    }
     // A reset pulse in the gap also cancels if the condition reads that input.
     for (const auto &name : resetInputs()) {
         z3::expr_vector from(ctx), to(ctx);
@@ -707,18 +715,18 @@ void Encoder::addCalm(z3::expr &result, const Calm &calm, int t) const {
     }
 }
 
-z3::expr Encoder::antecedent(const Property &property, int t) const {
+z3::expr Encoder::antecedent(const Property &property, int t, bool always) const {
     std::optional<z3::expr> result;
     for (auto p : property.attempts()) {
         if (p->lhs.empty() || t < p->duration()) continue;
         auto match = matches(p->lhs, t - p->rhs.back().offset);
-        if (p->disable) match = match && active(*p, t - p->duration(), t);
+        if (p->disable) match = match && active(*p, t - p->duration(), t, always);
         result = result ? *result || match : match;
     }
     return result.value();
 }
 
-z3::expr Encoder::holds(const Property &property, int t) const {
+z3::expr Encoder::holds(const Property &property, int t, bool always) const {
     std::optional<z3::expr> result;
     auto join = [&](const z3::expr &one) {
         const bool any = property.kind == Property::Cover;
@@ -731,7 +739,7 @@ z3::expr Encoder::holds(const Property &property, int t) const {
         // failure, and overlapping attempts can have different start samples.
         if (p->kind == Property::Cover) {
             auto match = matches(p->rhs, t);
-            join(p->disable ? match && active(*p, t - p->duration(), t) : match);
+            join(p->disable ? match && active(*p, t - p->duration(), t, always) : match);
             continue;
         }
         for (const auto &step : p->rhs) {
@@ -740,7 +748,7 @@ z3::expr Encoder::holds(const Property &property, int t) const {
             auto term = truth(eval(step.test, t));
             if (!p->lhs.empty()) term = z3::implies(matches(p->lhs, trigger), term);
             if (p->disable)
-                term = z3::implies(active(*p, trigger - p->triggerOffset(), t), term);
+                term = z3::implies(active(*p, trigger - p->triggerOffset(), t, always), term);
             join(term);
         }
     }
@@ -822,8 +830,8 @@ z3::expr Encoder::failsFrom(const Property &property) const {
     return result;
 }
 
-z3::expr Encoder::goal(const Property &p, int t) const {
-    auto term = holds(p, t);
+z3::expr Encoder::goal(const Property &p, int t, bool always) const {
+    auto term = holds(p, t, always);
     return p.kind == Property::Assert ? !term : term;
 }
 

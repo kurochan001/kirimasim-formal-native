@@ -574,8 +574,8 @@ def rejected(exe):
           "selection outside declared range")
     # A block can give its bits values in between, so they must not cancel or reset anything.
     mixed = "logic [1:0] r; assign r[1] = 1'b0; always_comb r[0] = a; logic n = 0; "
-    fails(mixed + "always_ff @(posedge clk) n <= !n; d: assert property (@(posedge clk) "
-          "disable iff (r[0]) n |=> !n);", "cannot read always_comb logic")
+    fails(mixed + "always_ff @(posedge clk) n <= !n; d: assume property (@(posedge clk) "
+          "disable iff (r[0]) n |=> !n);", "disable iff across samples requires an OR of terms")
     fails(mixed + "always_ff @(posedge clk or posedge r[0]) if (r[0]) n <= 0; else n <= !n;",
           "cannot come from always_comb logic")
     fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] ^= a; end", early)

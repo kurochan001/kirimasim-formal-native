@@ -570,6 +570,14 @@ The [new test](../tests/assertions.py) compares random sampled functions with a 
 
 Now 104 of the 252 modules are accepted. Most of their failures come from missing assumptions about the inputs. The simulator confirmed all 73 of them that it can run. The most frequent reasons for a rejection are now a `disable iff` that needs several signals (29 modules) and comparisons that an X can reach (about 26 modules, 15 of them with a state register without a first value).
 
+**`disable iff` with several signals, 2026-12-25.** Of the 252 public modules with their own assertions, 29 had a `disable iff` that needs several signals, mostly an error wire computed from registers. Assertions and covers over several samples now accept any condition. Only its settled values count, after an edge, after the inputs change and during a pulse of an asynchronous reset. A moment between two values can only cancel more attempts, so `BOUNDED_SAFE` holds for every order of the changes.
+
+A failure needs more care, since a simulator may see such a moment. The search first asks for a path on which no order of the changes and no delay of a gate can make the condition true. Only if this sample has none does it take another one and mark it with `may_be_canceled`. Assumptions keep the old rule, because a moment could release the inputs.
+
+The [new test](../tests/moments.py) compares random conditions with a reference for all input histories, and each witness with all orders of the changes. In 238 random designs with four goals each (seeds 11 to 14) every sample was the same. Of the 343 witnesses 273 have no mark, and no order cancels any of these. The simulator confirmed them all. It canceled 24 of the other 70. The tests detected all 31 deliberate errors.
+
+None of the 29 modules is accepted yet. Behind the condition, 26 of them have a comparison that an X can reach, two a sequence with a variable, and one a property that only a path without an end can break. Comparisons with X now keep out 52 of the 148 rejected modules.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

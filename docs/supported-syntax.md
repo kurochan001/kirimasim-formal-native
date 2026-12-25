@@ -263,9 +263,9 @@ These rules apply to the condition of a `disable iff`.
 | Where | Rule |
 |---|---|
 | Properties that end at the same sample | Any expression that reads inputs and registers |
-| `assert` and `cover` over several samples | An OR of terms that each read one input or one register. No `always_comb` signals. The register must take its next value in a single assignment |
+| `assert` and `cover` over several samples | Any expression as well. If it needs several signals at once, only their settled values count, and the evidence can have [`may_be_canceled`](faq.md#q27-when-does-disable-iff-cancel-a-check) |
 | Without an upper bound | The same as over several samples |
-| `assume` over several samples | The same, and each input that it reads must have one bit. The search also tries [pulses of these inputs](faq.md#q27-when-does-disable-iff-cancel-a-check) between two samples |
+| `assume` over several samples | An OR of terms that each read one input or one register. The input must have one bit. No `always_comb` signals. The register must take its next value in a single assignment. The search also tries [pulses of these inputs](faq.md#q27-when-does-disable-iff-cancel-a-check) between two samples |
 | `default disable iff` | Applies to concurrent properties without their own condition, not to immediate assertions |
 | `--antecedents` | Counts only antecedents whose check is not canceled |
 
@@ -336,6 +336,6 @@ The checker accepts every form in the right column.
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `always_ff @(posedge gclk)` with `assign gclk = clk && en;` | `expected a latch that holds the enable of the gated clock gclk` | `always_latch if (!clk) held = en;` and `assign gclk = clk && held;`, or `always_ff @(posedge clk) if (en) …` |
 | `always_ff @(posedge half)` with `always_ff @(posedge clk) half <= !half;` | `expected an input of the top module as a clock: half` | `always_ff @(posedge clk) if (!half) …`, or `half` as an input of the top |
-| `disable iff (rst && en)` | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
+| `disable iff (rst && en)` on an `assume` over several samples | `disable iff across samples requires …` | Use `rst` alone or an OR such as `rst \|\| flush` |
 
 If the place alone does not explain the message, remove assertions and instances step by step until the smallest design still gives it.

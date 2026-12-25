@@ -606,7 +606,7 @@ def rejected(exe):
     fails(good + one + "k: cover property (@(posedge g) disable iff (l) q); endmodule",
           "expected reads of a latch only at the edges of its clock: l")
     fails(good + one + "k: cover property (@(posedge g) disable iff (l) q ##1 q); endmodule",
-          "disable iff across samples cannot read always_comb logic")
+          "expected reads of a latch only at the edges of its clock: l")
     fails(good + "always_ff @(posedge a or posedge l) if (l) q <= 0; else q <= x; " + use,
           "asynchronous reset")
     # What needs an edge at every sample.

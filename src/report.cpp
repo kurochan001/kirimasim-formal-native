@@ -170,6 +170,7 @@ void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
         out << ']';
     }
     writeUnknownReads(out, model, witness.unknownReads);
+    if (witness.mayBeCanceled) out << R"(,"may_be_canceled":true)";
 }
 
 void writeAssumptions(std::ostream &out, const Model &model) {

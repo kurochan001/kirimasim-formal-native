@@ -345,11 +345,11 @@ def rejections(exe):
     for test in ("v[0]", "v", "!v[1]", "v[1] | v[0]"):
         rejected(exe, ["m", "3"], f"{head} always_ff @(posedge clk or posedge v[1])"
                  f" if ({test}) q <= 0; else q <= d;{tail}", "the first branch must test")
-    # As one input the vector was fine here, but with bits of its own an AND of two could be true
-    # for a moment.
+    # As one input the vector would be fine here, but with bits of its own an AND of two could be
+    # true for a moment.
     rejected(exe, ["m", "3"], f"""{head} always_ff @(posedge clk or posedge v[1])
         if (v[1]) q <= 0; else q <= d;
-      a: assert property (@(posedge clk) disable iff (v == 1) d |=> q);{tail}""",
+      a: assume property (@(posedge clk) disable iff (v == 1) d |=> q);{tail}""",
              "disable iff across samples requires an OR of terms")
 
 

@@ -329,19 +329,15 @@ def directed(exe):
       always_ff @(posedge clk) q <= rst;\n"""
     one_each = "disable iff across samples requires an OR of terms that each follow one input"
     for body, reason in (
-            ("p: assert property (@(posedge clk) disable iff (q && rst) x |=> x);", one_each),
-            ("p: assert property (@(posedge clk) disable iff (!w) x |=> x);", one_each),
-            ("p: assert property (@(posedge clk) disable iff (rst && x) x |=> x);", one_each),
-            ("p: assert property (@(posedge clk) disable iff (!(rst || x)) x |=> x);", one_each),
-            ("c: cover property (@(posedge clk) disable iff (rst ^ x) x ##1 x);", one_each),
-            ("wire k = rst & x; default disable iff (k); p: assert property (@(posedge clk) x |=> x);",
+            ("a: assume property (@(posedge clk) disable iff (q && rst) x |=> x);", one_each),
+            ("a: assume property (@(posedge clk) disable iff (!w) x |=> x);", one_each),
+            ("a: assume property (@(posedge clk) disable iff (!(rst || x)) x |=> x);", one_each),
+            ("wire n = !rst; a: assume property (@(posedge clk) disable iff (rst && n) x |=> x);",
              one_each),
-            ("wire n = !rst; p: assert property (@(posedge clk) disable iff (rst && n) x |=> x);",
+            ("wire k = rst; wire l = k; a: assume property (@(posedge clk) disable iff (k ^ l) x |=> x);",
              one_each),
-            ("wire k = rst; wire l = k; p: assert property (@(posedge clk) disable iff (k ^ l) x |=> x);",
+            ("logic k; always_comb k = rst; a: assume property (@(posedge clk) disable iff (k) x |=> x);",
              one_each),
-            ("logic k; always_comb k = rst; p: assert property (@(posedge clk) disable iff (k) x |=> x);",
-             "disable iff across samples cannot read always_comb logic"),
             ("p: assert property (@(posedge clk) disable iff ($past(rst)) x);", ""),
             ("p: assert property (@(posedge clk) disable iff ($rose(rst)) x);", ""),
             ("p: assert property (@(posedge clk) disable iff (clk) x);", ""),
@@ -357,8 +353,8 @@ def directed(exe):
         rejected(exe, ["m", "4"], head + body + "\ng: assert property (@(posedge clk) x);\nendmodule\n",
                  reason)
     rejected(exe, ["m", "4"], "module m(input logic clk, x, input logic [1:0] v);\n"
-             "p: assert property (@(posedge clk) disable iff (v == 2) x |=> x);\n"
-             "a: assume property (@(posedge clk) disable iff (v[0]) x |=> x);\nendmodule\n",
+             "p: assert property (@(posedge clk) x);\n"
+             "a: assume property (@(posedge clk) disable iff (v == 2) x |=> x);\nendmodule\n",
              "disable iff across samples requires an OR of terms")
     source = head + "p: assert property (@(posedge clk) disable iff (rst) 1'b1 |=> !q);\nendmodule\n"
     rejected(exe, ["--induct", "p", "--invariant", "1'b1", "m"], source,

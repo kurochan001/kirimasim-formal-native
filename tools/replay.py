@@ -511,6 +511,9 @@ def main():
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)
+        if goal.get("may_be_canceled"):
+            print("the report says that an order of changes can cancel this check "
+                  "(may_be_canceled)", file=sys.stderr)
         return 1
     print(f"Verified {len(rows)} samples and {args.label} at sample {goal['sample']}")
     return 0

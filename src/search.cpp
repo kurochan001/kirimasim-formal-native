@@ -14,9 +14,12 @@ struct Target {
     const Property &p;
     std::size_t index;
     SearchMode mode;
+    // Only paths on which no moment between two samples can cancel the attempt.
+    bool always = false;
 
     z3::expr event(const Encoder &encoder, int t) const {
-        return mode == SearchMode::Antecedents ? encoder.antecedent(p, t) : encoder.goal(p, t);
+        return mode == SearchMode::Antecedents ? encoder.antecedent(p, t, always)
+                                               : encoder.goal(p, t, always);
     }
 };
 
@@ -293,20 +296,32 @@ class Search {
     std::expected<bool, Stop> reaches(Group &group, const Target &target, int t) {
         group.reach(t);
         auto &solver = group.queries.solver;
-        auto event = target.event(group.encoder, t);
+        const auto event = target.event(group.encoder, t);
+        Witness part;
         // An assumption leaves the solver as it is. Removing a formula again would
         // also remove what the solver has learned from it.
-        auto question = ctx.bool_const(("question!" + std::to_string(questions++)).c_str());
-        solver.add(z3::implies(question, event));
-        z3::expr_vector asked(ctx);
-        asked.push_back(question);
-        auto answer = group.queries.check(asked);
-        if (!answer || *answer == z3::sat) {
-            Witness part;
-            if (answer) record(group.encoder, solver.get_model(), part, t);
-            solver.add(!question);
-            if (!answer) return std::unexpected(answer.error());
-            if (auto stop = add(target, group, part, t)) return std::unexpected(*stop);
+        auto ask = [&](const z3::expr &event) {
+            auto question = ctx.bool_const(("question!" + std::to_string(questions++)).c_str());
+            solver.add(z3::implies(question, event));
+            z3::expr_vector asked(ctx);
+            asked.push_back(question);
+            auto answer = group.queries.check(asked);
+            if (answer && *answer == z3::sat) record(group.encoder, solver.get_model(), part, t);
+            if (!answer || *answer == z3::sat) solver.add(!question);
+            return answer;
+        };
+        auto answer = ask(event);
+        if (!answer) return std::unexpected(answer.error());
+        if (*answer == z3::sat) {
+            auto chosen = target;
+            if (group.encoder.canFlicker(target.p)) {
+                chosen.always = true;
+                const auto better = ask(chosen.event(group.encoder, t));
+                chosen.always = better && *better == z3::sat;
+            }
+            if (auto stop = add(chosen, group, part, t)) return std::unexpected(*stop);
+            result.findings[target.index].mayBeCanceled =
+                group.encoder.canFlicker(target.p) && !chosen.always;
             return true;
         }
         // No legal path has the event here. This can help with later questions.

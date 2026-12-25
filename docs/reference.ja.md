@@ -100,7 +100,7 @@
 | `id`、`kind` | いつも | 名前と、`assert` か `cover` |
 | `status` | いつも | `assert` は `BOUNDED_SAFE`、`FAILED`、`INCONCLUSIVE`。`cover` は `COVERED`、`NOT_REACHED`、`INCONCLUSIVE` |
 | `sample` | 証拠があるとき | 違反または到達のサンプル |
-| `trace` | 証拠があるとき | サンプル 0 から `sample` までの入力と状態。`reset_pulses` と `unknown_reads` が並ぶことがある |
+| `trace` | 証拠があるとき | サンプル 0 から `sample` までの入力と状態。`reset_pulses`、`unknown_reads`、`may_be_canceled` が並ぶことがある |
 | `reason` | 詳細 | [理由](#理由) |
 | `checked_samples` | 詳細 | 先頭から検査し終えたサンプルの数。証拠があれば `sample + 1` |
 | `antecedent` | `--antecedents` で、含意か即時の `assert` のとき | 前件の結果。`status` は `REACHED`、`NOT_REACHED`、`INCONCLUSIVE`。`sample` は前件が成り立ったサンプル、`completion_sample` は後件の最後のサンプル |
@@ -189,6 +189,7 @@
 | 1 ビットの値 | 数値の `0` か `1` |
 | 2 ビット以上の値 | 幅ちょうどの 2 進の文字列。宣言の左端のビットが先頭 |
 | `reset_pulses[].input`、`.before_sample` | サンプルの間で一瞬だけ変わった入力と、その直後のサンプル。非同期リセットか、複数サンプルにわたる仮定の `disable iff` が読む入力 |
+| `may_be_canceled` | `true` のときだけ。対象の `disable iff` が複数の信号で決まり、変わる順序によっては、この検査が一瞬の値で取り消されることがある。[Q27](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) を参照 |
 | `reset_pulses[].bit` | 入力がベクトルのときだけ。変わったビットの番号。宣言の範囲に関係なく、右端を 0 として数える |
 | `reset_pulses[].moment` | 複数の信号がそろって有効になるリセットが設計にあるときだけ。サンプルの間ごとに 0 から数えた瞬間の番号。瞬間は番号の順に起こる。どの瞬間でも、要素のない入力の値は直後のサンプルと同じ。要素が 1 つもない瞬間も同じ |
 | `unknown_reads[].memory`、`.sample` | 証拠に必要な、メモリーかベクトルの範囲外の読み出し。`memory` にその名前が入る |

@@ -100,7 +100,7 @@ Elements of `properties`:
 | `id`, `kind` | Always | Name, and `assert` or `cover` |
 | `status` | Always | `BOUNDED_SAFE`, `FAILED` or `INCONCLUSIVE` for an `assert`. `COVERED`, `NOT_REACHED` or `INCONCLUSIVE` for a `cover` |
 | `sample` | With evidence | Sample of the failure or hit |
-| `trace` | With evidence | Inputs and states from sample 0 to `sample`. `reset_pulses` and `unknown_reads` can stand beside it |
+| `trace` | With evidence | Inputs and states from sample 0 to `sample`. `reset_pulses`, `unknown_reads` and `may_be_canceled` can stand beside it |
 | `reason` | Details | [Reason](#reasons) |
 | `checked_samples` | Details | Number of samples checked from the start. With evidence it is `sample + 1` |
 | `antecedent` | With `--antecedents`, for an implication or an immediate `assert` | Result for the antecedent. `status` is `REACHED`, `NOT_REACHED` or `INCONCLUSIVE`. `sample` is where the antecedent holds and `completion_sample` is the last sample of the consequent |
@@ -189,6 +189,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | A one-bit value | The number `0` or `1` |
 | A wider value | A binary string of exactly that width, starting with the leftmost declared bit |
 | `reset_pulses[].input`, `.before_sample` | An asynchronous reset, or an input of the `disable iff` of an assumption over several samples, that changed for a moment between samples, and the sample after it |
+| `may_be_canceled` | Only if `true`. The `disable iff` of the target needs several signals at once, and some order of their changes could cancel this check for a moment. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) |
 | `reset_pulses[].bit` | Only if the input is a vector. The bit that changed, counted from 0 at the right whatever the declared range is |
 | `reset_pulses[].moment` | Only if a reset of the design needs several signals at once. The number of the moment, from 0 in each gap. The moments follow each other. In each of them the inputs without an entry have the values of the sample after it, also in a moment without any entry |
 | `unknown_reads[].memory`, `.sample` | A read outside the declared range of a memory or a vector that the evidence needs. `memory` holds the name of either |

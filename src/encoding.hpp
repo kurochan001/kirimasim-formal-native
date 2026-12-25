@@ -32,6 +32,7 @@ class Encoder {
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
     z3::expr matches(const Sequence &sequence, int last) const;
     void addCalm(z3::expr &result, const Calm &calm, int t) const;
+    z3::expr canceledByPulse(const z3::expr &condition, int t) const;
     using States = std::map<std::string, z3::expr>;
     // Register values after the edge at a sample. If registers drive resets, the
     // assigned values can differ from those once the resets have acted.
@@ -40,6 +41,15 @@ class Encoder {
         States settled;
     };
     mutable std::map<int, Edge> edges;
+    const Edge &edgeAt(int t) const;
+    // The terms of conditions that can be true for a moment while signals change.
+    mutable std::map<ExprId, std::vector<ExprId>> mixed;
+    mutable std::map<std::tuple<ExprId, int, bool>, z3::expr> kept;
+    const std::vector<ExprId> &mixedTerms(ExprId condition) const;
+    z3::expr keepsSignal(const std::string &name, int t, bool atEdge) const;
+    z3::expr keeps(ExprId id, int t, bool atEdge) const;
+    // The condition is false all the time, whatever the order of the changes is.
+    z3::expr steady(const Property &property, int start, int end) const;
     // The places where the writes to a register with many of them divide it.
     std::map<std::string, std::vector<unsigned>> pieces;
     void findPieces();
@@ -127,11 +137,15 @@ class Encoder {
     // for the signals that have other constraints.
     void quiet(z3::solver &solver, int last, const std::set<std::string> &others) const;
     z3::expr eval(ExprId id, int t) const;
-    z3::expr antecedent(const Property &property, int t) const;
-    z3::expr holds(const Property &property, int t) const;
-    z3::expr goal(const Property &property, int t) const;
+    // With "always" the condition of a disable iff may not even be true for a moment while
+    // signals change.
+    z3::expr antecedent(const Property &property, int t, bool always = false) const;
+    z3::expr holds(const Property &property, int t, bool always = false) const;
+    z3::expr goal(const Property &property, int t, bool always = false) const;
     // No sample or pulse from start through end cancels the attempt.
-    z3::expr active(const Property &property, int start, int end) const;
+    z3::expr active(const Property &property, int start, int end, bool always = false) const;
+    // The order of the changes between two samples can matter for the condition.
+    bool canFlicker(const Property &property) const;
     const std::set<std::string> &resetInputs() const { return pulsing; }
     // The input visits its other level and returns between samples t - 1 and t, at one moment or
     // at any of them.

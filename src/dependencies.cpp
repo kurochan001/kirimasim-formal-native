@@ -363,12 +363,13 @@ std::optional<std::vector<bool>> Model::constantBits(ExprId id) const {
     return std::nullopt;
 }
 
-std::optional<BitOf> Model::source(ExprId id, unsigned offset) const {
+std::optional<BitOf> Model::source(ExprId id, unsigned offset, bool throughBlocks) const {
     while (true) {
         const auto &[type, value] = expressions.at(id);
         if (auto name = std::get_if<std::string>(&value)) {
             auto it = definitions.find(*name);
-            if (it == definitions.end()) return BitOf{id, offset};
+            if (it == definitions.end() || (!throughBlocks && blocks.contains(*name)))
+                return BitOf{id, offset};
             id = it->second;
         } else if (auto s = std::get_if<Select>(&value); s && !s->index) {
             offset += s->offset;
@@ -713,18 +714,19 @@ bool Model::writtenOnce(const std::string &state, std::optional<BitLevel> level)
 
 namespace {
 // Take a condition apart into terms of which at least one is true if it is. Stop as soon as the
-// function returns false for one.
+// function returns false for one. A wire that a block assigns stays whole, because it can take
+// other values on the way.
 template <typename Leaf> bool eachTerm(const Model &model, ExprId id, Leaf leaf) {
     std::set<std::tuple<ExprId, unsigned, bool>> seen;
     auto visit = [&](auto &self, const Term &term) -> bool {
-        const auto bit = model.source(term.bit.id, term.bit.offset);
+        const auto bit = model.source(term.bit.id, term.bit.offset, false);
         if (digitOf(model, bit) || !seen.emplace(bit->id, bit->offset, term.value).second)
             return true;
         // By De Morgan, a negated conjunction is a disjunction of negated terms.
         auto terms = termsOf(model, *bit, term.value);
         if (terms && terms->all) {
             auto digit = [&](const Term &one) {
-                return digitOf(model, model.source(one.bit.id, one.bit.offset));
+                return digitOf(model, model.source(one.bit.id, one.bit.offset, false));
             };
             if (std::ranges::any_of(terms->list,
                                     [&](auto &one) { return digit(one) == !one.value; }))
@@ -739,20 +741,28 @@ template <typename Leaf> bool eachTerm(const Model &model, ExprId id, Leaf leaf)
 }
 } // namespace
 
-bool Model::hasSingleSignalTerms(ExprId id) const {
-    return eachTerm(*this, id, [&](const Term &term) {
+std::vector<ExprId> Model::mixedTerms(ExprId id) const {
+    std::vector<ExprId> result;
+    auto followsOne = [&](const Term &term) {
         // Wires update one after another. With n = !rst, rst && n is briefly
         // true when rst rises, so each name may be read only once.
         const auto uses = walk(*this, term.bit.id);
         const auto signals = uses.inputs.size() + uses.states.size();
-        if (signals > 1 || (!uses.wires.empty() && uses.reads > uses.wires.size() + signals))
+        if (signals > 1 || (!uses.wires.empty() && uses.reads > uses.wires.size() + signals) ||
+            std::ranges::any_of(uses.wires, [&](auto &name) { return blocks.contains(name); }))
             return false;
         if (uses.states.empty()) return true;
         const auto level = levelsOf(*this, term);
         return writtenOnce(*uses.states.begin(), level && level->size() == 1
                                                      ? std::optional(level->front())
                                                      : std::nullopt);
+    };
+    eachTerm(*this, id, [&](const Term &term) {
+        if (!followsOne(term) && !std::ranges::contains(result, term.bit.id))
+            result.push_back(term.bit.id);
+        return true;
     });
+    return result;
 }
 
 std::set<std::string> Model::inputsOfTerms(ExprId id) const {
