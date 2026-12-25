@@ -497,6 +497,17 @@ In the reference of the [new test](../tests/writers.py) one process holds all as
 
 In the survey of public designs 987 of 1,054 modules are accepted instead of 984, among them all three dual-port RAMs that were rejected before. None is lost.
 
+**A race between a reset and its test, corrected 2026-12-25.** In every version since [#3](https://github.com/kurochan001/kirimasim-formal-native/pull/3) the checker accepted a reset such as this one.
+
+```systemverilog
+wire rst = !rst_n;
+always_ff @(posedge clk or negedge rst_n) if (rst) q <= 0; else q <= d;
+```
+
+When `rst_n` falls, the standard lets the simulator run the process before or after it updates `rst`. If the process runs first, it still reads 0 and does not reset `q`. The checker knew only the other order, so `!rst_n |-> !q` was `BOUNDED_SAFE`. With two more wires between `rst_n` and `rst`, kirimasim 0.7.1 left `q` at 1 until the next clock edge. Such a design is now rejected, and the message names the wire that can be late. The `if` may read the signal of the event itself and everything that this signal is made from.
+
+The error came to light when the simulator did not repeat a witness of a random design. In the survey of public designs none of the 987 accepted modules has such a reset. The [tests](../tests/async_reset.py) check both directions for wires, parts of a vector, `always_comb`, registers and ports.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

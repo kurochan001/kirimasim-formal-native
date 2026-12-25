@@ -3465,6 +3465,11 @@ struct Reader {
         require(function ? tested && function->equals(*tested)
                          : model.levels(test, true) == sources,
                 "the first branch must test the active level of the asynchronous reset");
+        // The process can run before a wire that follows its event has the new value.
+        const auto settled = model.wiresOf(signal);
+        for (const auto &name : model.wiresOf(test))
+            require(settled.contains(name), "the first branch can run before " + name +
+                                                " follows the asynchronous reset");
 
         auto updates = std::move(model.updates);
         model.updates.clear();
