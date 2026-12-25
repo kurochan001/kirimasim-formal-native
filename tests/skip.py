@@ -187,8 +187,8 @@ endmodule
     labels = ["inner.now", "end_", "wire_", "cmp", "isx", "own", "reg_"]
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        # Only a proof rejects comparisons with an X.
-        mode = ("--k-induct", "p", "m", "2")
+        # Only the check of a candidate rejects comparisons with an X.
+        mode = ("--induct", "p", "--invariant", "1'b1", "m")
         found, report = follow(exe, tmp, source.replace("@@", ""), *mode)
         check(sorted(found) == sorted(f"u[{i}].{one}" for i in (0, 1) for one in labels), found)
         check(report["skipped"] == sorted(found), report)

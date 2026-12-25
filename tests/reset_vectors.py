@@ -124,6 +124,12 @@ def simulated(sim, rng, design, report):
     goals = [p for p in report.get("properties", []) if "trace" in p and not p.get("unknown_reads")]
     if not goals or re.search(r"\$past|within|##0|\[i\]", design.text):
         return False
+    # Simulation gives X for 3'b00x < 6, although no value changes the result.
+    if re.search(r"'[bh]?[01]*x", design.text):
+        return False
+    # The simulator rejects a sequence that never matches, also if nothing repeats it.
+    if "[*0]" in design.text:
+        return False
     states = [name for name, meta in report["signals"].items() if meta["kind"] == "state"]
     if any(name.endswith("]") for name in states):
         return False

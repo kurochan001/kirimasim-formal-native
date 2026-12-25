@@ -81,12 +81,8 @@ std::string Model::onlyNeededBy(ExprId id) const {
 }
 
 std::vector<bool> Model::needed(std::span<const Property> checks, bool design) const {
-    std::vector<bool> result(expressions.size());
-    std::vector<ExprId> open;
-    auto need = [&](ExprId id) {
-        if (!result.at(id)) open.push_back(id);
-        result[id] = true;
-    };
+    std::vector<ExprId> roots;
+    auto need = [&](ExprId id) { roots.push_back(id); };
     auto written = [&](const Update &update) {
         need(update.guard);
         need(update.rhs);
@@ -99,6 +95,7 @@ std::vector<bool> Model::needed(std::span<const Property> checks, bool design) c
         std::set<std::string> signals;
         for (const auto &reset : resets) {
             std::ranges::for_each(reset.updates, written);
+            need(reset.signal);
             for (const auto &source : reset.sources)
                 signals.insert(source.signal);
         }
@@ -117,6 +114,17 @@ std::vector<bool> Model::needed(std::span<const Property> checks, bool design) c
                 for (const auto &step : *sequence)
                     need(step.test);
     }
+    return readBy(std::move(roots));
+}
+
+std::vector<bool> Model::readBy(std::vector<ExprId> open) const {
+    std::vector<bool> result(expressions.size());
+    for (auto id : open)
+        result.at(id) = true;
+    auto need = [&](ExprId id) {
+        if (!result.at(id)) open.push_back(id);
+        result[id] = true;
+    };
     while (!open.empty()) {
         const auto &expr = expressions[open.back()];
         open.pop_back();
@@ -144,7 +152,9 @@ std::optional<Access> Model::largeWord(std::string_view name) const {
 
 // The registers without a first value start as X, and so does what an index outside the range or
 // an X literal gives. Follow them forward to everything that reads them.
-Uncertain::Uncertain(const Model &m) : model(m) {
+Uncertain::Uncertain(const Model &m, const std::vector<Comparison> &comparisons) : model(m) {
+    for (const auto &one : comparisons)
+        known.emplace(one.result, nullptr);
     std::vector<std::vector<ExprId>> readers(model.expressions.size());
     std::map<std::string, std::vector<ExprId>, std::less<>> named;
     for (ExprId id = 0; id < model.expressions.size(); ++id) {
@@ -690,6 +700,8 @@ int Model::pulseMoments() const {
 }
 
 std::string Model::bitName(const std::string &signal, unsigned offset) const {
+    // An assertion with this text fails exactly in the states in which the flag is true.
+    if (signal.ends_with("!x")) return "$isunknown(" + signal.substr(0, signal.size() - 2) + ")";
     const auto &type = this->signal(signal);
     if (type.width == 1 && !shapes.contains(signal)) return signal;
     const auto shape = shapes.find(signal);

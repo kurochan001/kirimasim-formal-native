@@ -23,6 +23,8 @@ class Known {
     bool readsUnknown(ExprId id);
     z3::expr holds(ExprId id, int t, bool value);
     z3::expr stored(const std::string &helper, int t);
+    // Whether an attempt over these samples is canceled does not depend on an unknown value.
+    z3::expr cancels(const Property &property, int start, int end);
     // The same questions for attempts of one length.
     z3::expr assumption(const Property &property, int t);
     z3::expr attempt(const Property &property, int t, bool antecedent);

@@ -539,8 +539,8 @@ def constants(exe):
 
 
 def rejected(exe):
-    def fails(body, message, goal="p: assert property (@(posedge clk) a);", prove=None):
-        test(exe, f"{HEAD}{body}\n{goal}\nendmodule\n", 2, message=message, prove=prove)
+    def fails(body, message, goal="p: assert property (@(posedge clk) a);", candidate=None):
+        test(exe, f"{HEAD}{body}\n{goal}\nendmodule\n", 2, message=message, candidate=candidate)
 
     # Comparisons in which an X matches only an X.
     for value in ("s === {1'bx, a}", "{a, 1'bx} !== s", "(a ? 1'bx : a) === a", "$isunknown({d, 1'bx})"):

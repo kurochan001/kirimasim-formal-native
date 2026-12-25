@@ -139,9 +139,11 @@ def compare(exe, rng, sim, counts):
         tmp = Path(tmp)
         p, report = run(exe, text, tmp, "m")
         if problems == {UNKNOWN}:
-            # The checker follows the X, but not in a proof.
+            # The checker follows the X, but not when it checks a candidate.
             check(p.returncode in (0, 1, 4), (text, problems, p))
             p, _ = run(exe, text, tmp, "proof", "--k-induct", "p0", "m", "1")
+            check(p.returncode in (0, 1, 4), (text, problems, p))
+            p, _ = run(exe, text, tmp, "candidate", "--induct", "p0", "m")
         if problems:
             check(p.returncode == 2 and any(one in p.stderr for one in problems), (text, problems, p))
             counts["rejected"] += 1
@@ -193,8 +195,8 @@ def directed(exe):
             ("function automatic logic bad(logic v); logic known = 0; "
              "for (int i = 0; i < 2; i++) known |= v === i[0]; return !known; endfunction "
              "assign o = bad(s);", None)):
-        # Only a proof rejects these.
-        proof = ("--k-induct", "p", "m", "2") if message and "X" in message else ()
+        # Only the check of a candidate rejects these.
+        proof = ("--induct", "p", "m") if message and "X" in message else ()
         with tempfile.TemporaryDirectory() as tmp:
             p, report = run(exe, f"{head} {body} c: cover property (@(posedge clk) a); "
                             "p: assert property (@(posedge clk) 1); endmodule\n", Path(tmp), "m", *proof)

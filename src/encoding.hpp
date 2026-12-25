@@ -27,7 +27,6 @@ class Encoder {
     };
     mutable std::deque<Terms> cache{2};
     Terms &termsAt(int t) const;
-    z3::expr unknown(std::size_t read, int t) const;
     z3::expr encode(ExprId id, int t) const;
     z3::expr bitOffset(const BitIndex &bit, unsigned size, int t) const;
     z3::expr matches(const Sequence &sequence, int last) const;
@@ -107,8 +106,14 @@ class Encoder {
     void settle(States &states, int t, bool starts = false) const;
     void settleInSteps(States &states, int t, bool starts) const;
     Edge edge(int t, bool helpers = true) const;
+    // The places in Model::outsideReads that belong to a comparison with X.
+    std::vector<std::size_t> comparisons;
+    // Give each result of a comparison another variable, because it can differ there.
+    void atMoment(const std::string &moment, int t, z3::expr_vector &from,
+                  z3::expr_vector &to) const;
     // The term for a sample with the registers at other values.
-    z3::expr with(const States &states, const z3::expr &term, int t) const;
+    z3::expr with(const States &states, const z3::expr &term, int t,
+                  const std::string &moment) const;
 
   public:
     // With a cone, nothing outside is constrained, and only goals inside can be used. With
@@ -125,6 +130,11 @@ class Encoder {
     z3::expr start(const std::string &name) const;
     // The variable for an input or a register at a sample.
     z3::expr value(const std::string &name, int t) const;
+    // The same for an entry of Model::outsideReads.
+    z3::expr unknown(std::size_t read, int t, const std::string &moment = {}) const;
+    // A disable iff also counts before the sample, during each pulse, and after the edge there.
+    // The names of these moments.
+    std::vector<std::string> otherMoments(int t) const;
     void initialize(z3::solver &solver) const;
     // Sample 0 may have any state in which a visible reset has already acted. A design with a
     // large memory has no such state.
@@ -147,6 +157,8 @@ class Encoder {
     z3::expr isBalanced(bool expected) const;
     // No sample or pulse from start through end cancels the attempt.
     z3::expr active(const Property &property, int start, int end, bool always = false) const;
+    // A term about sample t also holds at all other moments at which this condition counts there.
+    z3::expr throughout(const Calm &calm, int t, const z3::expr &term) const;
     // The order of the changes between two samples can matter for the condition.
     bool canFlicker(const Property &property) const;
     const std::set<std::string> &resetInputs() const { return pulsing; }

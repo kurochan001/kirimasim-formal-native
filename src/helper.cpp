@@ -120,8 +120,12 @@ class Builder {
         } else if (auto u = std::get_if<Unary>(&expr.value); u && u->op == Unary::Past) {
             auto &earlier = shared().earlier;
             auto it = earlier.find(u->operand);
-            if (it == earlier.end())
+            if (it == earlier.end()) {
                 it = earlier.emplace(u->operand, remember(rewrite(u->operand), false)).first;
+                if (model.testsOfX.contains(u->operand))
+                    model.flagsOfX.insert(std::get<std::string>(
+                        model.expressions.at(it->second).value));
+            }
             result = it->second;
         } else if (auto since = std::get_if<Since>(&expr.value)) {
             // Before its first sample the condition is false because no attempt is that old.

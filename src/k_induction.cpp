@@ -23,6 +23,34 @@ Property stepOf(const Model &model, const Property &p) {
     return p;
 }
 
+// Which values of the variables can make a formula false, seen from the outside. A variable that
+// only appears positively needs a 0.
+class Signs {
+    std::set<std::pair<unsigned, bool>> seen;
+
+    void visit(const z3::expr &term, bool positive) {
+        if (!seen.emplace(term.id(), positive).second || !term.is_app()) return;
+        const auto kind = term.decl().decl_kind();
+        const bool same = kind == Z3_OP_AND || kind == Z3_OP_OR;
+        for (unsigned i = 0; i < term.num_args(); ++i) {
+            const bool flips = kind == Z3_OP_NOT || (kind == Z3_OP_IMPLIES && i == 0);
+            const bool branch = kind == Z3_OP_ITE && i > 0 && term.is_bool();
+            if (same || flips || branch || kind == Z3_OP_IMPLIES) {
+                visit(term.arg(i), positive != flips);
+            } else {
+                visit(term.arg(i), true);
+                visit(term.arg(i), false);
+            }
+        }
+    }
+
+  public:
+    explicit Signs(const z3::expr &formula) { visit(formula, true); }
+    bool has(const z3::expr &variable, bool positive) const {
+        return seen.contains({variable.id(), positive});
+    }
+};
+
 using Facts = std::vector<const Property *>;
 // Positions in the list of targets.
 using Chosen = std::set<std::size_t>;
@@ -39,12 +67,68 @@ class Step {
     // The step starts in an arbitrary state. Checks that read earlier samples need that
     // many legal predecessors before their K successful observations.
     const int first, end;
+    // The comparisons that an X can reach. The second list has those that only properties read.
+    std::vector<std::size_t> comparisons, harmless;
+
+    // A target that holds on every legal path holds for each result of a comparison with X. The
+    // state at a sample does not depend on the results there, so the same path with another
+    // result is legal as well unless an assumption reads it. Without this the step could always
+    // choose the result that makes its assumptions true.
+    z3::expr holdsForAll(const Encoder &encoder, const Property &target, int t) const {
+        auto &ctx = encoder.context();
+        const auto holds = !encoder.goal(target, t);
+        if (comparisons.empty()) return holds;
+        std::set<unsigned> open;
+        auto vary = [&](std::size_t read, int i) {
+            open.insert(encoder.unknown(read, i).id());
+            for (const auto &moment : encoder.otherMoments(i))
+                open.insert(encoder.unknown(read, i, moment).id());
+        };
+        for (auto read : comparisons)
+            vary(read, t);
+        for (auto read : harmless)
+            for (int i = 0; i < t; ++i)
+                vary(read, i);
+        z3::expr_vector results(ctx);
+        for (const auto &term : constantsOf(holds))
+            if (open.contains(term.id())) results.push_back(term);
+        if (results.empty()) return holds;
+        auto rule = holds;
+        for (int i = 0; i <= t; ++i)
+            rule = rule || !formula(ctx, [&](auto &s) { encoder.assume(s, i); });
+        const Signs signs(rule);
+        // A result with one sign gets the value that can do harm. The others get the same value
+        // except for at most one of them, which covers every choice for up to three.
+        std::vector<unsigned> mixed;
+        for (unsigned i = 0; i < results.size(); ++i)
+            if (signs.has(results[static_cast<int>(i)], false) &&
+                signs.has(results[static_cast<int>(i)], true))
+                mixed.push_back(i);
+        auto all = holds;
+        auto add = [&](bool most, std::optional<unsigned> except) {
+            z3::expr_vector values(ctx);
+            for (unsigned i = 0; i < results.size(); ++i) {
+                const auto &term = results[static_cast<int>(i)];
+                const bool both = std::ranges::contains(mixed, i);
+                values.push_back(ctx.bool_val(both ? most != (except == i)
+                                                   : signs.has(term, false)));
+            }
+            auto one = rule;
+            all = all && one.substitute(results, values);
+        };
+        for (bool most : {false, true}) {
+            add(most, std::nullopt);
+            for (auto i : mixed)
+                add(most, i);
+        }
+        return all;
+    }
 
     z3::expr path(const Encoder &encoder, const Chosen &assumed) const {
         auto result = encoder.goal(goal, end);
         for (int t = first; t < end; ++t)
             for (auto i : assumed)
-                result = result && !encoder.goal(*targets[i], t);
+                result = result && holdsForAll(encoder, *targets[i], t);
         return result;
     }
 
@@ -104,7 +188,14 @@ class Step {
     Step(const Model &model, const KPlan &plan, const Property &goal, const Facts &targets,
          const Cone &own, int k, const Budget &budget)
         : model(model), goal(goal), targets(targets), own(own), budget(budget),
-          first(plan.history), end(first + k) {}
+          first(plan.history), end(first + k) {
+        const auto needed = model.needed({}, true);
+        for (std::size_t i = 0; i < model.outsideReads.size(); ++i) {
+            if (model.outsideReads[i].comparison.empty()) continue;
+            comparisons.push_back(i);
+            if (!needed[model.outsideReads[i].value]) harmless.push_back(i);
+        }
+    }
 
     // First assume the targets that depend on nothing outside the cone of the goal.
     Obligation check(Chosen assumed) const {

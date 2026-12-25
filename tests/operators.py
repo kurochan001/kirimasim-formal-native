@@ -329,10 +329,10 @@ def proofs(exe):
 
 
 def rejected(exe):
-    def fails(body, message, prove=None):
+    def fails(body, message, candidate=None):
         test(exe, "module m(input logic clk, input logic [3:0] a, b); logic [3:0] y; "
                   f"{body} p: assert property (@(posedge clk) a == a); endmodule", 2,
-             message=message, prove=prove)
+             message=message, candidate=candidate)
 
     fails("assign y = a / b;", "expected a constant divisor other than 0")
     fails("assign y = a % (b - b);", "expected a constant divisor other than 0")

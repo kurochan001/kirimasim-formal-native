@@ -67,7 +67,7 @@ z3::expr Encoder::keeps(ExprId id, int t, bool atEdge) const {
         result = (keeps(m->condition, t, atEdge) &&
                   z3::ite(truth(eval(m->condition, t)), yes, no)) ||
                  (yes && no && eval(m->yes, t) == eval(m->no, t));
-    } else if (std::holds_alternative<Access>(expr)) {
+    } else if (std::holds_alternative<Access>(expr) || std::holds_alternative<Unknown>(expr)) {
         result = ctx.bool_val(false);
     } else {
         eachOperand(model.expressions.at(id), [&](ExprId operand) {
@@ -92,12 +92,14 @@ z3::expr Encoder::steady(const Property &property, int start, int end) const {
 // levels at once, each moment has values for all inputs.
 z3::expr Encoder::canceledByPulse(const z3::expr &condition, int t) const {
     auto result = ctx.bool_val(false);
-    auto change = [&](z3::expr term, const std::vector<std::pair<z3::expr, z3::expr>> &values) {
+    auto change = [&](z3::expr term, const std::vector<std::pair<z3::expr, z3::expr>> &values,
+                      const std::string &moment) {
         z3::expr_vector from(ctx), to(ctx);
         for (const auto &[signal, other] : values) {
             from.push_back(signal);
             to.push_back(other);
         }
+        if (!moment.empty()) atMoment(moment, t, from, to);
         return term.substitute(from, to);
     };
     if (hasFunctions) {
@@ -109,18 +111,20 @@ z3::expr Encoder::canceledByPulse(const z3::expr &condition, int t) const {
                 values.emplace_back(now, now != changes);
                 any = any || changes;
             }
-            result = result || (any && change(condition, values));
+            result = result ||
+                     (any && change(condition, values, "moment" + std::to_string(moment)));
         }
         return result;
     }
     for (const auto &name : resetInputs()) {
         const auto now = value(name, t);
-        const auto after = change(condition, {{now, !now}});
-        if (z3::eq(after, condition)) continue;
+        if (z3::eq(change(condition, {{now, !now}}, {}), condition)) continue;
+        const auto after = change(condition, {{now, !now}}, "after!" + name);
         std::vector<std::pair<z3::expr, z3::expr>> values{{now, !now}};
         for (const auto &[other, type] : model.inputs)
             if (t && other != name) values.emplace_back(value(other, t), value(other, t - 1));
-        result = result || (pulse(name, t) && after && change(condition, values));
+        result = result ||
+                 (pulse(name, t) && after && change(condition, values, "before!" + name));
     }
     return result;
 }

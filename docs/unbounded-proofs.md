@@ -174,6 +174,37 @@ The result is `INVARIANT_FOUND`. `helpers` in the report lists the added registe
 - A register for each sample is a cost. `##[1:200]` in an assumption adds 200 of them, `##[1:$]` or `until` only a few.
 - The first bounded search and every reported failure use the design without the added registers, except with several clocks, both edges of one or a gated one. There [replaying](../README.md#view-and-replay-a-witness) a failure in the simulator confirms it independently.
 
+## Comparisons with X
+
+`===`, `!==` and `$isunknown` can tell an X from 0 and 1. For a register without a first value the checker therefore follows [whether it can still be X](faq.md#q35-what-does-the-checker-do-with-1bx). As long as it can, a comparison with it can have either result.
+
+```bash
+cat > "$work/full.sv" <<'SV'
+module full(input logic clk, rst);
+  logic [2:0] n;
+  always_ff @(posedge clk or posedge rst)
+    if (rst) n <= 0;
+    else if (n !== 7) n <= n + 1;
+  logic started = 0;
+  always_ff @(posedge clk) started <= 1;
+  first: assume property (@(posedge clk) started || rst);
+  stays: assert property (@(posedge clk) disable iff (rst) started && n == 7 |=> n == 7);
+  known: assert property (@(posedge clk) started |-> !$isunknown(n));
+endmodule
+SV
+"$exe" --k-induct stays full 1 "$work/full.sv" "$work/alone" || true
+"$exe" --k-induct stays --k-induct known full 1 "$work/full.sv" "$work/pair"
+"$exe" --find-invariant stays full "$work/full.sv" "$work/full"
+```
+
+The first command gives `STEP_SAT`, although `first` makes the run start with a reset. The step can start in a state in which `n` can still be X, and `frames` shows this as `"$isunknown(n)": 1`. The design never reaches such a state. The assertion `known` says so, and with it K = 1 gives `ALL_UNSAT`.
+
+`--find-invariant` finds such facts on its own. Here it reports `!$isunknown(n) || !started`. You can read this clause as an assertion, just like the others.
+
+- The usual supporting assertion is `!$isunknown(q)`, after the reset at the start. In many designs it holds only from the second sample on, so put a register such as `started` in front.
+- Without a reset or an assignment of a known value a register can stay X. Then `known` fails already in the bounded check of the base.
+- `--induct` does not know which registers can be X and still rejects these comparisons.
+
 ## 5. Confirm the result with another solver
 
 `--find-invariant` writes the queries of its three checks to SMT-LIB 2 files. If another solver such as [Yices](https://yices.csl.sri.com/) also answers `unsat`, the result is not an error of Z3.
@@ -200,6 +231,7 @@ This confirms the solver only. It does not check the translation from SystemVeri
 | `--find-invariant` gives `INCONCLUSIVE` with `total_timeout` | Wide registers or large memories need another fact | Reduce widths and depths with parameters. Assert simpler facts and repeat the option to check them together |
 | `INCONCLUSIVE` with `bound_exhausted` in `legal_paths` | It is undecided whether the assumptions allow a path without an end | [Q30](faq.md#q30-why-is-the-result-inconclusive-although-an-invariant-is-listed) |
 | `STEP_SAT` again and again | The step starts in unreachable states | Add an assertion that excludes the first state of the `frames` |
+| `STEP_SAT` with `"$isunknown(q)": 1` in the first state of the `frames` | The step starts where `q` can still be X | Add `!$isunknown(q)` as an [assertion](#comparisons-with-x), or give `q` a first value |
 | `INCONSISTENT` | The assumptions contradict the design at some sample | Find the assumption that breaks at sample `first_illegal` |
 | `invalid or unsupported: induction requires same-cycle assumptions` | `--induct` with an assumption that uses `\|=>` or `##N` | Use `--find-invariant` or `--k-induct`, or keep earlier values in a register of your own |
 | `invalid or unsupported: a proof cannot follow the inputs of this disable iff between samples` | An assumption over several samples or an assertion without an upper bound has an unusual `disable iff` | Compare each input with a constant, such as `rst` or `!ready` |
