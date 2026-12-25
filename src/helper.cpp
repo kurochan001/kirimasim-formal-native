@@ -28,8 +28,9 @@ class Builder {
     // The registers for the states of sequences by name.
     std::map<std::string, ExprId> states;
     std::set<std::string> visited;
-    // The property that the next helpers belong to.
+    // The property that the next helpers belong to, and the clock of the present attempt.
     const Property *owner = nullptr;
+    std::size_t clock = 0;
     std::vector<BitLevel> sources;
     // False if the sources cannot tell all pulses that make the disable condition true.
     bool knowsSources = true;
@@ -68,7 +69,7 @@ class Builder {
         }
     }
 
-    Shared &shared() { return clocks.at(owner->clock); }
+    Shared &shared() { return clocks.at(clock); }
 
     // True if the disable condition has not become true since the sample before. At the first
     // sample of an attempt it counts from the edge on.
@@ -93,18 +94,18 @@ class Builder {
         const auto quiet = attempt && !ticks.empty() ? calm(false) : std::nullopt;
         if (quiet) {
             // The condition also cancels attempts at samples without an edge of this clock.
-            const auto tick = ticks[owner->clock];
+            const auto tick = ticks[clock];
             const auto kept = both(negated(tick), both(self, *quiet));
             model.updates.push_back(
                 {name, add(true), add(Binary{Binary::Or, both(tick, value), kept}), 0});
         } else {
             model.updates.push_back(
-                {name, ticks.empty() ? add(true) : ticks[owner->clock], value, 0});
+                {name, ticks.empty() ? add(true) : ticks[clock], value, 0});
         }
         const auto resets = attempt ? sources : std::vector<BitLevel>{};
         if (!resets.empty()) model.resets.push_back({resets, {{name, add(true), zero, 0}}});
         model.helpers.push_back({name, owner->id, value, resets,
-                                 quiet ? owner->disable : std::nullopt, owner->clock,
+                                 quiet ? owner->disable : std::nullopt, clock,
                                  !attempt || knowsSources});
         return self;
     }
@@ -208,6 +209,7 @@ class Builder {
 
     void enter(const Property &p) {
         owner = &p;
+        clock = p.clock;
         sources.clear();
         calms.clear();
         knowsSources = true;
@@ -217,6 +219,7 @@ class Builder {
 
     // The checks of an open attempt count from the sample at which its sequence matches.
     void close(Property &p) {
+        clock = p.clock;
         if (p.open) {
             const int first = p.lhs.empty() ? 0 : p.lhs.front().offset;
             for (auto &test : p.lhs)
@@ -246,7 +249,7 @@ class Builder {
         return now;
     }
 
-    ExprId atEdge(ExprId id) { return ticks.empty() ? id : both(ticks[owner->clock], id); }
+    ExprId atEdge(ExprId id) { return ticks.empty() ? id : both(ticks[clock], id); }
 
     // True at each sample at which no attempt fails a check.
     ExprId holdsNow(const Property &p, ExprId always) {
@@ -290,6 +293,7 @@ class Builder {
             std::optional<ExprId> all;
             for (auto attempt : p.attempts()) {
                 const bool cover = p.kind == Property::Cover;
+                clock = attempt->clock;
                 const auto one = cover ? hitNow(*attempt, always) : holdsNow(*attempt, always);
                 all = !all ? one : cover ? add(Binary{Binary::Or, *all, one}) : both(*all, one);
             }
@@ -308,7 +312,12 @@ void separateClocks(Model &model) {
     const bool several = model.hasSeveralClocks();
     std::vector<ExprId> ticks;
     for (const auto &clock : model.clocks) {
-        if (clock.gate) {
+        if (!clock.sources.empty()) {
+            auto any = ticks.at(clock.sources.front());
+            for (auto source : clock.sources | std::views::drop(1))
+                any = model.add(bit, Binary{Binary::Or, any, ticks.at(source)});
+            ticks.push_back(any);
+        } else if (clock.gate) {
             const auto [input, enable] = *clock.gate;
             ticks.push_back(several ? model.add(bit, Binary{Binary::And, ticks[input], enable})
                                     : enable);
@@ -335,10 +344,10 @@ void separateClocks(Model &model) {
     // Nothing happens at a sample without an edge. This assumption has no label.
     auto some = ticks.front();
     for (std::size_t i = 1; i < ticks.size(); ++i)
-        if (!model.clocks[i].gate) some = model.add(bit, Binary{Binary::Or, some, ticks[i]});
+        if (model.clocks[i].isInput()) some = model.add(bit, Binary{Binary::Or, some, ticks[i]});
     model.properties.push_back({Property::Assume, "", {}, {{0, some}}});
     // The two edges of a clock follow each other in turn. Its level at the start is open.
-    for (std::size_t i = 0; i + 1 < ticks.size() && !model.clocks[i + 1].gate; ++i) {
+    for (std::size_t i = 0; i + 1 < ticks.size() && model.clocks[i + 1].isInput(); ++i) {
         if (model.clocks[i].other != i + 1) continue;
         const auto &name = model.clocks[i].name;
         const auto rises = ticks[i], falls = ticks[i + 1];

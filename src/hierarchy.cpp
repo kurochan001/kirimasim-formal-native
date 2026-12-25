@@ -118,7 +118,33 @@ std::optional<std::size_t> Hierarchy::clockOf(const Expression &expr) const {
 }
 
 std::optional<std::size_t> Hierarchy::edgeOf(std::size_t clock, bool rising) const {
-    return clocks[clock].rising == rising ? clock : clocks[clock].other;
+    for (std::size_t i = 0; i < clocks.size(); ++i)
+        if (bits[i] == bits[clock] && clocks[i].rising == rising) return i;
+    return std::nullopt;
+}
+
+std::vector<std::size_t> Hierarchy::variantsOf(std::size_t clock) const {
+    std::vector<std::size_t> result;
+    for (std::size_t i = 0; i < clocks.size(); ++i)
+        if (bits[i] == bits[clock] && clocks[i].rising == clocks[clock].rising) result.push_back(i);
+    return result;
+}
+
+std::set<std::size_t> Hierarchy::modesOf(std::size_t clock) const {
+    if (auto it = gates.find(clock); it != gates.end()) return it->second.modes;
+    const auto all = std::views::iota(std::size_t{0}, modeCount);
+    return {all.begin(), all.end()};
+}
+
+bool Hierarchy::isNever(std::size_t clock) const {
+    const auto it = gates.find(clock);
+    return it != gates.end() && it->second.never;
+}
+
+std::optional<std::size_t> Hierarchy::inMode(std::size_t clock, std::size_t mode) const {
+    for (auto one : variantsOf(clock))
+        if (modesOf(one).contains(mode)) return one;
+    return std::nullopt;
 }
 
 bool Hierarchy::isClock(const Symbol &symbol) const {
@@ -143,8 +169,8 @@ std::size_t Hierarchy::inputOf(std::size_t clock) const {
 }
 
 std::size_t Hierarchy::baseOf(std::size_t clock) const {
-    for (auto it = gates.find(clock); it != gates.end() && !it->second.state;
-         it = gates.find(clock))
+    for (auto it = gates.find(clock);
+         it != gates.end() && !it->second.state && !it->second.never; it = gates.find(clock))
         clock = it->second.source;
     return clock;
 }
@@ -168,45 +194,105 @@ bool Hierarchy::hasStates() const {
 }
 
 bool Hierarchy::hasValue(std::size_t clock) const {
+    return std::ranges::all_of(variantsOf(clock), [&](auto one) { return chainHasValue(one); });
+}
+
+bool Hierarchy::chainHasValue(std::size_t clock) const {
     const auto it = gates.find(clock);
     return it != gates.end() && (it->second.state || (it->second.enables.empty() &&
                                                       hasValue(it->second.source)));
 }
 
+static bool isBit(const Expression &e) { return widthOf(*e.type) == 1; }
+
+// Tells the value of one bit of an expression if something decides it.
+using Known = std::function<std::optional<bool>(const Expression &, std::uint64_t)>;
+
+// The first bit that a selection with one index takes from the value, if the index is known.
+static std::optional<std::uint64_t> placeOf(const ElementSelectExpression &e,
+                                            const Known &known) {
+    const auto &type = *e.value().type;
+    const auto width = widthOf(*e.selector().type);
+    if (!type.isIntegral() || !e.selector().type->isIntegral() || width > 32) return std::nullopt;
+    slang::SVInt index(static_cast<slang::bitwidth_t>(width), 0, e.selector().type->isSigned());
+    for (std::uint64_t i = 0; i < width; ++i) {
+        const auto bit = known(e.selector(), i);
+        if (!bit) return std::nullopt;
+        const auto at = static_cast<std::int32_t>(i);
+        index.set(at, at, slang::SVInt(1, *bit, false));
+    }
+    const auto value = index.as<std::int32_t>();
+    const auto range = type.getFixedRange();
+    if (!value || !range.containsPoint(*value)) return std::nullopt;
+    return static_cast<std::uint64_t>(range.translateIndex(*value)) * widthOf(*e.type);
+}
+
+// Whether an expression of any width is not 0.
+static std::optional<bool> truthOf(const Expression &expr, const Known &known) {
+    bool decided = true;
+    for (std::uint64_t place = 0; place < widthOf(*expr.type); ++place) {
+        const auto bit = known(expr, place);
+        if (bit.value_or(false)) return true;
+        decided = decided && bit;
+    }
+    return decided ? std::optional(false) : std::nullopt;
+}
+
 // The bits that all have to have a certain value so that one bit of an expression has it.
-static void split(const Term &whole, std::vector<Term> &terms) {
+// Return false if it never has.
+static bool split(const Term &whole, std::vector<Term> &terms, const Known &known) {
     const auto [expr, place, value] = whole;
-    auto isBit = [](const Expression &e) { return e.type->getBitWidth() == 1; };
+    if (const auto decided = known(*expr, place)) return *decided == value;
     // The bits above the operand are 0 or copies of its sign.
     if (auto c = expr->as_if<ConversionExpression>();
         c && expr->type->isIntegral() && c->operand().type->isIntegral() &&
         place < widthOf(*c->operand().type))
-        return split({&c->operand(), place, value}, terms);
+        return split({&c->operand(), place, value}, terms, known);
     if (auto parts = expr->as_if<ConcatenationExpression>(); parts && expr->type->isIntegral()) {
         auto at = place;
         for (auto part : parts->operands() | std::views::reverse) {
             const auto width = widthOf(*part->type);
-            if (at < width) return split({part, at, value}, terms);
+            if (at < width) return split({part, at, value}, terms, known);
             at -= width;
         }
     }
     if (auto copies = expr->as_if<ReplicationExpression>(); copies && expr->type->isIntegral())
-        return split({&copies->concat(), place % widthOf(*copies->concat().type), value}, terms);
+        return split({&copies->concat(), place % widthOf(*copies->concat().type), value}, terms,
+                     known);
     if (auto u = expr->as_if<UnaryExpression>();
         u && (u->op == UnaryOperator::BitwiseNot ||
               (u->op == UnaryOperator::LogicalNot && isBit(u->operand()))))
-        return split({&u->operand(), place, !value}, terms);
+        return split({&u->operand(), place, !value}, terms, known);
+    if (auto element = expr->as_if<ElementSelectExpression>())
+        if (const auto first = placeOf(*element, known); first && place < widthOf(*expr->type))
+            return split({&element->value(), *first + place, value}, terms, known);
+    if (auto c = expr->as_if<ConditionalExpression>();
+        c && c->conditions.size() == 1 && !c->conditions[0].pattern)
+        if (const auto taken = truthOf(*c->conditions[0].expr, known))
+            return split({*taken ? &c->left() : &c->right(), place, value}, terms, known);
     if (auto b = expr->as_if<BinaryExpression>()) {
         const bool single = isBit(b->left()) && isBit(b->right());
-        if (value ? b->op == BinaryOperator::BinaryAnd ||
-                        (b->op == BinaryOperator::LogicalAnd && single)
-                  : b->op == BinaryOperator::BinaryOr ||
-                        (b->op == BinaryOperator::LogicalOr && single)) {
-            split({&b->left(), place, value}, terms);
-            return split({&b->right(), place, value}, terms);
-        }
+        const bool both = b->op == BinaryOperator::BinaryAnd ||
+                          (b->op == BinaryOperator::LogicalAnd && single);
+        const bool any = b->op == BinaryOperator::BinaryOr ||
+                         (b->op == BinaryOperator::LogicalOr && single);
+        if (value ? both : any)
+            return split({&b->left(), place, value}, terms, known) &&
+                   split({&b->right(), place, value}, terms, known);
+        const bool differs = b->op == BinaryOperator::BinaryXor ||
+                             (b->op == BinaryOperator::Inequality && single);
+        const bool equals = b->op == BinaryOperator::BinaryXnor ||
+                            (b->op == BinaryOperator::Equality && single);
+        // Without the value of one side everything depends on the other.
+        for (const auto &[one, other] : {std::pair{&b->left(), &b->right()},
+                                         std::pair{&b->right(), &b->left()}})
+            if (const auto side = both || any || differs || equals ? known(*one, place)
+                                                                   : std::nullopt)
+                return split({other, place, value != ((differs && *side) || (equals && !*side))},
+                             terms, known);
     }
     terms.push_back(whole);
+    return true;
 }
 
 std::optional<Latch> latchOf(const ProceduralBlockSymbol &block) {
@@ -223,7 +309,7 @@ std::optional<Latch> latchOf(const ProceduralBlockSymbol &block) {
     const auto &condition = *branch->conditions[0].expr;
     if (widthOf(*condition.type) != 1) return std::nullopt;
     std::vector<Term> terms;
-    split({&condition, 0, true}, terms);
+    split({&condition, 0, true}, terms, [](auto &, auto) { return std::nullopt; });
     const auto signal =
         terms.size() == 1 ? bitOf(*terms[0].expr, terms[0].place, block) : std::nullopt;
     if (!signal) return std::nullopt;
@@ -277,6 +363,13 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     std::map<const Symbol *, std::vector<Source>> sources = {};
     std::map<const InstanceBodySymbol *, string> ports = {};
     mutable std::map<Bit, Bit> origins = {};
+    // The values of some inputs, and what follows from them for other bits.
+    struct Choice {
+        std::map<Bit, bool> values = {};
+        mutable std::map<Bit, std::optional<bool>> known = {};
+    };
+    // Constants have their value without any choice.
+    const Choice constants = {};
 
     Events(const Symbol &top, const std::set<const Symbol *> &inputs,
            const std::map<string, const InterfacePortSymbol *> &interfaces)
@@ -443,15 +536,155 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
             return bit.place - one.first < one.width;
         });
     }
-    // The bits that all have to have a certain value so that this one has it. Nothing unless
-    // the bit has one driver, which has to be an expression or a port.
-    std::vector<Term> termsOf(const Bit &bit, bool value) const {
-        std::vector<Term> terms;
-        if (driversOf(bit) != 1) return terms;
+    // The value of a bit if constants and the choice decide it.
+    std::optional<bool> valueOf(const Bit &bit, const Choice &choice) const {
+        if (auto it = choice.values.find(bit); it != choice.values.end()) return it->second;
+        // Wires that form a loop have no value here.
+        if (const auto [it, isNew] = choice.known.try_emplace(bit); !isNew) return it->second;
+        std::optional<bool> result;
+        if (driversOf(bit) == 1)
+            for (const auto &one : sources.at(bit.symbol)) {
+                const auto place = bit.place - one.first;
+                if (place >= one.width) continue;
+                if (one.value)
+                    result = valueOf(*one.value, place + one.from, choice);
+                else if (one.port && place + one.from < widthOf(*one.port))
+                    result = valueOf(Bit{one.port, place + one.from}, choice);
+            }
+        choice.known.at(bit) = result;
+        return result;
+    }
+    std::optional<bool> valueOf(const Expression &expr, std::uint64_t place,
+                                const Choice &choice) const {
+        const Known known = [&](const Expression &e, std::uint64_t at) {
+            return valueOf(e, at, choice);
+        };
+        const auto width = frontend::widthOf(*expr.type);
+        if (!expr.type->isIntegral() || place >= width) return std::nullopt;
+        if (const auto root = rootOf(expr);
+            root && (root->kind == SymbolKind::Net || root->kind == SymbolKind::Variable)) {
+            if (const auto bit = bitOf(expr, place, top)) return valueOf(*bit, choice);
+        }
+        if (auto element = expr.as_if<ElementSelectExpression>()) {
+            const auto first = placeOf(*element, known);
+            return first ? known(element->value(), *first + place) : std::nullopt;
+        }
+        // One operand can decide the result of these while the others have no value.
+        if (auto c = expr.as_if<ConversionExpression>();
+            c && c->operand().type->isIntegral() &&
+            place < frontend::widthOf(*c->operand().type))
+            return known(c->operand(), place);
+        if (auto parts = expr.as_if<ConcatenationExpression>()) {
+            for (auto part : parts->operands() | std::views::reverse) {
+                const auto size = frontend::widthOf(*part->type);
+                if (place < size) return known(*part, place);
+                place -= size;
+            }
+        }
+        if (auto copies = expr.as_if<ReplicationExpression>())
+            return known(copies->concat(), place % frontend::widthOf(*copies->concat().type));
+        if (auto c = expr.as_if<ConditionalExpression>();
+            c && c->conditions.size() == 1 && !c->conditions[0].pattern) {
+            if (const auto taken = truthOf(*c->conditions[0].expr, known))
+                return known(*taken ? c->left() : c->right(), place);
+            const auto left = known(c->left(), place), right = known(c->right(), place);
+            return left == right ? left : std::nullopt;
+        }
+        if (auto u = expr.as_if<UnaryExpression>()) {
+            const bool bitwise = u->op == UnaryOperator::BitwiseNot;
+            if (bitwise || (u->op == UnaryOperator::LogicalNot && !place)) {
+                const auto value = bitwise ? known(u->operand(), place)
+                                           : truthOf(u->operand(), known);
+                return value ? std::optional(!*value) : std::nullopt;
+            }
+        }
+        if (auto b = expr.as_if<BinaryExpression>()) {
+            const bool logical = b->op == BinaryOperator::LogicalAnd ||
+                                 b->op == BinaryOperator::LogicalOr;
+            if (b->op == BinaryOperator::BinaryAnd || b->op == BinaryOperator::BinaryOr ||
+                (logical && !place)) {
+                const bool one = b->op == BinaryOperator::BinaryOr ||
+                                 b->op == BinaryOperator::LogicalOr;
+                const auto left = logical ? truthOf(b->left(), known) : known(b->left(), place);
+                const auto right = logical ? truthOf(b->right(), known)
+                                           : known(b->right(), place);
+                if (left == one || right == one) return one;
+                return left && right ? std::optional(!one) : std::nullopt;
+            }
+            if (b->op == BinaryOperator::BinaryXor || b->op == BinaryOperator::BinaryXnor) {
+                const auto left = known(b->left(), place), right = known(b->right(), place);
+                if (!left || !right) return std::nullopt;
+                return (*left != *right) == (b->op == BinaryOperator::BinaryXor);
+            }
+        }
+        return evaluated(expr, place, choice);
+    }
+    // For everything else slang computes the value, but only from signals that all have one. With
+    // an X in an operand a comparison such as === would give a wrong result.
+    std::optional<bool> evaluated(const Expression &expr, std::uint64_t place,
+                                  const Choice &choice) const {
+        bool decided = true;
+        std::map<const ValueSymbol *, slang::SVInt> values;
+        // A selection needs no other bits of the signal.
+        auto use = [&](auto &self, const auto &e) {
+            if (!decided) return;
+            const auto first = bitOf(e, 0, top);
+            const auto width = frontend::widthOf(*e.type);
+            if (!first) return self.visitDefault(e);
+            const auto kind = first->symbol->kind;
+            if (kind == SymbolKind::Parameter || kind == SymbolKind::EnumValue) return;
+            // slang looks for the symbol that the expression names.
+            const Expression *root = &e;
+            while (!root->as_if<ValueExpressionBase>())
+                if (auto element = root->as_if<ElementSelectExpression>()) root = &element->value();
+                else if (auto part = root->as_if<RangeSelectExpression>()) root = &part->value();
+                else root = &root->as<MemberAccessExpression>().value();
+            const auto variable = root->as<ValueExpressionBase>().symbol.as_if<ValueSymbol>();
+            decided = root->kind == ExpressionKind::NamedValue && variable &&
+                      variable->getType().isIntegral() && width <= 64;
+            if (!decided) return;
+            const auto size = static_cast<slang::bitwidth_t>(widthOf(*variable));
+            auto &value = values.try_emplace(variable, slang::SVInt::createFillX(
+                                                           size, variable->getType().isSigned()))
+                              .first->second;
+            for (auto place = first->place; decided && place < first->place + width; ++place) {
+                const auto bit = valueOf(Bit{first->symbol, place}, choice);
+                const auto at = static_cast<std::int32_t>(place);
+                decided = bit.has_value();
+                if (bit) value.set(at, at, slang::SVInt(1, *bit, false));
+            }
+        };
+        expr.visit(makeVisitor(
+            [&](auto &self, const NamedValueExpression &e) { use(self, e); },
+            [&](auto &, const HierarchicalValueExpression &) { decided = false; },
+            [&](auto &self, const ElementSelectExpression &e) { use(self, e); },
+            [&](auto &self, const RangeSelectExpression &e) { use(self, e); },
+            [&](auto &self, const MemberAccessExpression &e) { use(self, e); }));
+        if (!decided) return std::nullopt;
+        EvalContext context(top);
+        for (const auto &[variable, value] : values)
+            context.createLocal(variable, value);
+        const auto value = expr.eval(context);
+        if (!value.isInteger() || value.hasUnknown()) return std::nullopt;
+        return static_cast<bool>(value.integer()[static_cast<std::int32_t>(place)]);
+    }
+
+    // The bits that all have to have a certain value so that this one has it. Without any it
+    // always does. Nothing if it never does, or unless the bit has one driver, which has to be
+    // an expression.
+    std::optional<std::vector<Term>> termsOf(const Bit &bit, bool value,
+                                             const Choice &choice) const {
+        if (driversOf(bit) != 1) return std::nullopt;
+        const Known known = [&](const Expression &e, std::uint64_t place) {
+            return valueOf(e, place, choice);
+        };
         for (const auto &one : sources.at(bit.symbol))
-            if (bit.place - one.first < one.width && one.value)
-                split({one.value, bit.place - one.first + one.from, value}, terms);
-        return terms;
+            if (bit.place - one.first < one.width && one.value) {
+                std::vector<Term> terms;
+                const Term whole{one.value, bit.place - one.first + one.from, value};
+                return split(whole, terms, known) ? std::optional(terms) : std::nullopt;
+            }
+        return std::nullopt;
     }
     // The bit that a port or a wire passes on, such as that of the parent for an input.
     std::optional<Bit> before(const Bit &bit) const {
@@ -461,9 +694,47 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
                 return place + one.from < widthOf(*one.port)
                            ? std::optional(Bit{one.port, place + one.from})
                            : std::nullopt;
-        const auto terms = termsOf(bit, true);
-        return terms.size() == 1 && terms[0].value ? bitOf(*terms[0].expr, terms[0].place, top)
-                                                   : std::nullopt;
+        const auto terms = termsOf(bit, true, constants);
+        if (!terms || terms->size() != 1 || !terms->front().value) return std::nullopt;
+        return bitOf(*terms->front().expr, terms->front().place, top);
+    }
+    // The bits of the inputs in "stable" that the logic in front of a clock reads.
+    void selects(const Bit &bit, const std::set<const Symbol *> &stable, std::set<Bit> &seen,
+                 std::set<Bit> &found) const {
+        if (stable.contains(bit.symbol)) found.insert(bit);
+        if (!seen.insert(bit).second) return;
+        if (const auto writer = writerOf(bit)) {
+            for (const auto &event : controls[*writer].events)
+                selects(event.signal, stable, seen, found);
+            return;
+        }
+        const auto it = sources.find(bit.symbol);
+        if (it == sources.end()) return;
+        auto all = [&](const Expression &e, const Bit &first, std::uint64_t width) {
+            if (e.type->isIntegral())
+                for (std::uint64_t i = 0; i < width; ++i)
+                    selects({first.symbol, first.place + i}, stable, seen, found);
+        };
+        // Follow the whole signal if an index is not constant.
+        auto part = [&](auto &self, const auto &e) {
+            const auto first = bitOf(e, 0, top);
+            if (first && ValueSymbol::isKind(first->symbol->kind))
+                all(e, *first, frontend::widthOf(*e.type));
+            else
+                self.visitDefault(e);
+        };
+        for (const auto &one : it->second) {
+            const auto place = bit.place - one.first;
+            if (place >= one.width) continue;
+            if (one.port) selects({one.port, place + one.from}, stable, seen, found);
+            if (one.value)
+                one.value->visit(makeVisitor(
+                    [&](auto &self, const NamedValueExpression &e) { part(self, e); },
+                    [&](auto &self, const HierarchicalValueExpression &e) { part(self, e); },
+                    [&](auto &self, const ElementSelectExpression &e) { part(self, e); },
+                    [&](auto &self, const RangeSelectExpression &e) { part(self, e); },
+                    [&](auto &self, const MemberAccessExpression &e) { part(self, e); }));
+        }
     }
     const Bit &outermost(const Bit &bit) const {
         if (auto it = origins.find(bit); it != origins.end()) return it->second;
@@ -562,21 +833,36 @@ string nameOf(const Bit &bit, const Events &events) {
     return name;
 }
 
-// The inputs that are clocks and the gated clocks that logic makes from them.
+// The inputs that are clocks and the gated clocks that logic makes from them. If inputs select
+// between clocks, each choice of their values gives a tree of its own. The trees share the
+// entries that are equal.
 struct ClockTree {
     struct Input {
         Bit bit;
         string name;
         bool rises = false, falls = false;
     };
+    // An edge of an input, or else that of an entry of "gated".
+    struct Edge {
+        Bit bit;
+        bool rising;
+        std::optional<std::size_t> gate = std::nullopt;
+        bool operator==(const Edge &) const = default;
+    };
     struct Gated {
-        Bit bit, source;
-        // The edges of the gated clock and of its source.
-        bool rising, sourceRises;
+        Bit bit;
+        bool rising;
+        Edge source;
         std::vector<Term> enables;
         const Expression *logic;
         // Whether a register makes it instead of logic.
         bool isState = false;
+        // The registers between the input and this clock.
+        int steps = 0;
+        // The choices in which it has this source.
+        std::set<std::size_t> choices = {};
+        // Whether the source keeps its level, so that this clock never has an edge.
+        bool never = false;
     };
     const Events &events;
     const std::set<const Symbol *> &inputs;
@@ -584,6 +870,8 @@ struct ClockTree {
     std::vector<Gated> gated = {};
     // The registers between the present clock and the one that a process names.
     std::set<Bit> open = {};
+    Events::Choice choice = {};
+    std::size_t number = 0;
 
     std::optional<Bit> bitOf(const Term &term) const {
         return frontend::bitOf(*term.expr, term.place, events.top);
@@ -595,12 +883,25 @@ struct ClockTree {
         if (!from) return false;
         const auto &bit = events.outermost(*from);
         if (inputs.contains(bit.symbol) || events.writerOf(bit)) return true;
-        return seen.insert(bit).second &&
-               std::ranges::any_of(events.termsOf(bit, term.value),
-                                   [&](const Term &next) { return follows(next, seen); });
+        if (!seen.insert(bit).second) return false;
+        const auto terms = events.termsOf(bit, term.value, choice);
+        return terms && std::ranges::any_of(*terms, [&](const Term &next) {
+            return follows(next, seen);
+        });
     }
 
-    void add(const Bit &signal, bool rising) {
+    // Whether something in the expression can have the edges of an input.
+    bool reads(const Term &term) const {
+        bool result = false;
+        term.expr->visit(makeVisitor([&](auto &, const ValueExpressionBase &e) {
+            std::set<Bit> seen;
+            result = result || follows({&e, 0, true}, seen);
+        }));
+        return result;
+    }
+
+    // Nothing if the signal keeps its level for this choice.
+    std::optional<Edge> add(const Bit &signal, bool rising) {
         const auto bit = events.outermost(signal);
         const auto name = nameOf(bit, events);
         require(events.driversOf(bit) <= 1, "expected one driver of the clock " + name);
@@ -611,50 +912,99 @@ struct ClockTree {
             auto it = std::ranges::find(found, bit, &Input::bit);
             if (it == found.end()) it = found.insert(found.end(), {bit, name});
             (rising ? it->rises : it->falls) = true;
-            return;
+            return Edge{bit, rising};
         }
-        if (std::ranges::any_of(gated, [&](const Gated &one) {
-                return one.bit == bit && one.rising == rising;
-            }))
-            return;
         if (const auto writer = events.writerOf(bit)) return addState(bit, rising, *writer);
+        if (events.valueOf(bit, choice)) return std::nullopt;
         auto isClock = [&](const Term &term) {
             std::set<Bit> seen{bit};
             return follows(term, seen);
         };
         std::vector<Term> enables;
         std::vector<Term> clocks;
-        for (const auto &term : events.termsOf(bit, rising))
+        for (const auto &term : events.termsOf(bit, rising, choice).value_or(std::vector<Term>{}))
             (isClock(term) ? clocks : enables).push_back(term);
         // At its other edge the gate already takes the next enable.
-        require(!clocks.empty() || std::ranges::none_of(events.termsOf(bit, !rising), isClock),
+        const auto others = events.termsOf(bit, !rising, choice);
+        require(!clocks.empty() || !others || std::ranges::none_of(*others, isClock),
                 "only @(" + string(rising ? "negedge " : "posedge ") + name + ") is supported");
-        require(!clocks.empty(), "expected an input of the top module as a clock: " + name);
+        const auto stopped = clocks.empty() ? held(bit, rising) : std::nullopt;
+        const bool several = clocks.empty() && std::ranges::any_of(enables, [&](const Term &term) {
+            return reads(term);
+        });
+        require(!clocks.empty() || stopped,
+                noInput + name + (several ? "; --stable can hold inputs that select it" : ""));
         const auto logic = std::ranges::find_if(events.sources.at(bit.symbol), [&](auto &one) {
                                return bit.place - one.first < one.width;
                            })->value;
         Place place(logic->sourceRange);
-        require(clocks.size() == 1, needsLatch(name));
-        const auto source = *bitOf(clocks[0]);
-        add(source, clocks[0].value);
-        gated.push_back({bit, events.outermost(source), rising, clocks[0].value,
-                         std::move(enables), logic});
+        require(clocks.size() == 1 || stopped, needsLatch(name));
+        const auto source = stopped ? never(*bitOf(*stopped), stopped->value)
+                                    : add(*bitOf(clocks[0]), clocks[0].value);
+        if (!source) return std::nullopt;
+        return enter({bit, rising, *source, std::move(enables), logic});
+    }
+
+    // The input of a gate that is a clock for other choices, and for this one keeps the level at
+    // which the gate passes its enables on. These need a latch all the same.
+    std::optional<Term> held(const Bit &bit, bool rising) const {
+        std::optional<Term> result;
+        const auto terms = events.termsOf(bit, rising, events.constants);
+        for (const auto &term : terms.value_or(std::vector<Term>{})) {
+            const auto from = bitOf(term);
+            if (!from || events.valueOf(*from, choice) != term.value) continue;
+            std::set<Bit> seen, reached;
+            events.selects(*from, inputs, seen, reached);
+            if (std::ranges::all_of(reached, [&](const Bit &one) {
+                    return choice.values.contains(one);
+                }))
+                continue;
+            if (result) return std::nullopt;
+            result = term;
+        }
+        return result;
+    }
+
+    // A clock that keeps its level for this choice.
+    Edge never(const Bit &bit, bool rising) {
+        return enter({events.outermost(bit), rising, {Bit{nullptr}, true}, {}, nullptr});
     }
 
     // A register that is a clock changes at the edges of the process that assigns it.
-    void addState(const Bit &bit, bool rising, std::size_t writer) {
+    std::optional<Edge> addState(const Bit &bit, bool rising, std::size_t writer) {
         const auto &control = events.controls[writer];
         const auto name = nameOf(bit, events);
-        const auto source = events.clockOf(control);
-        require(source.has_value(), "expected a clock and one asynchronous reset");
+        const auto clock = events.clockOf(control);
+        require(clock.has_value(), "expected a clock and one asynchronous reset");
         require(open.insert(bit).second, "a clock cannot depend on itself: " + name);
         const auto event = std::ranges::find_if(control.events, [&](const auto &one) {
-            return events.outermost(one.signal) == *source;
+            return events.outermost(one.signal) == *clock;
         });
-        add(*source, event->rising);
+        auto source = add(*clock, event->rising);
         open.erase(bit);
-        gated.push_back({bit, *source, rising, event->rising, {}, nullptr, true});
+        // The register keeps its value, but its first value and its reset can still make edges.
+        if (!source) source = never(*clock, event->rising);
+        return enter({bit, rising, *source, {}, nullptr, true});
     }
+
+    Edge enter(Gated entry) {
+        if (entry.source.gate) {
+            entry.steps = gated[*entry.source.gate].steps;
+            entry.never = gated[*entry.source.gate].never;
+        } else {
+            entry.never = !entry.source.bit.symbol;
+        }
+        entry.steps += entry.isState;
+        auto it = std::ranges::find_if(gated, [&](const Gated &one) {
+            return one.bit == entry.bit && one.rising == entry.rising &&
+                   one.source == entry.source && one.enables == entry.enables;
+        });
+        if (it == gated.end()) it = gated.insert(gated.end(), std::move(entry));
+        it->choices.insert(number);
+        return {it->bit, it->rising, static_cast<std::size_t>(it - gated.begin())};
+    }
+
+    static inline const string noInput = "expected an input of the top module as a clock: ";
 };
 } // namespace
 
@@ -687,14 +1037,27 @@ void Hierarchy::findClock(const Scope &top) {
                 if (const auto &bit = events.outermost(event.signal);
                     common.contains(bit) && events.isRead(control, event.signal))
                     common.erase(bit);
+    for (const auto &name : held) {
+        const auto input = std::ranges::find_if(inputs, [&](auto symbol) {
+            return nameOf(*symbol, events) == name;
+        });
+        require(input != inputs.end(),
+                "--stable expects an input of the top module, not " + name);
+        require((*input)->as<ValueSymbol>().getType().isIntegral(),
+                "--stable cannot hold an unpacked array: " + name);
+        stable.insert(*input);
+    }
     ClockTree tree{events, inputs};
+    // The clocks of all processes and properties, with the place of the first one.
+    std::vector<std::tuple<Bit, bool, slang::SourceRange>> wanted;
     auto use = [&](const Bit &bit) {
         for (const auto &control : events.controls)
             for (const auto &event : control.events)
-                if (events.outermost(event.signal) == bit) {
-                    Place place(control.place);
-                    tree.add(bit, event.rising);
-                }
+                if (events.outermost(event.signal) == bit &&
+                    std::ranges::none_of(wanted, [&](const auto &one) {
+                        return std::get<Bit>(one) == bit && std::get<bool>(one) == event.rising;
+                    }))
+                    wanted.emplace_back(bit, event.rising, control.place);
     };
     if (auto it = named(); it != common.end()) {
         use(*it);
@@ -704,7 +1067,7 @@ void Hierarchy::findClock(const Scope &top) {
         const auto clk = std::ranges::find_if(
             inputs, [&](auto input) { return input->name == "clk" && !events.portOf(*input); });
         require(clk != inputs.end() && Events::widthOf(**clk) == 1, "missing input clk");
-        tree.add({*clk}, true);
+        wanted.emplace_back(Bit{*clk}, true, slang::SourceRange{});
     } else {
         require(common.empty(), "expected one input as the clock of all processes and properties");
         for (const auto &control : events.controls) {
@@ -717,13 +1080,49 @@ void Hierarchy::findClock(const Scope &top) {
             use(*bit);
         }
     }
-    auto add = [&](const Bit &bit, Clock clock) {
-        const auto [it, isFirst] = ticks.emplace(bit, clocks.size());
-        if (!isFirst) {
-            clock.other = it->second;
-            clocks[it->second].other = clocks.size();
+    std::set<Bit> seen, chosen;
+    if (!stable.empty())
+        for (const auto &[bit, rising, range] : wanted) {
+            Place place(range);
+            require(!stable.contains(bit.symbol),
+                    "--stable cannot hold the clock " + nameOf(bit, events));
+            events.selects(bit, stable, seen, chosen);
         }
+    selects.assign(chosen.begin(), chosen.end());
+    require(selects.size() <= 8, "at most 8 bits of the inputs of --stable can select clocks");
+    std::vector<bool> hasEdge(wanted.size());
+    const auto choices = std::size_t{1} << selects.size();
+    for (; tree.number < choices; ++tree.number) {
+        tree.choice = {};
+        for (std::size_t i = 0; i < selects.size(); ++i)
+            tree.choice.values.emplace(selects[i], tree.number >> (selects.size() - 1 - i) & 1);
+        for (std::size_t i = 0; i < wanted.size(); ++i) {
+            const auto &[bit, rising, range] = wanted[i];
+            Place place(range);
+            const auto edge = tree.add(bit, rising);
+            if (edge && !(edge->gate && tree.gated[*edge->gate].never)) hasEdge[i] = true;
+        }
+    }
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const auto &[bit, rising, range] = wanted[i];
+        Place place(range);
+        require(hasEdge[i], ClockTree::noInput + nameOf(bit, events));
+    }
+    // Choices with the same clocks belong to one mode.
+    std::map<std::vector<bool>, std::size_t> kinds;
+    for (std::size_t i = 0; i < choices; ++i) {
+        std::vector<bool> kind;
+        for (const auto &one : tree.gated)
+            kind.push_back(one.choices.contains(i));
+        modes.push_back(kinds.try_emplace(std::move(kind), kinds.size()).first->second);
+    }
+    modeCount = kinds.size();
+    require(modeCount <= 16, "the inputs of --stable select between more than 16 clock trees");
+    auto add = [&](const Bit &bit, Clock clock) {
+        ticks.emplace(bit, clocks.size());
         clocks.push_back(std::move(clock));
+        bits.push_back(bit);
+        return clocks.size() - 1;
     };
     std::ranges::sort(tree.found, {}, &ClockTree::Input::name);
     for (const auto &[bit, name, rises, falls] : tree.found) {
@@ -737,21 +1136,47 @@ void Hierarchy::findClock(const Scope &top) {
                 add(bit, clock);
             }
     }
-    for (auto &[bit, source, rising, sourceRises, enables, logic, isState] : tree.gated) {
-        const auto from = edgeOf(ticks.at(source), sourceRises).value();
-        if (!isState && gates.contains(from)) gates.at(from).passes = true;
-        gates.emplace(clocks.size(), Gate{from, std::move(enables), logic,
-                                          isState ? std::optional(bit) : std::nullopt});
-        add(bit, {"", rising});
+    // What a process at a clock from a register reads depends on the other clocks of the mode.
+    std::map<std::pair<std::size_t, std::size_t>, std::size_t> entries;
+    for (std::size_t i = 0; i < tree.gated.size(); ++i) {
+        const auto &one = tree.gated[i];
+        std::set<std::size_t> here;
+        for (auto number : one.choices)
+            here.insert(modes[number]);
+        auto enter = [&](std::set<std::size_t> own) {
+            const auto &source = one.source;
+            const auto from = source.gate
+                              ? entries.at({*source.gate, *own.begin()})
+                              : one.never ? 0
+                                          : edgeOf(ticks.at(source.bit), source.rising).value();
+            if (!one.isState && gates.contains(from)) gates.at(from).passes = true;
+            for (auto mode : own)
+                entries.emplace(std::pair{i, mode}, clocks.size());
+            gates.emplace(clocks.size(),
+                          Gate{from, one.enables, one.logic,
+                               one.isState ? std::optional(one.bit) : std::nullopt, own, false,
+                               one.never && !source.gate});
+            add(one.bit, {"", one.rising});
+        };
+        if (one.steps)
+            for (auto mode : here)
+                enter({mode});
+        else
+            enter(here);
     }
+    for (std::size_t i = 0; i < clocks.size(); ++i)
+        for (std::size_t j = 0; j < clocks.size(); ++j)
+            if (bits[i] == bits[j] && clocks[i].rising != clocks[j].rising &&
+                modesOf(i) == modesOf(j))
+                clocks[i].other = j;
     for (const auto &control : events.controls)
         for (const auto &event : control.events) {
             const auto &bit = events.outermost(event.signal);
             const auto clock = ticks.find(bit);
             if (clock == ticks.end() || bit == event.signal) continue;
-            if (const auto edge = edgeOf(clock->second, event.rising);
-                edge && gates.contains(*edge))
-                gates.at(*edge).passes = true;
+            if (const auto edge = edgeOf(clock->second, event.rising))
+                for (auto one : variantsOf(*edge))
+                    if (gates.contains(one)) gates.at(one).passes = true;
         }
     events.forward(ticks);
     // A gated clock has the shortest of its names, such as that of the wire behind an output.
@@ -761,9 +1186,10 @@ void Hierarchy::findClock(const Scope &top) {
         auto order = [](const string &text) {
             return std::tuple(std::ranges::count(text, '.'), text.size(), text);
         };
-        auto &best = clocks[clock].name;
-        if (best.empty() || order(name) < order(best)) best = name;
-        if (clocks[clock].other) clocks[*clocks[clock].other].name = best;
+        const auto &old = clocks[clock].name;
+        const auto best = old.empty() || order(name) < order(old) ? name : old;
+        for (std::size_t i = 0; i < clocks.size(); ++i)
+            if (bits[i] == bits[clock]) clocks[i].name = best;
     }
     for (const auto &[bit, clock] : ticks)
         if (Events::widthOf(*bit.symbol) == 1 && !hasValue(clock))

@@ -103,6 +103,7 @@ class Encoder {
                   std::optional<int> moment = {}, const Known &known = {}) const;
     // At the start of a run a register without an initial value is unknown until a reset sets it
     // or the inputs of sample 0 have arrived.
+    States::const_iterator stateOf(const States &states, const std::string &name) const;
     void settle(States &states, int t, bool starts = false) const;
     void settleInSteps(States &states, int t, bool starts) const;
     Edge edge(int t, bool helpers = true) const;

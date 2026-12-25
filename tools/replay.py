@@ -223,6 +223,11 @@ def read_witness(path, target, deposits):
     goal["deposits"] = deposits
     rows = goal["trace"]
     require(isinstance(rows, list) and len(rows) == goal["sample"] + 1, "invalid trace length")
+    stable = goal["stable"] = report.get("stable", [])
+    require(isinstance(stable, list) and all(
+        name in signals and signals[name]["kind"] == "input" and
+        len({row[name] for row in rows if name in row}) == 1 for name in stable),
+        "an input in \"stable\" must keep its value")
     for t, row in enumerate(rows):
         require(isinstance(row, dict) and row.keys() == signals.keys(), f"invalid frame {t}")
         for name, value in row.items():
@@ -273,22 +278,28 @@ def pause(time):
     return f"    #{time:.10g};"
 
 
-def undo_time_0(signals, unit, places):
+def undo_time_0(signals, unit, places, row=None):
     """Take back what the start of the clocks does.
 
     At time 0 each clock goes from X to its level. For a clock with both edges this is an edge
     that some process or property waits for, but it belongs to no sample. Keep the first values
     of the registers and return to them. All of them stay fixed until this has settled, because
     it can be an edge of a reset. The inputs are X until then, so no memory is written.
+
+    An input that never changes has its value already, so a reset can act at time 0 as well. With
+    the first sample in row, a register that has its value there keeps it.
     """
     registers = {meta.get("storage", name): meta["width"] for name, meta in signals.items()
                  if meta["kind"] == "state"}
     registers = {f"first_{i}": one for i, one in enumerate(registers.items())
                  if not one[0].endswith("]")}
+    kept = {meta.get("storage", name): row[name] for name, meta in signals.items()} if row else {}
     return ([f"  logic [{width - 1}:0] {first};" for first, (_, width) in registers.items()],
             ["    $assertoff(0, dut);", "    #0;",
              *(f"    {first} = {places(name)};" for first, (name, _) in registers.items()),
              pause(unit / 2),
+             *(f"    if ({places(name)} === {width}'b{kept[name]}) {first} = {width}'b{kept[name]};"
+               for first, (name, width) in registers.items() if kept),
              *(f"    force {{{places(name)}}} = {first};"
                for first, (name, _) in registers.items()),
              pause(unit / 2), "    $asserton(0, dut);",
@@ -303,7 +314,7 @@ def place_of(meta, bit):
 
 
 def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), unit=1,
-          places=Places()):
+          places=Places(), stable=(), undo=False):
     clocks = clocks_in(clock)
     vectors = ports_of(clocks)
     inputs = [name for name, meta in signals.items() if meta["kind"] in ("input", "free")]
@@ -341,13 +352,15 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
         if f".{array}({variable})" in ports:
             continue
         ranges = "".join(f" [{left}:{right}]" for left, right in arrays[array]) if bracket else ""
-        lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] {variable}{ranges};")
+        # An input that selects a clock could make an edge if it got its value only later.
+        value = f" = {meta['width']}'b{rows[0][name]}" if name in stable else ""
+        lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] {variable}{ranges}{value};")
         connect[places.owns(name)](array, variable if bracket else f"{{>>{{{variable}}}}}")
     lines.append(f"  {top} dut({', '.join(ports)});")
     for probe, name in probes(signals).items():
         lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = {places(name)};")
-    early = any(has_both(one, clocks) for one in clocks)
-    declared, first = undo_time_0(signals, unit, places) if early else ([], [])
+    early = undo or any(has_both(one, clocks) for one in clocks)
+    declared, first = undo_time_0(signals, unit, places, stable and rows[0]) if early else ([], [])
     lines += [*declared, "  initial begin", *first]
     for t, row in enumerate(rows):
         here = [p for p in pulses if p["before_sample"] == t]
@@ -495,20 +508,25 @@ def main():
             source = args.source.read_bytes()
         pulses, clocks = goal["reset_pulses"], goal["clocks"]
         wave = witness_vcd(top, signals, rows, clocks)
-        stimulus = bench(top, signals, rows, deposits, pulses, clocks, goal["arrays"],
-                         goal["unit"], goal["places"])
+
+        def stimulus(count, undo):
+            return bench(top, signals, rows[:count], deposits, pulses, clocks, goal["arrays"],
+                         goal["unit"], goal["places"], goal["stable"], undo)
+        exported = stimulus(len(rows), False)
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
-        (root / "stimulus.sv").write_text(stimulus)
+        (root / "stimulus.sv").write_text(exported)
     except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
         parser.error(str(exc))
     if not args.sim:
         print(f"Exported {args.label} through sample {goal['sample']}")
         return 0
-    try:
-        (root / "design.sv").write_bytes(source)
-        hits = simulate(sim, root, goal)
-        check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clocks,
+
+    def verify(folder, undo):
+        (folder / "design.sv").write_bytes(source)
+        (folder / "stimulus.sv").write_text(stimulus(len(rows), undo))
+        hits = simulate(sim, folder, goal)
+        check_wave((folder / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clocks,
                    goal["unit"])
         if goal["kind"] == "cover":
             # Attempts that began at different samples can match together at the last one. The
@@ -516,13 +534,22 @@ def main():
             require(hits >= 1, "expected a cover hit")
             if len(rows) > 1:
                 # Coverage is cumulative. Check the shorter prefix independently.
-                prefix = root / "prefix"
+                prefix = folder / "prefix"
                 prefix.mkdir()
                 (prefix / "design.sv").write_bytes(source)
-                (prefix / "stimulus.sv").write_text(
-                    bench(top, signals, rows[:-1], deposits, pulses, clocks, goal["arrays"],
-                          goal["unit"], goal["places"]))
+                (prefix / "stimulus.sv").write_text(stimulus(len(rows) - 1, undo))
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
+    try:
+        try:
+            verify(root, False)
+        except ValueError:
+            # An input that never changes can hold a selected clock at 1. This clock then has an
+            # edge at time 0, which belongs to no sample.
+            if not goal["stable"]:
+                raise
+            again = root / "without_time_0"
+            again.mkdir()
+            verify(again, True)
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)
         if goal.get("may_be_canceled"):

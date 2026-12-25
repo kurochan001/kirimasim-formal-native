@@ -366,6 +366,10 @@ struct Clock {
         ExprId enable;
     };
     std::optional<Gate> gate = std::nullopt;
+    // Or the entries of which it has all edges, one for each source that inputs can select. No
+    // two of them have edges in the same run.
+    std::vector<std::size_t> sources = {};
+    bool isInput() const { return !gate && sources.empty(); }
     // The input of which it is one bit, counted from the right.
     struct Vector {
         std::string name;
@@ -399,14 +403,16 @@ struct Model {
     // for each tells whether it has one. See separateClocks. Gated clocks follow all inputs. Only
     // properties refer to them, because the updates have the condition of the gate as well.
     std::vector<Clock> clocks;
-    bool hasSeveralClocks() const { return clocks.size() > 1 && !clocks[1].gate; }
-    bool isGated(const Property &p) const { return clocks.at(p.clock).gate.has_value(); }
+    bool hasSeveralClocks() const { return clocks.size() > 1 && clocks[1].isInput(); }
+    bool isGated(const Property &p) const { return !clocks.at(p.clock).isInput(); }
     // Whether each sample is an edge of the clock of every property.
     bool looksAtEverySample() const {
         return !hasSeveralClocks() &&
                std::ranges::none_of(properties, [&](const auto &p) { return isGated(p); });
     }
     std::map<std::string, BitType> inputs, states;
+    // The inputs that keep one value for the whole run. Each is a register that never changes.
+    std::set<std::string> stable;
     // The dimensions of a signal with several of them, from the left. "width" is the number
     // of bits that an index selects.
     struct Dimension {
@@ -609,6 +615,8 @@ struct Choices {
     std::vector<std::string> skipped;
     // Signals without a driver that can have any value at each sample.
     std::vector<std::string> free;
+    // Inputs that keep one value for the whole run.
+    std::vector<std::string> stable;
 };
 // A proof needs a register for each word of a memory.
 Model readDesign(const std::string &top, const std::string &source, const Choices &choices,

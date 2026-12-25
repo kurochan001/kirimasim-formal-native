@@ -512,8 +512,10 @@ def rejected(exe):
         fails("function void f(input logic v); c: assert (v); endfunction " + other.format(more) +
               good + one + use, late)
     # Other logic with clocks.
-    fails(one + "wire g = x ? a : b; " + use, clock)
-    fails(one + "wire g = a ^ x; " + use, clock)
+    fails(one + "wire g = x ? a : b; " + use, clock.replace(" (", "; --stable can hold inputs "
+          "that select it ("))
+    fails(one + "wire g = a ^ x; " + use, clock.replace(" (", "; --stable can hold inputs that "
+          "select it ("))
     fails(one + "wire g = a | x; " + use, "only @(negedge g) is supported (design.sv:2:")
     fails(good + "always_ff @(negedge g) q <= x; " + use, "only @(posedge g) is supported")
     fails(good + one.replace("x;", "g;") + use, "unknown signal or clock used as data: g")

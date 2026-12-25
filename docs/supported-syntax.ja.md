@@ -103,7 +103,8 @@
 | `@(posedge ck[1])`、`.clk(bank_clk[i])` | 可 | クロックは、ベクトル、構造体、配列の 1 ビットでもよい。全体をポートに通してもよい。添字はすべて定数であること。トップの入力はパックド型であること。クロックを含む信号の、ほかのビットは読めない |
 | `wire n = ~clk;` と `@(posedge n)` | 可 | `@(negedge clk)` と同じ |
 | `always_ff @(posedge clk) half <= !half;` と `@(posedge half)` | 可 | [レジスタが作るクロック](faq.ja.md#q42-レジスタが作るクロックはどう扱われますか)。カウンターの 1 ビット、ゲートの後ろ、次のレジスタのクロックでもよい。代入するプロセスは 1 つで、分岐ごとに 1 回だけ代入する。このクロックと同時に変わるものは、エッジの前の値と後の値の両方を調べる |
-| 1 つのプロセスでの両方のエッジ、`clk && en` のようなラッチのないゲート、マルチプレクサーで作ったクロック | 不可 | |
+| `assign g = test ? clk : half;` と `@(posedge g)` | `--stable test` を付ければ可 | [クロックを選ぶ入力](faq.ja.md#q43-マルチプレクサーが選ぶクロックはどう扱われますか)は、最初から最後まで値が変わらないこと。検査は、そのすべての値を調べる。定数で選ぶなら、オプションは要らない。`&` と `\|` で書いた形、添字で選ぶ形、セルにした形でもよい |
+| 1 つのプロセスでの両方のエッジ、`clk && en` のようなラッチのないゲート、レジスタが選ぶクロック | 不可 | |
 | `q <= d;`、`q[3:1] <= …;`、`q[i +: 4] <= …;`、`{q, r} <= …;` | 可 | ノンブロッキング代入だけ。右辺は更新前の値を読み、最後の有効な代入が優先される。連接では、添字がどの値でも同じビットに 2 回代入しないこと |
 | `q <= #1 d;`、`q <= #(DELAY) d;` | 可 | 遅延は定数に限る。[変化する時刻を遅らせるだけ](faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか)として扱う。代入の前に待つ `#1 q <= d;` は拒否する |
 | すべてのビットに駆動元があること | 必須 | 一部のビットだけに駆動元があるレジスタは拒否する。駆動元がまったくないレジスタやメモリーのワードは、どこかで読むと拒否する。別々のプロセスで駆動するビットは重ねられない |
@@ -278,7 +279,7 @@ interface は、モジュールの間の信号をまとめたものです。
 |---|---|---|---|
 | 対象 | `assert` と `cover` のすべて | 指定した `assert` | 指定した `assert` か `cover` 1 つ |
 | ベクターとメモリー | 可 | 可 | 不可（信号もワードも 1 ビットだけ） |
-| 複数のクロック、1 つのクロックの両エッジ、ゲートされたクロックやレジスタが作るクロックのエッジで調べるプロパティ | 可（`--antecedents` は不可） | 可 | 不可 |
+| 複数のクロック、1 つのクロックの両エッジ、ゲートされたクロック、レジスタが作るクロック、入力が選ぶクロックのエッジで調べるプロパティ | 可（`--antecedents` は不可） | 可 | 不可 |
 | `disable iff`、非同期リセット | 可 | 可 | 不可 |
 | 後のサンプルに及ぶ仮定 | 可 | 可 | 不可 |
 | 上限のないシーケンス、`until`、プロパティの中の `always p` | 可 | 可 | 不可 |
@@ -286,7 +287,7 @@ interface は、モジュールの間の信号をまとめたものです。
 
 最後の 3 行の形では、証明のために[試行が見たことを覚えるレジスタ](unbounded-proofs.ja.md#覚えておくことが要る仮定とアサーション)を加えます。そのプロパティに `disable iff` があるとき、証明では、条件の各項が `rst`、`!ready`、`en == 0` のように入力を定数と比べる形でなければなりません。`{rst, 1'b0} + 2'd1 == 3` のような式は `a proof cannot follow the inputs of this disable iff between samples` で拒否します。
 
-クロックが複数あるときと、1 つのクロックの両方のエッジを使うときは、複数サンプルにわたる検査のすべてに、このレジスタを加えます。有界検査でも同じです。このとき、上の `disable iff` の制限はありません。`$past` などの、前のサンプルと比べる関数は、並行プロパティだけで使えます。ゲートされたクロックやレジスタが作るクロックのエッジを使うプロパティとプロセスも同じです。
+クロックが複数あるときと、1 つのクロックの両方のエッジを使うときは、複数サンプルにわたる検査のすべてに、このレジスタを加えます。有界検査でも同じです。このとき、上の `disable iff` の制限はありません。`$past` などの、前のサンプルと比べる関数は、並行プロパティだけで使えます。ゲートされたクロック、レジスタが作るクロック、入力が選ぶクロックのエッジを使うプロパティとプロセスも同じです。
 
 ## 拒否されたときの書き換え方
 
@@ -337,7 +338,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `assign gclk = clk && en;` と `always_ff @(posedge gclk)` | `expected a latch that holds the enable of the gated clock gclk` | `always_latch if (!clk) held = en;` と `assign gclk = clk && held;`、または `always_ff @(posedge clk) if (en) …` |
-| `assign c = sel ? a : b;` と `always_ff @(posedge c)` | `expected an input of the top module as a clock: c` | `c` をトップの入力にする |
+| `assign c = sel ? a : b;` と `always_ff @(posedge c)` | `expected an input of the top module as a clock: c` | `sel` が途中で変わらない入力なら、[`--stable sel`](reference.ja.md#オプション) を付ける。それ以外なら、`c` をトップの入力にする |
 | `half <= 0; if (en) half <= 1;` と `always_ff @(posedge half)` | `two assignments at one edge could pulse the clock half` | `if (en) half <= 1; else half <= 0;` |
 | 複数サンプルにわたる `assume` の `disable iff (rst && en)` | `disable iff across samples requires …` | `rst` だけにするか、`rst \|\| flush` のような論理和にする |
 
