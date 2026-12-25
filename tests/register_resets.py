@@ -634,7 +634,7 @@ def late(exe, rng):
 def rejections(exe):
     head = "module m(input logic clk, rst, d, input logic [1:0] two);\n"
     goal = "\n p: assert property (@(posedge clk) q |-> q);\nendmodule\n"
-    form = "asynchronous reset must combine scalar inputs and register bits with and, or, not"
+    form = "asynchronous reset must combine bits of inputs and registers with and, or, not"
     pair = "an asynchronous reset cannot need two levels of registers at once: b0, b1"
     twice = "two assignments at one edge could pulse the asynchronous reset from b"
     cycle = "an asynchronous reset cannot depend on a register that it resets"
@@ -652,8 +652,10 @@ def rejections(exe):
             (f"logic b = 1; {clocked} b <= d; ", None),
             (f"logic b0, b1; wire b = b0 && b1; {clocked} begin b0 <= d; b1 <= b0; end", pair),
             (f"logic b0, b1; wire b = b0 ^ b1; {clocked} begin b0 <= d; b1 <= b0; end", form),
-            (f"logic [1:0] n; wire b = n == 2; {clocked} n <= n + 1;", form),
-            ("wire b = two[1];", form), ("wire b = 1'b0;", form),
+            (f"logic [1:0] n; wire b = n == 2; {clocked} n <= n + 1;",
+             "an asynchronous reset cannot need two levels of registers at once: n[0], n[1]"),
+            (f"logic [1:0] n; wire b = n + 1; {clocked} n <= n + 1;", form),
+            ("wire b = 1'b0;", form),
             (f"logic b0; wire b = b0 || 1'b1; {clocked} b0 <= d;",
              "an asynchronous reset must be able to change"),
             (f"logic b0, b; always_comb b = b0; {clocked} b0 <= d;",

@@ -172,6 +172,12 @@ struct BitLevel {
 // for a moment while the bit changes.
 using Products = std::set<std::set<BitLevel>>;
 
+// One bit of an expression, counted from the right.
+struct BitOf {
+    ExprId id;
+    unsigned offset;
+};
+
 // Constant assignments made while one of the sources has its active level, with
 // or without a clock edge. Input sources are scalar.
 struct AsyncReset {
@@ -349,6 +355,13 @@ struct Model {
         std::vector<std::pair<int, int>> ranges;
     };
     std::map<std::string, Interface> interfaces;
+    // Vectors among the inputs of which a reset follows a bit. Each bit, named here from the
+    // right, is an input of its own, and the vector is defined by them.
+    struct SplitInput {
+        BitType type;
+        std::vector<std::string> bits;
+    };
+    std::map<std::string, SplitInput> splitInputs;
     // Whether some signal has a delay. The model leaves it out.
     bool ignoresDelays = false;
     // Set if several expressions use one operand, so that the encoder must keep its terms.
@@ -377,12 +390,17 @@ struct Model {
     std::set<std::string> statesOf(ExprId id) const;
     // The inputs that the value depends on without a register in between.
     std::set<std::string> inputsOf(ExprId id) const;
+    // The same without the other bits of a vector of which only some can make a condition true.
+    std::set<std::string> inputsOfTerms(ExprId id) const;
     // The inputs that can change for a moment between two samples. Such a pulse can reset a
     // register, and it can release the environment from an assumption over several samples.
     std::set<std::string> pulsingInputs() const;
     // How often the inputs may have to change between two samples to reach every state that
     // resets can lead to. One is enough unless a reset needs several levels at once.
     int pulseMoments() const;
+    // Where a bit comes from, through wires, selections, concatenations and conversions.
+    // Nothing for a 0 that a conversion adds.
+    std::optional<BitOf> source(ExprId id, unsigned offset) const;
     // The levels of which at least one is present exactly if a one-bit expression
     // has the given value. Nothing if no such list exists.
     std::optional<std::vector<BitLevel>> levels(ExprId id, bool value) const;
@@ -415,8 +433,9 @@ struct Model {
         return expressions.size() - 1;
     }
     const BitType &signal(const std::string &name) const {
-        auto it = inputs.find(name);
-        return it == inputs.end() ? states.at(name) : it->second;
+        if (auto it = inputs.find(name); it != inputs.end()) return it->second;
+        if (auto it = splitInputs.find(name); it != splitInputs.end()) return it->second.type;
+        return states.at(name);
     }
     // The first property of each kind, or null. An open one reads all earlier samples.
     const Property *delayedAssumption() const {
@@ -433,7 +452,7 @@ struct Model {
         for (const auto *group : {&inputs, &states})
             for (const auto &[name, type] : *group)
                 if (type.width > 1) return true;
-        return false;
+        return !splitInputs.empty();
     }
 };
 

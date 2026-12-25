@@ -98,7 +98,8 @@ class Writer {
         if (!s.index) {
             const auto name = std::get_if<std::string>(&from.value);
             if (width == 1 && name && !name->contains('!') &&
-                (model.states.contains(*name) || model.inputs.contains(*name)))
+                (model.states.contains(*name) || model.inputs.contains(*name) ||
+                 model.splitInputs.contains(*name)))
                 return {model.bitName(*name, s.offset)};
             part = s.offset ? text + " >> " + std::to_string(s.offset) : text;
         } else {

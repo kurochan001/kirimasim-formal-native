@@ -29,6 +29,37 @@ class NewFile {
     }
 };
 
+// The names of the bits that are inputs of their own, with the vector and their place in it.
+std::map<std::string, std::pair<std::string, std::size_t>> splitBits(const Model &model) {
+    std::map<std::string, std::pair<std::string, std::size_t>> result;
+    for (const auto &[name, split] : model.splitInputs)
+        for (std::size_t i = 0; i < split.bits.size(); ++i)
+            result.emplace(split.bits[i], std::pair(name, i));
+    return result;
+}
+
+// The same frame with the vectors of the design. A frame without some bit does not depend on it,
+// so any value will do.
+Frame joined(const Model &model, const Frame &frame) {
+    if (model.splitInputs.empty()) return frame;
+    const auto places = splitBits(model);
+    Frame result;
+    std::map<std::string, std::size_t> found;
+    for (const auto &[name, digits] : frame) {
+        const auto place = places.find(name);
+        if (place == places.end()) {
+            result.emplace_back(name, digits);
+            continue;
+        }
+        const auto &[vector, bit] = place->second;
+        const auto width = model.splitInputs.at(vector).bits.size();
+        const auto [entry, isNew] = found.try_emplace(vector, result.size());
+        if (isNew) result.emplace_back(vector, std::string(width, '0'));
+        result[entry->second].second[width - 1 - bit] = digits.front();
+    }
+    return result;
+}
+
 // The registers that the checker added belong only to the frames of a proof.
 void writeTrace(std::ostream &out, const Model &model, const Trace &trace, bool helpers) {
     out << '[';
@@ -37,7 +68,7 @@ void writeTrace(std::ostream &out, const Model &model, const Trace &trace, bool 
         out << (firstFrame ? "{" : ",{");
         firstFrame = false;
         bool first = true;
-        for (const auto &[name, digits] : frame) {
+        for (const auto &[name, digits] : joined(model, frame)) {
             if (!helpers && (model.isHelper(name) || model.levelsOfClocks.contains(name)))
                 continue;
             out << (first ? "" : ",") << '"' << name << "\":";
@@ -122,10 +153,15 @@ void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
         const bool ordered = std::ranges::any_of(
             model.resets, [](const auto &reset) { return !reset.products.empty(); });
         const auto pulses = renumbered(witness.pulses);
+        const auto places = splitBits(model);
         for (std::size_t i = 0; i < pulses.size(); ++i) {
             const auto &pulse = pulses[i];
-            out << (i ? "," : "") << R"({"input":")" << pulse.input << R"(","before_sample":)"
-                << pulse.sample;
+            out << (i ? "," : "") << R"({"input":")";
+            if (auto place = places.find(pulse.input); place != places.end())
+                out << place->second.first << R"(","bit":)" << place->second.second;
+            else
+                out << pulse.input << '"';
+            out << R"(,"before_sample":)" << pulse.sample;
             if (ordered) out << R"(,"moment":)" << pulse.moment;
             out << '}';
         }
@@ -201,15 +237,21 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     }
     out << R"(,"signals":{)";
     bool first = true;
-    for (const auto *group : {&model.inputs, &model.states}) {
+    auto inputs = model.inputs;
+    for (const auto &[name, split] : model.splitInputs) {
+        for (const auto &bit : split.bits)
+            inputs.erase(bit);
+        inputs.emplace(name, split.type);
+    }
+    for (const auto *group : {&std::as_const(inputs), &model.states}) {
         for (const auto &[name, type] : *group) {
             if (model.isHelper(name) || model.levelsOfClocks.contains(name)) continue;
             if (!first) out << ',';
             first = false;
-            const bool ticks = model.hasSeveralClocks() && group == &model.inputs &&
+            const bool ticks = model.hasSeveralClocks() && group == &inputs &&
                                std::ranges::contains(model.clocks, name, &Clock::tick);
             out << '"' << name << R"(":{"kind":")"
-                << (ticks ? "clock" : group == &model.inputs ? "input" : "state")
+                << (ticks ? "clock" : group == &inputs ? "input" : "state")
                 << R"(","width":)" << type.width << R"(,"signed":)"
                 << (type.isSigned ? "true" : "false") << R"(,"left":)" << type.left
                 << R"(,"right":)" << type.right;

@@ -33,8 +33,8 @@ bool ResetFunction::isPossible(const std::set<BitLevel> &product, unsigned value
 }
 
 ResetFunction::ResetFunction(const Model &model, std::optional<Products> found) {
-    require(found.has_value(), "asynchronous reset must combine scalar inputs and register bits "
-                               "with and, or, not and ?:");
+    require(found.has_value(), "asynchronous reset must combine bits of inputs and registers with "
+                               "and, or, not and ?:");
     products = std::move(*found);
     // The registers come first, so that the values of the inputs are the high bits.
     std::set<std::pair<std::string, unsigned>> inputs;
@@ -83,8 +83,10 @@ ResetFunction::ResetFunction(const Model &model, std::optional<Products> found) 
                 return rest.size() < 2 && std::ranges::includes(needed, rest) &&
                        isActive({wanted}, values);
             });
+            const auto &first = *needed.begin(), &second = *std::next(needed.begin());
             require(covered, "an asynchronous reset cannot need two levels of registers at once: " +
-                                 needed.begin()->signal + ", " + std::next(needed.begin())->signal);
+                                 model.bitName(first.signal, first.bit) + ", " +
+                                 model.bitName(second.signal, second.bit));
         }
     }
 }

@@ -68,6 +68,9 @@ constexpr std::uint64_t maxWords = 16384, maxInputWords = 256;
 // Every tool has to support this width, says the standard.
 constexpr int maxWidth = 65536;
 constexpr auto tooManyWords = "at most 16384 memory words";
+constexpr auto needsSingleSignals =
+    "disable iff across samples requires an OR of terms that each follow one input or one register "
+    "assigned at most once per edge";
 constexpr auto openLatch = "expected a latch that is open until the edge of a clock";
 
 // Digits of a constant that match any value: none, z and ? as in casez, or x as well.
@@ -1227,7 +1230,8 @@ struct Reader {
             Place place(latch->second.latch);
             throw std::invalid_argument(latch->second.reason);
         }
-        require(model.inputs.contains(name) || model.states.contains(name),
+        require(model.inputs.contains(name) || model.states.contains(name) ||
+                    model.splitInputs.contains(name),
                 "unknown signal or clock used as data: " + name);
         return model.add(type, name);
     }
@@ -3467,6 +3471,43 @@ struct Reader {
 
     // The reset branch runs at the reset edge as well as at each clock edge.
     // Constant values make the result independent of the order of input changes.
+    // Only inputs with one bit can change for a moment between two samples. If that matters for
+    // bits of a vector, make each bit of the vector such an input.
+    void splitInputs(const std::set<string> &names) {
+        for (const auto &name : names) {
+            const auto type = model.inputs.at(name);
+            if (type.width == 1) continue;
+            Model::SplitInput split{type, {}};
+            Concat word;
+            for (unsigned i = 0; i < type.width; ++i)
+                split.bits.push_back(model.bitName(name, i));
+            model.inputs.erase(name);
+            for (const auto &bit : split.bits | std::views::reverse) {
+                word.parts.push_back(model.add({1, false}, bit));
+                require(model.inputs.emplace(bit, BitType{1, false}).second,
+                        "duplicate input: " + bit);
+                declared.emplace(bit, declared.at(name));
+            }
+            model.definitions.emplace(name, model.add(type, std::move(word)));
+            model.splitInputs.emplace(name, std::move(split));
+        }
+    }
+
+    // A pulse between edges releases the environment from a pending obligation. Without it the
+    // search would miss legal input histories, so every input in such a condition has pulses.
+    void splitReleases() {
+        std::set<string> vectors;
+        for (const auto &p : model.properties)
+            if (p.kind == Property::Assume && p.disable && p.isDelayed())
+                for (const auto &name : model.inputsOfTerms(*p.disable))
+                    if (model.inputs.at(name).width > 1) vectors.insert(name);
+        if (vectors.empty()) return;
+        splitInputs(vectors);
+        for (const auto &p : model.properties)
+            if (p.disable && p.isDelayed() && !model.hasSingleSignalTerms(*p.disable))
+                p.reject(needsSingleSignals);
+    }
+
     void asyncReset(const Statement &body, const SignalEventControl &event) {
         Place place(event.sourceRange);
         const bool high = event.edge == EdgeKind::PosEdge;
@@ -3478,8 +3519,8 @@ struct Reader {
             sources = function->levels();
         }
         require(!sources->empty() && model.expressions.at(signal).type.width == 1,
-                "asynchronous reset must combine scalar inputs and register bits with and, or, "
-                "not and ?:");
+                "asynchronous reset must combine bits of inputs and registers with and, or, not "
+                "and ?:");
         require(std::ranges::none_of(model.wiresOf(signal),
                                      [&](auto &name) { return procedural.contains(name); }),
                 "asynchronous reset cannot come from always_comb logic");
@@ -3838,7 +3879,7 @@ struct Reader {
         return model.add({1, false}, Unary{Unary::ReduceOr, id});
     }
 
-    std::optional<ExprId> disableOf(const Expression &e, Property::Kind kind, int duration) {
+    std::optional<ExprId> disableOf(const Expression &e, int duration) {
         Place place(e.sourceRange);
         auto id = expression(e);
         auto constant = std::get_if<bool>(&model.expressions.at(id).value);
@@ -3854,20 +3895,11 @@ struct Reader {
         require(!model.readsUnknown(id),
                 "disable iff cannot read with an index that may lie outside the declared range, "
                 "or an X literal");
-        // A pulse between edges releases the environment from a pending obligation. Without
-        // it the search would miss legal input histories, so every input here has pulses.
-        if (kind == Property::Assume && duration)
-            for (const auto &name : model.inputsOf(id))
-                require(model.inputs.at(name).width == 1,
-                        "disable iff of an assumption over several samples can read only one-bit "
-                        "inputs");
         // Inputs reach the design one at a time. With rst && x a step from
         // (0, 1) to (1, 0) may pass through (1, 1) and cancel, depending on the
         // order. An OR of single-input terms that is false before and after the
         // step stays false in between. Registers must also not take a third value.
-        require(duration == 0 || model.hasSingleSignalTerms(id),
-                "disable iff across samples requires an OR of terms that each follow one input or "
-                "one register assigned at most once per edge");
+        require(duration == 0 || model.hasSingleSignalTerms(id), needsSingleSignals);
         // A block may write an intermediate value whenever any of its inputs change.
         require(duration == 0 || std::ranges::none_of(model.wiresOf(id), [&](auto &name) {
                     return procedural.contains(name);
@@ -4002,7 +4034,7 @@ struct Reader {
             }
         // An explicit condition replaces the default of the enclosing scope.
         auto disable = condition ? condition : scope.getCompilation().getDefaultDisable(scope);
-        if (disable) result.disable = disableOf(*disable, kind, duration);
+        if (disable) result.disable = disableOf(*disable, duration);
         result.disableReadsState = result.disable && model.readsState(*result.disable);
         if (open) {
             result.open = true;
@@ -4327,6 +4359,8 @@ struct Reader {
         enableGates();
 
         auto enabled = model.add({1, false}, true);
+        for (const auto &[process, edges] : clocked)
+            if (edges.reset) splitInputs(model.inputsOf(expression(edges.reset->expr)));
         for (const auto &[process, edges] : clocked) {
             lowerClocked(*process.body, edges, enabled);
             processes.push_back(process);
@@ -4367,6 +4401,7 @@ struct Reader {
         }
         for (auto block : properties)
             property(*block);
+        splitReleases();
         for (const auto &expr : model.expressions)
             if (auto name = std::get_if<string>(&expr.value)) {
                 const auto found = declared.find(*name);

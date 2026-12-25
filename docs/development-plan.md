@@ -530,6 +530,16 @@ The random tests for [older styles](../tests/styles.py) and for [selections](../
 
 In the survey of public designs 1,007 of 1,054 modules are accepted instead of 994, and none is newly rejected.
 
+**Resets from bits of vectors, 2026-12-25.** A block often gets its resets as one vector, such as `input logic [3:0] rst_n`. Until now every input of an asynchronous reset needed one bit of its own. Now any bit of an input can be part of a reset, also one in a structure, an array or an interface, and so can `|rst` and `mode == 2`.
+
+- Each bit can change by itself between two samples. The model therefore has one input for each bit of such a vector, and the vector is only a name for all of them. The report joins them again, and `reset_pulses` names the bit.
+- The function behind a reset is now followed bit by bit through ports, selects, concatenations and reductions. The rules for [functions of several signals](../src/reset.cpp) stay the same.
+- The same holds for the `disable iff` of an assumption over several samples, which could read only one-bit inputs before.
+
+The [new test](../tests/reset_vectors.py) takes designs of the other tests and moves their one-bit inputs into vectors with random ranges. In 1,208 such runs (seeds 11 to 13) every verdict and every sample stayed the same. Conditions such as `|rst` or `v == 5` are compared with the same condition on single inputs, also in proofs. The simulator confirmed 418 witnesses. The tests detected 22 of 23 deliberate errors. The other one only gives the search more inputs that can change, which has no influence on any result.
+
+In the survey of public designs 1,008 of 1,054 modules are accepted instead of 1,007, and none is newly rejected.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

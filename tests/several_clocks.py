@@ -678,8 +678,8 @@ module m(input logic a, b); logic u, w; part one(.ck(a), .q(u)), two(.ck(b), .q(
     # The report leaves out a condition of an unusual form. A part of it would be wrong.
     line, report = run(exe, head + """
       always_ff @(posedge a) q <= x; always_ff @(posedge b) p <= q;
-      e: assume property (@(posedge a) disable iff (rst || {y, 1'b0} == 2) x |=> !p);
-      d: assert property (@(posedge a) disable iff (rst || {y, 1'b0} == 2) x |=> q); endmodule""",
+      e: assume property (@(posedge a) disable iff (rst || {y, 1'b0} + 2'd1 == 3) x |=> !p);
+      d: assert property (@(posedge a) disable iff (rst || {y, 1'b0} + 2'd1 == 3) x |=> q); endmodule""",
                        ["--k-induct", "d", "m", "2"], 0)
     check(line == "ALL_UNSAT" and report["helpers"] and
           not any({"next", "reset"} & set(helper) for helper in report["helpers"]), report)
