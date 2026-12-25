@@ -665,14 +665,22 @@ void Hierarchy::findClock(const Scope &top) {
         if (Events::widthOf(*bit.symbol) == 1) aliases.emplace(bit.symbol, clocks[clock].name);
 }
 
-static void checkPort(const PortSymbol &p) {
+void Hierarchy::checkPort(const PortSymbol &p) {
     Place place(p.location);
     // The port of an older style has the name of a signal that the module declares separately.
-    require(!p.hasInitializer() && p.internalSymbol &&
-                p.internalSymbol->name == p.name &&
+    require(p.internalSymbol && p.internalSymbol->name == p.name &&
                 (p.direction == ArgumentDirection::In || p.direction == ArgumentDirection::Out),
             "only simple input and output ports");
     ident(p.name);
+    // An input only has a value for the case that nothing is connected.
+    if (p.hasInitializer() && p.direction == ArgumentDirection::Out)
+        outputsWithValue.emplace(p.internalSymbol, &p);
+}
+
+const Expression *Hierarchy::firstValueOf(const ValueSymbol &variable) const {
+    const auto port = outputsWithValue.find(&variable);
+    return port == outputsWithValue.end() ? variable.getInitializer()
+                                          : port->second->getInitializer();
 }
 
 // Whether both types number their bits in the same way, also with several dimensions.

@@ -413,10 +413,61 @@ def rejected(exe):
           "q[3:2] <= d;", "multiple drivers for q")
     fails("logic [3:0] w; always_comb w[i] = a; always_ff @(posedge clk) q <= w;",
           "incomplete combinational assignment to w")
-    fails("logic [3:0] w; always_comb {w[i], w[0]} = d[1:0]; always_ff @(posedge clk) q <= w;",
-          "expected a constant index in a concatenation")
+    fails("logic [3:0] w; always_comb begin w = 0; {w[i], w[0]} = d[1:0]; end "
+          "always_ff @(posedge clk) q <= w;", "a concatenation may assign one bit twice: w")
+    # The port of a child and the signal of its parent are one signal.
+    test(exe, """module sub(input logic [2:0] d, output logic [1:0] n, output logic [3:0] w);
+      always_comb begin w = 0; n = 0; {n, w[m.k]} = d; end
+    endmodule
+    module m(input logic clk, input logic [2:0] d); logic [1:0] k; logic [3:0] w;
+      sub u(d, k, w); p: assert property (@(posedge clk) w == w); endmodule""", REJECTED,
+         message="a concatenation cannot assign what an index in it reads")
+    # Nothing says whether an index is read before or after the other parts change.
+    reads = "a concatenation cannot assign what an index in it reads"
+    head = "logic [3:0] w; logic [1:0] n; "
+    tail = " always_ff @(posedge clk) q <= w;"
+    fails(head + "always_comb begin w = 0; n = 0; {n, w[n]} = d[2:0]; end" + tail, reads)
+    fails(head + "always_comb begin w = 0; n = 0; {n[1], w[n[0] +: 2], n[0]} = d; end" + tail, reads)
+    fails(head + "always_comb begin logic [1:0] k; w = 0; k = 0; {k, w[k]} = d[2:0]; n = k; end"
+          + tail, reads)
+    fails(head + "function int f(input logic v); return v; endfunction "
+          "always_comb begin w = 0; n = 0; {n, w[f(a)]} = d[2:0]; end" + tail, reads)
     fails("always_ff @(posedge clk) if (q[i]) q <= d; r: assert property (@(posedge clk) "
           "disable iff (q[i]) a);", "disable iff cannot read with an index that may lie outside")
+
+
+def joined(exe, rng):
+    """An index in a concatenation on the left gives the same as single assignments, whose order
+    must not matter because no index reads what one of them assigns."""
+    names = rng.sample(["a", "b", "c", "s"], rng.randint(2, 4))
+    parts, offset = [], 0
+    for name in names:
+        kind = rng.choice(["whole", "bit", "bit", "part", "up", "down"])
+        index = rng.choice(["x", "y", "x - 1", "y * 2", "x ^ y", "k", "4'(x) + {y, 1'b0}"])
+        width = {"whole": 8, "bit": 1, "part": 3}.get(kind) or rng.randint(1, 4)
+        parts.append((name, {"whole": "", "bit": f"[{index}]", "part": "[6:4]",
+                             "up": f"[{index} +: {width}]", "down": f"[{index} -: {width}]"}[kind],
+                      width))
+    total = sum(width for _, _, width in parts)
+    first = [f"{name}# = 8'd{rng.randrange(256)};" for name in names]
+    value = f"{total}'({{4{{x, y, x ^ 3'd{rng.randrange(8)}, y}}}} >> {rng.randrange(8)})"
+    whole = f"{{{', '.join(f'{name}{place}' for name, place, _ in parts)}}} = {value};"
+    single = []
+    for name, place, width in reversed(parts):
+        single.append(f"{name}_{place} = t[{offset} +: {width}];")
+        offset += width
+    rng.shuffle(single)
+    condition = rng.choice(["", "if (y[0]) "])
+    # The other signals can take part in an index.
+    other = rng.choice(["x", "{x[0], y}"])
+    test(exe, f"""module m(input logic clk, input logic [2:0] x, input logic [1:0] y);
+  wire [2:0] k = {other};
+  logic [7:0] {', '.join(names + [name + '_' for name in names])}; logic [{total - 1}:0] t;
+  always_comb begin {' '.join(first).replace('#', '')} {condition}{whole} end
+  always_comb begin t = {value}; {' '.join(first).replace('#', '_')}
+    {condition}begin {' '.join(single)} end end
+  p: assert property (@(posedge clk) {' && '.join(f'{n} == {n}_' for n in names)});
+endmodule""", depth=2)
 
 
 def main():
@@ -433,10 +484,11 @@ def main():
     unknown = refused = 0
     for _ in range(args.count):
         bounds(exe, rng)
+        joined(exe, rng)
         some, none = generated(exe, rng, args.sim)
         unknown, refused = unknown + some, refused + none
-    print(f"{args.count} designs with selections and {8 * args.count} indices checked for every "
-          f"input, {unknown} covers of unknown bits, {refused} designs rejected")
+    print(f"{args.count} designs with selections, as many with concatenations and "
+          f"{8 * args.count} indices checked for every input, {unknown} covers of unknown bits, {refused} designs rejected")
 
 
 if __name__ == "__main__":

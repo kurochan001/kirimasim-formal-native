@@ -482,7 +482,7 @@ def rejected(exe):
           "q.x <= a;", "q")
     fails("struct packed { logic [1:0] x; logic y; } q; always_comb q.x[0] = a; "
           "logic r; always_ff @(posedge clk) r <= q.y;", "read of undriven bits of q")
-    fails("logic [1023:0][7:0] q; always_ff @(posedge clk) q <= '0;", "1..4096")
+    fails("logic [8192:0][7:0] q; always_ff @(posedge clk) q <= '0;", "1..65536")
 
 
 def main():

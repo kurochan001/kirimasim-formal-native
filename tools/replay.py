@@ -89,7 +89,7 @@ def clocks_of(report, places):
         require(isinstance(vector, dict) and vector.keys() == {"name", "width", "bit"}
                 and re.fullmatch(re.escape(str(vector["name"])) + INDICES + "*", clock["name"])
                 and all(type(vector[key]) is int for key in ("width", "bit"))
-                and 2 <= vector["width"] <= 4096 and 0 <= vector["bit"] < vector["width"],
+                and 2 <= vector["width"] <= 65536 and 0 <= vector["bit"] < vector["width"],
                 "invalid vector of clocks")
     edges = [(clock["name"], clock["edge"]) for clock in clocks]
     names = [name for name, _ in edges]
@@ -195,7 +195,7 @@ def read_witness(path, target, deposits):
                     f"invalid register path for {name}")
         width, left, right = meta["width"], meta["left"], meta["right"]
         require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))
-                and 1 <= width <= 4096 and width == abs(left - right) + 1
+                and 1 <= width <= 65536 and width == abs(left - right) + 1
                 and all(-(2**31) <= x < 2**31 for x in (left, right)), f"invalid type of {name}")
     require(len(names) == 1 or names <= signals.keys(), "missing clock")
     elements = arrays_of(report, signals, places)

@@ -11,6 +11,7 @@ import argparse
 import itertools
 import json
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -464,6 +465,106 @@ endmodule"""
     rejection(exe, pair + "wire v; assign v = d[0][3:2]; " + goal, "")
 
 
+def port_values(exe, rng, count, sim):
+    """Outputs with a first value, inputs with a default, wires that nothing declares and copies
+    of something 0 times. The top has the same registers as variables of its own."""
+    for _ in range(count):
+        width, bits = rng.randint(3, 6), rng.randint(1, 3)
+        first = {"q": rng.randrange(1 << width), "one": rng.randrange(2)}
+        default = {"en": rng.randrange(2), "k": rng.randrange(1 << bits)}
+        words = [rng.randrange(4), rng.randrange(4)]
+        zero = rng.randint(0, 2)
+        # The parameter Z tells how often to copy a bit. Without any copy the rest remains.
+        value = rng.choice([f"{{{{Z{{k[0]}}}}, d[{width - 1}:Z]}}", "{d, {Z{1'b0}}}",
+                            f"{width}'({{{{Z{{d[0]}}}}, k, {{Z{{en}}}}}}) + d", "d ^ q"])
+        body = (f"if (en) q <= {value}; one <= ^{{{{Z{{one}}}}, d}}; mem[d[0]] <= d[1:0];")
+        old = rng.random() < 0.4
+        ports = {"clk": "input logic clk", "en": f"input logic en = {default['en']}",
+                 "k": f"input logic [{bits - 1}:0] k = {default['k']}",
+                 "d": f"input logic [{width - 1}:0] d",
+                 "q": f"output logic [{width - 1}:0] q = {first['q']}",
+                 "one": f"output logic one = 1'b{first['one']}",
+                 "mem": f"output logic [1:0] mem [0:1] = '{{{words[0]}, {words[1]}}}"}
+        names = rng.sample(sorted(ports), len(ports))
+        if old:
+            # A header of the older style has no defaults for inputs.
+            used = names
+            part = "\n  ".join([f"module part #(parameter Z = 1)({', '.join(names)});",
+                                *(ports[name].partition(" = ")[0] + ";"
+                                  if name in default else ports[name] + ";" for name in names)])
+        else:
+            used = [name for name in names if name not in default or rng.random() < 0.5]
+            part = (f"module part #(parameter Z = 1)({', '.join(ports[name] for name in names)});")
+        connected = [name for name in used if name not in ("q", "one", "mem") or
+                     rng.random() < 0.8]
+        # Nothing declares "one_bit".
+        wires = {"one": "one_bit", "q": "u_q", "mem": "u_mem"}
+        links = ", ".join(f".{name}({wires.get(name, name)})" for name in connected)
+        given = "\n".join("  " + (f"wire [{bits - 1}:0] {name}_ = " if name == "k" else
+                                  f"wire {name}_ = ") + (name if name in used else str(value)) + ";"
+                          for name, value in default.items())
+        copy = re.sub(r"\bZ\b", str(zero), re.sub(r"\b(en|k)\b", r"\1_", body))
+        source = f"""{part}
+  always @(posedge clk) begin {body} end
+endmodule
+module m(input logic clk, en, input logic [{bits - 1}:0] k, input logic [{width - 1}:0] d);
+  wire [{width - 1}:0] u_q; wire [1:0] u_mem [0:1];
+  part #({zero}) u({links});
+{given}
+  logic [{width - 1}:0] q = {first['q']}; logic one = {first['one']};
+  logic [1:0] mem [0:1] = '{{{words[0]}, {words[1]}}};
+  always @(posedge clk) begin {copy} end
+"""
+        same = {"q": "u_q == q", "one": "one_bit == one",
+                "mem": "u_mem[0] == mem[0] && u_mem[1] == mem[1]"}
+        both = " && ".join(same[name] for name in same if name in connected) or "1"
+        source += (f"  wire both = {both}, start = q == {first['q']} && one == {first['one']};\n"
+                   "  a: assert property (@(posedge clk) both);\n"
+                   "  c: cover property (@(posedge clk) start && both ##1 q != d);\nendmodule\n")
+        report = test(exe, source, SAFE, depth=4, options=("--details",))
+        found = {p["id"]: p for p in report["properties"]}
+        check(found["a"]["status"] == "BOUNDED_SAFE" and found["c"]["sample"] == 1, (source, found))
+        row = found["c"]["trace"][0]
+        check(row["u_q" if "q" in connected else "u.q"] == format(first["q"], f"0{width}b"),
+              (source, row))
+        if sim:
+            replay(source, report, "c", sim)
+
+
+def port_forms(exe):
+    head = "module m(input logic clk, input logic [1:0] a, {}\n{}\n" \
+           "  p: assert property (@(posedge clk) {}); endmodule"
+    for ports, body, goal in (
+            # Every value is possible at an input of the top, whatever its default is.
+            ("input logic b = 1);", "c: cover property (@(posedge clk) !b);", "1"),
+            ("output logic q = 1'bx);", "always_ff @(posedge clk) q <= 0;", "1 |=> !q"),
+            # A wire without a declaration has one bit.
+            ("output logic q);", "assign w = a; assign q = w;", "q == a[0]"),
+            ("output logic [2:0] q);", "assign q = {a, {0{1'bx}}, a[0]};", "q == {a, a[0]}")):
+        report = test(exe, head.format(ports, body, goal), SAFE)
+        check(all(p["status"] in ("BOUNDED_SAFE", "COVERED") for p in report["properties"]), report)
+    for ports, body, message in (
+            ("output logic q = 0);", "assign q = a[0];",
+             "expected an uninitialized combinational destination: q"),
+            ("output logic q = 0);", "sub u(a[0], q); ", "invalid child output destination"),
+            ("output logic q = a[0]);", "always_ff @(posedge clk) q <= 0;", ""),
+            ("output logic q);", "assign q = {0{a[0]}};", "slang rejected source"),
+            ("output logic q);", "assign readi = a[0]; assign q = ready;", "slang rejected source"),
+            ("output logic q);", "sub u(a[0], other); assign q = othr;", "slang rejected source"),
+            ("output logic [65536:0] q);", "assign q = a;", "expected an integral width in 1..65536")):
+        rejection(exe, "module sub(input logic i, output logic o); assign o = i; endmodule\n"
+                  + head.format(ports, body, "1"), message)
+    # The widest vector that every tool has to support.
+    wide = """module m(input logic clk, input logic [65535:0] d);
+  logic [65535:0] q = '0; always_ff @(posedge clk) q <= d;
+  a: assert property (@(posedge clk) 1 |=> q == $past(d));
+  c: cover property (@(posedge clk) q[65535] && !q[65534] ##1 q[40000 +: 16] == 16'hbeef);
+endmodule"""
+    report = test(exe, wide, SAFE, depth=3)
+    check([p["status"] for p in report["properties"]] == ["BOUNDED_SAFE", "COVERED"], report)
+    check(len(report["properties"][1]["trace"][0]["q"]) == 65536, report["signals"])
+
+
 def modules(exe):
     """Several modules in one file, headers of an older style, parameters and checks."""
     part = "module part(input logic clk, x, output logic y); assign y = !x; {}endmodule\n"
@@ -574,8 +675,10 @@ def main():
     streams(exe, rng, args.count)
     undriven(exe, rng, args.count)
     input_arrays(exe, rng, args.count, sim)
-    print(f"{args.count} random designs each with event lists, streams, bits without a driver and "
-          f"arrays as inputs passed, witnesses {'replayed' if sim else 'exported'}")
+    port_forms(exe)
+    port_values(exe, rng, args.count, sim)
+    print(f"{args.count} random designs each with event lists, streams, bits without a driver, "
+          f"arrays as inputs and first values of ports passed, witnesses {'replayed' if sim else 'exported'}")
 
 
 if __name__ == "__main__":
