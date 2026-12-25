@@ -92,7 +92,7 @@ def main():
     chain += ["p: assert property (@(posedge clk) w48 == x);", "endmodule"]
     test(exe, "\n".join(chain))
     for snippet in [
-        "wire a; wire b = a;",
+        "wire a; wire b = a; c: cover property (@(posedge clk) b);",
         "logic a; c: cover property (@(posedge clk) a);",
         "wire a = !a;",
         "wire a,b; assign a = b; assign b = a;",

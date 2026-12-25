@@ -436,6 +436,7 @@ struct Reader {
         ExprId value;
         slang::SourceRange range;
         const char *name;
+        std::optional<ExprId> result;
     };
     std::vector<NeedsValue> fromStart;
     // Only once all registers are known.
@@ -1500,18 +1501,21 @@ struct Reader {
     }
 
     // In simulation "===" and "$isunknown" can tell an X from 0 and 1, which the model cannot.
-    // Without an X they are the same as "==" and 0. The registers are known only at the end.
-    void withoutX(ExprId id, const Expression &e, const char *name) {
-        fromStart.push_back({id, e.sourceRange, name});
+    // Without an X they are the same as "==" and 0. The registers are known only at the end, and
+    // so is whether anything depends on the result.
+    void withoutX(ExprId id, const Expression &e, const char *name, std::optional<ExprId> result) {
+        fromStart.push_back({id, e.sourceRange, name, result});
     }
 
     ExprId identical(const BinaryExpression &b, BitType type, int past) {
         if (auto value = constant(b); value.isInteger()) return literal(type, value.integer());
         const bool same = b.op == BinaryOperator::CaseEquality;
         const auto left = expression(b.left(), past), right = expression(b.right(), past);
+        const auto result =
+            model.add(type, Binary{same ? Binary::Equal : Binary::NotEqual, left, right});
         for (auto side : {left, right})
-            withoutX(side, b, same ? "===" : "!==");
-        return model.add(type, Binary{same ? Binary::Equal : Binary::NotEqual, left, right});
+            withoutX(side, b, same ? "===" : "!==", result);
+        return result;
     }
 
     ExprId binary(const BinaryExpression &b, BitType type, int past) {
@@ -1867,7 +1871,8 @@ struct Reader {
                                                         "$fell"};
         const auto arguments = e.arguments();
         if (function == "$isunknown" && arguments.size() == 1) {
-            withoutX(expression(*arguments[0], past), e, "$isunknown");
+            // The constant leaves no trace in what depends on it.
+            withoutX(expression(*arguments[0], past), e, "$isunknown", std::nullopt);
             return model.add(type, false);
         }
         const bool sample = samples.contains(function);
@@ -4873,20 +4878,23 @@ struct Reader {
             property(*block);
         for (auto check : late)
             lateCheck(*check);
-        for (const auto &[value, range, name] : fromStart) {
+        splitReleases();
+        const auto needed = model.needed();
+        for (const auto &[value, range, name, result] : fromStart) {
+            if (result && !needed.at(*result)) continue;
             Place place(range);
             const auto why = uncertain().reason(value);
             require(!why, "the result of " + string(name) + " depends on an X: " + (why ? *why : ""));
         }
-        splitReleases();
-        for (const auto &expr : model.expressions) {
+        for (ExprId id = 0; id < model.expressions.size(); ++id) {
+            const auto &expr = model.expressions[id];
             const auto access = std::get_if<Access>(&expr.value);
             if (auto name = access ? &access->memory : std::get_if<string>(&expr.value)) {
                 const auto found = declared.find(*name);
                 if (found == declared.end()) continue;
                 Place place(found->second);
                 require(!loopVariables.contains(*name), "loop variable read outside: " + *name);
-                require(!undriven.contains(*name), "undriven signal: " + *name);
+                require(!needed[id] || !undriven.contains(*name), "undriven signal: " + *name);
             }
         }
         for (const auto &name : undriven) {

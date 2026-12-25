@@ -50,7 +50,8 @@ def main():
              "unsupported binary operand widths"),
             # What a register can hold is known only once everything has been read.
             (vector + "  wire w = a & (b\n    ^ (/*^*/q[1:0] === x) != 0);\n  always_ff @(posedge "
-             "clk) q <= {q[1:0], x};", "the result of === depends on an X: q has no first value"),
+             "clk) q <= {q[1:0], x};\n  c: cover property (@(posedge clk) w);",
+             "the result of === depends on an X: q has no first value"),
             ("  wire [1:0] w = x / (/*^*/x + x);", "expected a constant divisor other than 0"),
             ("  wire w = /*^*/$countbits(x, 1'b1);", "unsupported call of $countbits"),
             ("  wire w = a\n    && /*^*/$rose(b);",
@@ -158,11 +159,13 @@ def main():
              "    for (i = 0; i < 4; i++) q[i] = a;\n  end\n"
              "  wire w = i == 4;", "loop variable read outside: i"),
             # Problems that only show after everything has been read.
-            ("  wire /*^*/w;\n  wire v = w;", "undriven signal: w"),
+            ("  wire /*^*/w;\n  wire v = w;\n  c: cover property (@(posedge clk) v);",
+             "undriven signal: w"),
             ("  logic [1:0] /*^*/q;\n  always_ff @(posedge clk) q[1] <= a;",
              "undriven state bit: q"),
             ("  logic [1:0] /*^*/q [0:1];\n  always_ff @(posedge clk) q[1] <= x;\n"
-             "  wire w = q[0][1];", "undriven signal: q[0]"),
+             "  wire w = q[0][1];\n  c: cover property (@(posedge clk) w);",
+             "undriven signal: q[0]"),
             ("  logic [1:0] q;\n  assign q[1] = a;\n"
              "  always_ff @(posedge clk) /*^*/q[0] <= a;",
              "combinational logic must drive every bit or none of q"),
@@ -222,9 +225,9 @@ def main():
     got = rejection(exe, {"m.sv": text})
     check(got == f"{message} (real.sv:101:{place(text)[1]})\n", got)
     # The main file keeps the name from the command line.
-    got = rejection(exe, {"m.sv": HEAD + "  wire w; wire v = w;" + TAIL}, main="./m.sv")
+    text = HEAD + "  wire w; c: cover property (@(posedge clk) w);" + TAIL
+    got = rejection(exe, {"m.sv": text}, main="./m.sv")
     check(got == "invalid or unsupported: undriven signal: w (./m.sv:2:8)\n", got)
-    text = HEAD + "  wire w; wire v = w;" + TAIL
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp).resolve() / "deep.sv"
         path.write_text(text)

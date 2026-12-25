@@ -64,6 +64,7 @@
 | [#61](https://github.com/kurochan001/kirimasim-formal-native/pull/61) | 有界検査での[任意の大きさのメモリー](docs/supported-syntax.ja.md#メモリー)。16384ワードを超えると、レポートには証拠が使うワードだけが出る |
 | [#62](https://github.com/kurochan001/kirimasim-formal-native/pull/62) | 実際の設計にある[アサーション](docs/supported-syntax.ja.md#アサーション)の書き方。最初のサンプルでの `$past` や `$rose`、X が届かない場所の `===`、表示するアクション、`initial` ブロックの検査、定数の表 |
 | [#63](https://github.com/kurochan001/kirimasim-formal-native/pull/63) | 複数サンプルにわたるアサーションとカバーでの、`rst && en` のように複数の信号で決まる [`disable iff`](docs/faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) |
+| [#64](https://github.com/kurochan001/kirimasim-formal-native/pull/64) | どのレジスタ、クロック、プロパティも左右しない論理での、[`===` による比較](docs/faq.ja.md#q35-1bx-はどう扱われますか)と、駆動元のない信号 |
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題は X との比較を含み、[扱いの判断](#1-教材の課題を完了する)が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 
@@ -86,7 +87,7 @@ cmake --build "$b" --target kirimasim-formal-native -j2
 ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|assertions|disable|moments|async-reset|register-resets|reset-functions|reset-vectors|delays|writers|top-interfaces|loops|memories|accesses|large-memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
 ```
 
-上記は28試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら65本、[共通テスト](#共通テストの使い方)を設定すれば73本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は28試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら66本、[共通テスト](#共通テストの使い方)を設定すれば74本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -129,6 +130,7 @@ cat "$tmp/run/report.json"
 | `large-memories` | `accesses` の無作為なメモリーのワードを、16384ワードを超えるメモリーの離れた場所に移し、小さなメモリーと比べる。証拠が使うワードを小さな設計に与え、同じ目標に到達することも確認。複数の次元、構造体、2つの書き手、クロック、インスタンスの配列、初期値、`trace` と `signals` に出るワード、再生、拒否する書き方 |
 | `x-literals` | 代入、条件、`case`、関数、ループ、ポート、初期値、定数に X を含む無作為な設計を、X ごとに自由な入力を持つ同じ設計と比べる。判定とサンプルが一致すること。検査器は、X の値によらない証拠があればそれを選ぶ。その証拠を、すべての X をほかの値に変えて確かめる。証明、レポートに出る位置、拒否する書き方 |
 | `assertions` | アサーション、仮定、`cover` の中の、任意の深さの無作為なサンプル関数。宣言にある値から始まるモデルと、すべての入力の履歴で比べる。証明と、2つ目のクロックがある場合も確認。`===` と `$isunknown` を含む無作為な設計では、検査器が受け付けたものについて、シミュレーターで X を探し、`==` で書いた同じ設計とも比べる。アクション、`initial` ブロックの検査、定数の表、再生、拒否する書き方 |
+| `unread` | `===` と、駆動元のない信号を、無作為な場所に置いた設計。試験は信号の依存関係を自分でたどる。レジスタかプロパティがどれかに左右されるときだけ拒否し、それ以外では、読まれない論理を除いた設計と同じ結果になること。リセット、ゲート、添字、条件で使う設計も1つずつ確かめる |
 | `selections` | 無作為な式で選ぶビットと範囲。宣言範囲の外も含めて、すべての入力で評価器と比べる。既知のビットと不明なビット、一部だけに及ぶ書き込み、代入先の連接に添字がある代入と1つずつの代入との比較、証明、拒否する書き方 |
 | `packed` | 入れ子の構造体、共用体、配列をたどる無作為な読み書きを、すべての入力で比べる。1ビットの名前、代入パターン、大きな配列とメモリーの比較、ポート、拒否する書き方 |
 | `arrays` | 範囲の異なるアンパックド配列を、全体、一部の範囲、`foreach`、インスタンス、関数で写す無作為な設計を、すべての入力で要素のリストと比べる。3次元までのメモリーへの行や要素の代入と、クロックエッジの後のワードも比べる。リセット、定数、証明、拒否する書き方 |
@@ -230,6 +232,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [Model](src/dependencies.cpp) の `Uncertain` と [frontend](src/frontend.cpp) の `withoutX` | `===` を `==` と読めるのは、入力に値がある限り、どちらの側も X にならないときだけです。X の元になるものはすべて `Uncertain` に入れ、条件、添字、リセット、ワイヤーを通る経路をすべてたどります。この確認は、設計全体を読み終えてから行います。 |
 | [frontend](src/frontend.cpp) の `startCheck`、`lateChecks`、`forgetOptions` | `initial` ブロックの検査を無視できるのは、成り立つと分かるときだけです。ブロックが後で変える信号や、`$value$plusargs` で変わり得る信号の値は、分からないものとします。信号を定数の表にするのは、宣言か `initial` ブロックのほかに代入がないときだけです。 |
 | [Bits](src/bits.cpp) | 組合せ論理の信号の値を、1ビットずつ「どの式の何ビット目か」で持ちます。値のないビットに仮の値を入れず、読まれたら拒否します。駆動元が複数ある信号は、部分ごとに別の定義にします。`y[1]` が `y[0]` に依存しても、ループとはみなしません。 |
+| [Model](src/dependencies.cpp) の `needed` | レジスタ、クロック、プロパティのどれかを左右する式を求める。読み取りの最後にある2つの検査（X が届く `===` と、駆動元のない信号）は、それ以外の式を飛ばす。`Model` に式を指す項目を増やしたら、ここにも加える。忘れると、拒否すべき設計を受け付けてしまう。`$isunknown` の結果は定数なので、何を左右するかをたどれない |
 | [frontend](src/frontend.cpp) の `coversReads`、`starts`、`idle`、`ignoreClock` | どれも結果に影響しないものを受け付ける処理なので、影響しないことを確かめてから通す。感度リストには、ブロックが読むビットがすべて必要。添字に使う信号と、変数の添字が選び得る要素も含む。例外は、そのブロック自身が代入するビットだけ。また、`@` の付いたブロックは、時刻0に変化する信号を読むか、初期値のないレジスタだけを読む必要がある。`initial` ブロックを飛ばすのは、中の検査がすべて成り立ち、ほかに何もないときだけ。クロックから代入した信号のように値を持たない信号は、モデルに登録しない。読むとエラーになる状態を保つ |
 | [frontend](src/frontend.cpp) の `lowerLatch`、`enableGates`、`checkLatches` | ラッチは組合せ論理として扱う。ラッチを読むものは、すべてラッチが閉じる直前の値を使うため。これが正しいのは、ラッチのクロックと、同じ入力から作ったゲートされたクロックのエッジだけなので、`checkLatches` が最後にすべての読出しを調べる。イネーブルが依存してよいのは、ゲートの元のクロックが有効な間ずっと閉じているラッチだけ。そうでないと、サンプルの間にエッジができる。イネーブルは、更新の条件には入れるが、非同期リセットには入れない |
 | 文を読む `execute`、`either`、`join`（[frontend](src/frontend.cpp)） | `always_comb`、クロック付きのプロセス、関数、タスクを、同じコードで読みます。経路の条件は、`break`、`continue`、`return` の後でも、そこに着く条件と正確に一致させます。レジスタへの代入と、その後の脱出が、この条件に依存するためです。ループや関数を抜けた経路は `exits` で待たせ、その条件は互いに重なりません。変数は、ブロックに入るたびに値のない状態から始めます。タスクの本体は呼び出し元と同じフレームで、関数の本体は新しいフレームで読みます。本体が信号を読んでよいかどうかは `follows` で決まります。信号が変わったときに、シミュレーションがブロックを動かし直すかどうかを表します。`always_comb` から呼ぶタスクは、動かし直しません。 |

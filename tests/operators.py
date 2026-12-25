@@ -339,7 +339,8 @@ def rejected(exe):
     fails("assign y = a / 4'd0;", "expected a constant divisor other than 0")
     fails("assign y = 4'd7 / 4'd0;", "expected a constant divisor other than 0")
     fails("assign y = a ** b;", "unsupported binary operation")
-    fails("logic q; always_ff @(posedge clk) q <= a[0]; assign y = q === b;",
+    fails("logic q; always_ff @(posedge clk) q <= a[0]; assign y = q === b; "
+          "c: cover property (@(posedge clk) y[0]);",
           "the result of === depends on an X: q has no first value")
     fails("assign y = a << 2'b1z;", "X/Z bits in a constant")
     fails("assign y = a == 4'b1?00;", "X/Z bits in a constant")

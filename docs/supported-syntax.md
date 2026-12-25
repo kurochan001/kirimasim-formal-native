@@ -57,7 +57,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `s.valid`, `q[i].data[3:0]`, `q[i][j +: 2]` | Yes | Members and indices in any order. An index outside its own dimension reads an unknown value and never reaches the next element |
 | `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types and unpacked arrays. A `default` must fit the type of every member that it covers |
 | `y = {<<{a}};`, `y = {<<8{a, b}};`, `y = {>>{a, b}};` | Yes | Only as a whole right-hand side. A wider `y` gets zeros on the right |
-| `===`, `!==`, `$isunknown(a)` | Depends | Only where nothing in the values can be X while all inputs have values. A register without a first value can be X. See [Q35](faq.md#q35-what-does-the-checker-do-with-1bx) |
+| `===`, `!==`, `$isunknown(a)` | Depends | Only where nothing in the values can be X while all inputs have values. A register without a first value can be X. `===` is also fine if no register, clock or property depends on the result. See [Q35](faq.md#q35-what-does-the-checker-do-with-1bx) |
 | `$countbits` | No | |
 | `1'bx`, `'x`, `4'b1xx0`, `{4{1'bx}}` | Depends | Each X bit has any value at each sample ([Q35](faq.md#q35-what-does-the-checker-do-with-1bx)). In everything that the design evaluates while it runs, such as assignments, conditions, port connections and function bodies. Not in properties, ranges, generate conditions, headers of loops and values of an asynchronous reset |
 | `localparam logic [1:0] P = 'x;`, `enum logic [1:0] {A, NONE = 'x}`, `parameter OP = 7'b1??0011` | Depends | Such a constant can be read where a literal with X can stand, and used as a pattern, for example in an item of `casez`. X and Z have the same meaning there as in a literal. The value can consist of literals, other constants, concatenations and assignment patterns, but not of other operators. A two-state type such as `bit` cannot hold an X |
@@ -307,7 +307,7 @@ The checker accepts every form in the right column.
 | `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` or `always_comb` |
 | `logic q = 0;` and `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
-| `wire w;` that is read, but has no driver | `undriven signal: w` | `assign w = …;`, or an input of the top if every value is possible |
+| `wire w;` without a driver, on which a register, a clock or a property depends | `undriven signal: w` | `assign w = …;`, or an input of the top if every value is possible |
 | `{i, q[i]} = …;` | `a concatenation cannot assign what an index in it reads` | `t = …;`, `q[i] = t[0];`, `i = t[1];`, in the order that you mean |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
 | `module sink(bus b);` as the top | `expected a modport for the interface at the top: b` | `module sink(bus.sink b);`. Or `module top(input logic clk, valid);` with `bus b(.clk);`, `assign b.valid = valid;` and `sink s(b);` |

@@ -207,6 +207,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-moments COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/moments.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-unread COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unread.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-x-literals COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/x_literals.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-sampled COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sampled.py"
