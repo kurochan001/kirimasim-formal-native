@@ -187,7 +187,8 @@ An interface groups the signals between modules.
 | `bus.source b`, `bus b` or `interface b` as a port of a child | Yes | The module can read and assign `b.valid`. As everywhere, each bit has one driver |
 | `b.valid` in the module that has the instance `b` | Yes | To read and to assign |
 | `modport source(input ready, output valid);` | Yes | Only names of signals, functions and tasks, not `.low(data[1:0])` |
-| An interface as a port of the top module | No | Write a small top that has the instance |
+| `bus.sink b` or `bus.sink b [2]` as a port of the top module | Yes | With a modport. The inputs of the interface and of the modport can have any value at every sample, unless the interface drives them itself. They have names such as `b.valid`. Parameters keep their defaults |
+| `bus b` or `interface b` as a port of the top module | No | Only a modport tells which signals come from outside |
 | Virtual interfaces | No | |
 
 Property names are relative to the top, such as `left.ap_sample` or `lane[1].unit.u.copy`.
@@ -288,7 +289,7 @@ The checker accepts every form in the right column.
 | `wire w;` that is read, but has no driver | `undriven signal: w` | `assign w = …;`, or an input of the top if every value is possible |
 | `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
-| `module sink(bus.sink b);` as the top | `expected no interface as a port of the top module` | `module top(input logic clk, valid);` with `bus b(.clk);`, `assign b.valid = valid;` and `sink s(b);` |
+| `module sink(bus b);` as the top | `expected a modport for the interface at the top: b` | `module sink(bus.sink b);`. Or `module top(input logic clk, valid);` with `bus b(.clk);`, `assign b.valid = valid;` and `sink s(b);` |
 | `initial q = 0;` with `always_ff` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | `a / b` with a variable `b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |

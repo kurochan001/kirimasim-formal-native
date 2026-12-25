@@ -508,6 +508,16 @@ When `rst_n` falls, the standard lets the simulator run the process before or af
 
 The error came to light when the simulator did not repeat a witness of a random design. In the survey of public designs none of the 987 accepted modules has such a reset. The [tests](../tests/async_reset.py) check both directions for wires, parts of a vector, `always_comb`, registers and ports.
 
+**Interfaces as ports of the top, 2026-12-25.** A module such as `module sink(bus.sink b)` could be checked only below a small top with an instance of the interface. Now it can be the top itself. slang makes an interface for each such port, with the default parameters.
+
+- The input ports of the interface and the inputs of the modport are inputs of the design with names such as `b.valid`. What the interface drives itself is not an input. Clocks and resets can come through an interface, and an array of interfaces works as well.
+- Without a modport nothing tells which signals come from outside. The checker rejects such a port instead of guessing.
+- The report has a new entry `interfaces`, and from it the replay tool builds a testbench with the same interfaces. kirimasim 0.7.1 cannot read a signal of an interface in a concurrent assertion, so for the replay a wire of the module has to stand in between.
+
+The [new test](../tests/top_interfaces.py) takes designs of the other tests and moves some or all of their ports into interfaces. In 1,818 such runs (seeds 2 to 5) every verdict and every sample stayed the same, and the simulator confirmed 126 witnesses. The tests detected all 14 kinds of deliberate errors.
+
+In the survey of public designs 994 of 1,054 modules are accepted instead of 987. The seven new ones have interfaces at their ports, and none is lost.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

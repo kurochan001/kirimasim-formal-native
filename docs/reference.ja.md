@@ -88,7 +88,7 @@
 | `properties` | いつも | 目標ごとの結果。次の表を参照 |
 | `status` | いつも | 全体の判定 |
 | `first_illegal` | `INCONSISTENT` | 合法な経路がなくなった最初のサンプル |
-| `signals`、`clock`、`clocks`、`arrays` | 2 ビット以上の信号があるとき、クロックが複数のとき、または詳細 | [信号表](#信号表上限版) |
+| `signals`、`clock`、`clocks`、`arrays`、`interfaces` | 2 ビット以上の信号があるとき、クロックが複数のとき、または詳細 | [信号表](#信号表上限版) |
 | `delays` | 設計に遅延があるとき | `ignored`。[FAQ の Q39](faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか) を参照 |
 | `budget`、`versions` | 詳細 | [上限と版](#信号表上限版) |
 | `stop_reason` | 探索が途中で止まったとき（詳細）、またはシグナルのとき | [理由](#理由) |
@@ -230,6 +230,7 @@
 | `clocks[].name`、`.edge` | クロックが複数のとき、`clock` の代わりに、クロックごとに同じ内容を並べたもの。両方のエッジを使うクロックは 2 回出る。ゲートされたクロックは入らない |
 | `clock.vector`、`clocks[].vector` | `ck[1]` のように、クロックが入力の 1 ビットのときだけ出る。入力の `name` と `width`、右から数えた位置 `bit` |
 | `arrays.<名前>` | 入力にあるアンパックド配列の、宣言した範囲。`a [3:0]` なら `[[3, 0]]` で、次元ごとに 1 組ある。各要素は `a[2]` のような名前の入力になる。配列の入力がなければ省く |
+| `interfaces.<名前>.type`、`.modport`、`.ranges` | トップのポートにある interface の名前と modport。interface の配列なら、`arrays` と同じ形で宣言した範囲も入る。中の信号は `b.valid` や `b[2].valid` のような名前になる。このポートがなければ省く |
 | `signals.<名前>.kind` | `input` か `state`。`clocks` が出るときは `clock` もあり、`trace` では、エッジのあるサンプルで 1 になる。`clk` の両方のエッジを使う設計では、名前が `posedge clk` と `negedge clk` になる。`clock` に出るクロックと組合せ論理の信号は入らない |
 | `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字。構造体と多次元の配列では `[幅 - 1:0]` とする |
 | `signals.<名前>.storage` | 子のレジスタを親の信号名で記録したときの、レジスタの階層名（詳細） |

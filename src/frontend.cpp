@@ -4068,6 +4068,13 @@ struct Reader {
         top = &body;
         hierarchy.read(body);
         model.clocks = hierarchy.clocks;
+        for (const auto &[name, port] : hierarchy.interfaces) {
+            auto &interface = model.interfaces[name];
+            interface = {ident(port->interfaceDef->name), ident(port->modport), {}};
+            const auto ranges = port->getDeclaredRange().value();
+            for (const auto &range : ranges)
+                interface.ranges.emplace_back(range.left, range.right);
+        }
         // The conditions follow once the latches have values.
         for (const auto &[clock, gate] : hierarchy.gates)
             model.clocks[clock].gate = {hierarchy.inputOf(clock), model.add({1, false}, true)};

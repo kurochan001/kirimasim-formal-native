@@ -15,7 +15,8 @@ from native_wave import (Clock, Levels, check_wave, clocks_in, edges_at, has_bot
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 # An array of instances can have several dimensions.
-PATH = rf"(?:{IDENT}(?:\[-?[0-9]+\])*\.)*{IDENT}"
+INDICES = r"(?:\[-?[0-9]+\])"
+PATH = rf"(?:{IDENT}{INDICES}*\.)*{IDENT}"
 
 
 def unique(pairs):
@@ -32,18 +33,61 @@ def failure_of(target, base):
                 reset_pulses=base.get("reset_pulses", []))
 
 
-def clocks_of(report):
+def ranges_of(value, name):
+    """All indices of an array with several dimensions, such as [1][3], in their order."""
+    require(isinstance(value, list) and value and all(
+        isinstance(one, list) and len(one) == 2 and all(type(x) is int for x in one)
+        and abs(one[0] - one[1]) < 256 for one in value), f"invalid array {name}")
+    found = [""]
+    for left, right in value:
+        found = [f"{one}[{i}]" for one in found
+                 for i in range(min(left, right), max(left, right) + 1)]
+        require(len(found) <= 256, f"invalid array {name}")
+    return found
+
+
+class Places:
+    """Where the testbench finds a signal. The top has the signals of its own, but the interfaces
+    at its ports belong to the testbench, which adds "port_" to their names."""
+
+    def __init__(self, report=None):
+        self.interfaces = (report or {}).get("interfaces", {})
+        require(isinstance(self.interfaces, dict), "invalid interfaces")
+        self.paths = set()
+        for name, one in self.interfaces.items():
+            require(re.fullmatch(IDENT, name) and isinstance(one, dict)
+                    and one.keys() - {"ranges"} == {"type", "modport"}
+                    and all(re.fullmatch(IDENT, str(one[key])) for key in ("type", "modport")),
+                    f"invalid interface {name}")
+            self.paths |= {name + index for index in
+                           (ranges_of(one["ranges"], name) if "ranges" in one else [""])}
+
+    def owns(self, name):
+        path, dot, rest = name.partition(".")
+        return bool(dot) and path in self.paths and bool(re.fullmatch(PATH + INDICES + "*", rest))
+
+    def __call__(self, name):
+        return ("port_" if self.owns(name) else "dut.") + name
+
+    def lines(self):
+        for name, one in self.interfaces.items():
+            ranges = "".join(f" [{left}:{right}]" for left, right in one.get("ranges", []))
+            yield f"  {one['type']} port_{name}{ranges} ();"
+
+
+def clocks_of(report, places):
     """The entry is missing for the rising edge of a single port with the name clk."""
     clocks = report.get("clocks", [report.get("clock", {"name": "clk", "edge": "posedge"})])
     require(isinstance(clocks, list) and all(
         isinstance(clock, dict) and clock.keys() - {"vector"} == {"name", "edge"}
         and isinstance(clock["name"], str)
-        and re.fullmatch(IDENT + r"(?:\[-?[0-9]+\])+" * ("vector" in clock), clock["name"])
+        and (re.fullmatch(IDENT + (INDICES + "+") * ("vector" in clock), clock["name"])
+             or places.owns(clock["name"]))
         and clock["edge"] in ("posedge", "negedge") for clock in clocks), "invalid clock")
     for clock in clocks:
         vector = clock.get("vector", {"name": clock["name"], "width": 2, "bit": 0})
         require(isinstance(vector, dict) and vector.keys() == {"name", "width", "bit"}
-                and vector["name"] == clock["name"].partition("[")[0]
+                and re.fullmatch(re.escape(str(vector["name"])) + INDICES + "*", clock["name"])
                 and all(type(vector[key]) is int for key in ("width", "bit"))
                 and 2 <= vector["width"] <= 4096 and 0 <= vector["bit"] < vector["width"],
                 "invalid vector of clocks")
@@ -67,20 +111,14 @@ def clocks_of(report):
     return result
 
 
-def arrays_of(report, signals):
+def arrays_of(report, signals, places):
     """The elements of each array among the inputs, by their names, with the declared ranges."""
     arrays = report.get("arrays", {})
     require(isinstance(arrays, dict), "invalid arrays")
     elements = {}
     for name, ranges in arrays.items():
-        require(re.fullmatch(IDENT, name) and isinstance(ranges, list) and ranges and all(
-            isinstance(one, list) and len(one) == 2 and all(type(x) is int for x in one)
-            and abs(one[0] - one[1]) < 256 for one in ranges), f"invalid array {name}")
-        found = [name]
-        for left, right in ranges:
-            found = [f"{one}[{i}]" for one in found
-                     for i in range(min(left, right), max(left, right) + 1)]
-            require(len(found) <= 256, f"invalid array {name}")
+        require(re.fullmatch(IDENT, name) or places.owns(name), f"invalid array {name}")
+        found = [name + index for index in ranges_of(ranges, name)]
         types = {tuple(signals[one][key] for key in ("kind", "width", "signed", "left", "right"))
                  for one in found if one in signals}
         require(all(one in signals for one in found) and len(types) == 1
@@ -136,7 +174,8 @@ def select_goal(report, target):
 def read_witness(path, target, deposits):
     report = json.loads(path.read_text(), object_pairs_hook=unique)
     goal = select_goal(report, target)
-    clocks = goal["clocks"] = clocks_of(report)
+    places = goal["places"] = Places(report)
+    clocks = goal["clocks"] = clocks_of(report, places)
     names = {clock.name for clock in clocks}
     top = report["top"]
     require(re.fullmatch(IDENT, top), "invalid top")
@@ -144,10 +183,11 @@ def read_witness(path, target, deposits):
     require(isinstance(signals, dict), "need a signal table, run the checker with --details")
     for name, meta in signals.items():
         kind = meta["kind"]
-        register = PATH + r"(?:\[-?[0-9]+\])*"
-        pattern = IDENT + r"(?:\[-?[0-9]+\])*" if kind == "input" else register
+        register = PATH + INDICES + "*"
+        pattern = IDENT + INDICES + "*" if kind == "input" else register
         # The value of a clock tells whether it has an edge at the sample.
-        require(kind in ("input", "state") and name not in names and re.fullmatch(pattern, name)
+        require(kind in ("input", "state") and name not in names
+                and (re.fullmatch(pattern, name) or places.owns(name))
                 or kind == "clock" and len(names) > 1 and name in names and meta["width"] == 1,
                 f"invalid signal {name}")
         if "storage" in meta:
@@ -158,16 +198,16 @@ def read_witness(path, target, deposits):
                 and 1 <= width <= 4096 and width == abs(left - right) + 1
                 and all(-(2**31) <= x < 2**31 for x in (left, right)), f"invalid type of {name}")
     require(len(names) == 1 or names <= signals.keys(), "missing clock")
-    elements = arrays_of(report, signals)
+    elements = arrays_of(report, signals, places)
     require(all(name in elements for name, meta in signals.items()
-                if meta["kind"] == "input" and "[" in name), "missing array")
+                if meta["kind"] == "input" and name.endswith("]")), "missing array")
     goal["arrays"] = report.get("arrays", {})
     require(report.get("delays", "ignored") == "ignored", "invalid delays")
     # The checker takes every delay to be over before anything else happens.
     goal["unit"] = 1000 if "delays" in report else 1
     # The name of a memory stands for all of its words.
     deposits = [name for given in deposits for name in ([given] if given in signals else [
-        word for word in signals if re.fullmatch(re.escape(given) + r"(?:\[-?[0-9]+\])+", word)
+        word for word in signals if re.fullmatch(re.escape(given) + INDICES + "+", word)
     ] or [given])]
     require(len(set(deposits)) == len(deposits) and
             all(name in signals and signals[name]["kind"] == "state" for name in deposits),
@@ -214,7 +254,7 @@ def pause(time):
     return f"    #{time:.10g};"
 
 
-def undo_time_0(signals, unit):
+def undo_time_0(signals, unit, places):
     """Take back what the start of the clocks does.
 
     At time 0 each clock goes from X to its level. For a clock with both edges this is an edge
@@ -228,34 +268,41 @@ def undo_time_0(signals, unit):
                  if not one[0].endswith("]")}
     return ([f"  logic [{width - 1}:0] {first};" for first, (_, width) in registers.items()],
             ["    $assertoff(0, dut);", "    #0;",
-             *(f"    {first} = dut.{name};" for first, (name, _) in registers.items()),
+             *(f"    {first} = {places(name)};" for first, (name, _) in registers.items()),
              pause(unit / 2),
-             *(f"    force {{dut.{name}}} = {first};"
+             *(f"    force {{{places(name)}}} = {first};"
                for first, (name, _) in registers.items()),
              pause(unit / 2), "    $asserton(0, dut);",
-             *(f"    release {{dut.{name}}};" for name, _ in registers.values())])
+             *(f"    release {{{places(name)}}};" for name, _ in registers.values())])
 
 
-def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), unit=1):
+def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), unit=1,
+          places=Places()):
     clocks = clocks_in(clock)
     vectors = ports_of(clocks)
     inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
     lines, ports, ticks = ["`timescale 1ns/1ps", "module kf_tb;"], [], {}
+    ports += [f".{name}(port_{name})" for name in places.interfaces]
+    lines += places.lines()
     levels = Levels(clocks, rows)
+    # Such a stream also fits an enumeration, whose name the report does not have. An interface
+    # can take its own inputs in this way as well.
+    connect = {True: lambda name, value: lines.append(f"  assign {places(name)} = {value};"),
+               False: lambda name, value: ports.append(f".{name}({value})")}
     for i, (name, bits) in enumerate(vectors.items()):
         variable, width = f"clock_{i}" if len(vectors) > 1 else "clock", bits[0].width
         for one in bits:
             ticks[one] = f"{variable}[{one.bit}]" if width > 1 else variable
         if width > 1:
             lines.append(f"  logic [{width - 1}:0] {variable} = {width}'b{levels.value(name)};")
-            ports.append(f".{name}({{>>{{{variable}}}}})")
+            connect[places.owns(name)](name, f"{{>>{{{variable}}}}}")
         else:
             lines.append(f"  logic {variable} = {levels.value(name)};")
-            ports.append(f".{name}({variable})")
+            connect[places.owns(name)](name, variable)
     drives = {}
     for i, name in enumerate(inputs):
         meta = signals[name]
-        array, bracket, place = name.partition("[")
+        array, bracket, place = (name, "", "") if places.owns(name) else name.partition("[")
         variable = f"array_{sorted(arrays).index(array)}" if bracket else f"drive_{i}"
         drives[name] = variable + bracket + place
         if f".{array}({variable})" in ports:
@@ -263,13 +310,12 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
         signed = " signed" if meta["signed"] else ""
         ranges = "".join(f" [{left}:{right}]" for left, right in arrays[array]) if bracket else ""
         lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] {variable}{ranges};")
-        # Such a stream also fits an enumeration, whose name the report does not have.
-        ports.append(f".{array}({variable})" if bracket else f".{name}({{>>{{{variable}}}}})")
+        connect[places.owns(name)](array, variable if bracket else f"{{>>{{{variable}}}}}")
     lines.append(f"  {top} dut({', '.join(ports)});")
     for probe, name in probes(signals).items():
-        lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = dut.{name};")
+        lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = {places(name)};")
     early = any(has_both(one, clocks) for one in clocks)
-    declared, first = undo_time_0(signals, unit) if early else ([], [])
+    declared, first = undo_time_0(signals, unit, places) if early else ([], [])
     lines += [*declared, "  initial begin", *first]
     for t, row in enumerate(rows):
         here = [p for p in pulses if p["before_sample"] == t]
@@ -298,8 +344,8 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
                 reg = signals[name].get("storage", name)
                 # The report does not say whether a register is an enumeration, which
                 # accepts no plain vector. A concatenation as the target accepts one.
-                state = f"{{dut.{reg}}}"
-                lines.append(f"    if (dut.{reg} === 'x) begin")
+                state = f"{{{places(reg)}}}"
+                lines.append(f"    if ({places(reg)} === 'x) begin")
                 if reg.endswith("]"):
                     # force/release cannot target a single unpacked word.
                     # This requires a DUT that permits another procedural writer.
@@ -390,7 +436,7 @@ def main():
         pulses, clocks = goal["reset_pulses"], goal["clocks"]
         wave = witness_vcd(top, signals, rows, clocks)
         stimulus = bench(top, signals, rows, deposits, pulses, clocks, goal["arrays"],
-                         goal["unit"])
+                         goal["unit"], goal["places"])
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
         (root / "stimulus.sv").write_text(stimulus)
@@ -415,7 +461,7 @@ def main():
                 (prefix / "design.sv").write_bytes(source)
                 (prefix / "stimulus.sv").write_text(
                     bench(top, signals, rows[:-1], deposits, pulses, clocks, goal["arrays"],
-                          goal["unit"]))
+                          goal["unit"], goal["places"]))
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)

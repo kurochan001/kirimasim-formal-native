@@ -58,6 +58,7 @@
 | [#55](https://github.com/kurochan001/kirimasim-formal-native/pull/55) | `q <= #1 d` のような、代入とネットの[遅延](docs/faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか) |
 | [#56](https://github.com/kurochan001/kirimasim-formal-native/pull/56) | デュアルポート RAM の2つのポートのように、同じレジスタかメモリーに代入する[2つのプロセス](docs/faq.ja.md#q40-2-つのプロセスが同じレジスタやメモリーに代入するとどう扱われますか) |
 | [#57](https://github.com/kurochan001/kirimasim-formal-native/pull/57) | #3 以降のすべての版にあった誤りを修正。[イベントの信号から作ったワイヤー](docs/development-plan.ja.md#p3配列リセットsva反例の再生)を `if` で読むリセットは、シミュレーションではかからないことがあるのに、必ずかかるとみなしていた |
+| [#58](https://github.com/kurochan001/kirimasim-formal-native/pull/58) | modport の付いた [interface](docs/supported-syntax.ja.md#階層)をトップのポートに使う設計 |
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題は X との比較を含み、[扱いの判断](#1-教材の課題を完了する)が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 
@@ -77,10 +78,10 @@
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|reset-functions|delays|writers|loops|memories|accesses|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|reset-functions|delays|writers|top-interfaces|loops|memories|accesses|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
 ```
 
-上記は23試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら60本、[共通テスト](#共通テストの使い方)を設定すれば68本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は24試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら61本、[共通テスト](#共通テストの使い方)を設定すれば69本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -131,6 +132,7 @@ cat "$tmp/run/report.json"
 | `both-edges` | `several-clocks` と `gated-clocks` の設計で、クロックの両方のエッジを使う。基準のシミュレーターでは、このクロックにレベルを持たせる。ほかの11個の試験の設計に、もう片方のエッジで動くプロセスを加え、1サンプルが2サンプルになるだけで結果が同じことを確認。小さな JTAG ポート、インバーター、エッジごとのラッチとゲート、再生、拒否する書き方 |
 | `styles` | 感度リストを持つ無作為なブロックを `always_comb` と比較（シミュレータでも比較）。リストから1ビットを除いた場合の拒否。ストリーム連接を1ビットずつの連接と、トップの入力の配列を1本のベクトルと比較し、再生も確認。信号のすべての組について、ブロックが時刻0に実行されるかをシミュレータと比較。駆動元のないビット、複数のモジュールを含むファイル、古い書き方のポート、パラメーターの検査、別々のプロセスが駆動するメンバー、拒否する書き方 |
 | `interfaces` | interface の信号、レジスタ、メモリーを無作為に作り、1つだけ、または配列で置く。modport を通したモジュール、interface 自身、トップのそれぞれが駆動し、interface を使わない同じ論理と比べる。リセット付きの小さなバスを全モードで検査、拒否する書き方 |
+| `top-interfaces` | ほかの試験の設計で、クロックを含むポートを、1つか配列の interface を通すように書き換える。結果が変わらないこと。`--sim` を付けると、テストベンチが interface を駆動して再生する。その interface の中の論理とレジスタ、証明、拒否する書き方 |
 | `scopes` | 1つずつ、配列、生成ブロックに置いた無作為なモジュールに、それぞれ `bind` で別のモジュールを付け、モジュールをまたいで信号を読む。全インスタンスの計算と比べる。FIFO に付けたプロパティを全モードで検査、拒否する書き方 |
 | `combinational`、`structure`、`instances` | 依存関係、定数、package、分岐の優先順位、階層ラベル、つながない出力と分けてつなぐ出力。拒否は理由まで確かめる |
 | `partial` | ベクトルの一部と連接への代入、子の出力からの接続を、別に書いた計算と全入力で比較。値のないビット、二重の駆動、ループの拒否 |
@@ -210,7 +212,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | 入口 | 守るべき性質 |
 |---|---|
 | [main](src/main.cpp) → [readDesign、Reader](src/frontend.cpp) | slang の診断、単一トップ、信号の所属、型、クロック、駆動元、プロパティを出力作成前に確認します。 |
-| [Hierarchy](src/hierarchy.cpp) | `findClock` は、エッジを使うすべてのイベントに現れる、ただ1つのトップの入力をクロックとします。それがなければ、プロセスとプロパティごとにクロックを決めます。イベントが2つあるプロセスは、リセットの値を読みますが、クロックの値は読みません。クロックは信号の1ビットで、`Bit` で表します。位置は右から数え、アンパックド配列では左端の要素から数えます。イベントがほかの配線なら、`split` がその1ビットの論理をたどり、1つの入力とゲートのイネーブルに分けます。クロックのビットの駆動元は、ちょうど1つでなければなりません。トップの入力では、外からの駆動を1つと数えます。どこかのビットがクロックである信号は、モデルの中に値を持ちません。そのため、残りのビットも読めません。`gates` には、エッジに必要な条件を持たせます。ゲートされたクロックは、一覧で元のクロックより後に並べます。両方のエッジを使うクロックは、一覧に2つの項目を持ち、`other` で互いを指します。ゲートとラッチでは、`edgeOf` で正しいエッジの項目を選びます。クロックは値として読めないので、選び間違えても、必ず拒否で終わります。slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。インスタンス配列の要素は、slang が並べるとおり、範囲の小さい添字から数えます。ほかのモジュールの信号は読めますが、代入できるのは interface の信号だけです。modport の項目は interface の信号を指すので、シンボルを比べる前に `signal` で元の信号に直します。出力は、幅、符号、範囲がすべて同じときだけ親の信号と1つにまとめます。それ以外の接続は `assign` として扱います。 |
+| [Hierarchy](src/hierarchy.cpp) | `findClock` は、エッジを使うすべてのイベントに現れる、ただ1つのトップの入力をクロックとします。それがなければ、プロセスとプロパティごとにクロックを決めます。イベントが2つあるプロセスは、リセットの値を読みますが、クロックの値は読みません。クロックは信号の1ビットで、`Bit` で表します。位置は右から数え、アンパックド配列では左端の要素から数えます。イベントがほかの配線なら、`split` がその1ビットの論理をたどり、1つの入力とゲートのイネーブルに分けます。クロックのビットの駆動元は、ちょうど1つでなければなりません。トップの入力では、外からの駆動を1つと数えます。トップのポートの interface は、slang がトップの横に置きます。そのため別に調べ、名前はポートから取ります。どこかのビットがクロックである信号は、モデルの中に値を持ちません。そのため、残りのビットも読めません。`gates` には、エッジに必要な条件を持たせます。ゲートされたクロックは、一覧で元のクロックより後に並べます。両方のエッジを使うクロックは、一覧に2つの項目を持ち、`other` で互いを指します。ゲートとラッチでは、`edgeOf` で正しいエッジの項目を選びます。クロックは値として読めないので、選び間違えても、必ず拒否で終わります。slang のシンボルごとに接続先とスコープを解決します。同じ名前の別インスタンスを混同しません。インスタンス配列の要素は、slang が並べるとおり、範囲の小さい添字から数えます。ほかのモジュールの信号は読めますが、代入できるのは interface の信号だけです。modport の項目は interface の信号を指すので、シンボルを比べる前に `signal` で元の信号に直します。出力は、幅、符号、範囲がすべて同じときだけ親の信号と1つにまとめます。それ以外の接続は `assign` として扱います。 |
 | [Words](src/memory.cpp) | 次元ごとに、添字のビット列の順にワードを並べ、読み出しは選択回路、書き込みはワードごとの条件付き代入に展開します。何も選ばない添字があり得る次元では、添字の値を1つずつ比べ、読み出しの最後を不明な値にします。不明な値は全次元で共通です。ワードを持つのは、クロック付きの論理が駆動する配列だけです。それ以外の配列は、最初の式を読む前に `becomeWire` が1本のベクターに変えます。型ではなく `isMemory` で判別してください。`follow` は、読み書きを添字のまま別に記録します。それ以外の方法でワードに触れるメモリーは `keepAccesses` が外し、探索はワードを使います。 |
 | [Ranges](src/range.cpp) | 添字の上下限と刻みは、桁あふれで折り返す場合も含めて、式がとりうるすべての値で正しくなければなりません。読み出しが不明になりうるかをこれで決めるので、誤ると動作を見落とします。拒否は添字の型だけで判断します。必ず範囲外になる添字を計算する設計もあるからです。 |
 | [frontend](src/frontend.cpp) の `step`、`selection`、`destination` | 添字とメンバーは、その手前の値の中での位置を選びます。範囲を外れた添字が、読み書きのどちらでも、隣の要素に及んではいけません。1ビットの名前は、モデルの `bitName` だけで作ります。報告する不変条件は、そのままアサーションとして使えなければならないからです。 |
@@ -264,7 +266,7 @@ python3 -B tests/handbook.py build/kirimasim-formal-native ../lsi-verification-h
 
 - [共通仕様 0.2](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec.ja.md) の従来の4引数を維持します。[0.3 案](https://github.com/kurochan001/kirimasim-formal-tests/blob/43058a893e97ad23bddac986e47a3037a64a9bc1/docs/spec-0.3.ja.md) の詳細欄はオプションで、時間予算0は終了値2です。固定版の結果があれば [`--scalar --baseline`](README.ja.md#共通テストを-native-版だけで実行する) で入力と出力317件をバイト単位で照合します。
 - [k 帰納法の試験](tests/k_induction.py)では `guard.sv` の正常版が K=1 で `STEP_SAT`、K=2 で `ALL_UNSAT`、`ESCAPE` 版が K=3 で時点3の `BASE_FAILED` になります。初期状態から再生するのは `BASE_FAILED` だけです。フォークの証明書検査と native の問い合わせ結果を区別し、共通の `PROVEN` は未導入で、`--find-invariant` も使いません。
-- kirimasim-unr は `induction.json` を読み、`checks`、`status`、終了値を厳しく照合します。`--induct` の `INCONSISTENT` と、`legal_paths` が決まらない `INCONCLUSIVE` は、ツールの異常として扱います。連携形式を確定する前に、この2つの扱いを kirimasim-unr とすり合わせてください。`clock`、`clocks`、`arrays` も新しい項目です。`reset_pulses` の `moment` も同じで、複数の信号がそろって有効になるリセットがあるときだけ出ます。ゲートされたクロックは、どれにも入りません。`clock` は、クロックの名前が `clk` 以外のときと、立ち下がりエッジのときだけ出ます。`arrays` は、トップの入力にアンパックド配列があるときだけ出ます。クロックが入力の1ビットなら、`clock` や `clocks` の要素に `vector` が付きます。`unknown_reads` の要素には、`memory` の代わりに `literal` か `last_writer` を持つものが加わりました。クロックが複数のときと、1つのクロックの両方のエッジを使うときは、`clock` の代わりに `clocks` が出ます。両方のエッジなら、同じ `name` の項目が2つあり、`trace` のキーは `posedge clk` と `negedge clk` です。`clocks` があれば、`signals` と `trace` にもクロックが入ります。種類は `clock` です。kirimasim-unr は、まだどれも使いません。
+- kirimasim-unr は `induction.json` を読み、`checks`、`status`、終了値を厳しく照合します。`--induct` の `INCONSISTENT` と、`legal_paths` が決まらない `INCONCLUSIVE` は、ツールの異常として扱います。連携形式を確定する前に、この2つの扱いを kirimasim-unr とすり合わせてください。`clock`、`clocks`、`arrays`、`interfaces` も新しい項目です。`reset_pulses` の `moment` も同じで、複数の信号がそろって有効になるリセットがあるときだけ出ます。ゲートされたクロックは、どれにも入りません。`clock` は、クロックの名前が `clk` 以外のときと、立ち下がりエッジのときだけ出ます。`arrays` は、トップの入力にアンパックド配列があるときだけ出ます。クロックが入力の1ビットなら、`clock` や `clocks` の要素に `vector` が付きます。`unknown_reads` の要素には、`memory` の代わりに `literal` か `last_writer` を持つものが加わりました。クロックが複数のときと、1つのクロックの両方のエッジを使うときは、`clock` の代わりに `clocks` が出ます。両方のエッジなら、同じ `name` の項目が2つあり、`trace` のキーは `posedge clk` と `negedge clk` です。`clocks` があれば、`signals` と `trace` にもクロックが入ります。種類は `clock` です。kirimasim-unr は、まだどれも使いません。
 - 共通仕様 0.3 案には、理由の `memory_limit` と `interrupted`、項目の `memory_limit_mb` がまだありません。新しいオプションを使ったときか、シグナルを受けたときだけ現れます。
 - `CMakeLists.txt` を変えると [CI](.github/workflows/native.yml) のキャッシュキーが変わります。その場合は `restore-keys` により、同じサニタイザー設定の以前のキャッシュを復元します。変更後はログの `Cache restored from key` とヒット件数を確認します。PR の実行で保存したキャッシュは `main` では使えません。
 

@@ -348,7 +348,7 @@ def rejected(exe):
              "virtual i w = b; p: assert property (@(posedge clk) b.d); endmodule",
              "expected a packed type"),
             (clocked + "module m(input logic clk, i b); p: assert property (@(posedge clk) b.d); "
-             "endmodule", "expected no interface as a port of the top module"),
+             "endmodule", "expected a modport for the interface at the top: b"),
             ("interface i(input logic d); endinterface module c(i b, input logic x); "
              "assign b.d = x; endmodule module m(input logic clk, x); i b(.d(x)); c u(b, x); "
              "p: assert property (@(posedge clk) b.d == x); endmodule",

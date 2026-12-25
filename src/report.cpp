@@ -171,15 +171,31 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
         out << R"(,"clock":)";
         writeClock(clock);
     }
-    // The declared ranges of arrays among the inputs, from the left.
+    // Declared ranges from the left.
+    auto writeRanges = [&](const std::vector<std::pair<int, int>> &ranges) {
+        out << '[';
+        for (std::string_view next; const auto &[left, right] : ranges)
+            out << std::exchange(next, ",") << '[' << left << ',' << right << ']';
+        out << ']';
+    };
     if (!model.inputArrays.empty()) {
         out << R"(,"arrays":{)";
-        std::string_view next;
-        for (const auto &[name, ranges] : model.inputArrays) {
-            out << std::exchange(next, ",") << '"' << name << R"(":[)";
-            for (std::string_view comma; const auto &[left, right] : ranges)
-                out << std::exchange(comma, ",") << '[' << left << ',' << right << ']';
-            out << ']';
+        for (std::string_view next; const auto &[name, ranges] : model.inputArrays) {
+            out << std::exchange(next, ",") << '"' << name << R"(":)";
+            writeRanges(ranges);
+        }
+        out << '}';
+    }
+    if (!model.interfaces.empty()) {
+        out << R"(,"interfaces":{)";
+        for (std::string_view next; const auto &[name, interface] : model.interfaces) {
+            out << std::exchange(next, ",") << '"' << name << R"(":{"type":")" << interface.type
+                << R"(","modport":")" << interface.modport << '"';
+            if (!interface.ranges.empty()) {
+                out << R"(,"ranges":)";
+                writeRanges(interface.ranges);
+            }
+            out << '}';
         }
         out << '}';
     }
