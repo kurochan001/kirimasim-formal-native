@@ -197,7 +197,8 @@
 | `unknown_reads[].memory`、`.sample` | 証拠に必要な、メモリーかベクトルの範囲外の読み出し。`memory` にその名前が入る |
 | `unknown_reads[].literal`、`.sample` | 証拠に値が必要な、X を含むリテラルか定数。`literal` には、設計がそれを読む場所のファイル、行、桁が `arbiter.sv:12:20` のように入る |
 | `unknown_reads[].last_writer`、`.sample` | このサンプルの後で 2 つのプロセスが同じビットに代入し、証拠のためにはこのプロセスが後になる必要がある。プロセスのファイル、行、桁が入る。複数のインスタンスやループの各回が同じ場所になるときは、` in port[0]` のように続く。|
-| `unknown_reads[].before_start`、`.sample` | `$past` などの関数が最初のサンプルより前の値を読み、[宣言からもその値が決まらない](supported-syntax.ja.md#アサーション)。その関数のファイル、行、桁が入る。1 つの要素には `memory`、`literal`、`last_writer`、`before_start` のどれか 1 つだけがある |
+| `unknown_reads[].before_start`、`.sample` | `$past` などの関数が最初のサンプルより前の値を読み、[宣言からもその値が決まらない](supported-syntax.ja.md#アサーション)。その関数のファイル、行、桁が入る |
+| `unknown_reads[].comparison`、`.sample` | `===`、`!==`、`$isunknown` が比べる値が、このサンプルではまだ X かもしれず、証拠が[どちらかの結果](faq.ja.md#q35-1bx-はどう扱われますか)を必要とする。その比較のファイル、行、桁が入る。1 つの要素には `memory`、`literal`、`last_writer`、`before_start`、`comparison` のどれか 1 つだけがある |
 
 ### 理由
 

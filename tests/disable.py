@@ -341,8 +341,6 @@ def directed(exe):
             ("p: assert property (@(posedge clk) disable iff ($past(rst)) x);", ""),
             ("p: assert property (@(posedge clk) disable iff ($rose(rst)) x);", ""),
             ("p: assert property (@(posedge clk) disable iff (clk) x);", ""),
-            ("p: assert property (@(posedge clk) disable iff (rst === 1'bx) x);",
-             "outside the declared range, or an X literal"),
             ("wire k = rst ? 1'b1 : 1'bx; p: assert property (@(posedge clk) disable iff (k) x);",
              "outside the declared range, or an X literal"),
             ("p: assert property (@(posedge clk) disable iff (rst) disable iff (x) x);", ""),

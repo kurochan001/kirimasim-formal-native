@@ -240,18 +240,15 @@ def main():
         (folder / "design.sv").write_text(source)
         result = subprocess.run([native, "--details", top, str(depth), folder / "design.sv",
                                  folder / "out"], capture_output=True, text=True, timeout=300)
-        if result.returncode == 2:
-            # A mutant whose reset condition depends on X (decision D6 of the plan).
-            check("detect-mutation3" in name and name.startswith("fifo") and
-                  "=== 1'bx" in source, (name, result.stderr))
-            return Counter(rejected=1)
         report = json.loads((folder / "out/report.json").read_text())
         judge(case, result.returncode, report)
         witnesses = [p for p in report["properties"] if "trace" in p]
-        check(not any("unknown_reads" in p for p in witnesses), name)
+        # These two mutants compare with an X (decision D6 of the plan).
+        compares = "detect-mutation3" in name and name.startswith("fifo")
+        check(compares or not any("unknown_reads" in p for p in witnesses), name)
         counts = Counter(accepted=1, witnesses=len(witnesses),
                          samples=sum(len(p["trace"]) for p in witnesses))
-        if case["mode"] == "prove" or case.get("failure"):
+        if (case["mode"] == "prove" or case.get("failure")) and not compares:
             proof = prove(native, top, case.get("depth", depth), case, report, folder)
             invariants = find(native, top, case, report, folder, args.smt)
             if prover:
@@ -261,8 +258,10 @@ def main():
             counts["proofs" if case["mode"] == "prove" else "mutants not proved"] += 1
         if sim:
             for i, goal in enumerate(witnesses):
-                simulate(sim, source, report, goal, folder / f"out/{i}")
-            counts["replayed"] += len(witnesses)
+                # Simulation has an X where the others need a value.
+                if "unknown_reads" not in goal:
+                    simulate(sim, source, report, goal, folder / f"out/{i}")
+                    counts["replayed"] += 1
         if fork:
             counts["goals equal in the fork"] += compare(fork, top, depth, source, report,
                                                         folder / "fork")
@@ -271,7 +270,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(args.jobs) as pool:
         work = Path(tmp)
         total = sum(pool.map(run, tasks(args.handbook.resolve())), Counter())
-    check(total["accepted"] + total["rejected"] == 38 and total["rejected"] == 2, total)
+    check(total["accepted"] == 38, total)
     print(json.dumps(total))
 
 

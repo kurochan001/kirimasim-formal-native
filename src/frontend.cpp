@@ -332,9 +332,15 @@ void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unu
     // A sum or a concatenation of literals is no pattern.
     const bool literal = node.kind == slang::syntax::SyntaxKind::IntegerVectorExpression ||
                          slang::syntax::LiteralExpressionSyntax::isKind(node.kind);
+    // An operand of === and !== is no value that anything reads. The reader sees its X bits.
+    const bool compares =
+        (node.kind == SyntaxKind::CaseEqualityExpression ||
+         node.kind == SyntaxKind::CaseInequalityExpression) &&
+        (evaluation == Evaluation::Design || evaluation == Evaluation::Property);
     for (uint32_t i = 0; i < node.getChildCount(); ++i) {
         if (auto child = node.childNode(i)) {
-            checkLiterals(*child, unused, sources, wildcardsOf(node, *child, wildcards),
+            checkLiterals(*child, unused, sources,
+                          compares ? Wildcards::XZ : wildcardsOf(node, *child, wildcards),
                           evaluationOf(node, *child, evaluation));
         } else if (auto token = node.childToken(i)) {
             Place place(token.location());
@@ -538,15 +544,13 @@ struct Reader {
     std::map<string, ExprId> tables;
     // The values from declarations that an initial block replaces.
     std::map<string, ExprId> replaced;
-    // Values that must not be X at any time, with the operator or function that needs it.
-    struct NeedsValue {
-        ExprId value;
+    // The comparisons that can tell an X from 0 and 1, with the operator or function.
+    struct Compared : Comparison {
         slang::SourceRange range;
         const char *name;
-        std::optional<ExprId> result;
         string property;
     };
-    std::vector<NeedsValue> fromStart;
+    std::vector<Compared> comparisons;
     // Only once all registers are known.
     std::optional<Uncertain> unsure;
     // The variables of blocks and functions. The names cannot collide with signals.
@@ -1611,19 +1615,41 @@ struct Reader {
     // In simulation "===" and "$isunknown" can tell an X from 0 and 1, which the model cannot.
     // Without an X they are the same as "==" and 0. The registers are known only at the end, and
     // so is whether anything depends on the result.
-    void withoutX(ExprId id, const Expression &e, const char *name, std::optional<ExprId> result) {
-        fromStart.push_back({id, e.sourceRange, name, result, current});
+    ExprId comparison(BitType type, Binary value, const Expression &e, const char *name) {
+        const auto result = model.add(type, value);
+        comparisons.push_back({{result, value.left, value.right, {}}, e.sourceRange, name, current});
+        return result;
+    }
+
+    // Whether the value has an X, which is a comparison with itself until the registers are known.
+    ExprId isUnknown(ExprId id, BitType type, const Expression &e, const char *name, bool wanted) {
+        bool onlyInputs = true;
+        auto look = [&](auto &self, ExprId at) -> void {
+            const auto &expr = model.expressions.at(at);
+            if (auto name = std::get_if<string>(&expr.value))
+                onlyInputs = onlyInputs && model.inputs.contains(*name);
+            else if (std::holds_alternative<Unknown>(expr.value) ||
+                     std::holds_alternative<Access>(expr.value))
+                onlyInputs = false;
+            eachOperand(expr, [&](ExprId operand) { self(self, operand); });
+        };
+        look(look, id);
+        if (onlyInputs) return model.add(type, !wanted);
+        return comparison(type, Binary{wanted ? Binary::NotEqual : Binary::Equal, id, id}, e, name);
     }
 
     ExprId identical(const BinaryExpression &b, BitType type, int past) {
         if (auto value = constant(b); value.isInteger()) return literal(type, value.integer());
         const bool same = b.op == BinaryOperator::CaseEquality;
+        const auto name = same ? "===" : "!==";
+        // Nothing but an X equals a constant with an X.
+        for (auto [one, other] : {std::pair(&b.left(), &b.right()), {&b.right(), &b.left()}})
+            if (auto pattern = computed(*one);
+                pattern.isInteger() && pattern.integer().hasUnknown())
+                return isUnknown(expression(*other, past), type, b, name, same);
         const auto left = expression(b.left(), past), right = expression(b.right(), past);
-        const auto result =
-            model.add(type, Binary{same ? Binary::Equal : Binary::NotEqual, left, right});
-        for (auto side : {left, right})
-            withoutX(side, b, same ? "===" : "!==", result);
-        return result;
+        return comparison(type, Binary{same ? Binary::Equal : Binary::NotEqual, left, right}, b,
+                          name);
     }
 
     ExprId binary(const BinaryExpression &b, BitType type, int past) {
@@ -1979,9 +2005,7 @@ struct Reader {
                                                         "$fell"};
         const auto arguments = e.arguments();
         if (function == "$isunknown" && arguments.size() == 1) {
-            // The constant leaves no trace in what depends on it.
-            withoutX(expression(*arguments[0], past), e, "$isunknown", std::nullopt);
-            return model.add(type, false);
+            return isUnknown(expression(*arguments[0], past), type, e, "$isunknown", true);
         }
         const bool sample = samples.contains(function);
         require(sample || function == "$signed" || function == "$unsigned" ||
@@ -5016,13 +5040,24 @@ struct Reader {
             const auto label = model.onlyNeededBy(id);
             return label.empty() ? label : ", needed by property " + label;
         };
-        for (const auto &[value, range, name, result, property] : fromStart) {
-            if (result && !needed.at(*result)) continue;
-            Place place(range);
-            if (const auto why = uncertain().reason(value))
-                throw std::invalid_argument(
-                    "the result of " + string(name) + " depends on an X: " + *why +
-                    (property.empty() ? result ? reader(*result) : "" : ", in property " + property));
+        std::vector<Comparison> open;
+        const Compared *first = nullptr;
+        for (auto &one : comparisons) {
+            if (!needed.at(one.result)) continue;
+            Place place(one.range);
+            if (!uncertain().reason(one.left) && !uncertain().reason(one.right)) continue;
+            one.place = position(one.range.start());
+            open.push_back(one);
+            if (!first) first = &one;
+        }
+        if (first && (proof || !followX(model, uncertain(), open))) {
+            Place place(first->range);
+            const auto why = uncertain().reason(first->left);
+            throw std::invalid_argument(
+                "the result of " + string(first->name) + " depends on an X: " +
+                *(why ? why : uncertain().reason(first->right)) +
+                (first->property.empty() ? reader(first->result)
+                                         : ", in property " + first->property));
         }
         for (ExprId id = 0; id < model.expressions.size(); ++id) {
             const auto &expr = model.expressions[id];
