@@ -11,6 +11,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -95,10 +96,16 @@ struct Calm {
     ExprId condition;
     bool readsState, start;
 };
+// A word of a memory, with the index in each dimension. As an expression it reads a memory of
+// Model::large, and every index has to select a word where the value matters.
+struct Access {
+    std::string memory;
+    std::vector<std::variant<int, ExprId>> indices;
+};
 struct Expr {
     BitType type;
     std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux, Unknown, Since,
-                 Calm>
+                 Calm, Access>
         value;
 };
 
@@ -124,6 +131,9 @@ template <typename E, typename F> void eachOperand(E &expr, F visit) {
         visit(since->operand);
     } else if (auto calm = std::get_if<Calm>(&expr.value)) {
         visit(calm->condition);
+    } else if (auto access = std::get_if<Access>(&expr.value)) {
+        for (auto &index : access->indices)
+            if (auto id = std::get_if<ExprId>(&index)) visit(*id);
     }
 }
 
@@ -136,14 +146,13 @@ struct Update {
     std::size_t clock = 0;
     // Tells the assignments of different processes apart.
     std::size_t process = 0;
+    // The indices of the word if the state is a memory of Model::large. The guard then is false
+    // if they select no word.
+    std::vector<std::variant<int, ExprId>> word = {};
 };
 
 // Reads and writes with the index in each dimension of a memory. The model also has the
 // words as separate registers, and these expressions and updates say the same.
-struct Access {
-    std::string memory;
-    std::vector<std::variant<int, ExprId>> indices;
-};
 struct MemoryRead : Access {
     // The value if the indices select no word.
     std::optional<ExprId> unknown;
@@ -155,9 +164,18 @@ struct MemoryWrite : Access {
 struct Memory {
     // The lowest and the highest index in each dimension.
     std::vector<std::pair<int, int>> ranges;
-    // All words. The last index changes first.
+    // All words. The last index changes first. Empty for a memory of Model::large.
     std::vector<std::string> words;
     std::vector<MemoryWrite> writes;
+};
+// A memory with too many words for a register each. Only a search from the initial state can use
+// it, which follows the writes.
+struct LargeMemory {
+    BitType type;
+    // The lowest and the highest index in each dimension.
+    std::vector<std::pair<int, int>> ranges;
+    // The first value of every word.
+    std::optional<ExprId> initial;
 };
 
 // One bit of an input or a register that has the given value.
@@ -427,6 +445,9 @@ struct Model {
     // Memories whose accesses are all known. A search can follow these instead of the words.
     std::map<std::string, Memory> memories;
     std::unordered_map<ExprId, MemoryRead> reads;
+    std::map<std::string, LargeMemory> large;
+    // The word of a large memory with this name, such as "u.mem[5]".
+    std::optional<Access> largeWord(std::string_view name) const;
 
     template <typename T> ExprId add(BitType type, T value) {
         expressions.emplace_back(type, std::move(value));
@@ -435,7 +456,8 @@ struct Model {
     const BitType &signal(const std::string &name) const {
         if (auto it = inputs.find(name); it != inputs.end()) return it->second;
         if (auto it = splitInputs.find(name); it != splitInputs.end()) return it->second.type;
-        return states.at(name);
+        if (auto it = states.find(name); it != states.end()) return it->second;
+        return large.at(largeWord(name).value().memory).type;
     }
     // The first property of each kind, or null. An open one reads all earlier samples.
     const Property *delayedAssumption() const {
@@ -452,7 +474,7 @@ struct Model {
         for (const auto *group : {&inputs, &states})
             for (const auto &[name, type] : *group)
                 if (type.width > 1) return true;
-        return !splitInputs.empty();
+        return !splitInputs.empty() || !large.empty();
     }
 };
 
@@ -492,7 +514,8 @@ struct Result {
     bool allUnsat() const;
 };
 
-Model readDesign(const std::string &top, const std::string &source);
+// A proof needs a register for each word of a memory.
+Model readDesign(const std::string &top, const std::string &source, bool proof = false);
 enum class SearchMode { Properties, Antecedents };
 Result search(const Model &model, int depth, const Budget &budget,
               SearchMode mode = SearchMode::Properties);

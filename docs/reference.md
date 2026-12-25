@@ -88,7 +88,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `properties` | Always | One result per goal, see the next table |
 | `status` | Always | Overall verdict |
 | `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
-| `signals`, `clock`, `clocks`, `arrays`, `interfaces` | If a signal is wider than one bit, with several clocks, or details | [Signal table](#signal-table-limits-and-versions) |
+| `signals`, `clock`, `clocks`, `arrays`, `interfaces`, `large_memories` | If a signal is wider than one bit, with several clocks, or details | [Signal table](#signal-table-limits-and-versions) |
 | `delays` | If the design has delays | `ignored`. See [FAQ Q39](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d) |
 | `budget`, `versions` | Details | [Limits and versions](#signal-table-limits-and-versions) |
 | `stop_reason` | If the search stopped early (details), or after a signal | [Reason](#reasons) |
@@ -232,6 +232,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | `clock.vector`, `clocks[].vector` | Only if the clock is one bit of an input, such as `ck[1]`: `name` and `width` of the input, and the place of the `bit`, counted from the right |
 | `arrays.<name>` | Declared bounds of an unpacked array among the inputs, such as `[[3, 0]]` for `a [3:0]`, one pair for each dimension. Its elements are inputs with names such as `a[2]`. Missing without such an input |
 | `interfaces.<name>.type`, `.modport`, `.ranges` | An interface at a port of the top, its modport and, for an array of interfaces, the declared bounds as in `arrays`. Its signals have names such as `b.valid` or `b[2].valid`. Missing without such a port |
+| `large_memories.<name>` | Declared bounds of a memory with more than 16,384 words, in the same form as in `arrays`. `signals` and `trace` have only those of its words that the evidence uses. Missing without such a memory |
 | `signals.<name>.kind` | `input` or `state`, or `clock` if `clocks` is there. In `trace` such a clock is 1 at each sample at which it has an edge. If the design uses both edges of `clk`, the names are `posedge clk` and `negedge clk`. A clock in `clock` and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
 | `signals.<name>.storage` | Hierarchical name of a child's register that is recorded under the parent's signal (details) |

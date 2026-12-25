@@ -40,6 +40,9 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
         } else if (std::holds_alternative<Unknown>(value)) {
             ++uses.reads;
             uses.unknown = true;
+        } else if (auto access = std::get_if<Access>(&value)) {
+            ++uses.reads;
+            uses.states.insert(access->memory);
         }
         if (auto since = std::get_if<Since>(&value); since && since->back)
             earlier.push_back(since->operand);
@@ -60,6 +63,21 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
     return uses;
 }
 } // namespace
+
+std::optional<Access> Model::largeWord(std::string_view name) const {
+    Access result;
+    while (name.ends_with(']')) {
+        const auto open = name.rfind('[');
+        result.indices.insert(result.indices.begin(),
+                              std::stoi(std::string(name.substr(open + 1))));
+        name = name.substr(0, open);
+        result.memory = name;
+        if (auto it = large.find(result.memory);
+            it != large.end() && it->second.ranges.size() == result.indices.size())
+            return result;
+    }
+    return std::nullopt;
+}
 
 void Model::checkDependencies() const {
     if (!definitions.empty()) walk(*this, std::nullopt);

@@ -52,6 +52,7 @@ class Encoder {
     // to the same address, or else the first value there, which a function gives.
     struct Accesses {
         const Memory *memory;
+        bool large;
         BitType type;
         std::optional<ExprId> initial;
         z3::func_decl first;
@@ -61,16 +62,25 @@ class Encoder {
         z3::expr enabled, address;
     };
     std::map<std::string, Accesses> memories;
+    // The accesses to the large memories, which are always followed.
+    std::map<std::string, Memory> large;
     // The place of each word in Memory::words.
     std::unordered_map<std::string, std::pair<const Accesses *, std::size_t>> wordPlaces;
     mutable std::map<std::pair<const MemoryWrite *, int>, Port> ports;
+    // The reads of large memories.
+    mutable std::map<std::pair<ExprId, int>, Port> loads;
     // The address and the word for each read. The data of a write can be a read as well.
     mutable std::map<std::tuple<const Accesses *, unsigned, int>, std::pair<z3::expr, z3::expr>>
         reads;
     void findMemories();
+    void findLargeMemories();
+    void follow(const std::string &name, const Memory &memory, BitType type,
+                std::optional<ExprId> initial, bool large);
+    const Port &portOf(const MemoryWrite &write, const Memory &memory, int t) const;
     Port portOf(const Memory &memory, const Access &access, int t) const;
     z3::expr addressOf(const Memory &memory, std::size_t place) const;
     z3::expr stored(const Accesses &accesses, const z3::expr &address, int t) const;
+    void addWords(Trace &frames, const std::string &name, const z3::model &solution) const;
     // How often the inputs can leave their levels together between two samples.
     int moments = 1;
     bool hasFunctions = false;
@@ -105,7 +115,8 @@ class Encoder {
     // The variable for an input or a register at a sample.
     z3::expr value(const std::string &name, int t) const;
     void initialize(z3::solver &solver) const;
-    // Sample 0 may have any state in which a visible reset has already acted.
+    // Sample 0 may have any state in which a visible reset has already acted. A design with a
+    // large memory has no such state.
     void startAnywhere(z3::solver &solver) const;
     void transition(z3::solver &solver, int t) const;
     void assume(z3::solver &solver, int t) const;

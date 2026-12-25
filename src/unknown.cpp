@@ -34,6 +34,10 @@ bool Known::readsUnknown(ExprId id) {
         result = model.readsUnknown(since->operand);
     } else if (auto calm = std::get_if<Calm>(&value)) {
         result = calm->readsState && !model.outsideReads.empty();
+    } else if (std::holds_alternative<Access>(value)) {
+        // No write may store an unknown value, see below.
+        eachOperand(model.expressions.at(id),
+                    [&](ExprId index) { result = result || readsUnknown(index); });
     }
     reads.emplace(id, result);
     return result;
@@ -70,6 +74,10 @@ z3::expr Known::value(ExprId id, int t) {
     } else if (std::holds_alternative<Calm>(expr)) {
         // The condition itself reads no unknown value, but a register can take one here.
         result = transition(t);
+    } else if (std::holds_alternative<Access>(expr)) {
+        result = ctx.bool_val(true);
+        eachOperand(model.expressions.at(id),
+                    [&](ExprId index) { result = result && value(index, t); });
     }
     cache.emplace(std::pair{id, t}, result);
     return result;
@@ -100,6 +108,8 @@ z3::expr Known::transition(int t) {
         if (model.isHelper(update.state)) continue;
         auto written = value(update.rhs, t);
         if (update.index) written = written && value(update.index->selector, t);
+        for (const auto &index : update.word)
+            if (auto word = std::get_if<ExprId>(&index)) written = written && value(*word, t);
         result = result && (holds(update.guard, t, false) || (value(update.guard, t) && written));
     }
     return result;

@@ -293,7 +293,8 @@ def replay(sim, source, report, key, registers=()):
         clocks = [Clock(name, one["edge"] == "posedge",
                         *map(one.get("vector", {"name": one["name"], "width": 1, "bit": 0}).get,
                              ("name", "width", "bit"))) for name, one in zip(names, used)]
-        signals = {n: s for n, s in report["signals"].items() if s["kind"] != "clock"}
+        signals = {n: s for n, s in report["signals"].items()
+                   if s["kind"] != "clock" and n in goal["trace"][0]}
         check_wave(wave, signals, goal["trace"], [report["top"]], clocks)
 
 

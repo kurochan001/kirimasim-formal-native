@@ -540,6 +540,25 @@ The [new test](../tests/reset_vectors.py) takes designs of the other tests and m
 
 In the survey of public designs 1,008 of 1,054 modules are accepted instead of 1,007, and none is newly rejected.
 
+**Memories with more than 16,384 words, 2026-12-25.** The survey still had 13 modules with a larger memory, such as the RAM models of processors with up to 524,288 words. Since [the bounded search follows the accesses](architecture.md#memories), only the rest of the checker needed a register for each word. The model of a large memory now has nothing but its accesses, its range and its first value.
+
+- The check of a complete witness follows the accesses of the whole design as well. The trace then has the words that this path reads or writes, and `large_memories` in the report has the range.
+- All words need the same first value, or none.
+- What touches many words at once is rejected, such as a copy of the whole memory or an asynchronous reset. So are proofs, because their steps start in any state.
+
+| Words, 32 bits | Before | After |
+|---|---|---|
+| 16,384 | 1.0 s, 390 MiB, report of 4.3 MB | The same |
+| 65,536 | Rejected | 0.02 s, 42 MiB, report of 2 KB |
+| 1,048,576 | Rejected | 0.03 s, 43 MiB, report of 2 KB |
+| 268,435,456 | Rejected | 0.03 s, 43 MiB, report of 3 KB |
+
+Times are CPU times at depth 12 for the two goals of the table about [following the accesses](#p3-arrays-reset-sva-counterexample-replay). Up to 16,384 words the report still lists every word, and this takes most of the time there.
+
+The [new test](../tests/large_memories.py) spreads the words of a small memory over a large one. In 724 random designs (seeds 11 to 13) every verdict and every sample was the same in both, and a witness of each, given to the small design, reached its goal there. The tests detected 33 of 35 deliberate errors. One of the others only makes a report less precise, and the other costs time.
+
+In the survey of public designs 1,021 of 1,054 modules are accepted instead of 1,008, and none is newly rejected. Random goals were attached to registers of the 13 new modules. The simulator confirmed all 329 witnesses.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

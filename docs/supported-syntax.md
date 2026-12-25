@@ -154,7 +154,7 @@ The search includes pulses between clock edges. [Q28](faq.md#q28-how-does-the-ch
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `logic [7:0] mem [0:3];`, `mem [4]`, `mem [2][1:4]` | Yes | Any number of dimensions, up to 16,384 words in all. Proofs use a register for each word and often end as `INCONCLUSIVE` with more than about 100 words |
+| `logic [7:0] mem [0:3];`, `mem [4]`, `mem [2][1:4]` | Yes | Any number of dimensions and words. Proofs use a register for each word, accept at most 16,384 and often end as `INCONCLUSIVE` with more than about 100 |
 | `mem[a] <= d;`, `mem[i][j] <= d;`, reading `mem[a]` | Yes | Addresses of any width. Reads see the old contents |
 | An address outside the range | Yes | A write does nothing and a read gives an unknown value ([Q24](faq.md#q24-what-does-an-address-outside-a-memory-read)) |
 | A constant index outside the range | No | |
@@ -162,9 +162,15 @@ The search includes pulses between clock edges. [Q28](faq.md#q28-how-does-the-ch
 | `logic [7:0] mem [4] = '{default: 0};`, `initial for (…) mem[i] = 0;` | Yes | Without an initial value a word starts with any value |
 | `mem <= '{default: 0};`, `mem <= next;`, `mem[0:1] <= mem[2:3];` | Yes | The leftmost words correspond to each other, also if the declared ranges differ |
 | `mem == other`, `en ? mem : other`, `$past(mem)`, `$stable(mem)` | Yes | Both sides need the same number of words of the same type |
-| Memories with more than 16,384 words | No | Reduce a parameter |
+| Memories with more than 16,384 words | Bounded checks | Only reads and writes of single words, see below |
 
 Each word appears in `trace` under a name such as `mem[0]` or `mem[1][3]`.
+
+A bounded check does not need a register for each word of a large memory, so its size hardly matters. These rules hold above 16,384 words:
+
+- `trace` and `signals` have only the words that the evidence uses. `large_memories` in the [report](reference.md#signal-table-limits-and-versions) has the full range.
+- All words need the same first value, or none. `'{default: 0}` works for any size. An `initial` block can assign up to 65,536 words.
+- Copies of a row or of the whole memory, an asynchronous reset and a `disable iff` that reads the memory are rejected.
 
 ## Hierarchy
 
@@ -300,7 +306,8 @@ The checker accepts every form in the right column.
 | `localparam bit P = 1'bx;` and `assign y = P;` | `X/Z bits in a two-state constant: P` | `localparam logic P = 1'bx;` |
 | `localparam logic P = 1'bz;` and `assign y = P;` | `X/Z bits in a constant` | `1'bx` if every value is possible |
 | `assert property (@(posedge clk) y != 1'bx);` | `explicit X/Z literal` | An assertion about the condition that leads to the X |
-| `logic [7:0] mem [65536];` with `mem[a] <= d;` | `at most 16384 memory words` | `parameter N = 65536` and `mem [N]`, with a smaller `N` for the check |
+| `logic [7:0] mem [65536];` in a proof | `at most 16384 memory words` | `parameter N = 65536` and `mem [N]`, with a smaller `N` for the proof |
+| `logic [7:0] mem [65536];` with `mem <= '{default: 0};` | `expected accesses to single words of a memory with more than 16384 words: mem` | The same, with a smaller `N` for the check |
 | A function in `assign` that reads a signal `b` | `a function may use only its arguments …: b` | Pass `b` as an argument, or call it from `always_comb` |
 | A task in `always_comb` that reads a signal `b` | `a task in combinational logic may read only …: b` | `function void` instead of `task`, or pass `b` as an argument |
 | `t(q);` in `always_ff` with an output `q` | `in a clocked process a task can only return variables …` | `q <= v;` in the task, or `logic v; t(v); q <= v;` |

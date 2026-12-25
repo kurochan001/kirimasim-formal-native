@@ -113,6 +113,7 @@ Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone, bool fo
         std::erase_if(inputs, outside);
         std::erase_if(registers, outside);
     }
+    findLargeMemories();
     for (const auto &name : model.pulsingInputs())
         if (inputs.contains(name)) pulsing.insert(name);
     if (follow) findMemories();
@@ -125,6 +126,30 @@ Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone, bool fo
     std::erase_if(resets, [](const AsyncReset &reset) { return reset.updates.empty(); });
 }
 
+void Encoder::follow(const std::string &name, const Memory &memory, BitType type,
+                     std::optional<ExprId> initial, bool large) {
+    unsigned width = 0;
+    for (const auto &[low, high] : memory.ranges)
+        width += std::max(std::bit_width(static_cast<unsigned>(high - low)), 1);
+    const auto word = type.width == 1 ? ctx.bool_sort() : ctx.bv_sort(type.width);
+    memories.emplace(name, Accesses{&memory, large, type, initial,
+                                    ctx.function((name + "!first").c_str(), ctx.bv_sort(width),
+                                                 word)});
+}
+
+void Encoder::findLargeMemories() {
+    if (model.large.empty()) return;
+    for (const auto &update : updates)
+        if (!update.word.empty())
+            large[update.state].writes.push_back({{update.state, update.word}, update});
+    std::erase_if(updates, [](const Update &update) { return !update.word.empty(); });
+    for (const auto &[name, memory] : model.large) {
+        auto &accesses = large[name];
+        accesses.ranges = memory.ranges;
+        follow(name, accesses, memory.type, memory.initial, true);
+    }
+}
+
 void Encoder::findMemories() {
     for (const auto &[name, memory] : model.memories) {
         // A read compares its address with those of all earlier writes. With many writes, such
@@ -134,21 +159,11 @@ void Encoder::findMemories() {
         const auto used = std::ranges::find_if(
             memory.words, [&](const auto &word) { return registers.contains(word); });
         if (used == memory.words.end()) continue;
-        unsigned width = 0;
-        for (const auto &[low, high] : memory.ranges)
-            width += std::max(std::bit_width(static_cast<unsigned>(high - low)), 1);
-        const auto type = registers.at(*used);
-        auto initial = model.initial.find(*used);
-        const auto word = type.width == 1 ? ctx.bool_sort() : ctx.bv_sort(type.width);
-        const auto &accesses =
-            memories
-                .emplace(name, Accesses{&memory, type,
-                                        initial == model.initial.end()
-                                            ? std::nullopt
-                                            : std::optional(initial->second),
-                                        ctx.function((name + "!first").c_str(),
-                                                     ctx.bv_sort(width), word)})
-                .first->second;
+        const auto initial = model.initial.find(*used);
+        follow(name, memory, registers.at(*used),
+               initial == model.initial.end() ? std::nullopt : std::optional(initial->second),
+               false);
+        const auto &accesses = memories.at(name);
         for (std::size_t i = 0; i < memory.words.size(); ++i)
             if (registers.erase(memory.words[i]))
                 wordPlaces.emplace(memory.words[i], std::pair{&accesses, i});
@@ -190,19 +205,24 @@ z3::expr Encoder::addressOf(const Memory &memory, std::size_t place) const {
     return portOf(memory, access, 0).address;
 }
 
+const Encoder::Port &Encoder::portOf(const MemoryWrite &write, const Memory &memory,
+                                    int t) const {
+    auto port = ports.find({&write, t});
+    if (port == ports.end()) {
+        auto here = portOf(memory, write, t);
+        here.enabled = truth(eval(write.update.guard, t)) && here.enabled;
+        port = ports.emplace(std::pair{&write, t}, here).first;
+    }
+    return port->second;
+}
+
 z3::expr Encoder::stored(const Accesses &accesses, const z3::expr &address, int t) const {
     const std::tuple key{&accesses, address.id(), t};
     if (auto it = reads.find(key); it != reads.end()) return it->second.second;
     auto word = accesses.initial ? eval(*accesses.initial, 0) : accesses.first(address);
     for (int s = 0; s < t; ++s)
         for (const auto &write : accesses.memory->writes) {
-            auto port = ports.find({&write, s});
-            if (port == ports.end()) {
-                auto here = portOf(*accesses.memory, write, s);
-                here.enabled = truth(eval(write.update.guard, s)) && here.enabled;
-                port = ports.emplace(std::pair{&write, s}, here).first;
-            }
-            const auto &[enabled, target] = port->second;
+            const auto &[enabled, target] = portOf(write, *accesses.memory, s);
             const auto next = updated(word, write.update, eval(write.update.rhs, s),
                                       accesses.type.width, s);
             word = z3::ite(enabled && target == address, next, word);
@@ -290,6 +310,12 @@ z3::expr Encoder::encode(ExprId id, int t) const {
         return wire == model.definitions.end() ? value(*name, t) : eval(wire->second, t);
     }
     if (auto u = std::get_if<Unknown>(&expr.value)) return unknown(u->read, t);
+    if (auto access = std::get_if<Access>(&expr.value)) {
+        const auto &accesses = memories.at(access->memory);
+        const auto port = portOf(*accesses.memory, *access, t);
+        loads.try_emplace({id, t}, port);
+        return stored(accesses, port.address, t);
+    }
     if (auto u = std::get_if<Unary>(&expr.value)) {
         auto arg = eval(u->operand, t - (u->op == Unary::Past));
         switch (u->op) {
@@ -617,6 +643,7 @@ void Encoder::initialize(z3::solver &solver) const {
 }
 
 void Encoder::startAnywhere(z3::solver &solver) const {
+    if (!model.large.empty()) throw std::logic_error("large memory in a proof");
     if (resets.empty()) return;
     // A pulse before sample 0 would only select some of these states.
     pulseOnly(solver, {}, 0);
@@ -810,13 +837,17 @@ std::string digits(const z3::expr &term, unsigned width) {
     return word;
 }
 
-z3::expr equals(const z3::expr &term, const std::string &digits) {
-    if (term.is_bool()) return digits == "1" ? term : !term;
+z3::expr constant(z3::context &ctx, const std::string &digits) {
     auto size = static_cast<unsigned>(digits.size());
     auto bits = std::make_unique<bool[]>(size);
     for (unsigned i = 0; i < size; ++i)
         bits[i] = digits[size - 1 - i] == '1';
-    return term == term.ctx().bv_val(size, bits.get());
+    return ctx.bv_val(size, bits.get());
+}
+
+z3::expr equals(const z3::expr &term, const std::string &digits) {
+    if (term.is_bool()) return digits == "1" ? term : !term;
+    return term == constant(term.ctx(), digits);
 }
 } // namespace
 
@@ -837,7 +868,61 @@ Trace Encoder::trace(const z3::model &solution, int end) const {
             frame.emplace_back(name, digits(solution.eval(start, true), accesses->type.width));
         }
     }
+    for (const auto &[name, accesses] : memories)
+        if (accesses.large) addWords(frames, name, solution);
     return frames;
+}
+
+// The words of a large memory that the path reads or writes. Following the writes with values
+// is much faster than a term for each word and sample.
+void Encoder::addWords(Trace &frames, const std::string &name, const z3::model &solution) const {
+    const auto &accesses = memories.at(name);
+    const auto &memory = *accesses.memory;
+    const int end = static_cast<int>(frames.size()) - 1;
+    const auto size = accesses.first.domain(0).bv_size();
+    auto valueOf = [&](const z3::expr &term, unsigned width) {
+        return digits(solution.eval(term, true), width);
+    };
+    std::map<std::string, std::string> words;
+    auto use = [&](const Port &port) {
+        if (solution.eval(port.enabled, true).is_true())
+            words.try_emplace(valueOf(port.address, size));
+    };
+    for (const auto &[load, port] : loads)
+        if (load.second <= end &&
+            std::get<Access>(model.expressions.at(load.first).value).memory == name)
+            use(port);
+    for (int t = 0; t < end; ++t)
+        for (const auto &write : memory.writes)
+            use(portOf(write, memory, t));
+    std::map<std::string, std::string> names;
+    for (auto &[address, word] : words) {
+        const auto first = accesses.first(constant(ctx, address));
+        word = valueOf(accesses.initial ? eval(*accesses.initial, 0) : first, accesses.type.width);
+        auto &text = names[address] = name;
+        std::size_t place = 0;
+        for (const auto &[low, high] : memory.ranges) {
+            const auto count = std::max(std::bit_width(static_cast<unsigned>(high - low)), 1);
+            const auto index = std::stoll(address.substr(place, count), nullptr, 2) + low;
+            text += "[" + std::to_string(index) + "]";
+            place += count;
+        }
+    }
+    for (int t = 0; t <= end; ++t) {
+        for (const auto &[address, word] : words)
+            frames[static_cast<std::size_t>(t)].emplace_back(names.at(address), word);
+        if (t == end) break;
+        for (const auto &write : memory.writes) {
+            const auto &port = portOf(write, memory, t);
+            if (!solution.eval(port.enabled, true).is_true()) continue;
+            auto &word = words.at(valueOf(port.address, size));
+            auto before = constant(ctx, word);
+            if (accesses.type.width == 1) before = truth(before);
+            word = valueOf(updated(before, write.update, eval(write.update.rhs, t),
+                                   accesses.type.width, t),
+                           accesses.type.width);
+        }
+    }
 }
 
 std::vector<Pulse> Encoder::pulses(const z3::model &solution, int end) const {
@@ -870,9 +955,17 @@ z3::expr Encoder::matches(const UnknownRead &read) const {
 
 z3::expr Encoder::matches(const Frame &frame, int t, bool inputs, bool states) const {
     auto result = ctx.bool_val(true);
-    for (const auto &[name, digits] : frame)
-        if (model.inputs.contains(name) ? inputs : states)
+    for (const auto &[name, digits] : frame) {
+        if (!(model.inputs.contains(name) ? inputs : states)) continue;
+        const auto word = model.largeWord(name);
+        if (!word) {
             result = result && equals(value(name, t), digits);
+            continue;
+        }
+        const auto &accesses = memories.at(word->memory);
+        const auto address = portOf(*accesses.memory, *word, t).address;
+        result = result && equals(stored(accesses, address, t), digits);
+    }
     return result;
 }
 } // namespace native

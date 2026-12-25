@@ -109,6 +109,46 @@ ExprId Words::read(Model &model) const {
     return value;
 }
 
+LargeAccess LargeAccess::indexed(Model &model, const std::string &base,
+                                 const std::vector<Subscript> &subscripts) {
+    LargeAccess result{{base, {}}, {}};
+    for (const auto &[lower, upper, value] : subscripts) {
+        result.access.indices.push_back(value);
+        if (auto index = std::get_if<int>(&value)) {
+            require(lower <= *index && *index <= upper, "selection outside memory: " + base);
+            continue;
+        }
+        const auto address = std::get<ExprId>(value);
+        const auto type = model.expressions.at(address).type;
+        const auto all = rangeOf(type), values = rangeOf(model, address);
+        require(all.low <= upper && lower <= all.high,
+                "no address selects a word of memory: " + base);
+        auto bound = [&](Binary::Op op, int limit) {
+            const auto one = model.add(
+                {1, false}, Binary{op, address, indexLiteral(model, type, limit)});
+            result.inside = result.inside
+                                ? model.add({1, false}, Binary{Binary::And, *result.inside, one})
+                                : one;
+        };
+        if (values.low < lower) bound(Binary::GreaterEqual, lower);
+        if (values.high > upper) bound(Binary::LessEqual, upper);
+    }
+    return result;
+}
+
+ExprId LargeAccess::read(Model &model) const {
+    const auto type = model.large.at(access.memory).type;
+    const auto word = model.add(type, access);
+    if (!inside) return word;
+    int history = 0;
+    for (const auto &index : access.indices)
+        if (auto id = std::get_if<ExprId>(&index)) history = std::max(history, model.history(*id));
+    const auto unknown = model.add(type, Unknown{model.outsideReads.size()});
+    const auto outside = model.add({1, false}, Unary{Unary::Not, *inside});
+    model.outsideReads.push_back({access.memory, {}, {}, unknown, outside, history});
+    return model.add(type, Mux{*inside, word, unknown});
+}
+
 ExprId choose(Model &model, ExprId address, std::vector<ExprId> words) {
     const auto type = model.expressions.at(words.front()).type;
     // Start at the least significant address bit.

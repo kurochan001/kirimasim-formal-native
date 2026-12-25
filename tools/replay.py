@@ -181,9 +181,9 @@ def read_witness(path, target, deposits):
     require(re.fullmatch(IDENT, top), "invalid top")
     signals = report.get("signals")
     require(isinstance(signals, dict), "need a signal table, run the checker with --details")
+    register = PATH + INDICES + "*"
     for name, meta in signals.items():
         kind = meta["kind"]
-        register = PATH + INDICES + "*"
         pattern = IDENT + INDICES + "*" if kind == "input" else register
         # The value of a clock tells whether it has an edge at the sample.
         require(kind in ("input", "state") and name not in names
@@ -205,10 +205,17 @@ def read_witness(path, target, deposits):
     require(report.get("delays", "ignored") == "ignored", "invalid delays")
     # The checker takes every delay to be over before anything else happens.
     goal["unit"] = 1000 if "delays" in report else 1
+    # The trace has only the words of a large memory that this witness uses.
+    large = report.get("large_memories", {})
+    require(isinstance(large, dict) and all(re.fullmatch(register, name) for name in large),
+            "invalid large memories")
+    used = goal["trace"][0].keys() if goal["trace"] else ()
+    signals = {name: meta for name, meta in signals.items() if name in used or not any(
+        re.fullmatch(re.escape(memory) + INDICES + "+", name) for memory in large)}
     # The name of a memory stands for all of its words.
     deposits = [name for given in deposits for name in ([given] if given in signals else [
         word for word in signals if re.fullmatch(re.escape(given) + INDICES + "+", word)
-    ] or [given])]
+    ] or [given] * (given not in large))]
     require(len(set(deposits)) == len(deposits) and
             all(name in signals and signals[name]["kind"] == "state" for name in deposits),
             "each --deposit must name a distinct state signal or a memory")

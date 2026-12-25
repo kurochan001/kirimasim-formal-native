@@ -20,27 +20,29 @@ WORDS = "  words: assert property (@(posedge clk) disable iff (^{word}) 1'b1);\n
 
 class Design:
     """Random writes and reads of one memory with up to three dimensions."""
+    # Whether all words have the same first value.
+    uniform = False
 
     def __init__(self, rng):
         self.rng = rng
         self.width = rng.randint(1, 5)
         self.ranges = [self.span() for _ in range(rng.choice([1, 1, 2, 3]))]
         self.values = ["d", "e"]
-        rows = "".join(f"[{left}:{right}]" for left, right in self.ranges)
+        rows = "".join("[{}:{}]".format(*self.declared(i)) for i in range(len(self.ranges)))
         kind = "logic" + (f" [{self.width - 1}:0]" if self.width > 1 else "")
         count = abs(self.ranges[0][0] - self.ranges[0][1]) + 1
         first = rng.choice(["", "", f" = '{{default: {rng.randrange(1 << self.width)}}}",
                             f" = '{{{', '.join(str(i % 2) for i in range(count))}}}"])
-        if len(self.ranges) > 1:
+        if len(self.ranges) > 1 or self.uniform and "default" not in first:
             first = ""
         lines = [f"  {kind} mem {rows}{first};",
                  f"  {kind} r0{rng.choice(['', ' = 0'])}, r1, last; logic [2:0] p = 0;",
                  f"  wire {kind[5:]} now = {self.word()};"]
         self.values += ["r0", "now"]
         # The first write can reach every word.
-        every = "".join(f"[{'x' if min(span) < 0 else rng.choice(['x', wide])}]"
-                        for wide in ["4'(a) + b"] for span in self.ranges)
-        self.writes = [(self.guard(), f"mem{every} <= {self.value()};")]
+        every = self.at(['x' if min(span) < 0 else rng.choice(['x', "4'(a) + b"])
+                         for span in self.ranges])
+        self.writes = [(self.guard(), f"{every} <= {self.value()};")]
         self.writes += [(self.guard(), self.target()) for _ in range(rng.randint(0, 2))]
         rng.shuffle(self.writes)
         self.reads = [("1", self.word()), (self.guard(), self.word())]
@@ -72,6 +74,12 @@ class Design:
         high = low + self.rng.choice([1, 2, 3, 3, 4, 7])
         return self.rng.choice([(low, high), (high, low)])
 
+    def declared(self, dimension):
+        return self.ranges[dimension]
+
+    def at(self, indices):
+        return "mem" + "".join(f"[{index}]" for index in indices)
+
     def index(self, left, right):
         """An address that may be constant and may select no word."""
         low, high = sorted((left, right))
@@ -85,10 +93,10 @@ class Design:
         return self.rng.choice(["a", "b", "a", "b", "a[1:0]", "a ^ b", "x", "$signed(b)"])
 
     def fixed(self):
-        return "mem" + "".join(f"[{self.rng.randint(*sorted(span))}]" for span in self.ranges)
+        return self.at([self.rng.randint(*sorted(span)) for span in self.ranges])
 
     def word(self):
-        return "mem" + "".join(f"[{self.index(*span)}]" for span in self.ranges)
+        return self.at([self.index(*span) for span in self.ranges])
 
     def value(self):
         value = self.rng.choice([*self.values, self.word()])

@@ -65,9 +65,14 @@ using SyntaxNodes = std::set<const slang::syntax::SyntaxNode *>;
 
 // Each word of a memory is a register of its own, and each element of an input an input.
 constexpr std::uint64_t maxWords = 16384, maxInputWords = 256;
+constexpr unsigned maxIterations = 65536;
 // Every tool has to support this width, says the standard.
 constexpr int maxWidth = 65536;
 constexpr auto tooManyWords = "at most 16384 memory words";
+constexpr auto differentWords =
+    "expected the same first value in all words of a memory with more than 16384 words: ";
+constexpr auto onlyWords =
+    "expected accesses to single words of a memory with more than 16384 words: ";
 constexpr auto needsSingleSignals =
     "disable iff across samples requires an OR of terms that each follow one input or one register "
     "assigned at most once per edge";
@@ -372,6 +377,8 @@ struct Reader {
     // How many updates of words follow from the recorded writes to a memory.
     std::map<string, std::size_t> followed;
     std::set<string> wireArrays;
+    // Whether the design is for a proof, which needs a register for each word.
+    bool proof = false;
     // The bits of each signal that one assignment or one block drives.
     using Drives = std::map<string, std::vector<bool>>;
     Drives drives;
@@ -483,7 +490,7 @@ struct Reader {
 
     BitType typeOfValue(const string &name) const {
         auto it = variableTypes.find(name);
-        return it != variableTypes.end() ? it->second : model.states.at(name);
+        return it != variableTypes.end() ? it->second : model.signal(name);
     }
 
     string nameOf(const Expression &e, bool writing = false) const {
@@ -1157,11 +1164,12 @@ struct Reader {
         while (auto array = element->getCanonicalType().as_if<FixedSizeUnpackedArrayType>()) {
             ranges.push_back(array->range);
             count *= array->range.fullWidth();
-            if (count > (input ? maxInputWords : maxWords)) return false;
+            if (input && count > maxInputWords) return false;
             element = &array->elementType;
         }
         const auto type = typeOf(*element);
         const auto base = hierarchy.name(v), path = hierarchy.path(v);
+        if (!input && count > maxWords) return !proof && declareLarge(v, *element, ranges);
         slang::ConstantValue start;
         if (auto init = hierarchy.firstValueOf(v)) {
             start = constant(*init);
@@ -1201,8 +1209,42 @@ struct Reader {
         return true;
     }
 
+    // The words of a larger memory have no registers, only its accesses count.
+    bool declareLarge(const ValueSymbol &v, const Type &element,
+                      const std::vector<slang::ConstantRange> &ranges) {
+        const auto name = hierarchy.name(v), path = hierarchy.path(v);
+        const auto type = typeOf(element);
+        LargeMemory memory{type, {}, {}};
+        for (const auto &range : ranges)
+            memory.ranges.emplace_back(range.lower(), range.upper());
+        if (auto init = hierarchy.firstValueOf(v))
+            memory.initial = literal(type, sameValue(constant(*init), name));
+        model.large.emplace(name, std::move(memory));
+        if (path != name) model.storage.emplace(name, path);
+        declared.emplace(name, v.location);
+        driver[name].resize(type.width);
+        memories.emplace(name, ranges);
+        return true;
+    }
+
+    // The value that all elements have.
+    static slang::SVInt sameValue(const slang::ConstantValue &value, const string &name) {
+        if (value.isInteger()) return value.integer();
+        require(value.isUnpacked() && !value.elements().empty(), "constant initializer required");
+        const auto first = sameValue(value.elements().front(), name);
+        for (const auto &element : value.elements())
+            require(exactlyEqual(sameValue(element, name), first), differentWords + name);
+        return first;
+    }
+
+    bool isLarge(const string &name) const { return model.large.contains(name); }
+
     // The words of a memory from the right one on, so that the first holds the lowest bits.
     std::vector<string> wordsOf(const string &name) const {
+        require(!isLarge(name), onlyWords + name);
+        return allWords(name);
+    }
+    std::vector<string> allWords(const string &name) const {
         std::vector<string> words{name};
         for (const auto &range : memories.at(name)) {
             std::vector<string> next;
@@ -1239,6 +1281,21 @@ struct Reader {
     // Combinational logic assigns this array, so it has no state.
     void becomeWire(const string &name) {
         require(!model.inputArrays.contains(name), "assignment to an input: " + name);
+        if (auto it = model.large.find(name); it != model.large.end()) {
+            require(!it->second.initial,
+                    "combinational logic assigns an array with an initial value: " + name);
+            std::uint64_t size = it->second.type.width;
+            for (const auto &range : memories.at(name)) {
+                size *= range.fullWidth();
+                require(size <= 1u << 20, "expected at most 1048576 bits in an array");
+            }
+            const auto width = static_cast<unsigned>(size);
+            model.large.erase(it);
+            model.states.emplace(name, BitType{width, false, static_cast<int>(width) - 1, 0});
+            driver[name].assign(width, nullptr);
+            memories.erase(name);
+            return;
+        }
         const auto words = wordsOf(name);
         const auto width = model.states.at(words.front()).width;
         const auto location = declared.at(words.front());
@@ -1274,6 +1331,14 @@ struct Reader {
 
     // The words that a selection with an index in each dimension can reach.
     frontend::Words memory(const Expression &word, int past) {
+        return frontend::Words::indexed(model, nameOf(*memoryOf(word)), subscripts(word, past));
+    }
+    frontend::LargeAccess largeMemory(const Expression &word, int past) {
+        return frontend::LargeAccess::indexed(model, nameOf(*memoryOf(word)),
+                                              subscripts(word, past));
+    }
+
+    std::vector<frontend::Subscript> subscripts(const Expression &word, int past) {
         const auto name = nameOf(*memoryOf(word));
         std::vector<const Expression *> selectors;
         for (auto e = &word; auto element = e->as_if<ElementSelectExpression>();
@@ -1292,7 +1357,7 @@ struct Reader {
             require(i.has_value(), "selection outside memory: " + name);
             subscripts.push_back({range.lower(), range.upper(), *i});
         }
-        return frontend::Words::indexed(model, name, subscripts);
+        return subscripts;
     }
 
     ExprId unary(const UnaryExpression &u, BitType type, int past) {
@@ -1927,7 +1992,9 @@ struct Reader {
             return repeated(type, count, dependsOnX(r->concat()),
                             [&] { return expression(r->concat(), past); });
         }
-        if (memoryOf(e)) return memory(e, past).read(model);
+        if (auto array = memoryOf(e))
+            return isLarge(nameOf(*array)) ? largeMemory(e, past).read(model)
+                                           : memory(e, past).read(model);
         if (e.as_if<ElementSelectExpression>() || e.as_if<RangeSelectExpression>() ||
             e.as_if<MemberAccessExpression>())
             return selection(e, type, past);
@@ -2300,7 +2367,7 @@ struct Reader {
         bindings = enclosing;
     }
     void countIteration() {
-        require(++iterations <= 65536, "loops need more than 65536 iterations");
+        require(++iterations <= maxIterations, "loops need more than 65536 iterations");
     }
 
     template <typename Body> void unroll(const Statement &loop, Body body) {
@@ -2575,10 +2642,11 @@ struct Reader {
                       hierarchy.isClock(symbol) || hierarchy.childOutputs.contains(&symbol) ||
                       model.definitions.contains(name) || parts.contains(name);
             known = known || model.initial.contains(name) ||
-                    (memories.contains(name) &&
-                     std::ranges::any_of(wordsOf(name), [&](const auto &word) {
-                         return model.initial.contains(word);
-                     }));
+                    (isLarge(name) ? model.large.at(name).initial.has_value()
+                                   : memories.contains(name) &&
+                                         std::ranges::any_of(wordsOf(name), [&](const auto &word) {
+                                             return model.initial.contains(word);
+                                         }));
         };
         if (tc.kind == TimingControlKind::ImplicitEvent)
             eachRead(block, check);
@@ -2797,9 +2865,23 @@ struct Reader {
             string name;
             if (word) {
                 require(frame.initial, "invalid combinational assignment target");
-                auto words = memory(dest.base, 0);
-                require(words.names.size() == 1, "expected a constant index in an initial block");
-                name = std::move(words.names.front());
+                if (isLarge(nameOf(*memoryOf(dest.base)))) {
+                    const auto [access, inside] = largeMemory(dest.base, 0);
+                    name = access.memory;
+                    for (const auto &index : access.indices) {
+                        const auto i = std::get_if<int>(&index);
+                        require(i, "expected a constant index in an initial block");
+                        name = frontend::Words::name(name, *i);
+                    }
+                    require(frame.path.locals.contains(name),
+                            "an initial block cannot assign a memory with more than 65536 words: " +
+                                access.memory);
+                } else {
+                    auto words = memory(dest.base, 0);
+                    require(words.names.size() == 1,
+                            "expected a constant index in an initial block");
+                    name = std::move(words.names.front());
+                }
             } else
                 name = nameOf(dest.base, true);
             require((isMemory(dest.base) ? frame.initial : frame.path.locals.contains(name)) &&
@@ -2897,16 +2979,65 @@ struct Reader {
         return s.kind == StatementKind::Empty;
     }
 
+    // The large memories in an initial block. A loop cannot reach the words of a larger one.
+    std::set<string> largeIn(const Statement &body) const {
+        std::set<string> result;
+        body.visit(makeVisitor([&](auto &, const ValueExpressionBase &value) {
+            if (!value.type->isUnpackedArray() || isLocal(value.symbol)) return;
+            const auto name = hierarchy.name(frontend::Hierarchy::signal(value.symbol));
+            if (!isLarge(name)) return;
+            std::uint64_t count = 1;
+            for (const auto &range : memories.at(name))
+                count *= range.fullWidth();
+            if (count <= maxIterations) result.insert(name);
+        }));
+        return result;
+    }
+
+    // Take the first value of the words from what an initial block has assigned.
+    void startLarge(const string &name, const Statement &body) {
+        auto &memory = model.large.at(name);
+        std::optional<std::vector<bool>> first;
+        std::size_t assigned = 0;
+        const auto words = allWords(name);
+        for (const auto &word : words) {
+            const auto &value = frame.path.locals.at(word);
+            unsigned known = 0;
+            for (unsigned i = 0; i < memory.type.width; ++i)
+                known += value.known(i, 1);
+            if (!known) continue;
+            const auto bits = known == memory.type.width
+                                  ? model.constantBits(value.read(model, memory.type, 0))
+                                  : std::nullopt;
+            require(bits.has_value(), "an initial block can only assign constants: " + word);
+            require(!first || first == bits, differentWords + name);
+            first = bits;
+            ++assigned;
+        }
+        if (!assigned) return;
+        require(assigned == words.size(), differentWords + name);
+        require(initialized.emplace(name, body.sourceRange).second,
+                "several initial blocks assign " + name);
+        memory.initial = literal(memory.type, wordOf(*first));
+    }
+
     void initialize(const Statement &body) {
         Place place(body.sourceRange);
         begin(nullptr, model.add({1, false}, true));
         frame.initial = true;
-        for (const auto &[name, drivers] : driver)
-            frame.path.locals.emplace(name, static_cast<unsigned>(drivers.size()));
+        const auto large = largeIn(body);
+        for (const auto &[name, drivers] : driver) {
+            const auto bits = static_cast<unsigned>(drivers.size());
+            if (!isLarge(name)) frame.path.locals.emplace(name, bits);
+            if (large.contains(name))
+                for (const auto &word : allWords(name))
+                    frame.path.locals.emplace(word, bits);
+        }
         execute(body);
+        for (const auto &name : large)
+            startLarge(name, body);
         for (const auto &[name, value] : frame.path.locals) {
-            auto state = driver.find(name);
-            if (state == driver.end()) continue;
+            if (!driver.contains(name)) continue;
             const auto type = model.states.at(name);
             unsigned known = 0;
             for (unsigned i = 0; i < type.width; ++i)
@@ -3143,7 +3274,7 @@ struct Reader {
         require(!wireArrays.contains(key), tooManyWords);
         require(!parts.contains(key),
                 "combinational logic must drive every bit or none of " + key);
-        require(model.states.contains(key) && !model.definitions.contains(key),
+        require((model.states.contains(key) || isLarge(key)) && !model.definitions.contains(key),
                 "assignment to non-state signal");
         auto &drivers = driver.at(key);
         for (unsigned i = offset; i < offset + width; ++i) {
@@ -3288,7 +3419,16 @@ struct Reader {
                 for (const auto &place : dest.parts)
                     write(name, place, enabled, value);
             };
-            if (memoryOf(dest.base)) {
+            if (auto array = memoryOf(dest.base); array && isLarge(nameOf(*array))) {
+                const auto [access, inside] = largeMemory(dest.base, false);
+                require(!resetBranch,
+                        "asynchronous reset of a memory with more than 16384 words: " +
+                            access.memory);
+                const auto start = model.updates.size();
+                put(access.memory, inside ? both(guard, *inside) : guard);
+                for (auto &update : model.updates | std::views::drop(start))
+                    update.word = access.indices;
+            } else if (array) {
                 auto words = memory(dest.base, false);
                 follow(words, dest, guard, value);
                 const auto start = model.updates.size();
@@ -4402,15 +4542,18 @@ struct Reader {
         for (auto block : properties)
             property(*block);
         splitReleases();
-        for (const auto &expr : model.expressions)
-            if (auto name = std::get_if<string>(&expr.value)) {
+        for (const auto &expr : model.expressions) {
+            const auto access = std::get_if<Access>(&expr.value);
+            if (auto name = access ? &access->memory : std::get_if<string>(&expr.value)) {
                 const auto found = declared.find(*name);
                 if (found == declared.end()) continue;
                 Place place(found->second);
                 require(!loopVariables.contains(*name), "loop variable read outside: " + *name);
                 require(!undriven.contains(*name), "undriven signal: " + *name);
             }
+        }
         for (const auto &name : undriven) {
+            model.large.erase(name);
             model.states.erase(name);
             model.storage.erase(name);
             model.initial.erase(name);
@@ -4423,14 +4566,22 @@ struct Reader {
             model.storage.erase(name);
         }
         checkLatches();
+        for (const auto &p : model.properties)
+            for (auto attempt : p.attempts())
+                if (attempt->disable)
+                    for (const auto &state : model.statesOf(*attempt->disable))
+                        require(!isLarge(state),
+                                "a disable condition cannot read a memory with more than 16384 "
+                                "words: " + state);
         keepAccesses();
         model.ignoresDelays = !delayed.empty();
     }
 };
 } // namespace
 
-Model readDesign(const std::string &top, const std::string &source) {
+Model readDesign(const std::string &top, const std::string &source, bool proof) {
     Reader reader;
+    reader.proof = proof;
     reader.model.top = ident(top);
     auto tree = slang::syntax::SyntaxTree::fromFile(source);
     require(bool(tree), "cannot read source");
