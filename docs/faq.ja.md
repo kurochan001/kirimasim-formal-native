@@ -169,6 +169,7 @@ endmodule
 | `two assignments at one edge could pulse ...` | リセットを作るレジスタに、`clear <= 1; if (x) clear <= 0;` のように、有効な値の後で無効な値を代入しています。1 回のエッジの後で、リセットを受けるプロセスが 2 回動いてしまいます。`if` と `else` で分けるか、無効な値を先に代入します。 |
 | `an asynchronous reset that starts active ...` | リセットを作るレジスタが、宣言の初期値で有効になっています。表示されたレジスタの初期値をリセット値と同じにするか、初期値を外します。 |
 | `asynchronous reset values must be constant` | リセットの分岐が信号を参照しています。リテラルかパラメーターを代入します。 |
+| `disable iff cannot read a signal with a delay: q` | エッジの時点では、条件から `q` の古い値が見え、少し後に新しい値が見えます。遅延のない信号を使います。遅延についてのほかのメッセージは [Q39](#q39-q--1-d-のような遅延はどう扱われますか) で説明しています。 |
 | `slang rejected source` | 直前に表示される slang の診断で、ファイル名、行、列を確認します。構文エラーと、見つからない `` `include `` もここで止まります。 |
 | `disable iff of an assumption over several samples ...` | 条件がベクトルの入力を読んでいます。1 ビットの入力かレジスタを使います。リセット中も仮定を守らせるなら `disable iff (1'b0)` と書きます。 |
 | `disable iff across samples ...` | 複数サンプルにわたるプロパティでは `rst`、`!ready`、`rst \|\| flush` を使えます。`rst && en`、`always_comb` の信号、1 回のエッジで 2 度代入するレジスタは使えません。[Q27](#q27-disable-iff-はいつ検査を取り消しますか) を参照してください。 |
@@ -601,3 +602,32 @@ endmodule
 - `--find-invariant` の不変条件に出る `clk` は、サンプルの直前のレベルです。立ち上がりでは 0、立ち下がりでは 1 で、SystemVerilog でサンプルした `clk` の値と同じです。
 - [複数のクロック](#q36-複数のクロックはどう扱われますか)と同じ制限があります。たとえば `--induct` と `--antecedents` は使えず、`$past` は並行プロパティだけで使えます。
 - kirimasim 0.7.1 は、立ち下がりエッジの並行プロパティに対応していません。そのようなプロパティがある設計を再生するときは、ソースの写しからそれを除きます。立ち上がりエッジのプロパティは再生できます。
+
+### Q39. `q <= #1 d` のような遅延はどう扱われますか？
+
+遅延の長さは無視します。どの遅延も、ほかの何かが起きる前、つまり入力の変化や次のクロックエッジより前に終わると仮定します。すると遅延は変化の時刻をずらすだけで、サンプルで見える値は変わりません。波形を読みやすくするためによく使う `#1` は、この仮定に合います。クロック周期より長い遅延は、シミュレーションでは違う動作になりますが、検査器はそれに気付きません。
+
+```systemverilog
+module stage(input logic clk, rst_n, d, output logic q);
+  wire #1 next = d;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) q <= #1 0;
+    else        q <= #1 next;
+  ap_next: assert property (@(posedge clk) disable iff (!rst_n) d |=> q);
+endmodule
+```
+
+判定は、同じ設計から遅延を除いたものと同じです。レポートには `"delays":"ignored"` が入ります。2 つの変化の順序で結果が変わる次の設計は拒否します。
+
+| 例 | メッセージ | 直し方 |
+|---|---|---|
+| `q <= #2 d; if (s) q <= #1 0;` | `an earlier assignment with a longer delay would win: q` | 両方を同じ遅延にする。このままでは、先に書いた代入が後から届く |
+| レジスタ `p` が非同期リセットのとき、`if (p) q <= 0; else q <= #1 d;` | `a reset from a register needs a delay as long as that of other assignments: q` | `q <= #1 0;` とする。このままでは、`q` がリセットされた後に `d` の値になる |
+| 上の例を `q <= #1 0;` に直した `q` が、さらにほかのレジスタのリセットになる | `a register with a delay cannot pass on a reset from a register: q` | `q` の遅延を外す |
+| `wire #1 r = !rst_n;` と `@(posedge r)` | `asynchronous reset cannot come through a net with a delay: r` | `r` の遅延を外す |
+| `q <= #1 d;` と `disable iff (q)` | `disable iff cannot read a signal with a delay: q` | `q` の遅延を外すか、別の信号を使う |
+| 信号 `n` を使う `q <= #n d;` | `expected a constant delay` | 数値かパラメーターにする |
+
+- `#(1, 2)` や `#(1:2:3)` のように値が複数ある遅延も無視します。
+- クロックは、遅延のあるネットを通せません。
+- 再生ツールは、このような設計ではクロック周期を 10,000 ns にします。kirimasim 0.7.1 は `always_ff` の中の遅延を実行できません。再生するときは、ソースの写しで `always` に変えます。

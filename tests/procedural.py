@@ -769,9 +769,9 @@ def rejected(exe):
     fails("always_comb for (int i = 0; i < 4; i++) begin if (a[i]) break; y[i] = 1; end",
           "incomplete combinational assignment to y")
     # Registers and variables need different assignments.
-    fails("always_ff @(posedge clk) y = a;", "expected nonblocking assignment without delay")
+    fails("always_ff @(posedge clk) y = a;", "expected nonblocking assignment")
     fails("always_ff @(posedge clk) begin logic t; {t, y} = a; y <= t; end",
-          "expected nonblocking assignment without delay")
+          "expected nonblocking assignment")
     fails("always_ff @(posedge clk) begin logic t; t <= en; y <= t; end",
           "expected a blocking assignment without delay")
     fails("always_ff @(posedge clk) begin logic t; if ($past(en)) t = 1; else t = 0; y <= t; end",

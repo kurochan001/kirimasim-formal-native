@@ -59,7 +59,7 @@ def main():
             (vector + "  always_comb begin\n    q[3:1] = 0;\n    q[0] = ^/*^*/q;\n  end",
              "read before blocking assignment: q"),
             (vector + "  always_ff @(posedge clk) begin\n    q <= 0;\n    /*^*/q += 1;\n  end",
-             "expected nonblocking assignment without delay"),
+             "expected nonblocking assignment"),
             ("  logic q;\n  always_ff @(/*^*/posedge clk iff a) q <= a;",
              "only @(posedge clk) is supported"),
             ("  logic q;\n  always_ff @(posedge clk)\n    casez (x)\n      /*^*/2'b1x: q <= a;\n"
@@ -97,8 +97,8 @@ def main():
              "only @(posedge clk) is supported"),
             ("  /*^*/p1: assert property (@(posedge clk) a) $display(b);",
              "expected a labelled assertion without a pass action"),
-            (vector + "  assign q[3:1] = 0;\n  assign #1 /*^*/q[0] = a;",
-             "expected a continuous assignment without delay or strength"),
+            (vector + "  assign q[3:1] = 0;\n  assign (strong0, weak1) /*^*/q[0] = a;",
+             "expected a continuous assignment without strength"),
             (vector + "  assign q[3:1] = 0;\n  assign /*^*/q[4] = a;",
              "selection outside declared range"),
             (vector + "  always_comb begin\n    q = 0;\n    for (int i = /*^*/x; i < 4; i++) "

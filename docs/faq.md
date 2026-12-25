@@ -169,6 +169,7 @@ First check the exit code and standard error. Common causes are the following.
 | `two assignments at one edge could pulse ...` | A register that drives a reset is set active and then inactive in one step, as in `clear <= 1; if (x) clear <= 0;`. The reset process would run twice after one edge. Use `if` and `else`, or assign the inactive value first. |
 | `an asynchronous reset that starts active ...` | The register that drives the reset is active from its declaration on. Give the named register an initial value equal to its reset value, or none. |
 | `asynchronous reset values must be constant` | The reset branch reads a signal. Assign literals or parameters there. |
+| `disable iff cannot read a signal with a delay: q` | At an edge the condition still sees the old value of `q`, and a moment later the new one. Use a signal without a delay. The other messages about delays are explained in [Q39](#q39-how-does-the-checker-treat-delays-such-as-q--1-d). |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
 | `disable iff of an assumption over several samples ...` | The condition reads a vector input. Use one-bit inputs or registers. Write `disable iff (1'b0)` if the assumption should hold during reset too. |
 | `disable iff across samples ...` | A property spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
@@ -601,3 +602,32 @@ The assertion holds, because `n` takes the value of `p` half a cycle after `p` h
 - In an invariant of `--find-invariant`, `clk` is the level just before the sample. It is 0 at a rising edge and 1 at a falling one, like the sampled value of `clk` in SystemVerilog.
 - The same limits apply as with [several clocks](#q36-how-does-the-checker-treat-several-clocks). For example, `--induct` and `--antecedents` do not work, and `$past` works only in concurrent properties.
 - kirimasim 0.7.1 has no concurrent properties at a falling edge. To replay a design with some, leave them out of a copy of the source. Those at the rising edge can be replayed.
+
+### Q39. How does the checker treat delays such as `q <= #1 d`?
+
+It ignores how long they are. The assumption is that every delay is over before anything else happens, that is before an input changes or a clock has its next edge. A delay then moves a change but alters no value that a sample sees. This fits the usual `#1`, which only makes waveforms easier to read. A delay that is longer than the clock period would behave differently in simulation, and the checker does not notice that.
+
+```systemverilog
+module stage(input logic clk, rst_n, d, output logic q);
+  wire #1 next = d;
+  always_ff @(posedge clk or negedge rst_n)
+    if (!rst_n) q <= #1 0;
+    else        q <= #1 next;
+  ap_next: assert property (@(posedge clk) disable iff (!rst_n) d |=> q);
+endmodule
+```
+
+The verdicts are those of the same design without delays, and the report has the entry `"delays":"ignored"`. A few designs are rejected, because the order of two changes would matter there:
+
+| Example | Message | What to do |
+|---|---|---|
+| `q <= #2 d; if (s) q <= #1 0;` | `an earlier assignment with a longer delay would win: q` | Use the same delay for both. In simulation the first assignment arrives last |
+| `if (p) q <= 0; else q <= #1 d;` with a register `p` as the asynchronous reset | `a reset from a register needs a delay as long as that of other assignments: q` | `q <= #1 0;`. Otherwise `q` is reset first and takes the value `d` afterwards |
+| The same with `q <= #1 0;`, if `q` is the reset of other registers | `a register with a delay cannot pass on a reset from a register: q` | Leave out the delays of `q` |
+| `wire #1 r = !rst_n;` with `@(posedge r)` | `asynchronous reset cannot come through a net with a delay: r` | Leave out the delay of `r` |
+| `disable iff (q)` with `q <= #1 d;` | `disable iff cannot read a signal with a delay: q` | Leave out the delay of `q`, or use another signal |
+| `q <= #n d;` with a signal `n` | `expected a constant delay` | A number or a parameter |
+
+- A delay with several values, such as `#(1, 2)` or `#(1:2:3)`, is ignored as well.
+- Clocks cannot go through a net with a delay.
+- The replay tool takes a clock period of 10,000 ns for such a design. kirimasim 0.7.1 does not run a delay inside `always_ff`. Write `always` in a copy of the source for the replay.

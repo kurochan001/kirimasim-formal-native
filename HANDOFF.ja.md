@@ -55,6 +55,7 @@
 | [#52](https://github.com/kurochan001/kirimasim-formal-native/pull/52) | 1つのクロックの[両方のエッジ](docs/faq.ja.md#q38-1-つのクロックの両方のエッジを使う設計はどう扱われますか)を使う設計 |
 | [#53](https://github.com/kurochan001/kirimasim-formal-native/pull/53) | [X や Z を含む](docs/faq.ja.md#q35-1bx-はどう扱われますか)パラメーターと列挙型の値。名前を付けた `casez` のパターンにも対応 |
 | [#54](https://github.com/kurochan001/kirimasim-formal-native/pull/54) | スキャンモードのマルチプレクサーなど、複数の信号がそろって有効になる[非同期リセット](docs/faq.ja.md#q28-非同期リセットはどう扱われますか) |
+| [#55](https://github.com/kurochan001/kirimasim-formal-native/pull/55) | `q <= #1 d` のような、代入とネットの[遅延](docs/faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか) |
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題は X との比較を含み、[扱いの判断](#1-教材の課題を完了する)が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 
@@ -74,10 +75,10 @@
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|reset-functions|loops|memories|accesses|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|disable|async-reset|register-resets|reset-functions|delays|loops|memories|accesses|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
 ```
 
-上記は21試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら58本、[共通テスト](#共通テストの使い方)を設定すれば66本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は22試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら59本、[共通テスト](#共通テストの使い方)を設定すれば67本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -145,6 +146,7 @@ cat "$tmp/run/report.json"
 | `async-reset` | サンプル時点とその間のリセット、`reset_pulses`、`disable iff` との組合せ、対象外の書き方 |
 | `register-resets` | すべてのモードでのレジスタを使うリセットと `disable iff`、連鎖、一瞬だけの値、開始時、定数の分岐、拒否する形 |
 | `reset-functions` | 入力とレジスタの無作為な関数を、いろいろなゲートで書いてリセットにした設計。ゲートごとに遅れが違うモデルと比べて、受け付けるかどうかを確認。同じ設計をすべてのモードでも確認。2つのサンプルの間に入力が無作為に変わったとき、どの状態に到達できるか。決まった順の何回もの変化、再生、拒否する形 |
+| `delays` | ほかの試験の設計に無作為な遅延を加えたもの。結果が変わらないか、決まった理由で拒否されることを確認。`--sim` を付けると、遅延のある設計とない設計をシミュレーターで並べて動かす。再生、拒否する形 |
 | `immediate`、`antecedents`、`replay` | 即時検査の分岐条件、前件の到達性、波形と不正な証拠 |
 | `induction`、`random-induction`、`k-induction` | 候補の3条件と k 帰納法の基底・帰納段階 |
 | `k-together` | まとめて仮定するアサーション、個々の帰納段階、範囲外の読み出しの値、すべての経路を終わらせる仮定 |
@@ -219,6 +221,7 @@ python3 -B tests/l1.py build/kirimasim-formal-native ../kirimasim-unr --sim "$KI
 | [シーケンス](src/sequence.cpp)、[プロパティ](src/property.cpp)、`property`（[frontend](src/frontend.cpp)） | 名前付きのシーケンスとプロパティでは、slang が引数を本体に当てはめています。別の宣言の中で使われるものも含めて、クロックをすべて確かめます。`$past` が戻れるのは、どの試行でも必ず過ぎているサンプルまでです。このため、各項に確実なサンプル数を渡します。前件と `cover` は、一致の仕方ごとに1つの試行を持ちます。プロパティは節に分けます。節は、条件と、それが成り立ったときに満たすべき一致の仕方からなり、演算子は節から節を作ります。節は1つの検査の列にまとめます。節が失敗するのは、条件が成り立っていて、どの仕方でも一致できなくなった最初のサンプルです。演算子は、失敗を後のサンプルにずらしてはいけません。空の一致は、始まりの1つ前のサンプルで終わるとみなします。 |
 | [オートマトン](src/automaton.cpp)と `matchesNow`（[frontend](src/frontend.cpp)） | 状態は、その条件が成り立ち、直前のサンプルから試行が来ていれば、そのサンプルで成り立ちます。状態はすべての試行で共有します。決して一致してはならない列ならこれで正しく、一致しなければならない列では誤りです。後件には、1つの試行が同時に取りうる状態をまとめて追う `failing` を使います。`disable iff` の条件は1サンプル進むごとに調べます。何サンプルあっても失敗しえないプロパティは、必ず合格してしまうので拒否します。 |
 | `initialize`（[frontend](src/frontend.cpp)） | `initial` で与えられるのは定数だけで、レジスタのすべてのビットに値が要ります。時刻0の順序に結果が左右されるので、別の `initial` や `always_ff` が代入するレジスタは拒否します。 |
+| `delay`、`checkDelays`（[frontend](src/frontend.cpp)） | 遅延は無視します。そのため、変化の順序が結果に影響しない場合だけ受け付けます。どの遅延も、入力やクロックが次に変わる前に終わると仮定します。`Path::delays` には、その経路でこれまでに見た最長の遅延を入れます。後からもっと短い遅延の代入があると、順序が逆になるからです。`delayed` は、遅れて変わるすべての信号です。`disable iff` はエッジの直後に評価されるので、これらの信号を読めません。 |
 | [Encoder](src/encoding.cpp) | 計算した項は、前のサンプルの計算が途中に挟まっても、1つのサンプルだけのものとして扱います。代入の右辺は更新前の値を読み、最後の有効な代入が優先されます。[シーケンスの読み取り](src/sequence.cpp)で各条件の位置を決め、直前の時点が必ずある場合に `$past` を許します。`disable iff` の条件は検査の両端を含めて調べます。非同期リセットは有効になったサンプルの状態に反映し、立ち上がりの間ごとに、リセット入力と、数サンプルに及ぶ仮定を解除できる入力のパルスを表す自由な1ビットを持ちます。立ち上がりごとに、レジスタは代入された値と落ち着いた後の値を持ちます。リセットは依存する順に反映します。すぐに戻される一瞬の値も、リセットと `disable iff` の両方で数えます。複数の信号がそろって有効になるリセットがあると、入力はサンプルの間ごとに `pulseMoments` 回だけ値の組を変えます。`settleInSteps` は、その1回ごとに、変化の前と後ですべてのリセットを反映します。回数は、結果に影響しうるどの変化の順序にも足りる必要があります。パルスの影響を新しく増やしたら、ここにも加えます。`follow` を指定すると、メモリーのワードは変数になりません。読み出しの値は、同じアドレスへの直前の書き込みか、なければアドレスの関数で表します。サンプル0が初期状態のときだけ正しいので、証明と深い検査の短縮では使いません。 |
 | [ResetFunction](src/reset.cpp) | ゲートの遅れは分かりません。それが結果に影響しない関数だけを受け付けます。入力が変わらない間は、レジスタの値1つだけで有効になる必要があります。変化中の入力の両方の値がそろって起こすことは、入力が変わらなくても、ある入力の値で起こせる必要があります。 |
 | [依存する部分と組分け](src/cone.cpp) | 信号に影響するもの（条件、右辺、添字、リセットの元、`disable iff`）をすべて含めます。信号を共有する仮定も、増えなくなるまで加えます。`Model` に新しい種類の依存を増やしたら、ここにも加えます。組の分け方で変わるのは速さだけです。どこかのレジスタを初期化する入力は、どの範囲でもパルスを持ちます。帰納段階で仮定するアサーションも取り消すからです。 |

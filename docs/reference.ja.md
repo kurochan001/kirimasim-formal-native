@@ -89,6 +89,7 @@
 | `status` | いつも | 全体の判定 |
 | `first_illegal` | `INCONSISTENT` | 合法な経路がなくなった最初のサンプル |
 | `signals`、`clock`、`clocks`、`arrays` | 2 ビット以上の信号があるとき、クロックが複数のとき、または詳細 | [信号表](#信号表上限版) |
+| `delays` | 設計に遅延があるとき | `ignored`。[FAQ の Q39](faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか) を参照 |
 | `budget`、`versions` | 詳細 | [上限と版](#信号表上限版) |
 | `stop_reason` | 探索が途中で止まったとき（詳細）、またはシグナルのとき | [理由](#理由) |
 

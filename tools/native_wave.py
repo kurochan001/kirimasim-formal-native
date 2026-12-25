@@ -169,7 +169,7 @@ def declarations(header, root, signals, clocks):
     return units, codes
 
 
-def check_wave(text, signals, rows, root, clock=Clock()):
+def check_wave(text, signals, rows, root, clock=Clock(), unit=1):
     """Compare DUT ports and registers immediately before each sampling edge.
 
     No assumption about the order of NBA updates within the edge's timestamp.
@@ -180,6 +180,7 @@ def check_wave(text, signals, rows, root, clock=Clock()):
     clocks = clocks_in(clock)
     ports = ports_of(clocks)
     units, codes = declarations(header, root, signals, ports)
+    units *= unit
     selected = set(codes.values())
     ticks = {codes.pop(name): port for name, port in ports.items()}
     both = {one: has_both(one, clocks) for one in clocks}
