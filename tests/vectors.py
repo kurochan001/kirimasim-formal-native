@@ -108,7 +108,8 @@ for body in [
     "logic [1:0] q; always_ff @(posedge clk) q <= x ** q;",
     "struct { logic [1:0] a; } q; always_ff @(posedge clk) q.a <= '0;",
     "logic [65536:0] q; always_ff @(posedge clk) q <= '0;",
-    "logic [1:0] q [2]; always_ff @(posedge clk) q[0] <= 2'd0; wire r = q[x][0];",
+    "logic [1:0] q [2]; always_ff @(posedge clk) q[0] <= 2'd0; wire r = q[x][0]; "
+    "c: cover property (@(posedge clk) r);",
 ]:
     invoke("module m(input logic clk, x); " + body +
            " p: assert property (@(posedge clk) x); endmodule", reject=True)

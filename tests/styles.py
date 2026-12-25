@@ -340,10 +340,12 @@ def undriven(exe, rng, count):
         shown = {f"w[{n}]" for n in driven} if clocked else set()
         check(set(report["signals"]) == {"x"} | shown, (design, report["signals"]))
         bit = f"w.b{missing}" if name == "w.b" else f"w[{missing}]"
-        for read in (f"  wire r = {bit};", f"  c: cover property (@(posedge clk) {bit});"):
+        for read in (f"  wire r = {bit}; c: cover property (@(posedge clk) r);",
+                     f"  c: cover property (@(posedge clk) {bit});"):
             rejection(exe, f"{design}\n{read}\nendmodule", message)
         if name == "w" and width <= 4:  # The index can select every bit.
-            rejection(exe, design + "\n  wire r = w[x];\nendmodule", message.partition("[")[0])
+            rejection(exe, design + "\n  wire r = w[x];\n  c: cover property (@(posedge clk) r);\n"
+                      "endmodule", message.partition("[")[0])
 
 
 def input_arrays(exe, rng, count, sim):

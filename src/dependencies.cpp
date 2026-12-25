@@ -69,6 +69,51 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
 }
 } // namespace
 
+std::vector<bool> Model::needed() const {
+    std::vector<bool> result(expressions.size());
+    std::vector<ExprId> open;
+    auto need = [&](ExprId id) {
+        if (!result.at(id)) open.push_back(id);
+        result[id] = true;
+    };
+    auto written = [&](const Update &update) {
+        need(update.guard);
+        need(update.rhs);
+        if (update.index) need(update.index->selector);
+        for (const auto &index : update.word)
+            if (auto id = std::get_if<ExprId>(&index)) need(*id);
+    };
+    std::ranges::for_each(updates, written);
+    std::set<std::string> signals;
+    for (const auto &reset : resets) {
+        std::ranges::for_each(reset.updates, written);
+        for (const auto &source : reset.sources)
+            signals.insert(source.signal);
+    }
+    for (ExprId id = 0; id < expressions.size(); ++id)
+        if (auto name = std::get_if<std::string>(&expressions[id].value))
+            if (signals.contains(*name)) need(id);
+    for (const auto &[name, id] : initial)
+        need(id);
+    for (const auto &clock : clocks)
+        if (clock.gate) need(clock.gate->enable);
+    for (const auto &p : properties) {
+        if (p.disable) need(*p.disable);
+        for (auto attempt : p.attempts())
+            for (const auto *sequence : {&attempt->lhs, &attempt->rhs})
+                for (const auto &step : *sequence)
+                    need(step.test);
+    }
+    while (!open.empty()) {
+        const auto &expr = expressions[open.back()];
+        open.pop_back();
+        if (auto name = std::get_if<std::string>(&expr.value))
+            if (auto it = definitions.find(*name); it != definitions.end()) need(it->second);
+        eachOperand(expr, need);
+    }
+    return result;
+}
+
 std::optional<Access> Model::largeWord(std::string_view name) const {
     Access result;
     while (name.ends_with(']')) {

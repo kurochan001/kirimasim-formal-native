@@ -578,6 +578,12 @@ The [new test](../tests/moments.py) compares random conditions with a reference 
 
 None of the 29 modules is accepted yet. Behind the condition, 26 of them have a comparison that an X can reach, two a sequence with a variable, and one a property that only a path without an end can break. Comparisons with X now keep out 52 of the 148 rejected modules.
 
+**Logic that nothing reads, 2026-12-25.** Some comparisons with X and some signals without a driver kept a design out although nothing depends on them. The most frequent one is a wire that public designs compute only for their tools. The checker now finds out what the registers, the clocks and the properties depend on. It accepts `===` and signals without a driver everywhere else, since no result can show their values. What `$isunknown` gives is a constant in the model, so there the old rule holds.
+
+The [new test](../tests/unread.py) puts such expressions at random places and follows the names itself. Of 1,200 designs (seeds 11 to 14) the checker rejected exactly the 624 in which one of them matters. In 232 of the others it found at least one that nothing reads, and all results were the same as without that logic. In 300 more designs the simulator confirmed all 406 witnesses. The tests detected 13 of 15 deliberate errors. The other two change nothing, because everything about a reset also stands in the conditions of its registers.
+
+In the survey with assertions 116 of the 252 modules are accepted instead of 104, and in the other one 1,024 of 1,054 instead of 1,022. Comparisons with X still keep out 38 modules of the first survey. In all of them a property reads such a comparison, so this needs [D6](#7-decisions-to-make-first).
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

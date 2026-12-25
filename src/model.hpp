@@ -432,6 +432,9 @@ struct Model {
     // True if the value can depend on a memory read that selects no word.
     bool readsUnknown(ExprId id) const;
     bool isConstant(ExprId id) const;
+    // For each expression whether a register, a clock or a property depends on it. Nothing in a
+    // report shows the others, such as a wire that nothing reads.
+    std::vector<bool> needed() const;
     // The value at sample 0 if the initial values alone determine it, up to 64 bits.
     std::optional<std::uint64_t> valueAtStart(ExprId id) const;
     // The bits of a constant, lowest first. Nothing for unusual constant expressions.

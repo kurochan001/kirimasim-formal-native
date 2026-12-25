@@ -57,7 +57,7 @@
 | `s.valid`、`q[i].data[3:0]`、`q[i][j +: 2]` | 可 | メンバーと添字はどの順でも続けられる。その次元の範囲を外れた添字は不明な値を読み、隣の要素には及ばない |
 | `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型とアンパックド配列に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
 | `y = {<<{a}};`、`y = {<<8{a, b}};`、`y = {>>{a, b}};` | 可 | 右辺の全体として使う場合だけ。`y` の幅のほうが広ければ、右側を 0 で埋める |
-| `===`、`!==`、`$isunknown(a)` | 条件付き | すべての入力に値があるとき、比べる値のどこも X になり得ない場合だけ。初期値のないレジスタは X になり得る。[Q35](faq.ja.md#q35-1bx-はどう扱われますか) を参照 |
+| `===`、`!==`、`$isunknown(a)` | 条件付き | すべての入力に値があるとき、比べる値のどこも X になり得ない場合だけ。初期値のないレジスタは X になり得る。`===` は、結果にどのレジスタ、クロック、プロパティも左右されない場合にも書ける。[Q35](faq.ja.md#q35-1bx-はどう扱われますか) を参照 |
 | `$countbits` | 不可 | |
 | `1'bx`、`'x`、`4'b1xx0`、`{4{1'bx}}` | 条件付き | X の各ビットは、サンプルごとに任意の値になる（[Q35](faq.ja.md#q35-1bx-はどう扱われますか)）。使えるのは、代入、条件、ポート接続、関数の本体など、設計が動作中に評価する場所。プロパティ、範囲、generate の条件、ループの見出し、非同期リセットの値には使えない |
 | `localparam logic [1:0] P = 'x;`、`enum logic [1:0] {A, NONE = 'x}`、`parameter OP = 7'b1??0011` | 条件付き | X のリテラルを書ける場所で値として読める。`casez` の項目のようなパターンにも使える。X と Z の意味はリテラルと同じ。値に書けるのは、リテラル、ほかの定数、連接、代入パターン。ほかの演算子は使えない。`bit` のような 2 値の型には X を入れられない |
@@ -307,7 +307,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `assign y[0] = a;` と `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` と `assign y = {r, a};` |
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` か `always_comb` |
 | `logic q = 0;` と `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
-| 駆動元がないのに読んでいる `wire w;` | `undriven signal: w` | `assign w = …;`。どの値もあり得るなら、トップの入力にする |
+| 駆動元のない `wire w;` に、レジスタ、クロック、プロパティのどれかが左右される | `undriven signal: w` | `assign w = …;`。どの値もあり得るなら、トップの入力にする |
 | `{i, q[i]} = …;` | `a concatenation cannot assign what an index in it reads` | `t = …;`、`q[i] = t[0];`、`i = t[1];` を、意図した順に書く |
 | 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |
 | `module sink(bus b);` をトップにする | `expected a modport for the interface at the top: b` | `module sink(bus.sink b);` とする。または `module top(input logic clk, valid);` に `bus b(.clk);`、`assign b.valid = valid;`、`sink s(b);` を書く |
