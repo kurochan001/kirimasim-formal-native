@@ -47,7 +47,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 | `A ##N B`, `A[*M]` | B starts N samples after the end of A. Repetition requires expression A at M successive samples. A range such as `##[1:3]` or `[*1:3]` allows every count in it, and `$` as its end any larger one. |
 | `A[->N]`, `A[=N]` | Go on until A has held N times, not necessarily at successive samples. `A[->N]` ends at the last of them, `A[=N]` at any sample before the next one. |
 | `nexttime P`, `P until A`, `P implies Q` | P holds one sample later. P holds at every sample before the first A. Q holds whenever P does. Operators such as these combine whole properties, while `##N` and `[*M]` combine sequences. |
-| `$past(q)` | The `q` of the previous sample. Use it only where a previous sample is guaranteed. |
+| `$past(q)` | The `q` of the previous sample. At sample 0 it is [the value from the declaration](supported-syntax.md#assertions), or any value without one. |
 | `$rose`, `$fell`, `$stable`, `$changed` | Compare with the preceding sample. The first two detect a 0 to 1 or 1 to 0 transition of the least significant bit. The last two test equality or inequality of the whole value. |
 | `disable iff (rst)` | Cancels a check while `rst` is true. A canceled check is neither a violation nor a hit. `default disable iff` applies to every concurrent property in its scope that has no condition of its own. |
 | Asynchronous reset | A reset that acts when its signal changes, without waiting for the clock, as in `always_ff @(posedge clk or posedge rst)`. |
@@ -103,7 +103,7 @@ This table explains the most common entries. The [reference](reference.md#report
 | Replay | Driving the original design with the inputs of the evidence and confirming that kirimasim shows the same values. The [replay tool](../tools/replay.py) does this. |
 | `antecedent` | The bounded trigger check requested by `--antecedents`. A witness includes the end of the antecedent at `sample` and the last observation of the consequent at `completion_sample`. |
 | `reset_pulses` | Asynchronous resets that were active only between two samples, which `trace` and `frames` cannot show. `before_sample` gives the sample that follows, and `moment` the order if a reset needs several signals at once. |
-| `unknown_reads` | Reads outside the declared range of a memory or a vector, and literals or constants with X, whose value the witness needs. Simulation shows X there. An entry can also name the process that has to run last if two assign the same bits. `sample` gives the sample of the read. |
+| `unknown_reads` | Reads outside the declared range of a memory or a vector, and literals or constants with X, whose value the witness needs. Simulation shows X there. An entry can also name the process that has to run last if two assign the same bits, or a function such as `$past` that reads a value from before the first sample. `sample` gives the sample of the read. |
 | `first_illegal` | The number of the first sample at which no legal path remains. It appears when the overall result is `INCONSISTENT`. |
 | `checked_samples` | The number of samples checked from the start. The results for this range stay valid even if the search stops early. |
 | `reason`, `stop_reason` | Why each goal has its result, and why the whole search stopped early. Values include `witness`, `bound_exhausted` and `query_timeout`. |

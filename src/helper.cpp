@@ -19,6 +19,8 @@ class Builder {
         std::map<ExprId, ExprId> known;
         // The registers for $past by operand.
         std::map<ExprId, ExprId> earlier;
+        // True once the clock has had 0, 1, 2 edges and so on.
+        std::vector<ExprId> started;
         // The registers that carry an attempt on by its conditions so far.
         std::map<ExprId, ExprId> chained;
     };
@@ -130,6 +132,14 @@ class Builder {
                     it = states.emplace(state, remember(result, true)).first;
                 result = it->second;
             }
+        } else if (auto early = std::get_if<Early>(&expr.value)) {
+            auto &started = shared().started;
+            if (started.empty()) started.push_back(add(true));
+            while (std::ssize(started) <= early->first)
+                started.push_back(remember(started.back(), false));
+            const auto seen = started.at(static_cast<std::size_t>(early->first));
+            const auto after = rewrite(early->after), before = rewrite(early->before);
+            result = model.add(expr.type, Mux{seen, after, before});
         } else if (auto pair = std::get_if<Binary>(&expr.value); pair && pair->op == Binary::And) {
             result = both(truth(rewrite(pair->left)), truth(rewrite(pair->right)));
         } else {
@@ -211,6 +221,7 @@ class Builder {
                 test.offset -= first;
             p.open = false;
         }
+        p.readsBefore = false;
         for (auto *sequence : {&p.lhs, &p.rhs})
             for (auto &test : *sequence)
                 test.test = rewrite(test.test);
@@ -264,7 +275,8 @@ class Builder {
             if (!ticks.empty() && !model.hasSeveralClocks() && !model.isGated(p)) continue;
             const bool whole =
                 !ticks.empty() || (p.kind == Property::Assume && p.isDelayed());
-            if (!whole && std::ranges::none_of(attempts, &Property::open)) continue;
+            if (!whole && !p.readsBefore && std::ranges::none_of(attempts, &Property::open))
+                continue;
             // The operands of $past keep their registers, but each property has its own states.
             const auto original = p;
             enter(original);

@@ -234,7 +234,7 @@ def read_witness(path, target, deposits):
     unknown = goal.get("unknown_reads", [])
     require(isinstance(unknown, list) and all(
         isinstance(read, dict) and read.keys() - {"sample"} in (
-            {"memory"}, {"literal"}, {"last_writer"}) and "sample" in read
+            {"memory"}, {"literal"}, {"last_writer"}, {"before_start"}) and "sample" in read
         and all(isinstance(read[key], str) and read[key] for key in read if key != "sample")
         and re.fullmatch(PATH, read.get("memory", "m"))
         and type(read["sample"]) is int and 0 <= read["sample"] < len(rows)
@@ -396,11 +396,15 @@ def simulate(sim, folder, target):
     require(run.returncode in (0, 1), f"simulation failed, see {folder}/sim.log")
     result = json.loads((folder / "result.json").read_text())
     reports = result["reports"]
-    require(result["end"]["reason"] == "finish" and not reports["fatal"]
-            and reports["error"] == reports["assertion_failures"]
-            and run.returncode == int(bool(reports["error"])), "unexpected simulator errors")
+    design = (folder / "design.sv").read_text()
+    # An assertion with "else $error(...)" prints only that message. $fatal ends the simulation.
+    actions = action_reports(run.stderr, design)
+    errors = reports["error"] + reports["fatal"]
+    require(result["end"]["reason"] == ("fatal" if reports["fatal"] else "finish")
+            and errors == reports["assertion_failures"] + len(actions)
+            and run.returncode == int(bool(errors)), "unexpected simulator errors")
     if target["kind"] == "assert":
-        check_failure(run.stderr, (folder / "design.sv").read_text(), target)
+        check_failure(run.stderr, design, target, actions)
     else:
         coverage = json.loads((folder / "coverage.json").read_text())
         matches = [p for p in coverage["directives"] if p["kind"] == "cover-property"
@@ -409,13 +413,34 @@ def simulate(sim, folder, target):
         return matches[0]["successes"]
 
 
-def check_failure(stderr, design, target):
+def action_reports(stderr, design):
+    """The label, scope and time of each error that the action of an assertion prints."""
+    source, result = design.splitlines(), []
+    # The message can have several lines. The scope and the time come after it.
+    for match in re.finditer(r"^(?:.*/)?design\.sv:(\d+):(?:\d+:)? (?:error|fatal): (.*?) ?"
+                             r"\[(\S+) @ (\d+)ps\]$", stderr, re.M | re.S):
+        line = int(match[1])
+        if match[2] == "Assertion failed" or not 1 <= line <= len(source):
+            continue
+        # The action can start on a later line than its assertion.
+        for start in range(line - 1, -1, -1):
+            if re.search(r"\bassert\b", source[start]):
+                break
+        statement = "\n".join(source[start:line])
+        label = re.match(r"\s*(\w+)\s*:\s*assert\b", statement)
+        if label and len(re.findall(r"\bassert\b", statement)) == 1:
+            result.append((label[1], match[3], int(match[4])))
+    return result
+
+
+def check_failure(stderr, design, target, actions):
     # kirimasim identifies a failing assertion by source line, scope and time.
     # Be conservative where there is no unambiguous same-line label.
     path, _, label = target["id"].rpartition(".")
     instance = "kf_tb.dut" + ("." + path if path else "")
     source = design.splitlines()
-    times = []
+    times = [time for name, scope, time in actions
+             if name == label and scope in (instance, f"{instance}.{label}")]
     for line in stderr.splitlines():
         match = re.fullmatch(r"(?:.*/)?design\.sv:(\d+):(?:\d+:)? error: Assertion failed "
                              r"\[(\S+) @ (\d+)ps\]", line)

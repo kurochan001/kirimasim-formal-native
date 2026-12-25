@@ -160,7 +160,10 @@ endmodule
 | `expected a latch that is open until the edge of a clock` | ラッチの条件がクロックでないか、エッジの前ではなく後に開いています。立ち上がりエッジなら `if (!clk)` と書きます。 |
 | `expected reads of a latch only at the edges of its clock: …` | 別のクロックのプロセスやプロパティ、または `disable iff` が、閉じているかもしれないラッチを読んでいます。ラッチの入力を読むか、値を先にレジスタに取り込みます。 |
 | `with several clocks an asynchronous reset that starts active …`、`with both edges of a clock …` | 宣言の初期値だけでリセットが有効になっています。このレジスタは、自分のクロックの最初のエッジまでリセットされません。リセット値と同じ初期値を付けるか、リセットを作るレジスタの初期値を外します。 |
-| `sampled functions require a previous sample` | `$past(q)` は `##1` の後など、直前の時点が必ずある位置で使います。`$past(q, 2)` には 2 サンプル必要です。 |
+| `sampled functions are only supported in assertions` | 設計の中で `$past(q)` や `$rose(q)` を使っています。前の値はレジスタに持たせます。 |
+| `the action of a property can only print messages` | 条件や `else` の後で、代入やタスクの呼び出しをしています。検査器はアクションを実行しないので、書けるのは `$error("…")` のような表示だけです。 |
+| `the result of === depends on an X: q has no first value`、`… there is an X at …`、`… an index can lie outside …` | 値が X かどうかを調べる比較で、実際に X になる可能性があります。最初の原因がメッセージに出ます。[Q35](#q35-1bx-はどう扱われますか) を参照してください。 |
+| `a check in an initial block fails` | 設計が自分のパラメーターを検査していて、今の値ではそれが成り立ちません。 |
 | `sampled functions require a guard that is false at sample 0` | 即時の検査の `$past` に、サンプル 0 で到達する可能性があります。`logic past_valid = 0;` を宣言し、クロック付きプロセスで 1 にして、検査を `if (past_valid)` の中に置きます。 |
 | `expected a constant loop ...` | `for` の開始値、条件、更新で参照できるのは、定数と外側のループ変数だけです。 |
 | `asynchronous reset must combine bits of inputs and registers ...` | リセットに、`count > 2`、`^mode`、`a == b` のような計算や、信号どうしの比較が要ります。入力とレジスタのビットを `and`、`or`、`not`、`?:` で組み合わせるか、ベクトルを定数と比べます。[Q28](#q28-非同期リセットはどう扱われますか) を参照してください。 |
@@ -487,7 +490,7 @@ ap_onehot0: assert property (@(posedge clk) $onehot0(grant));
 - シミュレーションでは、このような誤りが隠れることがあります。条件が X の `if` は `else` 側を実行するためです。検査器は両方を調べます。
 - `localparam logic [1:0] NONE = 'x;` のように、パラメーターや列挙型の値も X を含められます。定数を読む場所は、どれもそこにリテラルを書いた場合と同じ扱いです。レポートの `literal` には、その読む場所が入ります。`7'b1??0011` のような定数は `casez` の項目にも使えます。`?` はどちらの値とも一致します。
 - `bit'(1'bx)` は、シミュレーションでは 0 です。検査器では、これも任意の値です。実際の回路に X はなく、0 に変わることもないからです。
-- `===` と `$isunknown` は、値が X かどうかを調べます。モデルに X がないので、答えは常に「いいえ」になってしまいます。そのため検査器は拒否します。`case` の項目も同じ比べ方をします。
+- `===` と `$isunknown` は、値が X かどうかを調べます。モデルに X がないので、答えは常に「いいえ」になってしまいます。そのため、すべての入力に値があるときのシミュレーションと答えが同じになる場所でだけ受け付けます。そこでは `===` は `==` と同じで、`$isunknown` は偽です。初期値のないレジスタ、X のリテラル、範囲外のインデックスは X の元になります。検査器はこれらを設計全体でたどり、比較に届くなら拒否します。`case` の項目には X を書けません。
 - プロパティの中の X は、書き間違いの可能性が高いので拒否します。`y != 1'bx` は、シミュレーションでは決して真になりません。
 
 ### Q36. 複数のクロックはどう扱われますか？

@@ -63,7 +63,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check(p.returncode == 2 and not out.exists() and
           "invalid or unsupported: induction requires same-cycle assumptions" in p.stderr, p)
 
-for unsupported in ("$past(x) |=> x", "x |=> $past($past(x))", "x |=> $past(x,2)",
-                    "x |-> $past(x)", "x |=> ##[1:$] x"):
+for unsupported in ("x |=> $past($past(x))", "x |=> ##[1:$] x"):
     run_case(exe, source.replace("1'b1 |=> x != $past(x)", unsupported), 5, 2, reject=True)
 print("checked cross-sample assumptions, a non-extendible prefix and a late contradiction")

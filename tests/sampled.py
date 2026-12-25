@@ -111,8 +111,7 @@ def main():
     check(low["status"] == nested["status"] == "BOUNDED_SAFE", data)
     a, b = change["trace"]
     check(change["sample"] == 1 and a["x"][1] == b["x"][1] and a["x"][0] != b["x"][0], data)
-    for expr in ("$rose(x)", "$stable(x) |=> x", "x |-> $fell(x)",
-                 "x |=> $changed(x, @(posedge clk))", "x |=> $past($rose(x))",
+    for expr in ("x |=> $changed(x, @(posedge clk))", "x |=> $past($rose(x))",
                  "x |=> $fell($past(x))", "x |=> $stable($changed(x))"):
         test(exe, f"module m(input logic clk, x); p: assert property (@(posedge clk) {expr}); "
              "endmodule", 2)

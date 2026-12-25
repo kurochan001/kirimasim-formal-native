@@ -559,6 +559,17 @@ The [new test](../tests/large_memories.py) spreads the words of a small memory o
 
 In the survey of public designs 1,021 of 1,054 modules are accepted instead of 1,008, and none is newly rejected. Random goals were attached to registers of the 13 new modules. The simulator confirmed all 329 witnesses.
 
+**Assertions as real designs write them, 2026-12-25.** The surveys so far left out the assertions of the public designs. With their own assertions switched on, none of 252 modules was accepted. The same few forms were in the way of nearly all of them.
+
+- `$past`, `$rose` and similar functions are allowed at the first samples as well. Before the first edge they read the value from the declaration, as the standard says and as the simulator does. If a declaration gives no value, the checker takes any value and names the place in the report. Until now it asked for a guaranteed previous sample.
+- `===`, `!==` and `$isunknown` are accepted where nothing they read can be X while all inputs have values. The checker follows every possible X through the whole design to find out. This leaves the rest of D6 open, since a comparison that an X can reach is still rejected.
+- An assertion can print messages when it fails or passes, such as `else $error("…", a)`. The replay tool then finds the failure by its message.
+- Checks in `initial` blocks can use variables of the block and can come after a delay. What only a declaration or an `initial` block assigns is a constant table.
+
+The [new test](../tests/assertions.py) compares random sampled functions with a model of the standard for all histories, also in assumptions, in proofs and with a second clock. In 440 designs with four goals each (seeds 11 to 14) every sample was the same. Of 1,760 random comparisons with `===` the checker accepted 936, exactly those that a second analysis allows, and the simulator found an X in none of them. It also confirmed 724 witnesses. The tests detected all 37 deliberate errors.
+
+Now 104 of the 252 modules are accepted. Most of their failures come from missing assumptions about the inputs. The simulator confirmed all 73 of them that it can run. The most frequent reasons for a rejection are now a `disable iff` that needs several signals (29 modules) and comparisons that an X can reach (about 26 modules, 15 of them with a state register without a first value).
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -794,7 +805,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D3 | Inputs and outputs of the induction check: the result file and status names, how auxiliary invariants are passed | Results in a file separate from the bounded check. The first version uses only the negation of the goal | Before P4a, together with kirimasim-unr's U2a |
 | D4 | Representation of multi-bit values in `trace` | Width 1 as a number, width 2 and above as a binary string. The signal table declares the width | Before P2 M1, with the shared tests side |
 | D5 | Whether the native checker reads the immediate-assertion style of the teaching material, or a version rewritten as concurrent properties goes into the shared tests | Put the rewritten version in the shared tests. The constructs the native checker reads are widened in P3 | Before P3 |
-| D6 | Handling of `===` and X literals in the two-valued model | X literals: decided on 2026-12-24, any value for each X bit at each sample, and implemented. Comparisons with X, such as `=== 1'bx`: rejected for now. Two handbook exercises need a decision on them | Before P3 |
+| D6 | Handling of `===` and X literals in the two-valued model | X literals: decided on 2026-12-24, any value for each X bit at each sample, and implemented. Comparisons with X, such as `=== 1'bx`: rejected for now. Since 2026-12-25 `===` is accepted where no X can reach it. Two handbook exercises need a decision on the rest | Before P3 |
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |

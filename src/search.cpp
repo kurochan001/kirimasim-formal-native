@@ -104,7 +104,10 @@ class BoundShortcut {
                                            return attempt->open || attempt->duration() > 1;
                                        });
         };
-        if (std::ranges::any_of(group.open, late) || hasLargeMemory(group.cone)) return false;
+        // Nor do the samples of these checks come after the first ones of the design.
+        auto early = [](const Target *target) { return target->p.readsBefore; };
+        if (std::ranges::any_of(group.open, late) || std::ranges::any_of(group.open, early) ||
+            hasLargeMemory(group.cone)) return false;
         Encoder encoder(model, ctx, &group.cone);
         Queries queries(first);
         auto &solver = queries.solver;

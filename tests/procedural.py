@@ -777,7 +777,7 @@ def rejected(exe):
     fails("always_ff @(posedge clk) begin logic t; if ($past(en)) t = 1; else t = 0; y <= t; end",
           "sampled functions cannot control an assignment")
     fails("always_ff @(posedge clk) begin logic t; t = $past(en); y <= t; end",
-          "sampled functions require a previous sample")
+          "sampled functions are only supported in assertions")
     fails("logic v = 0; always_ff @(posedge clk) begin logic t; t = en; v <= 1; y <= t; if (v) "
           "s: assert ($past(t) == t); end",
           "sampled functions cannot read a variable of a block: t")
@@ -808,7 +808,7 @@ def rejected(exe):
     fails(function("w = v; return v;", "always_comb begin logic [3:0] w; y = f(a, w); end",
                    "input logic [3:0] v, output logic [3:0] w"), "unsupported function: f")
     fails(function("return $past(v);", "assign y = 0; s: assert property (@(posedge clk) 1 |=> "
-                   "f(a) == 0);"), "sampled functions require a previous sample")
+                   "f(a) == 0);"), "sampled functions are only supported in assertions")
     fails(function("case (v) 4'b1?00: return 1; default: return 0; endcase",
                    "localparam logic [3:0] K = f(4'd8); assign y = K;"), "explicit X/Z literal")
     fails(function("case (v) inside 4'b1x00: return 1; default: return 1'bx & 1'b0; endcase",
@@ -859,7 +859,7 @@ def rejected(exe):
           "logic w; w = 0; v <= 1; if (v && $past(en)) t(w); y <= w; end",
           "sampled functions cannot control an assignment")
     fails("task t; if ($past(en)) y <= 1; endtask always_ff @(posedge clk) t();",
-          "sampled functions require a previous sample")
+          "sampled functions are only supported in assertions")
 
 
 def main():

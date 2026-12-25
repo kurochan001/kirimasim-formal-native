@@ -307,8 +307,6 @@ def rejected(exe):
           "property spans more than 256 samples")
     fails("assert property (@(posedge clk) (a ##[0:20] b |-> q) or (b ##[0:20] a |-> q))",
           "property has more than 256 cases")
-    fails("assert property (@(posedge clk) a |-> nexttime ($past(b, 2) == b))",
-          "$past requires 2 previous samples, but only 1 is certain here")
     fails("assert property (@(posedge clk) a |-> @(negedge clk) b)",
           "expected one clock in a property")
 

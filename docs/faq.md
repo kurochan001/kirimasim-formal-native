@@ -160,7 +160,10 @@ First check the exit code and standard error. Common causes are the following.
 | `expected a latch that is open until the edge of a clock` | The condition of this latch is no clock, or the latch is open after the edge instead of before it. For the rising edge write `if (!clk)`. |
 | `expected reads of a latch only at the edges of its clock: …` | A process or property of another clock, or a `disable iff`, reads the latch while it can be closed. Read its input there, or copy the value into a register first. |
 | `with several clocks an asynchronous reset that starts active …`, also `with both edges of a clock …` | Only a declaration makes the reset active, so nothing resets this register before the first edge of its own clock. Declare it with its reset value, or leave out the first value of the register that drives the reset. |
-| `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. `$past(q, 2)` needs two of them. |
+| `sampled functions are only supported in assertions` | The design itself uses `$past(q)` or `$rose(q)`. Use a register for the old value. |
+| `the action of a property can only print messages` | What follows the condition or `else` assigns something or calls a task. The checker does not execute actions, so only messages such as `$error("…")` are allowed. |
+| `the result of === depends on an X: q has no first value`, also `… there is an X at …` and `… an index can lie outside …` | The comparison asks whether a value is X, and here it could be. The message names the first cause. See [Q35](#q35-what-does-the-checker-do-with-1bx). |
+| `a check in an initial block fails` | The design checks its own parameters, and this check does not hold for the values in use. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
 | `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |
 | `asynchronous reset must combine bits of inputs and registers ...` | The reset needs arithmetic or a comparison of two signals, as in `count > 2`, `^mode` or `a == b`. Combine bits of inputs and registers with `and`, `or`, `not` and `?:`, or compare a vector with a constant. See [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset). |
@@ -487,7 +490,7 @@ The [replay tool](../tools/replay.py) refuses a witness of the last kind, becaus
 - Simulation can hide such an error. With an X as its condition, `if` takes the `else` branch. The checker tries both.
 - A parameter or a value of an enumeration can have X bits too, as in `localparam logic [1:0] NONE = 'x;`. Each place that reads it counts like a place with the literal, and `literal` in the report names that place. A constant such as `7'b1??0011` can also be an item of `casez`, where `?` matches either value.
 - The value of `bit'(1'bx)` is 0 in simulation. For the checker it is any value as well, because the circuit has no X that it could turn into 0.
-- `===` and `$isunknown` ask whether a value is X. Without an X in the model the answer would always be no, so the checker rejects them. An item of `case` compares in the same way.
+- `===` and `$isunknown` ask whether a value is X. Without an X in the model the answer would always be no. The checker therefore accepts them only where simulation gives the same answer as long as all inputs have values. There `===` is the same as `==`, and `$isunknown` is false. A register without a first value, an X literal or an index outside the range can lead to an X. The checker follows them through the whole design and rejects a comparison that they can reach. An item of `case` may have no X.
 - In a property an X is most likely a mistake, since `y != 1'bx` is never true in simulation. The checker rejects it there.
 
 ### Q36. How does the checker treat several clocks?

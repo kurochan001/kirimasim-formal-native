@@ -57,7 +57,8 @@ Widths and signs follow the types and conversions that slang determines.
 | `s.valid`, `q[i].data[3:0]`, `q[i][j +: 2]` | Yes | Members and indices in any order. An index outside its own dimension reads an unknown value and never reaches the next element |
 | `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types and unpacked arrays. A `default` must fit the type of every member that it covers |
 | `y = {<<{a}};`, `y = {<<8{a, b}};`, `y = {>>{a, b}};` | Yes | Only as a whole right-hand side. A wider `y` gets zeros on the right |
-| `===`, `!==`, `$isunknown`, `$countbits` | No | |
+| `===`, `!==`, `$isunknown(a)` | Depends | Only where nothing in the values can be X while all inputs have values. A register without a first value can be X. See [Q35](faq.md#q35-what-does-the-checker-do-with-1bx) |
+| `$countbits` | No | |
 | `1'bx`, `'x`, `4'b1xx0`, `{4{1'bx}}` | Depends | Each X bit has any value at each sample ([Q35](faq.md#q35-what-does-the-checker-do-with-1bx)). In everything that the design evaluates while it runs, such as assignments, conditions, port connections and function bodies. Not in properties, ranges, generate conditions, headers of loops and values of an asynchronous reset |
 | `localparam logic [1:0] P = 'x;`, `enum logic [1:0] {A, NONE = 'x}`, `parameter OP = 7'b1??0011` | Depends | Such a constant can be read where a literal with X can stand, and used as a pattern, for example in an item of `casez`. X and Z have the same meaning there as in a literal. The value can consist of literals, other constants, concatenations and assignment patterns, but not of other operators. A two-state type such as `bit` cannot hold an X |
 | `1'bz`, `'z` | No | Except in patterns, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
@@ -105,7 +106,9 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | `q <= #1 d;`, `q <= #(DELAY) d;` | Yes | The delay must be constant and [only moves the change](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d). `#1 q <= d;`, which waits before the assignment, is rejected |
 | A driver for every bit | Required | A register with a driver for some bits only is rejected. A register or a word of a memory without any driver is rejected if something reads it. Separate processes must drive different bits |
-| Checks of parameters in `initial`, `initial assert (W > 1);` | Yes | Also inside `if` with a constant condition. They are ignored if they hold, and otherwise the design is rejected |
+| Checks in `initial`, such as `initial assert (W > 1);` | Yes | Of constants and of variables that the block has assigned, also inside `if` or after a delay such as `#1ps`. They are ignored if they hold, and otherwise the design is rejected. After a delay they can read only constants |
+| `logic [7:0] rom [256] = '{…};`, `initial for (…) rom[i] = f(i);` | Yes | If nothing else assigns it, the signal is a constant table of any size |
+| `initial void'($value$plusargs("n=%0d", n));` | Yes | Ignored. `n` then has no value and may only be read by what only prints |
 | `if`, `case`, `begin … end` | Yes | |
 | `casez`, `casex`, `case (a) inside`, `unique`, `priority` | Yes | As in combinational logic |
 | `for`, `break`, `continue` | Yes | Unrolled if the start, condition and step are constant, up to 65,536 iterations in total |
@@ -219,18 +222,28 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 | `##[1:$]`, `a[*0:$]`, `a[->2]`, `a[=2]`, also `##[+]`, `a[*]` and similar | Depends | In bounded checks. In a consequent only if something can break it, such as `a[*1:$] ##1 b`. Up to 256 states for each sequence. It needs one for each sample that it has to remember, and combinations such as `intersect` can need their product. In `a[->2]` and `a[=2]`, `a` cannot read with an index that may lie outside the declared range |
 | `s_until`, `s_eventually p`, `strong(##[1:$] a)`, `not always p` | No | Only a path without an end can break them |
 | `accept_on`, `reject_on` | No | |
-| `$past(q)`, `$rose`, `$fell`, `$stable`, `$changed` | Depends | Not nested, where a previous sample always exists |
-| `$past(q, 3)` | Depends | After as many samples, as in `1 ##3 1 \|-> …`. Not in immediate checks |
+| `$past(q)`, `$past(q, 3)`, `$rose`, `$fell`, `$stable`, `$changed` | Yes | Not nested. At the first samples of a run, see below. In a process only under a condition that is false at sample 0 |
 | `sequence s(a); … endsequence`, `property p(a); … endproperty` | Yes | With arguments, a clock and `disable iff`. No variables, no recursion |
 | `default clocking @(posedge clk); endclocking` | Yes | The signals of a clocking block, such as `cb.valid`, cannot be used |
 | `disable iff`, `default disable iff` | Yes | The condition can read inputs and registers. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) for the rules |
-| `else $error("…");` | Yes | One string only. It is not executed |
+| `else $error("…", a);`, `$info("…");` after the condition | Yes | For failing and passing. `$error`, `$warning`, `$info`, `$fatal`, `$display`, `$write`, `$strobe` and `$monitor`, also several in `begin … end`. They are not executed |
+| An action that does anything else | No | |
 | Immediate `assert`, `assume`, `cover` | Yes | Only in a process at the clock edge. Checks the old values on the branch taken. The label includes the names of enclosing blocks |
 | Immediate assertions in `always_comb`, `assert #0`, `assert final` | No | |
 | Assertions without a label | No | |
-| Pass actions | No | |
 
 `$rose` and `$fell` compare the least significant bit, `$stable` and `$changed` the whole value. An immediate check with `$past` must be inside a condition such as `if (past_valid)` that the initial values make false at sample 0.
+
+At sample 0 there is no earlier sample. As in simulation, a concurrent assertion then reads the value from the declaration:
+
+| Signal | Value before sample 0 |
+|---|---|
+| `logic q = 1;` | 1, also if an `initial` block assigns another one |
+| `bit`, `int` and other two-state types without an initializer, also wires | 0 |
+| All others, such as inputs and `logic q;` | X |
+
+- A change from X to a value counts for `$rose`, `$fell` and `$changed`, but not for `$stable`. At sample 0 `$rose(a)` therefore is the same as `a`.
+- Everywhere else the checker takes any value for the X, and `unknown_reads` names the place if the evidence needs a certain one. An assertion such as `q == $past(a)` can therefore fail at sample 0. To begin one sample later, write `1'b1 |=> q == $past(a)`.
 
 `assert` and `assume` check each condition at the sample where it is due. A `cover` is hit at the sample where the whole sequence has matched.
 
@@ -314,8 +327,9 @@ The checker accepts every form in the right column.
 | `while (…)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
 | Two `always_ff` blocks that assign `mem` | `multiple drivers for mem[0]` | `always` for both, or one block |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment` | `q <= q + 1;` |
-| `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
-| `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
+| `y <= $past(d);` in the design | `sampled functions are only supported in assertions` | A register for the old value |
+| `state === 2'b01` with `logic [1:0] state;` | `the result of === depends on an X: state has no first value` | `state == 2'b01`, or a first value such as `logic [1:0] state = 0;` |
+| `assert property (…) else count = count + 1;` | `the action of a property can only print messages` | `else $error("…");` |
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
 | `req \|-> s_eventually ack`, `busy s_until ack` | `only a path without an end can break this property …` | The same, or `busy until ack` for the part that a bounded check can break |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
