@@ -69,8 +69,7 @@ void writeTrace(std::ostream &out, const Model &model, const Trace &trace, bool 
         firstFrame = false;
         bool first = true;
         for (const auto &[name, digits] : joined(model, frame)) {
-            if (!helpers && (model.isHelper(name) || model.levelsOfClocks.contains(name)))
-                continue;
+            if (!helpers && model.isHidden(name)) continue;
             out << (first ? "" : ",") << '"' << name << "\":";
             if (digits.size() == 1)
                 out << digits;
@@ -113,6 +112,8 @@ void writeUnknownReads(std::ostream &out, const Model &model,
             reads.emplace(sample, "literal", one.literal);
         else if (!one.start.empty())
             reads.emplace(sample, "before_start", one.start);
+        else if (!one.comparison.empty())
+            reads.emplace(sample, "comparison", one.comparison);
         else
             reads.emplace(sample, "memory", one.memory);
     }
@@ -281,7 +282,7 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
     }
     for (const auto *group : {&std::as_const(inputs), &std::as_const(states)}) {
         for (const auto &[name, type] : *group) {
-            if (model.isHelper(name) || model.levelsOfClocks.contains(name)) continue;
+            if (model.isHidden(name)) continue;
             if (!first) out << ',';
             first = false;
             const bool ticks = model.hasSeveralClocks() && group == &inputs &&

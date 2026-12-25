@@ -57,7 +57,7 @@
 | `s.valid`、`q[i].data[3:0]`、`q[i][j +: 2]` | 可 | メンバーと添字はどの順でも続けられる。その次元の範囲を外れた添字は不明な値を読み、隣の要素には及ばない |
 | `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型とアンパックド配列に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
 | `y = {<<{a}};`、`y = {<<8{a, b}};`、`y = {>>{a, b}};` | 可 | 右辺の全体として使う場合だけ。`y` の幅のほうが広ければ、右側を 0 で埋める |
-| `===`、`!==`、`$isunknown(a)` | 条件付き | すべての入力に値があるとき、比べる値のどこも X になり得ない場合だけ。初期値のないレジスタは X になり得る。`===` は、結果にどのレジスタ、クロック、プロパティも左右されない場合にも書ける。[Q35](faq.ja.md#q35-1bx-はどう扱われますか) を参照 |
+| `===`、`!==`、`$isunknown(a)` | 条件付き | 有界検査ではどこにでも書ける。`a === 1'bx` も可。最初の代入より前のレジスタのように、値がまだ X かもしれない間は、結果がどちらにもなり得る。証明では、すべての入力に値があるとき、比べる値のどこも X になり得ない場合か、結果にどのレジスタ、クロック、プロパティも左右されない場合だけ。[Q35](faq.ja.md#q35-1bx-はどう扱われますか) を参照 |
 | `$countbits` | 不可 | |
 | `1'bx`、`'x`、`4'b1xx0`、`{4{1'bx}}` | 条件付き | X の各ビットは、サンプルごとに任意の値になる（[Q35](faq.ja.md#q35-1bx-はどう扱われますか)）。使えるのは、代入、条件、ポート接続、関数の本体など、設計が動作中に評価する場所。プロパティ、範囲、generate の条件、ループの見出し、非同期リセットの値には使えない |
 | `localparam logic [1:0] P = 'x;`、`enum logic [1:0] {A, NONE = 'x}`、`parameter OP = 7'b1??0011` | 条件付き | X のリテラルを書ける場所で値として読める。`casez` の項目のようなパターンにも使える。X と Z の意味はリテラルと同じ。値に書けるのは、リテラル、ほかの定数、連接、代入パターン。ほかの演算子は使えない。`bit` のような 2 値の型には X を入れられない |
@@ -329,7 +329,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 2 つの `always_ff` による `mem` への代入 | `multiple drivers for mem[0]` | 両方を `always` にするか、1 つのブロックにまとめる |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment` | `q <= q + 1;` |
 | 設計の中の `y <= $past(d);` | `sampled functions are only supported in assertions` | 前の値を持つレジスタ |
-| `logic [1:0] state;` に対する `state === 2'b01` | `the result of === depends on an X: state has no first value` | `state == 2'b01`。または `logic [1:0] state = 0;` のような初期値 |
+| 証明での、`logic [1:0] state;` に対する `state === 2'b01` | `the result of === depends on an X: state has no first value` | `state == 2'b01`。または `logic [1:0] state = 0;` のような初期値 |
 | `assert property (…) else count = count + 1;` | `the action of a property can only print messages` | `else $error("…");` |
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
 | `req \|-> s_eventually ack`、`busy s_until ack` | `only a path without an end can break this property …` | 同上。有界検査で反証できる部分だけなら `busy until ack` |

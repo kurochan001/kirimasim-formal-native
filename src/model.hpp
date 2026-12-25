@@ -164,6 +164,16 @@ class Uncertain {
     explicit Uncertain(const Model &model);
     const std::string *reason(ExprId id);
 };
+// The result of === or !== or $isunknown, which can tell an X from 0 and 1. The place is that in
+// the source.
+struct Comparison {
+    ExprId result, left, right;
+    std::string place;
+};
+// Make each result open as long as an X can reach an operand. This adds a register for everything
+// that can be X. False if the design has something that this cannot follow, and the model is then
+// of no use.
+bool followX(Model &model, Uncertain &uncertain, const std::vector<Comparison> &comparisons);
 
 struct Update {
     std::string state;
@@ -251,6 +261,8 @@ struct OutsideRead {
     int firstSample;
     // Or the place of a sampled function that reads a signal before the first edge of its clock.
     std::string start = {};
+    // Or the place of a comparison with === whose operands can be X.
+    std::string comparison = {};
 };
 
 struct TimedTest {
@@ -487,6 +499,12 @@ struct Model {
     }
     // Registers with the level of each clock of which both edges count, just before the sample.
     std::set<std::string> levelsOfClocks;
+    // Registers that tell whether another one can be X. See followX.
+    std::set<std::string> flagsOfX;
+    // Whether no report shows the register.
+    bool isHidden(const std::string &name) const {
+        return isHelper(name) || levelsOfClocks.contains(name) || flagsOfX.contains(name);
+    }
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
     // The labels of what the user left out. Nothing else in the model refers to it.

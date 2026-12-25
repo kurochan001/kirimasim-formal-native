@@ -539,14 +539,14 @@ def constants(exe):
 
 
 def rejected(exe):
-    def fails(body, message, goal="p: assert property (@(posedge clk) a);"):
-        test(exe, f"{HEAD}{body}\n{goal}\nendmodule\n", 2, message=message)
+    def fails(body, message, goal="p: assert property (@(posedge clk) a);", prove=None):
+        test(exe, f"{HEAD}{body}\n{goal}\nendmodule\n", 2, message=message, prove=prove)
 
     # Comparisons in which an X matches only an X.
-    for value in ("a === 1'bx", "a !== 1'bx", "1'bx === 1'bx", "(^d) === 1'bx"):
-        fails(f"wire y = {value};", f"the result of {'!==' if '!' in value else '==='} depends "
-              "on an X: there is an X at ", "p: assert property (@(posedge clk) y);")
-    fails("wire y = $isunknown({d, 1'bx});", "the result of $isunknown depends on an X: ")
+    for value in ("s === {1'bx, a}", "{a, 1'bx} !== s", "(a ? 1'bx : a) === a", "$isunknown({d, 1'bx})"):
+        name = "$isunknown" if value[0] == "$" else "!==" if "!" in value else "==="
+        fails(f"wire y = {value};", f"the result of {name} depends on an X: there is an X at ",
+              "p: assert property (@(posedge clk) y);", "p")
     fails("logic y; always_comb case (s) 2'b1x: y = 1; default: y = 0; endcase",
           "X/Z bits in an item of case")
     fails("logic y; always_comb case (s) {a, 1'bx}: y = 1; default: y = 0; endcase",

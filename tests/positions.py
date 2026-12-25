@@ -14,6 +14,7 @@ from random_diff import check
 
 MARK = "/*^*/"
 HEAD = "module m(input logic clk, input logic a, b, input logic [1:0] x);\n"
+PROOF = ("--k-induct", "p", "m", "2", "m.sv", "out")
 TAIL = "\n  p: assert property (@(posedge clk) a == a);\nendmodule\n"
 
 
@@ -33,11 +34,11 @@ def rejection(exe, files, *args, main="m.sv"):
         return r.stderr
 
 
-def design(exe, body, message, tail=TAIL):
+def design(exe, body, message, *args, tail=TAIL):
     text = HEAD + body + tail
     line, column = place(text)
     # Other tools expect exactly one line that starts with these words.
-    got = rejection(exe, {"m.sv": text})
+    got = rejection(exe, {"m.sv": text}, *args)
     found = re.fullmatch(re.escape(f"invalid or unsupported: {message}") +
                          r"(?:, (in|needed by) property (\w+))?" +
                          re.escape(f" (m.sv:{line}:{column})\n"), got)
@@ -55,14 +56,14 @@ def design(exe, body, message, tail=TAIL):
 def main():
     exe = Path(sys.argv[1]).resolve()
     vector = "  logic [3:0] q;\n"
-    for body, message in (
+    for body, message, *mode in (
             # While an expression or a statement is read, the smallest part counts.
             ("  wire w = a & (b\n    ^ (/*^*/x ** x) != 0);",
              "unsupported binary operand widths"),
             # What a register can hold is known only once everything has been read.
             (vector + "  wire w = a & (b\n    ^ (/*^*/q[1:0] === x) != 0);\n  always_ff @(posedge "
              "clk) q <= {q[1:0], x};\n  c: cover property (@(posedge clk) w);",
-             "the result of === depends on an X: q has no first value"),
+             "the result of === depends on an X: q has no first value", *PROOF),
             ("  wire [1:0] w = x / (/*^*/x + x);", "expected a constant divisor other than 0"),
             ("  wire w = /*^*/$countbits(x, 1'b1);", "unsupported call of $countbits"),
             ("  wire w = a\n    && /*^*/$rose(b);",
@@ -212,7 +213,7 @@ def main():
             ("  logic /*^*/r;\n  always_ff @(posedge clk or posedge r) if (r) r <= 0; "
              "else r <= a;",
              "an asynchronous reset cannot depend on a register that it resets")):
-        design(exe, body, message)
+        design(exe, body, message, *mode)
     text = "module m(input logic clk, a, inout wire /*^*/q);" + TAIL
     line, column = place(text)
     got = rejection(exe, {"m.sv": text})

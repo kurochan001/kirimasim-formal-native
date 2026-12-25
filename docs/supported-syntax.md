@@ -57,7 +57,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `s.valid`, `q[i].data[3:0]`, `q[i][j +: 2]` | Yes | Members and indices in any order. An index outside its own dimension reads an unknown value and never reaches the next element |
 | `'{a, b}`, `'{valid: 1, data: a}`, `'{4{a}}`, `'{default: 0}` | Yes | For packed types and unpacked arrays. A `default` must fit the type of every member that it covers |
 | `y = {<<{a}};`, `y = {<<8{a, b}};`, `y = {>>{a, b}};` | Yes | Only as a whole right-hand side. A wider `y` gets zeros on the right |
-| `===`, `!==`, `$isunknown(a)` | Depends | Only where nothing in the values can be X while all inputs have values. A register without a first value can be X. `===` is also fine if no register, clock or property depends on the result. See [Q35](faq.md#q35-what-does-the-checker-do-with-1bx) |
+| `===`, `!==`, `$isunknown(a)` | Depends | In bounded checks everywhere, also `a === 1'bx`. While a value can still be X, as in a register before its first assignment, the result can be either one. In proofs only where nothing in the values can be X while all inputs have values, or if no register, clock or property depends on the result. See [Q35](faq.md#q35-what-does-the-checker-do-with-1bx) |
 | `$countbits` | No | |
 | `1'bx`, `'x`, `4'b1xx0`, `{4{1'bx}}` | Depends | Each X bit has any value at each sample ([Q35](faq.md#q35-what-does-the-checker-do-with-1bx)). In everything that the design evaluates while it runs, such as assignments, conditions, port connections and function bodies. Not in properties, ranges, generate conditions, headers of loops and values of an asynchronous reset |
 | `localparam logic [1:0] P = 'x;`, `enum logic [1:0] {A, NONE = 'x}`, `parameter OP = 7'b1??0011` | Depends | Such a constant can be read where a literal with X can stand, and used as a pattern, for example in an item of `casez`. X and Z have the same meaning there as in a literal. The value can consist of literals, other constants, concatenations and assignment patterns, but not of other operators. A two-state type such as `bit` cannot hold an X |
@@ -329,7 +329,7 @@ The checker accepts every form in the right column.
 | Two `always_ff` blocks that assign `mem` | `multiple drivers for mem[0]` | `always` for both, or one block |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment` | `q <= q + 1;` |
 | `y <= $past(d);` in the design | `sampled functions are only supported in assertions` | A register for the old value |
-| `state === 2'b01` with `logic [1:0] state;` | `the result of === depends on an X: state has no first value` | `state == 2'b01`, or a first value such as `logic [1:0] state = 0;` |
+| `state === 2'b01` with `logic [1:0] state;` in a proof | `the result of === depends on an X: state has no first value` | `state == 2'b01`, or a first value such as `logic [1:0] state = 0;` |
 | `assert property (…) else count = count + 1;` | `the action of a property can only print messages` | `else $error("…");` |
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
 | `req \|-> s_eventually ack`, `busy s_until ack` | `only a path without an end can break this property …` | The same, or `busy until ack` for the part that a bounded check can break |

@@ -197,7 +197,8 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | `unknown_reads[].memory`, `.sample` | A read outside the declared range of a memory or a vector that the evidence needs. `memory` holds the name of either |
 | `unknown_reads[].literal`, `.sample` | A literal or a constant with X bits whose value the evidence needs. `literal` holds the file, line and column at which the design reads it, as in `arbiter.sv:12:20` |
 | `unknown_reads[].last_writer`, `.sample` | Two processes assign the same bits after this sample, and the evidence needs this one to run last. The file, line and column of the process, followed by ` in port[0]` if several instances or passes of a loop have the same place. |
-| `unknown_reads[].before_start`, `.sample` | A function such as `$past` reads a value from before the first sample, and [no declaration gives it](supported-syntax.md#assertions). The file, line and column of the function. An entry has only one of `memory`, `literal`, `last_writer` and `before_start` |
+| `unknown_reads[].before_start`, `.sample` | A function such as `$past` reads a value from before the first sample, and [no declaration gives it](supported-syntax.md#assertions). The file, line and column of the function |
+| `unknown_reads[].comparison`, `.sample` | A value that `===`, `!==` or `$isunknown` compares can still be X at this sample, and the evidence needs [a certain result](faq.md#q35-what-does-the-checker-do-with-1bx). The file, line and column of the comparison. An entry has only one of `memory`, `literal`, `last_writer`, `before_start` and `comparison` |
 
 ### Reasons
 

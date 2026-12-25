@@ -170,19 +170,19 @@ def directed(exe):
       end""")
     # Constant operands of && and || remove the other operand, including its X bits.
     unknown = """logic q; integer i; always @(posedge clk) for (i = 0; i < LAST; i = i + 1)
-        if (i < 2 || (^a) === 1'bx) q <= x;
+        if (i < 2 || a[i] / x) q <= x;
       p: assert property (@(posedge clk) 1'b1 |=> q == $past(x));"""
     result(unknown.replace("LAST", "2"))
     result(unknown.replace("LAST", "3"), 2)
-    # Folding the index would erase its X bits in an instance that evaluates it.
+    # An index that compares two X literals is a constant, in every instance.
     child = """module child #(parameter M = 0) (input logic clk, d, output logic q);
       wire [1:0] e = {d, 1'b1};
       always @(posedge clk) if (M != 3 || e[1'bx === 1'bx]) q <= d; endmodule\n"""
-    for modes, code in (((0, 1), 0), ((0, 3), 2), ((3, 0), 2)):
+    for modes, wanted in (((0, 1), 0), ((0, 3), 0), ((3, 0), 1)):
         body = "".join(f" wire q{i}; child #({mode}) u{i}(clk, x, q{i});"
                        for i, mode in enumerate(modes))
         test(exe, child + head + body + " p: assert property (@(posedge clk) 1'b1 |=> q0 == "
-             "$past(x));" + tail, code)
+             "$past(x));" + tail, wanted)
     # Constants may use any operator. An initial value may be negative or replicated.
     result("""localparam N = 3; logic signed [3:0] q = -3; logic [5:0] r = {N{2'b10}};
       always @(posedge clk) begin q <= 7 / 2 - 2 * N; r <= 6'd1 << N; end

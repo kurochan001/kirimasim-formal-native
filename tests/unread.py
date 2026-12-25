@@ -121,12 +121,13 @@ def source(items, goals, out):
     return HEAD + "\n".join([*lines, "endmodule", ""])
 
 
-def run(exe, text, folder, name):
+def run(exe, text, folder, name, *proof):
     path = folder / f"{name}.sv"
     path.write_text(text)
     out = folder / name
-    p = subprocess.run([exe, "--details", "m", "5", path, out], capture_output=True, text=True, timeout=60)
-    return p, json.loads((out / "report.json").read_text()) if out.exists() else None
+    p = subprocess.run([exe, "--details", *(proof or ("m", "5")), path, out], capture_output=True,
+                       text=True, timeout=60)
+    return p, json.loads((out / "report.json").read_text()) if out.exists() and not proof else None
 
 
 def compare(exe, rng, sim, counts):
@@ -137,6 +138,10 @@ def compare(exe, rng, sim, counts):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         p, report = run(exe, text, tmp, "m")
+        if problems == {UNKNOWN}:
+            # The checker follows the X, but not in a proof.
+            check(p.returncode in (0, 1, 4), (text, problems, p))
+            p, _ = run(exe, text, tmp, "proof", "--k-induct", "p0", "m", "1")
         if problems:
             check(p.returncode == 2 and any(one in p.stderr for one in problems), (text, problems, p))
             counts["rejected"] += 1
@@ -170,8 +175,7 @@ def directed(exe):
             ("logic [1:0] t; always_ff @(posedge clk) t[s === a] <= a;", "depends on an X"),
             ("logic [3:0] mem [4]; always_ff @(posedge clk) mem[{s === a, a}] <= 1;",
              "depends on an X"),
-            ("logic [3:0] big [100000]; always_ff @(posedge clk) big[{s === a, a}] <= 1;",
-             "depends on an X"),
+            ("logic [3:0] big [100000]; always_ff @(posedge clk) big[{s === a, a}] <= 1;", None),
             ("logic l; wire g = clk & l; always_latch if (!clk) l = gap; "
              "always_ff @(posedge g) q <= a;", "undriven signal: gap"),
             ("logic l; wire g = clk & l; always_latch if (!clk) l = gap; "
@@ -182,16 +186,18 @@ def directed(exe):
             ("e: cover property (@(posedge clk) disable iff (gap) a ##1 a);", "undriven signal: gap"),
             ("e: cover property (@(posedge clk) a ##[1:$] (s === a));", "depends on an X"),
             ("always_ff @(posedge clk) e: assert (s === a);", "depends on an X"),
-            # The result is a constant in the model, so nothing tells what depends on it.
-            ("assign o = $isunknown(s);", "depends on an X"),
+            ("assign o = $isunknown(s);", None),
+            ("wire w = $isunknown(s); e: assert property (@(posedge clk) w);", "depends on an X"),
             ("assign o = gap; wire w = s === o;", None),
             ("logic l; wire g = clk & l; always_latch if (!clk) l = gap;", None),
             ("function automatic logic bad(logic v); logic known = 0; "
              "for (int i = 0; i < 2; i++) known |= v === i[0]; return !known; endfunction "
              "assign o = bad(s);", None)):
+        # Only a proof rejects these.
+        proof = ("--k-induct", "p", "m", "2") if message and "X" in message else ()
         with tempfile.TemporaryDirectory() as tmp:
-            p, report = run(exe, f"{head} {body} c: cover property (@(posedge clk) a); endmodule\n",
-                            Path(tmp), "m")
+            p, report = run(exe, f"{head} {body} c: cover property (@(posedge clk) a); "
+                            "p: assert property (@(posedge clk) 1); endmodule\n", Path(tmp), "m", *proof)
         check(message in p.stderr and p.returncode == 2 if message else p.returncode == 0,
               (body, message, p))
 

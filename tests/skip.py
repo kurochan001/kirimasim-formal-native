@@ -21,7 +21,7 @@ from random_diff import check
 # With the start of the reason. The signals are those of the random designs.
 UNSUPPORTED = (
     ("assert property (@(posedge clk) a |-> s_eventually b);", "only a path without an end"),
-    ("assert property (@(posedge clk) a === 1'bx);", "the result of === depends on an X"),
+    ("assert property (@(posedge clk) a ** b == 1);", "unsupported binary operand widths"),
     ("cover property (@(posedge clk) $countbits({a, b}, '1) == 1);", "unsupported call"),
     ("assert property (@(posedge clk) a |-> b) else $finish;", "the action of a property"),
     ("assert property (@(posedge clk) a |-> none);", "undriven signal: none"),
@@ -111,7 +111,7 @@ def directed(exe):
   logic [1:0] q = 0;
   always_ff @(posedge clk) begin
     q <= {q[0], a};
-    if (a) now: assert (q === 2'bxx);
+    if (a) now: assert ($countbits(q, '1) == 1);
   end
   late: assert property (@(posedge clk) a |-> s_eventually q[1]);
 endmodule
@@ -129,7 +129,7 @@ endmodule
               "v[0].late", "v[0].now", "v[1].late", "v[1].now"]
     label = "--skip expects the label of an assertion or a cover, not "
     for labels, reason in (
-            (all_of, None), (all_of[:-1], "the result of === depends on an X"),
+            (all_of, None), (all_of[:-1], "unsupported call of $countbits"),
             (all_of[1:], "only a path without an end"), ([*all_of, "p"], "no assertions or cover goals"),
             ([*all_of, "env"], "--skip cannot leave out an assumption: env"),
             ([*all_of, "late"], label + "late"), ([*all_of, "start"], label + "start"),
@@ -187,15 +187,17 @@ endmodule
     labels = ["inner.now", "end_", "wire_", "cmp", "isx", "own", "reg_"]
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        found, report = follow(exe, tmp, source.replace("@@", ""), "m", "4")
+        # Only a proof rejects comparisons with an X.
+        mode = ("--k-induct", "p", "m", "2")
+        found, report = follow(exe, tmp, source.replace("@@", ""), *mode)
         check(sorted(found) == sorted(f"u[{i}].{one}" for i in (0, 1) for one in labels), found)
-        check(report["skipped"] == sorted(found) and len(report["properties"]) == 1, report)
+        check(report["skipped"] == sorted(found), report)
         # Nothing helps if a register reads the wire as well.
         for wire, goal, reason in (("w", "wire_", "undriven signal: u[0].k"),
                                    ("x", "cmp", "the result of === depends")):
             for left in (found, [one for one in found if not one.endswith(goal)]):
                 p, _ = run(exe, tmp, f"register_{wire}{len(left)}", source.replace("@@", f"&& {wire}"),
-                           *(f"--skip={one}" for one in left), "m", "4")
+                           *(f"--skip={one}" for one in left), *mode)
                 check(reason in p.stderr and not named(p.stderr), p)
         # Neither the statement after a check nor a block without a label counts as the check.
         for i, body in enumerate(("one: assert (a); q <= #a b;", "begin : one assert (a); end")):

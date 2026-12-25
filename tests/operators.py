@@ -329,10 +329,10 @@ def proofs(exe):
 
 
 def rejected(exe):
-    def fails(body, message):
+    def fails(body, message, prove=None):
         test(exe, "module m(input logic clk, input logic [3:0] a, b); logic [3:0] y; "
                   f"{body} p: assert property (@(posedge clk) a == a); endmodule", 2,
-             message=message)
+             message=message, prove=prove)
 
     fails("assign y = a / b;", "expected a constant divisor other than 0")
     fails("assign y = a % (b - b);", "expected a constant divisor other than 0")
@@ -341,7 +341,7 @@ def rejected(exe):
     fails("assign y = a ** b;", "unsupported binary operation")
     fails("logic q; always_ff @(posedge clk) q <= a[0]; assign y = q === b; "
           "c: cover property (@(posedge clk) y[0]);",
-          "the result of === depends on an X: q has no first value")
+          "the result of === depends on an X: q has no first value", "p")
     fails("assign y = a << 2'b1z;", "X/Z bits in a constant")
     fails("assign y = a == 4'b1?00;", "X/Z bits in a constant")
     fails("assign y = 4'b1?00 ==? a;", "X/Z bits in a constant")
