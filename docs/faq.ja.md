@@ -163,7 +163,7 @@ endmodule
 | `sampled functions require a previous sample` | `$past(q)` は `##1` の後など、直前の時点が必ずある位置で使います。`$past(q, 2)` には 2 サンプル必要です。 |
 | `sampled functions require a guard that is false at sample 0` | 即時の検査の `$past` に、サンプル 0 で到達する可能性があります。`logic past_valid = 0;` を宣言し、クロック付きプロセスで 1 にして、検査を `if (past_valid)` の中に置きます。 |
 | `expected a constant loop ...` | `for` の開始値、条件、更新で参照できるのは、定数と外側のループ変数だけです。 |
-| `asynchronous reset must combine scalar inputs ...` | リセットが、ベクターの入力の 1 ビットや、`state == 2` のような比較を読んでいます。1 ビットの入力とレジスタのビットを、`and`、`or`、`not`、`?:` で組み合わせます。[Q28](#q28-非同期リセットはどう扱われますか) を参照してください。 |
+| `asynchronous reset must combine bits of inputs and registers ...` | リセットに、`count > 2`、`^mode`、`a == b` のような計算や、信号どうしの比較が要ります。入力とレジスタのビットを `and`、`or`、`not`、`?:` で組み合わせるか、ベクトルを定数と比べます。[Q28](#q28-非同期リセットはどう扱われますか) を参照してください。 |
 | `the first branch can run before rst follows the asynchronous reset` | `wire rst = !rst_n;` があるときの `negedge rst_n` と `if (rst)` のように、イベントの信号から作ったワイヤーを `if` が読んでいます。シミュレーションでは、プロセスが先に動いて `rst` の古い値を読み、リセットされないことがあります。両方で同じ信号を使います。この例なら `posedge rst` か `if (!rst_n)` です。 |
 | `an asynchronous reset cannot need two levels of registers at once: p, q` | 同じエッジで変わる 2 つのレジスタが、リセットを一瞬だけ有効にするおそれがあります。条件を 1 つのレジスタに入れて、それをリセットに使います。 |
 | `an asynchronous reset could be active for a moment while an input changes: s` | レジスタの値によっては、ゲートのグリッチだけでリセットが有効になります。`(s \|\| q) && (!s \|\| q)` で `q` が 0 のときがその例です。式を簡単にします。この例なら `q` です。 |
@@ -172,7 +172,6 @@ endmodule
 | `asynchronous reset values must be constant` | リセットの分岐が信号を参照しています。リテラルかパラメーターを代入します。 |
 | `disable iff cannot read a signal with a delay: q` | エッジの時点では、条件から `q` の古い値が見え、少し後に新しい値が見えます。遅延のない信号を使います。遅延についてのほかのメッセージは [Q39](#q39-q--1-d-のような遅延はどう扱われますか) で説明しています。 |
 | `slang rejected source` | 直前に表示される slang の診断で、ファイル名、行、列を確認します。構文エラーと、見つからない `` `include `` もここで止まります。 |
-| `disable iff of an assumption over several samples ...` | 条件がベクトルの入力を読んでいます。1 ビットの入力かレジスタを使います。リセット中も仮定を守らせるなら `disable iff (1'b0)` と書きます。 |
 | `disable iff across samples ...` | 複数サンプルにわたるプロパティでは `rst`、`!ready`、`rst \|\| flush` を使えます。`rst && en`、`always_comb` の信号、1 回のエッジで 2 度代入するレジスタは使えません。[Q27](#q27-disable-iff-はいつ検査を取り消しますか) を参照してください。 |
 | `Z3 5.3.3 required` | 実行時に使われる Z3 のバージョンを確認します。 |
 
@@ -303,7 +302,7 @@ always_ff @(posedge clk or negedge ready) if (!ready) q <= 0; else q <= d;
 
 `q` は、`ready` が下がるのと同じ時刻に 0 になります。クロックのエッジの直後でも、エッジの間に `rst_n` が下がったときでも同じです。`ready` が上がるエッジでは、プロセスが更新前の値を読むので、`q` はまだ 0 になります。したがって `!ready |-> !q` はどのサンプルでも成り立ちます。別のリセットですぐに戻されるまでの一瞬だけ有効になったレジスタも、`q` をリセットします。リセットを作るレジスタを、そのリセット自身で変えることはできません。
 
-リセットは、いくつかの 1 ビットの入力とレジスタのビットの組合せでも作れます。`wire clear_n = rst_n && !clear;` や、次のようなスキャンモードのマルチプレクサーがその例です。
+リセットは、入力とレジスタのいくつかのビットの組合せでも作れます。`wire clear_n = rst_n && !clear;` や、次のようなスキャンモードのマルチプレクサーがその例です。
 
 ```systemverilog
 wire core_rst_n = scan_mode ? scan_rst_n : rst_n;
@@ -311,6 +310,8 @@ always_ff @(posedge clk or negedge core_rst_n) if (!core_rst_n) q <= 0; else q <
 ```
 
 この例では、`scan_mode` が 1 で `scan_rst_n` が 0 のときのように、2 つの信号がそろうとリセットが有効になります。2 つのサンプルの間に、入力はいくつもの値の組を順に取れます。そのため、どのサンプルでも `core_rst_n` が 1 なのに、`q` が 0 になることがあります。検査器は、設計のリセットが区別できる数だけ、このような瞬間を認めます。このとき `reset_pulses` の各要素の `moment` は、入力が変わる瞬間の番号です。サンプルの間ごとに 0 から数えます。要素のない入力は、直後のサンプルと同じ値です。`moment` が同じ要素は、同じ瞬間のものです。例えば `[{"input":"a","before_sample":1,"moment":0},{"input":"b","before_sample":1,"moment":0}]` は、サンプル 1 の前に `a` と `b` が一瞬だけ一緒に変わることを表します。
+
+ブロックごとに 1 ビットを割り当てた `input logic [3:0] rst_n` のように、ベクトルの 1 ビットもリセットにできます。このとき、入力の各ビットは、2 つのサンプルの間で互いに関係なく変わります。`reset_pulses` の要素は、変わるビットの番号を `{"input":"rst_n","bit":2,"before_sample":1}` のように示します。番号は右端を 0 として数えます。`trace` のベクトルは、これまでどおり 1 つの信号です。
 
 このような結果は、シミュレーターで再現できないことがあります。リセットの 2 つの入力が同時に変わると、シミュレーターが片方の変化を先に見て、レポートにない瞬間にリセットが有効になる場合があります。また、初期値のないレジスタをリセットが読んでいると、リセットが 0 から X に変わったときにもプロセスが動きます。このとき再生ツールは `replay not verified` と表示します。
 

@@ -357,9 +357,9 @@ def directed(exe):
         rejected(exe, ["m", "4"], head + body + "\ng: assert property (@(posedge clk) x);\nendmodule\n",
                  reason)
     rejected(exe, ["m", "4"], "module m(input logic clk, x, input logic [1:0] v);\n"
-             "a: assume property (@(posedge clk) disable iff (v[0]) x |=> x);\n"
-             "g: assert property (@(posedge clk) x);\nendmodule\n",
-             "disable iff of an assumption over several samples can read only one-bit inputs")
+             "p: assert property (@(posedge clk) disable iff (v == 2) x |=> x);\n"
+             "a: assume property (@(posedge clk) disable iff (v[0]) x |=> x);\nendmodule\n",
+             "disable iff across samples requires an OR of terms")
     source = head + "p: assert property (@(posedge clk) disable iff (rst) 1'b1 |=> !q);\nendmodule\n"
     rejected(exe, ["--induct", "p", "--invariant", "1'b1", "m"], source,
              "induction does not support disable iff")

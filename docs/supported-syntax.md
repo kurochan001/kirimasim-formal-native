@@ -142,11 +142,11 @@ Each process can have one, in the form `always_ff @(posedge clk or negedge rst_n
 |---|---|
 | Body | A single `if` whose first branch tests the active level |
 | Reset values | Constants only. No assertion inside this branch |
-| Sources | One-bit inputs and register bits, possibly through ports and continuous assignments, but not through `always_comb`. At most 12 if it needs several of them at once |
-| Combination | `and`, `or`, `not`, `?:` and comparisons with 0 or 1, such as `rst_n && !clear` or `scan_mode ? scan_rst_n : rst_n` |
+| Sources | Bits of inputs and registers, also of vectors, structures and arrays, possibly through ports and continuous assignments, but not through `always_comb`. At most 12 if it needs several of them at once |
+| Combination | `and`, `or`, `not`, `?:`, `\|rst`, `&rst` and comparisons with a constant, such as `rst_n && !clear`, `scan_mode ? scan_rst_n : rst_n` or `mode == 2` |
 | Several registers | While the inputs stay the same, one register alone must be enough. For an active-high reset `a && q` with an input `a` is fine, `p && q` with two registers is not |
 | Reset from a register | That register may have a reset too, but not one that depends on itself |
-| One bit of an input vector, both set and reset | Not supported |
+| Both set and reset | Not supported |
 
 The search includes pulses between clock edges. [Q28](faq.md#q28-how-does-the-checker-treat-an-asynchronous-reset) has a waveform.
 
@@ -264,7 +264,7 @@ These rules apply to the condition of a `disable iff`.
 | Sequences without an upper bound, `until`, `always p` inside a property | Yes | Yes | No |
 | Length from the start of the antecedent to the consequent | Up to 256 samples | Up to 256 samples | One length only, the same sample or the next one |
 
-For the last three rows the proofs add [registers that remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). If a `disable iff` belongs to such a property, a proof needs each term to compare its input with a constant, as in `rst`, `!ready` or `en == 0`. An expression such as `{rst, 1'b0} == 2` is rejected with `a proof cannot follow the inputs of this disable iff between samples`.
+For the last three rows the proofs add [registers that remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). If a `disable iff` belongs to such a property, a proof needs each term to compare its input with a constant, as in `rst`, `!ready` or `en == 0`. An expression such as `{rst, 1'b0} + 2'd1 == 3` is rejected with `a proof cannot follow the inputs of this disable iff between samples`.
 
 With several clocks, or both edges of one, all checks over several samples get such registers, also in a bounded check, and this limit of `disable iff` does not apply. Sampled functions such as `$past` then work only in concurrent properties. The same holds for properties and processes at the edges of a gated clock.
 

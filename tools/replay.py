@@ -242,11 +242,15 @@ def read_witness(path, target, deposits):
     pulses = goal.setdefault("reset_pulses", [])
     require(isinstance(pulses, list), "invalid reset pulses")
     for pulse in pulses:
-        require(isinstance(pulse, dict) and pulse.keys() - {"moment"} == {"input", "before_sample"}
+        require(isinstance(pulse, dict)
+                and pulse.keys() - {"moment", "bit"} == {"input", "before_sample"}
                 and type(pulse["before_sample"]) is int and 0 <= pulse["before_sample"] < len(rows)
                 and type(pulse.get("moment", 0)) is int and 0 <= pulse.get("moment", 0) < 1000
                 and signals.get(pulse["input"], {}).get("kind") == "input"
-                and signals[pulse["input"]]["width"] == 1, "invalid reset pulse")
+                and type(pulse.get("bit", 0)) is int
+                and 0 <= pulse.get("bit", 0) < signals[pulse["input"]]["width"]
+                and ("bit" in pulse) == (signals[pulse["input"]]["width"] > 1),
+                "invalid reset pulse")
     return top, signals, goal
 
 
@@ -274,6 +278,13 @@ def undo_time_0(signals, unit, places):
                for first, (name, _) in registers.items()),
              pause(unit / 2), "    $asserton(0, dut);",
              *(f"    release {{{places(name)}}};" for name, _ in registers.values())])
+
+
+def place_of(meta, bit):
+    """The index of a bit that is counted from the right, or nothing for the whole input."""
+    if bit is None:
+        return ""
+    return f"[{meta['right'] + (bit if meta['left'] > meta['right'] else -bit)}]"
 
 
 def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), unit=1,
@@ -324,15 +335,18 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
         steps = range(max([p["moment"] + 1 for p in here if "moment" in p], default=0))
         step_time = 0.001 if unit == 1 else 3 / max(len(steps), 1)
         for step in steps:
-            left = {p["input"] for p in here if p["moment"] == step}
+            left = {(p["input"], p.get("bit", 0)) for p in here if p["moment"] == step}
             for name in inputs:
-                value = 1 - int(row[name]) if name in left else row[name]
+                digits = str(row[name])
+                value = "".join(str(1 - int(digit)) if (name, len(digits) - 1 - i) in left
+                                else digit for i, digit in enumerate(digits))
                 lines.append(f"    {drives[name]} = {signals[name]['width']}'b{value};")
             lines.append(pause(step_time * unit))
         for name in inputs:
             lines.append(f"    {drives[name]} = {signals[name]['width']}'b{row[name]};")
         # A pulse leaves the sampled level and returns to it before the clock edge.
-        flips = [] if steps else [drives[p["input"]] for p in here]
+        flips = [] if steps else [drives[p["input"]] + place_of(signals[p["input"]], p.get("bit"))
+                                  for p in here]
         if flips:
             flip = " ".join(f"{name} = ~{name};" for name in flips)
             lines.append(f"{pause(unit)} {flip}{pause(unit)[3:]} {flip}")

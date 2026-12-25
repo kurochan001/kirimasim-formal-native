@@ -189,6 +189,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | A one-bit value | The number `0` or `1` |
 | A wider value | A binary string of exactly that width, starting with the leftmost declared bit |
 | `reset_pulses[].input`, `.before_sample` | An asynchronous reset, or an input of the `disable iff` of an assumption over several samples, that changed for a moment between samples, and the sample after it |
+| `reset_pulses[].bit` | Only if the input is a vector. The bit that changed, counted from 0 at the right whatever the declared range is |
 | `reset_pulses[].moment` | Only if a reset of the design needs several signals at once. The number of the moment, from 0 in each gap. The moments follow each other. In each of them the inputs without an entry have the values of the sample after it, also in a moment without any entry |
 | `unknown_reads[].memory`, `.sample` | A read outside the declared range of a memory or a vector that the evidence needs. `memory` holds the name of either |
 | `unknown_reads[].literal`, `.sample` | A literal or a constant with X bits whose value the evidence needs. `literal` holds the file, line and column at which the design reads it, as in `arbiter.sv:12:20` |

@@ -115,9 +115,9 @@ def main():
             # Asynchronous resets.
             ("  logic q;\n  always_ff @/*^*/(posedge clk or posedge a or posedge b) q <= 0;",
              "expected a clock and one asynchronous reset"),
-            ("  logic q;\n  always_ff @(posedge clk or /*^*/posedge (a && x[0]))\n"
-             "    if (a && x[0]) q <= 0; else q <= 1;",
-             "asynchronous reset must combine scalar inputs and register bits "
+            ("  logic q;\n  always_ff @(posedge clk or /*^*/posedge (a ^ x[0]))\n"
+             "    if (a ^ x[0]) q <= 0; else q <= 1;",
+             "asynchronous reset must combine bits of inputs and registers "
              "with and, or, not and ?:"),
             ("  logic q;\n  always_ff @(posedge clk or posedge a) begin\n    /*^*/q <= b;\n  end",
              "expected one if statement on the asynchronous reset"),
@@ -246,7 +246,7 @@ def main():
                "if (r) /*^*/i: cover ($past(a) == a); end")
     cancelled = "/*^*/c: cover property (@(posedge clk) disable iff (a) b);"
     far = "/*^*/f: assert property (@(posedge clk) a |-> ##2 b);"
-    hidden = "/*^*/h: assume property (@(posedge clk) disable iff ({a, 1'b0} == 2) b |=> b);"
+    hidden = "/*^*/h: assume property (@(posedge clk) disable iff ({a, 1'b0} + 2'd1 == 3) b |=> b);"
     between = "a proof cannot follow the inputs of this disable iff between samples"
     for args, body, message in (
             (("--induct", "p", "m", "m.sv", "out"), delayed, same),

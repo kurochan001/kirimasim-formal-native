@@ -565,12 +565,16 @@ def directed(exe, sim):
 def rejections(exe):
     head = "module m(input logic clk, r, s, d, input logic [1:0] two);\n logic q, a, b;\n" \
            " always_ff @(posedge clk) begin a <= d; b <= a; end\n"
-    form = "asynchronous reset must combine scalar inputs and register bits with and, or, not"
+    form = "asynchronous reset must combine bits of inputs and registers with and, or, not"
     pair = "an asynchronous reset cannot need two levels of registers at once: a, b"
     moment = "an asynchronous reset could be active for a moment while an input changes: r"
     level = "the first branch must test the active level of the asynchronous reset"
     for signal, test, reason in (
-            ("r ^ s", None, form), ("r & two[0]", None, form), ("two == 2", None, form),
+            ("r ^ s", None, form), ("two + 1", None, form), ("two * two == 1", None, form),
+            ("r & two[0]", None, None), ("two == 2", None, None), ("two == 2", "two > 1", level),
+            ("two == 2", "two[1] & !two[0]", None), ("two == 2", "two[1]", level),
+            ("&two", "two == 3", None), ("|two", "!(~two[0] & !two[1])", None),
+            ("|two", "two != 0", None), ("~|two", "!two", None), ("^two", None, form),
             ("a & b", None, pair), ("a & b & r", None, pair), ("r ? a & b : s", None, pair),
             ("a ? b : r", None, pair), ("r & !r", None, "must be able to change"),
             ("r & !r | a", None, moment), ("(r | a) & (!r | s)", None, None),
@@ -582,7 +586,7 @@ def rejections(exe):
             ("r ? s : a", "r & s | !r & a | s & a & d", level),
             ("r ? s : a", "r & s | !r & a | s & a", None),
             ("r ? s : a", "(!r | s) & (r | a)", None), ("r ? s : a", "k == 1", None),
-            ("(r ? s : a) != 0", "0 != {1'b0, k}", level), ("(r ? s : a) == 1", "!k == 0", None),
+            ("(r ? s : a) != 0", "0 != {1'b0, k}", None), ("(r ? s : a) == 1", "!k == 0", None),
             ("r ? s : a", "k == 2", level), ("r ? s : a", "k == 0", level)):
         source = (f"{head} wire k = {signal};\n always_ff @(posedge clk or posedge k) "
                   f"if ({test or 'k'}) q <= 0; else q <= d;\n"
