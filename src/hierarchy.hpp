@@ -14,10 +14,12 @@ class AssignmentExpression;
 class Expression;
 class InstanceSymbol;
 class InterfacePortSymbol;
+class PortSymbol;
 class ProceduralBlockSymbol;
 class Scope;
 class Statement;
 class Symbol;
+class ValueSymbol;
 } // namespace slang::ast
 
 namespace native::frontend {
@@ -59,7 +61,10 @@ class Hierarchy {
     // edges are in use, it is that of the first entry.
     std::map<Bit, std::size_t> ticks;
     const Symbol *root = nullptr;
+    // The outputs that get a first value where the port is declared.
+    std::map<const Symbol *, const slang::ast::PortSymbol *> outputsWithValue;
 
+    void checkPort(const slang::ast::PortSymbol &port);
     void findClock(const Scope &top);
     void connect(const slang::ast::InstanceSymbol &child);
     void fromOutside(const slang::ast::InstanceSymbol &interface, std::string_view modport);
@@ -106,6 +111,8 @@ class Hierarchy {
     bool drivesClocks(const slang::ast::Expression &left) const;
     bool contains(const Scope *scope) const { return paths.contains(scope); }
     std::string name(const Symbol &symbol) const;
+    // The first value of a variable, or null.
+    const slang::ast::Expression *firstValueOf(const slang::ast::ValueSymbol &variable) const;
     std::string label(const Symbol &symbol) const;
     std::string path(const Symbol &symbol) const;
     // The name of the instance or generate block around it, or nothing in the top module.

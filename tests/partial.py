@@ -556,8 +556,8 @@ def rejected(exe):
     twice = "a concatenation may assign one bit twice"
     fails(vector + "assign {q[1:0], q[2:0]} = 5'd0; assign q[3] = a;", twice)
     fails("logic [2:0] q; always_comb begin q = 3'd0; {q[1], q} = {a, 3'd0}; end", twice)
-    fails(vector + "logic c; always_comb begin q = 4'd0; {c, q[x]} = {a, a}; end",
-          "expected a constant index in a concatenation")
+    fails(vector + "logic c; always_comb begin q = 4'd0; c = a; {c, q[c]} = {a, a}; end",
+          "a concatenation cannot assign what an index in it reads")
     fails(vector + "logic c; assign {c, q[x]} = 2'd0;",
           "slang rejected source")
     fails(vector + "logic c; assign {c, q[2:0]} = 4'd0; wire r = q[3];", unread)

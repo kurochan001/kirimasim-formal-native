@@ -296,7 +296,7 @@ Unsupported syntax is rejected with exit code 2 before solving. It is never igno
 
 | Area | Accepted | Main limits |
 | --- | --- | --- |
-| [Types and ports](docs/supported-syntax.md#modules-and-types) | Integral types and packed arrays, structures and unions of 1–4096 bits, `enum`, parameters, packages | One top. Clocks are inputs of it, with any name and either edge, or [gated](docs/faq.md#q37-how-does-the-checker-treat-a-gated-clock), and [no relation between them is assumed](docs/faq.md#q36-how-does-the-checker-treat-several-clocks). No unpacked structures |
+| [Types and ports](docs/supported-syntax.md#modules-and-types) | Integral types and packed arrays, structures and unions of 1–65,536 bits, `enum`, parameters, packages | One top. Clocks are inputs of it, with any name and either edge, or [gated](docs/faq.md#q37-how-does-the-checker-treat-a-gated-clock), and [no relation between them is assumed](docs/faq.md#q36-how-does-the-checker-treat-several-clocks). No unpacked structures |
 | [Expressions](docs/supported-syntax.md#expressions) | Arithmetic, shifts, comparisons, `inside`, logical and bitwise operations, concatenation, bit and part selects with any index | Division only by constants. An X has any value. No `===` and no Z |
 | [Combinational logic](docs/supported-syntax.md#combinational-logic) | `assign`, `always_comb`, `if`, `case`, `casez`, `for`, `foreach`, `break`, variables of a block, arrays | One driver for each bit. No loops, and latches only for gated clocks |
 | [Clocked logic](docs/supported-syntax.md#clocked-logic) | Nonblocking assignments at `@(posedge clk)`, partial updates | Every bit needs a driver |

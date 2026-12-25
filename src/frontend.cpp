@@ -65,6 +65,8 @@ using SyntaxNodes = std::set<const slang::syntax::SyntaxNode *>;
 
 // Each word of a memory is a register of its own, and each element of an input an input.
 constexpr std::uint64_t maxWords = 16384, maxInputWords = 256;
+// Every tool has to support this width, says the standard.
+constexpr int maxWidth = 65536;
 constexpr auto tooManyWords = "at most 16384 memory words";
 constexpr auto openLatch = "expected a latch that is open until the edge of a clock";
 
@@ -159,7 +161,9 @@ Evaluation evaluationOf(const slang::syntax::SyntaxNode &parent,
             const bool signal = declaration &&
                                 (declaration->kind == SyntaxKind::NetDeclaration ||
                                  declaration->kind == SyntaxKind::DataDeclaration ||
-                                 declaration->kind == SyntaxKind::LocalVariableDeclaration);
+                                 declaration->kind == SyntaxKind::LocalVariableDeclaration ||
+                                 declaration->kind == SyntaxKind::ImplicitAnsiPort ||
+                                 declaration->kind == SyntaxKind::PortDeclaration);
             return only(signal, Evaluation::Design, outer);
         }
         // The statements inside these decide for themselves.
@@ -574,7 +578,7 @@ struct Reader {
         const auto tagged = type.getCanonicalType().as_if<PackedUnionType>();
         require(type.isIntegral() && !(tagged && tagged->isTagged), "expected a packed type");
         const auto width = type.getBitWidth();
-        require(width && width <= 4096, "expected an integral width in 1..4096");
+        require(width && width <= maxWidth, "expected an integral width in 1..65536");
         const auto range = type.getFixedRange();
         if (elementsOf(type).width == 1) return {width, type.isSigned(), range.left, range.right};
         return {width, type.isSigned(), static_cast<int>(width) - 1, 0};
@@ -876,6 +880,42 @@ struct Reader {
                     what + " may assign one bit twice: " + shown(name));
     }
 
+    // Whether an index in this part reads a signal that a part of the concatenation assigns.
+    // Nothing says whether that happens before or after the assignment.
+    bool indexDependsOn(const Expression &part, const std::vector<Target> &assigned) const {
+        // One signal can have several symbols, but only one name.
+        auto key = [&](const ValueExpressionBase &ref) {
+            return isSignal(ref) ? std::pair<const Symbol *, string>(nullptr, nameOf(ref))
+                                 : std::pair(static_cast<const Symbol *>(&ref.symbol), string());
+        };
+        std::set<std::pair<const Symbol *, string>> changed;
+        auto bases = makeVisitor(
+            [](auto &self, const ElementSelectExpression &e) { e.value().visit(self); },
+            [](auto &self, const RangeSelectExpression &e) { e.value().visit(self); },
+            [&](auto &, const ValueExpressionBase &ref) { changed.insert(key(ref)); });
+        for (const auto &target : assigned) target.expr.visit(bases);
+        bool found = false;
+        auto reads = makeVisitor(
+            [&](auto &, const ValueExpressionBase &ref) { found |= changed.contains(key(ref)); },
+            [&](auto &self, const CallExpression &call) {
+                // A function can also read signals that are not among its arguments.
+                found |= !call.isSystemCall();
+                self.visitDefault(call);
+            });
+        auto indices = makeVisitor(
+            [&](auto &self, const ElementSelectExpression &e) {
+                e.selector().visit(reads);
+                e.value().visit(self);
+            },
+            [&](auto &self, const RangeSelectExpression &e) {
+                e.left().visit(reads);
+                e.right().visit(reads);
+                e.value().visit(self);
+            });
+        part.visit(indices);
+        return found;
+    }
+
     // One selection or access to a member: what it takes from the value before it.
     struct Step {
         const Expression &value;
@@ -943,7 +983,7 @@ struct Reader {
             right = index(part->right());
             if (kind != RangeSelectionKind::Simple) {
                 const int width = right;
-                require(width > 0 && width <= 4096, "invalid part select");
+                require(width > 0 && width <= maxWidth, "invalid part select");
                 if (!constant(part->left()).isInteger()) {
                     // The index names the lowest element for +: with a range such as [7:0] and
                     // for -: with a range such as [0:7]. Otherwise it names the highest one.
@@ -1120,7 +1160,7 @@ struct Reader {
         const auto type = typeOf(*element);
         const auto base = hierarchy.name(v), path = hierarchy.path(v);
         slang::ConstantValue start;
-        if (auto init = v.getInitializer()) {
+        if (auto init = hierarchy.firstValueOf(v)) {
             start = constant(*init);
             require(start.isUnpacked(), "constant initializer required");
         }
@@ -1870,8 +1910,9 @@ struct Reader {
         }
         if (auto c = e.as_if<ConcatenationExpression>()) {
             Concat concat;
+            // Copying something 0 times has no bits, as in {{N{1'b0}}, a} for N = 0.
             for (auto element : c->operands())
-                concat.parts.push_back(expression(*element, past));
+                if (!element->type->isVoid()) concat.parts.push_back(expression(*element, past));
             require(!concat.parts.empty(), "empty concatenation");
             return model.add(type, std::move(concat));
         }
@@ -2764,8 +2805,8 @@ struct Reader {
                     frame.initial ? "an initial block can only assign registers"
                                   : "invalid combinational assignment target");
             if (parts.size() > 1) {
-                // The other parts could change the index.
-                require(dest.fixed, "expected a constant index in a concatenation");
+                require(dest.fixed || !indexDependsOn(target.expr, parts),
+                        "a concatenation cannot assign what an index in it reads");
                 once(written, name, dest);
             }
             places.emplace_back(std::move(name), std::move(dest));
@@ -4138,7 +4179,7 @@ struct Reader {
                     !hierarchy.childInputs.contains(&s) && !hierarchy.childOutputs.contains(&s)) {
                     if (declareMemory(v)) continue;
                     // Only combinational logic can use more words.
-                    require(!v.getInitializer(), tooManyWords);
+                    require(!hierarchy.firstValueOf(v), tooManyWords);
                     wireArrays.insert(hierarchy.name(s));
                 }
                 auto type = typeOf(v.getType());
@@ -4147,9 +4188,8 @@ struct Reader {
                 shape(n, v.getType());
                 if (hierarchy.childOutputs.contains(&s)) {
                     auto net = s.as_if<NetSymbol>();
-                    require(!v.getInitializer() &&
-                                (!net || (net->netType.netKind == NetType::Wire &&
-                                          !net->isImplicit)),
+                    require(!hierarchy.firstValueOf(v) &&
+                                (!net || net->netType.netKind == NetType::Wire),
                             "invalid child output destination");
                     if (net && net->getDelay()) delayed.insert(n);
                     continue;
@@ -4168,7 +4208,7 @@ struct Reader {
                 // the declaration order of nets, assignments and clocked processes.
                 model.states.emplace(n, type);
                 if (auto net = s.as_if<NetSymbol>()) {
-                    require(net->netType.netKind == NetType::Wire && !net->isImplicit &&
+                    require(net->netType.netKind == NetType::Wire &&
                                 !net->getDriveStrength().first && !net->getDriveStrength().second,
                             "expected a simple wire: " + n);
                     if (net->getDelay()) delayed.insert(n);
@@ -4178,7 +4218,7 @@ struct Reader {
                 driver[n].resize(type.width);
                 if (auto path = hierarchy.path(s); path != n) model.storage.emplace(n, path);
                 if (v.getType().isFourState()) fourState.insert(n);
-                if (auto init = v.getInitializer()) {
+                if (auto init = hierarchy.firstValueOf(v)) {
                     if (fourState.contains(n) && dependsOnX(*init) && isAny(expression(*init)))
                         continue;
                     model.initial.emplace(n, fold(*init, type, "constant initializer required"));

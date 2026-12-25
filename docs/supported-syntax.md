@@ -15,12 +15,13 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | Top module | Yes | The module that you name on the command line, with a [clock](#clocked-logic) of one bit. The file may contain other modules. What the top does not use is ignored |
 | `module m(clk, d, q); input clk; …` | Yes | The older style works as well. A port must have the name of its signal, so `.a(x)` and `{a, b}` in a header are rejected |
 | Several files | Yes | The checker takes one file. Combine others with `` `include `` ([Q32](faq.md#q32-how-do-i-check-a-design-that-is-split-over-several-files)) |
-| `logic`, `bit`, `int` and other integral types | Yes | 1 to 4096 bits, all two-valued |
+| `logic`, `bit`, `int` and other integral types | Yes | 1 to 65,536 bits, all two-valued |
 | `logic [7:0] q`, `logic [0:7] q`, `logic [9:2] q` | Yes | Ascending or descending. The lower bound need not be 0 |
-| `logic [3:0][7:0] q` | Yes | Any number of packed dimensions, up to 4096 bits in total |
+| `logic [3:0][7:0] q` | Yes | Any number of packed dimensions, up to 65,536 bits in total |
 | `struct packed`, `union packed` | Yes | Also nested, in arrays, as ports and as arguments. `trace` holds the bits of the whole value as one vector |
 | `struct` and `union` without `packed`, `union tagged`, `real`, `string` | No | Add `packed` to a structure |
-| Declaration initializer `logic q = 0;` | Yes | A constant expression. Without one, the register starts with any value |
+| Declaration initializer `logic q = 0;` | Yes | A constant expression, also at a port, such as `output logic q = 0`. Without one, the register starts with any value |
+| `input logic en = 1` | Yes | The value of a child's input that is not connected. As an input of the top it can have any value |
 | `initial q = 0;`, `initial begin … end` | Yes | Constant values for registers of `always @(posedge clk)`. Every bit of a register must get a value. With `always_ff` the standard allows only a declaration initializer |
 | `enum` | Yes | `trace` holds the bits of the base type |
 | `typedef` | Yes | In a module, before it or in a package. The type itself must be one of this table |
@@ -39,7 +40,7 @@ Widths and signs follow the types and conversions that slang determines.
 |---|---|---|
 | `+`, `-`, `==`, `!=`, `<`, `<=`, `>`, `>=` | Yes | Signed and unsigned comparisons |
 | `!`, `&&`, `\|\|`, `~`, `&`, `\|`, `^`, reductions | Yes | |
-| `{a, b}`, `{4{a}}`, `c ? a : b` | Yes | |
+| `{a, b}`, `{4{a}}`, `c ? a : b` | Yes | `{N{a}}` with `N = 0` has no bits. Only a concatenation with other bits, such as `{{N{a}}, b}`, may contain it |
 | `4'(a)`, `int'(a)`, `$signed`, `$unsigned` | Yes | |
 | `*` | Yes | Wide products can take the solver a long time |
 | `/`, `%` | Depends | The divisor must be a constant other than 0 |
@@ -67,6 +68,7 @@ Widths and signs follow the types and conversions that slang determines.
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
+| `assign w = a;`, `.q(w)` without a declaration of `w` | Yes | `w` is a wire with one bit, as the standard says. After `` `default_nettype none `` slang rejects it |
 | `assign y = …;`, `wire y = …;` | Yes | Also [with a delay](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d), such as `assign #1 y = a;`. No strength |
 | `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value. A block with `@` that reads only registers with a first value needs `always_comb`, because nothing starts it at time 0 |
 | `always @(a or b[3:0])`, `always @(a, b)` | Yes | The list must have every bit that the block reads, also in indices. Otherwise simulation would keep an old value. Entries are signals or parts of them with constant indices. The block cannot read a memory |
@@ -78,7 +80,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector. Bits may stay without a driver if nothing reads them |
 | `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable. For a part such as `s.data[i]` this holds for `s.data` only |
 | `logic [7:0] w [4];`, also `w [2][3]` | Yes | An array that only combinational logic drives. It may have several dimensions and is not in `trace`. Assign it as a whole, in slices or by element |
-| `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice, and an index must be constant |
+| `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice. In `always_comb` an index can also be a variable, as in `{c, q[i]}`, if no part of the concatenation changes `i` |
 | A path that leaves a value open (a latch) | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
 | `always_latch if (!clk) q = d;` | Depends | A latch that is open until the edge of a clock, also as `always @*` or `always @(clk or d)`. Only [what runs at the edges of this clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) can read `q`. Any other latch is ignored if nothing reads it, and otherwise rejected |
 | Reading an output of a block before assigning it there | No | |
@@ -287,7 +289,7 @@ The checker accepts every form in the right column.
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` or `always_comb` |
 | `logic q = 0;` and `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
 | `wire w;` that is read, but has no driver | `undriven signal: w` | `assign w = …;`, or an input of the top if every value is possible |
-| `{c, q[i]} = …;` with a variable `i` | `expected a constant index in a concatenation` | `t = …;`, `c = t[1];`, `q[i] = t[0];` |
+| `{i, q[i]} = …;` | `a concatenation cannot assign what an index in it reads` | `t = …;`, `q[i] = t[0];`, `i = t[1];`, in the order that you mean |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
 | `module sink(bus b);` as the top | `expected a modport for the interface at the top: b` | `module sink(bus.sink b);`. Or `module top(input logic clk, valid);` with `bus b(.clk);`, `assign b.valid = valid;` and `sink s(b);` |
 | `initial q = 0;` with `always_ff` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |

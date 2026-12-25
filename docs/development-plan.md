@@ -518,6 +518,18 @@ The [new test](../tests/top_interfaces.py) takes designs of the other tests and 
 
 In the survey of public designs 994 of 1,054 modules are accepted instead of 987. The seven new ones have interfaces at their ports, and none is lost.
 
+**Small forms in common use (2026-12-25).** The last survey named a few forms that need no new method, but kept whole modules out.
+
+- An output can have a first value where it is declared, as in `output logic q = 0`. The default of an input counts only if a parent leaves that input open.
+- A wire without a declaration, as in `assign w = a;` or `.q(w)`, has one bit.
+- `{{N{1'b0}}, a}` works for `N = 0`.
+- In `always_comb` an index in a concatenation on the left can be a variable, as in `{c, q[i]} = d;`. If another part changes `i`, nothing says which value counts, so the checker rejects it.
+- Vectors can have 65,536 bits instead of 4,096. The standard requires at least that much from every tool.
+
+The random tests for [older styles](../tests/styles.py) and for [selections](../tests/selections.py) now cover these forms. They compare a child that has such ports with the same registers in the top, and such a concatenation with single assignments in random order. All 15 deliberate errors were detected.
+
+In the survey of public designs 1,007 of 1,054 modules are accepted instead of 994, and none is newly rejected.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
