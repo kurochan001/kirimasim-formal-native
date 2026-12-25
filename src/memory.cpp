@@ -104,7 +104,7 @@ ExprId Words::read(Model &model) const {
         }
         outside = outside ? model.add({1, false}, Binary{Binary::Or, *outside, missed}) : missed;
     }
-    model.outsideReads.push_back({access.memory, {}, unknown, *outside, history});
+    model.outsideReads.push_back({access.memory, {}, {}, unknown, *outside, history});
     if (value != unknown) model.reads.emplace(value, MemoryRead{access, unknown});
     return value;
 }

@@ -105,5 +105,7 @@ class Hierarchy {
     std::string name(const Symbol &symbol) const;
     std::string label(const Symbol &symbol) const;
     std::string path(const Symbol &symbol) const;
+    // The name of the instance or generate block around it, or nothing in the top module.
+    std::string scopeOf(const Symbol &symbol) const;
 };
 } // namespace native::frontend

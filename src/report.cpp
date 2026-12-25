@@ -73,22 +73,21 @@ void writeUnknownReads(std::ostream &out, const Model &model,
                        const std::vector<UnknownRead> &unknown) {
     if (unknown.empty()) return;
     // One literal can stand for several values, as in a loop or a function.
-    std::set<std::tuple<int, std::string, std::string>> reads;
-    for (const auto &read : unknown) {
-        const auto &[memory, literal, value, condition, first] = model.outsideReads.at(read.read);
-        reads.emplace(read.sample, memory, literal);
+    std::set<std::tuple<int, std::string_view, std::string>> reads;
+    for (const auto &[read, sample, digits] : unknown) {
+        const auto &one = model.outsideReads.at(read);
+        if (!one.processes.empty())
+            reads.emplace(sample, "last_writer", one.processes.at(digits == "1"));
+        else if (!one.literal.empty())
+            reads.emplace(sample, "literal", one.literal);
+        else
+            reads.emplace(sample, "memory", one.memory);
     }
     out << R"(,"unknown_reads":[)";
-    bool first = true;
-    for (const auto &[sample, memory, literal] : reads) {
-        out << (first ? "" : ",");
-        if (literal.empty())
-            out << R"({"memory":")" << memory;
-        else
-            out << R"({"literal":")" << escaped(literal);
-        out << R"(","sample":)" << sample << '}';
-        first = false;
-    }
+    std::string_view next;
+    for (const auto &[sample, kind, name] : reads)
+        out << std::exchange(next, ",") << R"({")" << kind << R"(":")" << escaped(name)
+            << R"(","sample":)" << sample << '}';
     out << ']';
 }
 

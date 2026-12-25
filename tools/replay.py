@@ -186,7 +186,8 @@ def read_witness(path, target, deposits):
     # Simulation reads X where the two-state model chose a value for the witness.
     unknown = goal.get("unknown_reads", [])
     require(isinstance(unknown, list) and all(
-        isinstance(read, dict) and read.keys() in ({"memory", "sample"}, {"literal", "sample"})
+        isinstance(read, dict) and read.keys() - {"sample"} in (
+            {"memory"}, {"literal"}, {"last_writer"}) and "sample" in read
         and all(isinstance(read[key], str) and read[key] for key in read if key != "sample")
         and re.fullmatch(PATH, read.get("memory", "m"))
         and type(read["sample"]) is int and 0 <= read["sample"] < len(rows)
@@ -194,7 +195,8 @@ def read_witness(path, target, deposits):
     needs = [f"{what}: " + ", ".join(f"{read[key]} at sample {read['sample']}"
                                      for read in unknown if key in read)
              for key, what in (("memory", "a value from outside a declared range"),
-                               ("literal", "a value for an X literal"))
+                               ("literal", "a value for an X literal"),
+                               ("last_writer", "a certain process to assign last"))
              if any(key in read for read in unknown)]
     require(not unknown, "the witness needs " + " and ".join(needs))
     pulses = goal.setdefault("reset_pulses", [])

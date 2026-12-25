@@ -91,6 +91,7 @@ The checker uses the values after all signals have settled. A simulator can fail
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
 | `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | Each process has one clock and one edge of it |
+| Two processes that assign the same register or memory | Yes | [In either order](faq.md#q40-how-does-the-checker-treat-two-processes-that-assign-the-same-register-or-memory). Both with `always`, without an asynchronous reset and without a delay. Not three |
 | `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | A clock is an input of the top. The checker finds the clocks there, so no option is needed |
 | `@(posedge clk)` and `@(negedge clk)` in one design | Yes | [Every edge is a sample](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock), so a cycle has two |
 | `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
@@ -301,6 +302,7 @@ The checker accepts every form in the right column.
 | A task in `always_comb` that reads a signal `b` | `a task in combinational logic may read only …: b` | `function void` instead of `task`, or pass `b` as an argument |
 | `t(q);` in `always_ff` with an output `q` | `in a clocked process a task can only return variables …` | `q <= v;` in the task, or `logic v; t(v); q <= v;` |
 | `while (…)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
+| Two `always_ff` blocks that assign `mem` | `multiple drivers for mem[0]` | `always` for both, or one block |
 | `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |

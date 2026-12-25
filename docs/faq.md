@@ -631,3 +631,34 @@ The verdicts are those of the same design without delays, and the report has the
 - A delay with several values, such as `#(1, 2)` or `#(1:2:3)`, is ignored as well.
 - Clocks cannot go through a net with a delay.
 - The replay tool takes a clock period of 10,000 ns for such a design. kirimasim 0.7.1 does not run a delay inside `always_ff`. Write `always` in a copy of the source for the replay.
+
+### Q40. How does the checker treat two processes that assign the same register or memory?
+
+Both can run at the same edge, for example the two ports of a dual-port RAM. If they then assign the same bits, the order of the processes decides which value stays. The standard leaves this order open, and simulators choose different ones. The checker therefore tries both at every edge. A verdict such as `BOUNDED_SAFE` holds for either order.
+
+```systemverilog
+module dual(input logic clk, input logic [1:0] we, input logic [3:0] i, j,
+            input logic [7:0] d, e, output logic [7:0] q);
+  logic [7:0] mem [16];
+  always @(posedge clk) if (we[0]) mem[i] <= d;
+  always @(posedge clk) begin
+    if (we[1]) mem[j] <= e;
+    q <= mem[j];
+  end
+  ap_kept: assert property (@(posedge clk) we[0] |=> mem[$past(i)] == $past(d));
+endmodule
+```
+
+`ap_kept` fails if both ports write to one address and the second process is the last one. The report then says which process has to be the last one, with its file, line and column:
+
+```json
+"unknown_reads":[{"last_writer":"dual.sv:5:3","sample":0}]
+```
+
+If the ports never write to one address in the real system, state that as an assumption, such as `assume property (@(posedge clk) !(&we && i == j));`. For processes with different clocks the order counts only where both clocks have an edge at the same time.
+
+- Each process runs without interruption, as in every simulator that we know. If two processes assign both `q` and `r`, the values of both come from the same process.
+- Both processes must use `always`. The standard forbids a second process for a register of `always_ff`, and the checker reports `multiple drivers for q`.
+- At most two processes may assign one register or one memory. With three, some orders would be missing: `more than two processes assign q`.
+- Such a register can have no asynchronous reset and no delay.
+- The replay tool stops at evidence with `last_writer`, because the simulator chooses the order itself. `--induct` rejects these designs. `--k-induct` and `--find-invariant` accept them.

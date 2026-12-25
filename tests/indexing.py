@@ -72,7 +72,8 @@ def directed(exe):
           q[$past(x)] == $past(y) && q[2:3] == 2'b10);
     endmodule"""
     run_case(exe, split, 5, 0)
-    run_case(exe, split.replace("q[2:3] <=", "q[1:3] <="), 2, 2, reject=True)
+    run_case(exe, split.replace("q[2:3] <=", "q[1:3] <=").replace("always", "always_ff"), 2, 2,
+             reject=True)
     run_case(exe, """module m(input logic clk, x, y, d);
       logic [1:0] mem[2];
       always @(posedge clk) mem[x][y] <= d;
