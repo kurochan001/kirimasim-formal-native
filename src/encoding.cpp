@@ -830,6 +830,10 @@ z3::expr Encoder::failsFrom(const Property &property) const {
     return result;
 }
 
+z3::expr Encoder::isBalanced(bool expected) const {
+    return matches(Frame{{model.balanced, expected ? "1" : "0"}}, 0, false, true);
+}
+
 z3::expr Encoder::goal(const Property &p, int t, bool always) const {
     auto term = holds(p, t, always);
     return p.kind == Property::Assert ? !term : term;

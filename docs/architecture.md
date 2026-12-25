@@ -80,13 +80,14 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 | [place.cpp](../src/place.cpp) | Remembers the place in the source that is being read, for the message of a rejection |
 | [dependencies.cpp](../src/dependencies.cpp) | Finds combinational loops, constants and the signals behind a reset |
 | [reset.cpp](../src/reset.cpp) | Checks a reset that needs several signals at once and turns it into products of levels |
+| [late.cpp](../src/late.cpp) | Works out what a process at a clock from a register reads, in simulation and with a balanced clock tree |
 | [model.hpp](../src/model.hpp) | Types of the `Model`: expressions, updates, resets, properties, results |
 | [encoding.cpp](../src/encoding.cpp), [moment.cpp](../src/moment.cpp) | Turn the `Model` into Z3 formulas for each sample, and for the moments in which signals change |
 | [cone.cpp](../src/cone.cpp) | Finds what each goal depends on and divides the goals into groups |
 | [search.cpp](../src/search.cpp) | The bounded check with a solver for each group, and its shortcut for depths of 32 or more |
 | [induction.cpp](../src/induction.cpp) | The three checks of an invariant, and the parser for `--invariant` |
 | [k_induction.cpp](../src/k_induction.cpp) | The step of k-induction. The base uses `search` |
-| [helper.cpp](../src/helper.cpp), [text.cpp](../src/text.cpp) | Add registers for what an attempt has to remember in a proof, and write their next values as SystemVerilog. With several clocks, both edges of one or properties at gated clocks, turn the design into one in which every register and property follows the samples |
+| [helper.cpp](../src/helper.cpp), [text.cpp](../src/text.cpp) | Add registers for what an attempt has to remember in a proof, and write their next values as SystemVerilog. With several clocks, both edges of one or properties at gated clocks or at clocks from registers, turn the design into one in which every register and property follows the samples |
 | [invariant.cpp](../src/invariant.cpp) | The overall flow of the search for an invariant |
 | [relations.cpp](../src/relations.cpp) | Guesses relations between registers from random paths |
 | [pdr.cpp](../src/pdr.cpp) | Searches for clauses over single bits (PDR) |

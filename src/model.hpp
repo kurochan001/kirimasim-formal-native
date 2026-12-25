@@ -263,6 +263,9 @@ struct OutsideRead {
     std::string start = {};
     // Or the place of a comparison with === whose operands can be X.
     std::string comparison = {};
+    // Or a wire that follows a register a little later. The value tells whether a process at a
+    // clock from a register reads the wire before that. See LateReads.
+    std::string late = {};
 };
 
 struct TimedTest {
@@ -353,8 +356,11 @@ struct Clock {
     bool rising = true;
     // The position of the entry for the other edge.
     std::optional<std::size_t> other = std::nullopt;
+    // Whether the sample has this edge of an input. Always true until separateClocks makes it an
+    // input of the model.
+    std::optional<ExprId> now = std::nullopt;
     // A gated clock has an edge at those of an input, given by its position, at which the
-    // condition holds.
+    // condition holds. So has a clock that a register makes, where the register changes.
     struct Gate {
         std::size_t input;
         ExprId enable;
@@ -501,9 +507,14 @@ struct Model {
     std::set<std::string> levelsOfClocks;
     // Registers that tell whether another one can be X. See followX.
     std::set<std::string> flagsOfX;
+    // A register that never changes. It is true if a clock from a register has its edges at the
+    // same time as its source, so that its processes read all other registers as they were
+    // before. Empty if no process reads anything for which this matters. See LateReads.
+    std::string balanced;
     // Whether no report shows the register.
     bool isHidden(const std::string &name) const {
-        return isHelper(name) || levelsOfClocks.contains(name) || flagsOfX.contains(name);
+        return isHelper(name) || levelsOfClocks.contains(name) || flagsOfX.contains(name) ||
+               (!name.empty() && name == balanced);
     }
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
@@ -572,6 +583,12 @@ struct Witness {
     std::vector<UnknownRead> unknownReads;
     // While signals change, the condition of the disable iff could be true for a moment.
     bool mayBeCanceled = false;
+
+    // Whether the witness needs clocks from registers without a delay. See Model::balanced.
+    bool isBalanced(const Model &model) const {
+        return !trace.empty() &&
+               std::ranges::contains(trace.front(), std::pair{model.balanced, std::string("1")});
+    }
 };
 struct Finding : Witness {
     int checkedSamples = 0;

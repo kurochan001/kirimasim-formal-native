@@ -77,18 +77,34 @@ class Hierarchy {
     // assign it.
     static bool shared(const Symbol &symbol);
 
-    // The inputs of the top that are clocks, or bits of them, and then the gated clocks, each
-    // after the one that it comes from.
+    // The inputs of the top that are clocks, or bits of them, and then the gated clocks and
+    // those that a register makes, each after the one that it comes from.
     std::vector<Clock> clocks;
     // A gated clock has an edge at those of its source at which all enables have their value.
     struct Gate {
         std::size_t source;
         std::vector<Term> enables;
         const slang::ast::Expression *logic;
+        // Or the bit of a register that is the clock. It has an edge where the source makes it
+        // change.
+        std::optional<Bit> state;
+        // Whether something can take the clock from a wire, which gets its first value only
+        // after the start.
+        bool passes = false;
     };
     std::map<std::size_t, Gate> gates;
     // The input behind a clock.
     std::size_t inputOf(std::size_t clock) const;
+    // The last register or input behind a clock, or the clock itself.
+    std::size_t baseOf(std::size_t clock) const;
+    // How many registers lie between the input and a clock.
+    int stepsOf(std::size_t clock) const;
+    // Whether each edge of the first clock is also one of the second.
+    bool comesFrom(std::size_t clock, std::size_t source) const;
+    // Whether some register is a clock.
+    bool hasStates() const;
+    // Whether the clock is a register or copies one, so that the model has its value.
+    bool hasValue(std::size_t clock) const;
 
     std::vector<const Symbol *> members;
     std::set<const Symbol *> inputs;
@@ -105,7 +121,7 @@ class Hierarchy {
     std::optional<std::size_t> clockOf(const slang::ast::Expression &expr) const;
     // The entry for one edge of the clock at this position, if anything uses this edge.
     std::optional<std::size_t> edgeOf(std::size_t clock, bool rising) const;
-    // Whether some bit of a signal is a clock. No bit of it has a value in the model then.
+    // Whether some bit of a signal is a clock without a value. No bit of it has one then.
     bool isClock(const Symbol &symbol) const;
     // Whether an assignment to the expression writes only signals with clocks.
     bool drivesClocks(const slang::ast::Expression &left) const;

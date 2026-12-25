@@ -314,7 +314,8 @@ void separateClocks(Model &model) {
                                     : enable);
         } else if (several) {
             model.inputs.emplace(clock.tick(), bit);
-            ticks.push_back(model.add(bit, clock.tick()));
+            ticks.push_back(clock.now ? *clock.now : model.add(bit, true));
+            model.expressions.at(ticks.back()).value = clock.tick();
         } else {
             ticks.push_back(model.add(bit, true));
         }

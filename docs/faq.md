@@ -154,7 +154,8 @@ First check the exit code and standard error. Common causes are the following.
 | `only @(posedge clk) is supported` | The event has `iff`, or it uses the edge of a gated clock that its gate does not pass on. The message names the edges that work. |
 | `expected one edge of a clock for each process` | The process has both edges of one clock in its event. Write a process for each edge. See [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). |
 | `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
-| `expected an input of the top module as a clock: …` | This clock comes from a register or from logic that is no gate, such as a multiplexer. For the check, use the clock itself and the condition as an enable, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
+| `expected an input of the top module as a clock: …` | This clock comes from logic that is no gate, such as a multiplexer, or from a register that is assigned with `=`. For the check, use the clock itself and the condition as an enable, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
+| `two assignments at one edge could pulse the clock …`, `the first value could make an edge at the start: …`, `a reset makes an edge between two samples …` | A register is this clock, and it could have an edge that no edge of its own clock makes. Assign it once in each branch, start it with the level before the edge, or give the same reset to all processes at this edge. See [Q42](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes). |
 | `expected one driver of the clock …` | Two assignments or outputs drive the wire of this clock, or something drives an input of the top. With different values the clock would be unknown. |
 | `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
 | `expected a latch that is open until the edge of a clock` | The condition of this latch is no clock, or the latch is open after the edge instead of before it. For the rising edge write `if (!clk)`. |
@@ -546,7 +547,7 @@ slow_enough: assume property (@(posedge fast) 3'(now - last) < 4);
 - For a property about signals of both sides, take the clock at whose edges it should be checked. It reads the signals of the other side as they are at that time.
 - To check that an asynchronous FIFO keeps the order of its data, let a free input choose one word and follow only that word. `--find-invariant` can prove such a property for every relation of the clocks.
 - **The checker does not model metastability.** A register that samples a changing signal takes the old or the new value, but no other. The bits of a bus do not arrive at different times either. Check with a CDC tool that each crossing has a synchronizer.
-- A clock that a register or a multiplexer makes is rejected. If you make it an input of the top, the check covers more behavior than the design has, so an assertion that holds is right for the real design too. [Gated clocks](#q37-how-does-the-checker-treat-a-gated-clock) work without that.
+- A clock that a multiplexer makes is rejected. If you make it an input of the top, the check covers more behavior than the design has, so an assertion that holds is right for the real design too. [Gated clocks](#q37-how-does-the-checker-treat-a-gated-clock) and [clocks from registers](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) work without that.
 
 ### Q37. How does the checker treat a gated clock?
 
@@ -579,7 +580,8 @@ Both assertions hold. `clk` is still the only clock of the design, so each sampl
 | `assign g = clk \| held;` for the falling edge, with `if (clk)` in the latch | Yes |
 | `assign g = clk & en;` without a latch | No |
 | `gate u(.clk, .en(en[i]), .g(bank[i]));` with `@(posedge bank[i])`, or `assign bank = {4{clk}} & held;` | Yes |
-| A clock from a register or a multiplexer | No |
+| A gate behind [a clock from a register](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) | Yes |
+| A clock from a multiplexer | No |
 
 - **Why a gate without a latch is rejected.** If `en` changes while `clk` is 1, `g` has an edge in the middle of the cycle, as in the third row of the figure. Registers then change at a time that is no sample. If something outside the design prevents this, write `always_ff @(posedge clk) if (en)` for the check.
 - At the edges of its clock, a latch has the value that its input had just before. Processes and properties of this clock and of clocks gated from it can read it. A `disable iff` or another clock would see it closed too, so there it is rejected.
@@ -721,3 +723,58 @@ This prints `BOUNDED_SAFE`. The report has `"free":["checks.pick"]`, so a reader
 - A signal with a driver, an input or a register is rejected with `--free expects a signal without a driver, not q`. This includes a signal with an initial value, such as `logic f = 0;`. An array can have up to 256 words and is named as a whole. A clock has to be an input of the top.
 - The option works in all checks. Here `--find-invariant checks.read` proves the assertion for any number of samples.
 - The [replay tool](../tools/replay.py) drives these signals from the testbench. In a plain simulation they are X or Z.
+
+### Q42. How does the checker treat a clock that a register makes?
+
+It reads a clock such as `div` below as it is. Each sample is still an edge of `clk`, and `div` has an edge wherever the register changes to 1. One question remains. The edge of `clk` that makes `div` rise can change other registers too, and the process at `div` may read them before or after that.
+
+![Waveforms of a design with always_ff @(posedge clk) begin div <= !div; n <= n + 1; end and always_ff @(posedge div) q <= n;. clk rises at samples 0 to 4. div rises just after samples 0, 2 and 4 and falls just after samples 1 and 3. The values of n at samples 0 to 4 are 0, 1, 2, 3 and 4. In simulation q takes the new value of n, so it is 0 at sample 0, 1 at samples 1 and 2 and 3 at samples 3 and 4. With a balanced clock tree q takes the old value, so it is 0 up to sample 2 and 2 at samples 3 and 4.](diagrams/divided-clock.svg)
+
+```systemverilog
+module half(input logic clk);
+  logic div = 0;
+  logic [3:0] n = 0, q = 0;
+  always_ff @(posedge clk) begin
+    div <= !div;
+    n <= n + 1;
+  end
+  always_ff @(posedge div) q <= n;
+  ap_new: assert property (@(posedge div) 1 |=> q == 4'($past(n) + 1));
+  ap_old: assert property (@(posedge div) 1 |=> q == $past(n));
+endmodule
+```
+
+Both answers occur in practice, so the checker tries both. An assertion that holds is right in either case. Here both assertions fail at sample 2.
+
+| What the process at `div` reads | In simulation | Hardware with a balanced clock tree |
+|---|---|---|
+| A register of `clk`, such as `n` | The new value | The old value |
+| The same register behind a wire, a block or a port | Either one, because simulators differ | The old value |
+| An input | The value at the sample | The value at the sample |
+
+The report says what the evidence depends on:
+
+| Entry beside `trace` | Meaning |
+|---|---|
+| Nothing | A simulator can show this path. `ap_old` is such a case |
+| `"balanced_clocks":true` | Only the hardware in the last column has this path, as for `ap_new` |
+| `"unknown_reads":[{"read_before_change":"w","sample":0}]` | After this sample a process has to read the wire `w` before it changes. With `read_after_change` it has to be the other way around |
+
+A design can avoid the question. If `n` only changes when `div` falls, every process at `div` finds the same value in both cases. With this change `q == $past(n)` holds, and `--find-invariant` proves it for any number of samples:
+
+```systemverilog
+always_ff @(posedge clk) begin
+  div <= !div;
+  if (div) n <= n + 1;
+end
+```
+
+- One bit of a counter works too, and so do both edges, a gate behind the register and a register that is a clock of the next one. What several registers back has changed counts as new in simulation.
+- Properties read the values from before the edge of `clk`, as everywhere in SystemVerilog.
+- The clock needs one process that assigns it with `<=`. An assignment such as `d <= 0; if (x) d <= 1;` is rejected, because the clock could have a pulse there.
+- An asynchronous reset may set the clock to the level after its edge only if every process at this edge has the same reset. A first value has to be the level before the edge, or the event has to name the register itself and not a wire behind it.
+- Either no assignment to a register has a delay or all of them have the same one.
+- The depth and `K` count the edges of `clk`. `--induct` and `--antecedents` work with properties at `clk`, but not at `div`.
+- An invariant can contain `balanced_clocks`. It is 1 for the last column of the first table and 0 for simulation, and it never changes.
+- The [replay tool](../tools/replay.py) replays paths without one of these entries. For the others it says why it cannot, because a simulator chooses the order itself.
+- A clock behind a multiplexer is still rejected.

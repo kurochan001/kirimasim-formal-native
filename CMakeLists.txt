@@ -76,7 +76,7 @@ endif()
 add_executable(kirimasim-formal-native
   src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/moment.cpp src/range.cpp src/bits.cpp src/place.cpp src/sequence.cpp src/automaton.cpp src/property.cpp src/dependencies.cpp src/reset.cpp src/cone.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
   src/induction.cpp src/k_induction.cpp src/pdr.cpp src/paths.cpp src/relations.cpp src/invariant.cpp src/report.cpp
-  src/helper.cpp src/text.cpp src/xvalues.cpp
+  src/helper.cpp src/late.cpp src/text.cpp src/xvalues.cpp
   src/budget.cpp src/signals.cpp)
 target_compile_definitions(kirimasim-formal-native PRIVATE
   KF_VERSION="${PROJECT_VERSION}" KF_SLANG_REV="${SLANG_REV}")
@@ -167,6 +167,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/several_clocks.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-gated-clocks COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gated_clocks.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-register-clocks COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/register_clocks.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-both-edges COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/both_edges.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-interfaces COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/interfaces.py"

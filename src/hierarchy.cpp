@@ -122,8 +122,10 @@ std::optional<std::size_t> Hierarchy::edgeOf(std::size_t clock, bool rising) con
 }
 
 bool Hierarchy::isClock(const Symbol &symbol) const {
-    const auto it = ticks.lower_bound({&signal(symbol)});
-    return it != ticks.end() && it->first.symbol == &signal(symbol);
+    for (auto it = ticks.lower_bound({&signal(symbol)});
+         it != ticks.end() && it->first.symbol == &signal(symbol); ++it)
+        if (!hasValue(it->second)) return true;
+    return false;
 }
 
 bool Hierarchy::drivesClocks(const Expression &left) const {
@@ -138,6 +140,37 @@ std::size_t Hierarchy::inputOf(std::size_t clock) const {
     for (auto it = gates.find(clock); it != gates.end(); it = gates.find(clock))
         clock = it->second.source;
     return clock;
+}
+
+std::size_t Hierarchy::baseOf(std::size_t clock) const {
+    for (auto it = gates.find(clock); it != gates.end() && !it->second.state;
+         it = gates.find(clock))
+        clock = it->second.source;
+    return clock;
+}
+
+int Hierarchy::stepsOf(std::size_t clock) const {
+    int result = 0;
+    for (auto it = gates.find(clock); it != gates.end(); it = gates.find(it->second.source))
+        result += it->second.state.has_value();
+    return result;
+}
+
+bool Hierarchy::comesFrom(std::size_t clock, std::size_t source) const {
+    for (auto it = gates.find(clock); clock != source && it != gates.end();
+         it = gates.find(clock))
+        clock = it->second.source;
+    return clock == source;
+}
+
+bool Hierarchy::hasStates() const {
+    return std::ranges::any_of(gates, [](const auto &one) { return one.second.state.has_value(); });
+}
+
+bool Hierarchy::hasValue(std::size_t clock) const {
+    const auto it = gates.find(clock);
+    return it != gates.end() && (it->second.state || (it->second.enables.empty() &&
+                                                      hasValue(it->second.source)));
 }
 
 // The bits that all have to have a certain value so that one bit of an expression has it.
@@ -232,8 +265,15 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     };
     const Symbol &top;
     std::vector<Control> controls = {};
-    // The events of the process with several events around the present place.
-    std::optional<std::size_t> process = std::nullopt;
+    // The events of the process with several events around the present place, and those of any
+    // process.
+    std::optional<std::size_t> process = std::nullopt, running = std::nullopt;
+    // The processes that assign some bits of a register.
+    struct Writer {
+        std::uint64_t first, width;
+        std::size_t control;
+    };
+    std::map<const Symbol *, std::vector<Writer>> writers = {};
     std::map<const Symbol *, std::vector<Source>> sources = {};
     std::map<const InstanceBodySymbol *, string> ports = {};
     mutable std::map<Bit, Bit> origins = {};
@@ -337,10 +377,28 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     void handle(const TimedStatement &statement) {
         const auto next = controls.size();
         statement.timing.visit(*this);
-        if (statement.timing.kind == TimingControlKind::EventList && controls.size() > next)
-            process = next;
+        if (controls.size() > next) running = next;
+        if (statement.timing.kind == TimingControlKind::EventList) process = running;
         statement.stmt.visit(*this);
         process.reset();
+        running.reset();
+    }
+    void handle(const AssignmentExpression &assignment) {
+        if (running && assignment.isNonBlocking()) write(assignment.left());
+        visitDefault(assignment);
+    }
+    void write(const Expression &left) {
+        if (auto parts = left.as_if<ConcatenationExpression>()) {
+            for (auto part : parts->operands())
+                write(*part);
+            return;
+        }
+        const auto root = rootOf(left);
+        if (!root || !ValueSymbol::isKind(root->kind)) return;
+        if (const auto bit = bitOf(left, 0, top))
+            writers[root].push_back({bit->place, frontend::widthOf(*left.type), *running});
+        else
+            writers[root].push_back({0, widthOf(*root), *running});
     }
     void handle(const NamedValueExpression &value) { reads(value.symbol); }
     void handle(const HierarchicalValueExpression &value) { reads(value.symbol); }
@@ -362,6 +420,21 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
                 drive(assign->left(), nullptr, &inside);
         }
         child.body.visit(*this);
+    }
+
+    // The process that makes a bit of a register, or nothing if it is no such bit.
+    std::optional<std::size_t> writerOf(const Bit &bit) const {
+        const auto found = writers.find(bit.symbol);
+        if (found == writers.end() || driversOf(bit) || !bit.symbol->as_if<VariableSymbol>() ||
+            !bit.symbol->as<VariableSymbol>().getType().isIntegral())
+            return std::nullopt;
+        std::set<std::size_t> result;
+        for (const auto &[first, width, control] : found->second)
+            if (bit.place - first < width) result.insert(control);
+        if (result.empty()) return std::nullopt;
+        require(result.size() == 1, "expected one process that assigns the clock " +
+                                        string(bit.symbol->name));
+        return *result.begin();
     }
 
     std::ptrdiff_t driversOf(const Bit &bit) const {
@@ -502,11 +575,15 @@ struct ClockTree {
         bool rising, sourceRises;
         std::vector<Term> enables;
         const Expression *logic;
+        // Whether a register makes it instead of logic.
+        bool isState = false;
     };
     const Events &events;
     const std::set<const Symbol *> &inputs;
     std::vector<Input> found = {};
     std::vector<Gated> gated = {};
+    // The registers between the present clock and the one that a process names.
+    std::set<Bit> open = {};
 
     std::optional<Bit> bitOf(const Term &term) const {
         return frontend::bitOf(*term.expr, term.place, events.top);
@@ -517,7 +594,7 @@ struct ClockTree {
         const auto from = bitOf(term);
         if (!from) return false;
         const auto &bit = events.outermost(*from);
-        if (inputs.contains(bit.symbol)) return true;
+        if (inputs.contains(bit.symbol) || events.writerOf(bit)) return true;
         return seen.insert(bit).second &&
                std::ranges::any_of(events.termsOf(bit, term.value),
                                    [&](const Term &next) { return follows(next, seen); });
@@ -540,6 +617,7 @@ struct ClockTree {
                 return one.bit == bit && one.rising == rising;
             }))
             return;
+        if (const auto writer = events.writerOf(bit)) return addState(bit, rising, *writer);
         auto isClock = [&](const Term &term) {
             std::set<Bit> seen{bit};
             return follows(term, seen);
@@ -561,6 +639,21 @@ struct ClockTree {
         add(source, clocks[0].value);
         gated.push_back({bit, events.outermost(source), rising, clocks[0].value,
                          std::move(enables), logic});
+    }
+
+    // A register that is a clock changes at the edges of the process that assigns it.
+    void addState(const Bit &bit, bool rising, std::size_t writer) {
+        const auto &control = events.controls[writer];
+        const auto name = nameOf(bit, events);
+        const auto source = events.clockOf(control);
+        require(source.has_value(), "expected a clock and one asynchronous reset");
+        require(open.insert(bit).second, "a clock cannot depend on itself: " + name);
+        const auto event = std::ranges::find_if(control.events, [&](const auto &one) {
+            return events.outermost(one.signal) == *source;
+        });
+        add(*source, event->rising);
+        open.erase(bit);
+        gated.push_back({bit, *source, rising, event->rising, {}, nullptr, true});
     }
 };
 } // namespace
@@ -644,11 +737,22 @@ void Hierarchy::findClock(const Scope &top) {
                 add(bit, clock);
             }
     }
-    for (auto &[bit, source, rising, sourceRises, enables, logic] : tree.gated) {
+    for (auto &[bit, source, rising, sourceRises, enables, logic, isState] : tree.gated) {
         const auto from = edgeOf(ticks.at(source), sourceRises).value();
-        gates.emplace(clocks.size(), Gate{from, std::move(enables), logic});
+        if (!isState && gates.contains(from)) gates.at(from).passes = true;
+        gates.emplace(clocks.size(), Gate{from, std::move(enables), logic,
+                                          isState ? std::optional(bit) : std::nullopt});
         add(bit, {"", rising});
     }
+    for (const auto &control : events.controls)
+        for (const auto &event : control.events) {
+            const auto &bit = events.outermost(event.signal);
+            const auto clock = ticks.find(bit);
+            if (clock == ticks.end() || bit == event.signal) continue;
+            if (const auto edge = edgeOf(clock->second, event.rising);
+                edge && gates.contains(*edge))
+                gates.at(*edge).passes = true;
+        }
     events.forward(ticks);
     // A gated clock has the shortest of its names, such as that of the wire behind an output.
     for (const auto &[bit, clock] : ticks) {
@@ -662,7 +766,8 @@ void Hierarchy::findClock(const Scope &top) {
         if (clocks[clock].other) clocks[*clocks[clock].other].name = best;
     }
     for (const auto &[bit, clock] : ticks)
-        if (Events::widthOf(*bit.symbol) == 1) aliases.emplace(bit.symbol, clocks[clock].name);
+        if (Events::widthOf(*bit.symbol) == 1 && !hasValue(clock))
+            aliases.emplace(bit.symbol, clocks[clock].name);
 }
 
 void Hierarchy::checkPort(const PortSymbol &p) {
@@ -714,13 +819,14 @@ void Hierarchy::connect(const InstanceSymbol &child) {
             if (!isClock(*p->internalSymbol)) childInputs.emplace(p->internalSymbol, e);
             continue;
         }
-        // Keep one state value, with the parent's visible name, if both sides agree.
+        // Keep one state value, with the parent's visible name, if both sides agree. A process
+        // at a clock from a register can see one of them change before the other.
         auto a = e->as_if<AssignmentExpression>();
         require(a, "expected a signal for the output " + string(p->name));
         // The clock tree has checked what drives such a signal, and nothing reads its other bits.
         if (drivesClocks(a->left())) continue;
         auto dest = a->left().as_if<NamedValueExpression>();
-        if (!dest || isClock(*p->internalSymbol) ||
+        if (!dest || isClock(*p->internalSymbol) || hasStates() ||
             (dest->symbol.kind != SymbolKind::Net && dest->symbol.kind != SymbolKind::Variable) ||
             !sameBits(*dest->type, p->getType())) {
             connections.emplace_back(p->internalSymbol, a);
