@@ -128,7 +128,8 @@ Candidate candidate(Model &model, std::string_view label,
         throw std::invalid_argument("induction does not support asynchronous reset");
     if (!model.outsideReads.empty())
         throw std::invalid_argument(
-            "induction requires addresses inside each memory and no X literal");
+            "induction requires addresses inside each memory and no X literal, and a single "
+            "process for each bit");
     if (!target->others.empty() || target->open || target->duration() > 1 ||
         target->lhs.size() > 1 || target->rhs.size() != 1 ||
         (target->duration() && target->lhs.empty()))

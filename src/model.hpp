@@ -134,6 +134,8 @@ struct Update {
     std::optional<BitIndex> index = std::nullopt;
     // The position of its clock in Model::clocks.
     std::size_t clock = 0;
+    // Tells the assignments of different processes apart.
+    std::size_t process = 0;
 };
 
 // Reads and writes with the index in each dimension of a memory. The model also has the
@@ -184,11 +186,14 @@ struct AsyncReset {
     bool startsActive = false;
 };
 
-// A read whose index can select no word of a memory or no bit of a signal. Simulation then
-// returns X.
+// A value that the design leaves open. Most often an index selects no word of a memory or no
+// bit of a signal, so that simulation returns X.
 struct OutsideRead {
     // The memory or the vector, or else the place of a literal with X bits in the source.
     std::string memory, literal;
+    // Or the places of two processes that assign the same bits. The value tells which of them
+    // runs last at an edge, 0 or 1.
+    std::vector<std::string> processes;
     ExprId value, condition;
     // With $past in the address there is nothing to read at earlier samples.
     int firstSample;

@@ -66,6 +66,11 @@ string Hierarchy::path(const Symbol &symbol) const {
     return path->second + ident(symbol.name);
 }
 
+string Hierarchy::scopeOf(const Symbol &symbol) const {
+    const auto &path = paths.at(symbol.getParentScope());
+    return path.empty() ? path : path.substr(0, path.size() - 1);
+}
+
 string Hierarchy::label(const Symbol &symbol) const {
     auto id = ident(symbol.name);
     auto scope = symbol.getParentScope();

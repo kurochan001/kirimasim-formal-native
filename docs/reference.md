@@ -175,7 +175,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | `name`, `width`, `signed` | A name that the design does not use, made from the label, and the type |
 | `label` | The assumption or assertion that needs the register |
 | `clock` | With several clocks or a gated one, the clock at whose edges the register changes. If both edges of `clk` are in use, it is `posedge clk` or `negedge clk` |
-| `next` | The value after each edge of this clock as a SystemVerilog expression. It is missing if the expression would be very long, reads an X literal or outside a declared range, or needs the new value of a register |
+| `next` | The value after each edge of this clock as a SystemVerilog expression. It is missing if the expression would be very long, reads an X literal or outside a declared range, depends on the order of two processes, or needs the new value of a register |
 | `reset` | A condition that clears the register at once, also between two edges |
 
 ## Shared entries
@@ -191,7 +191,8 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | `reset_pulses[].input`, `.before_sample` | An asynchronous reset, or an input of the `disable iff` of an assumption over several samples, that changed for a moment between samples, and the sample after it |
 | `reset_pulses[].moment` | Only if a reset of the design needs several signals at once. The number of the moment, from 0 in each gap. The moments follow each other. In each of them the inputs without an entry have the values of the sample after it, also in a moment without any entry |
 | `unknown_reads[].memory`, `.sample` | A read outside the declared range of a memory or a vector that the evidence needs. `memory` holds the name of either |
-| `unknown_reads[].literal`, `.sample` | A literal or a constant with X bits whose value the evidence needs. `literal` holds the file, line and column at which the design reads it, as in `arbiter.sv:12:20`. An entry has either `memory` or `literal` |
+| `unknown_reads[].literal`, `.sample` | A literal or a constant with X bits whose value the evidence needs. `literal` holds the file, line and column at which the design reads it, as in `arbiter.sv:12:20` |
+| `unknown_reads[].last_writer`, `.sample` | Two processes assign the same bits after this sample, and the evidence needs this one to run last. The file, line and column of the process, followed by ` in port[0]` if several instances or passes of a loop have the same place. An entry has only one of `memory`, `literal` and `last_writer` |
 
 ### Reasons
 

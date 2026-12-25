@@ -487,6 +487,16 @@ The [new test](../tests/delays.py) adds random delays to designs of the other te
 
 In the survey of public designs 984 of 1,054 modules are accepted instead of 983, and none is lost.
 
+**Two processes for one register, 2026-12-25.** The usual model of a dual-port RAM has one process for each port, and both assign the memory. The checker reported `multiple drivers`. Now two processes with `always` may assign the same bits, as [FAQ Q40](faq.md#q40-how-does-the-checker-treat-two-processes-that-assign-the-same-register-or-memory) explains.
+
+- If both assign the same bit at one edge, the last one wins, and the standard leaves the order open. The model has the assignments of the first process twice, before and after those of the second one. The copies apply only if a value says so that is open at each sample. If the evidence needs a certain order, the report names the process that has to run last.
+- This covers every order of two processes. Three processes for one register are rejected, and so are pairs that form a circle. An asynchronous reset or a delay of such a register is rejected as well.
+- The search that follows the accesses of a memory works here too. For a dual-port RAM with 1,024 words of 32 bits it finds both orders and shows that no third value can appear.
+
+In the reference of the [new test](../tests/writers.py) one process holds all assignments, and an input tells which part comes last. In 600 random designs (seeds 11 to 13) all verdicts and samples were the same, also with two clocks. The simulator confirmed 806 witnesses when it ran the reference with the reported orders. The tests detected all 21 kinds of deliberate errors.
+
+In the survey of public designs 987 of 1,054 modules are accepted instead of 984, among them all three dual-port RAMs that were rejected before. None is lost.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

@@ -423,6 +423,14 @@ struct Reader {
     // definition, so that y[1] can depend on y[0].
     std::map<string, frontend::Bits> parts;
     std::map<string, std::vector<const Statement *>> driver;
+    // The clocked processes with their places, and the registers of which several assign some
+    // bit. A word of a memory counts as a register.
+    struct Process {
+        const Statement *body;
+        const Symbol *symbol;
+    };
+    std::vector<Process> processes;
+    std::set<string> shared;
     std::set<string> procedural;
     // Right operands of && and || that a constant left operand decides, or not.
     SyntaxNodes skipped, evaluated;
@@ -619,6 +627,7 @@ struct Reader {
                 const auto any = model.add(part, Unknown{model.outsideReads.size()});
                 model.outsideReads.push_back({.memory = {},
                                               .literal = position(e.sourceRange.start()),
+                                              .processes = {},
                                               .value = any,
                                               .condition = model.add({1, false}, true),
                                               .firstSample = 0});
@@ -1048,7 +1057,7 @@ struct Reader {
         if (unknown) {
             const auto outside = model.add({1, false}, Unary{Unary::Not, part.wholly(model)});
             model.outsideReads.push_back(
-                {sourceName(root), {}, *unknown, outside, model.history(part.index.selector)});
+                {sourceName(root), {}, {}, *unknown, outside, model.history(part.index.selector)});
         }
         return *value;
     }
@@ -3094,10 +3103,15 @@ struct Reader {
         auto &drivers = driver.at(key);
         for (unsigned i = offset; i < offset + width; ++i) {
             auto &owner = drivers.at(i);
-            require(!owner || owner == frame.process, "multiple drivers for " + key);
+            if (owner && owner != frame.process) {
+                // Only "always" allows a second process.
+                require(!exclusive.contains(owner) && !exclusive.contains(frame.process),
+                        "multiple drivers for " + key);
+                shared.insert(key);
+            }
             owner = frame.process;
         }
-        model.updates.push_back({key, guard, rhs, offset, index, blockClock});
+        model.updates.push_back({key, guard, rhs, offset, index, blockClock, processes.size()});
     }
 
     // Write one part of a register. Each index gets the bits that it selects, whole selections
@@ -3325,6 +3339,89 @@ struct Reader {
         execute(body);
         frame = {};
         resetBlock = false;
+    }
+
+    // The memory of a word, or the register itself.
+    static string storeOf(const string &key) {
+        const auto name = key.rfind('.');
+        return key.substr(0, key.find('[', name == string::npos ? 0 : name));
+    }
+
+    // Simulation runs the processes of one edge in any order, so either of two can have the last
+    // word. Repeat the assignments of the first one if a value says so that is open at every
+    // sample. With more processes some orders would be missing.
+    void interleave() {
+        std::map<string, std::set<std::size_t>> writers;
+        for (const auto &update : model.updates)
+            writers[storeOf(update.state)].insert(update.process);
+        std::map<std::pair<std::size_t, std::size_t>, std::set<string>> pairs;
+        for (const auto &key : shared) {
+            Place place(declared.at(key));
+            const auto &both = writers.at(storeOf(key));
+            require(both.size() == 2, "more than two processes assign " + key);
+            require(!delayed.contains(key), "two processes with delays assign " + key);
+            require(std::ranges::none_of(model.resets,
+                                         [&](const AsyncReset &reset) {
+                                             return std::ranges::contains(reset.updates, key,
+                                                                          &Update::state);
+                                         }),
+                    "two processes with an asynchronous reset assign " + key);
+            pairs[{*both.begin(), *both.rbegin()}].insert(storeOf(key));
+        }
+        // Without a circle of pairs every combination of their orders is possible.
+        std::vector<std::size_t> group;
+        for (std::size_t i = 0; i < processes.size(); ++i)
+            group.push_back(i);
+        for (const auto &[pair, names] : pairs) {
+            const auto [first, second] = pair;
+            const auto from = group[first], to = group[second];
+            Place place(processes[second].symbol->location);
+            require(from != to, "more than two processes assign " + *names.begin() +
+                                    " and other registers in a circle");
+            std::ranges::replace(group, from, to);
+            const auto last = model.add({1, false}, Unknown{model.outsideReads.size()});
+            model.outsideReads.push_back({.memory = {},
+                                          .literal = {},
+                                          .processes = {nameOf(processes[second]),
+                                                        nameOf(processes[first])},
+                                          .value = last,
+                                          .condition = model.add({1, false}, true),
+                                          .firstSample = 0});
+            auto again = [&](Update update) {
+                update.guard = both(update.guard, last);
+                return update;
+            };
+            const auto count = model.updates.size();
+            for (std::size_t i = 0; i < count; ++i)
+                if (const auto &update = model.updates[i];
+                    update.process == first && names.contains(storeOf(update.state))) {
+                    if (auto it = followed.find(storeOf(update.state)); it != followed.end())
+                        ++it->second;
+                    model.updates.push_back(again(update));
+                }
+            for (const auto &name : names)
+                if (auto it = model.memories.find(name); it != model.memories.end()) {
+                    auto &writes = it->second.writes;
+                    const auto size = writes.size();
+                    for (std::size_t i = 0; i < size; ++i)
+                        if (writes[i].update.process == first) {
+                            auto write = writes[i];
+                            write.update = again(std::move(write.update));
+                            writes.push_back(std::move(write));
+                        }
+                }
+        }
+    }
+
+    // Processes of a loop or of several instances have the same place.
+    string nameOf(const Process &process) const {
+        const auto place = position(process.symbol->location);
+        if (std::ranges::count_if(processes, [&](const Process &other) {
+                return position(other.symbol->location) == place;
+            }) == 1)
+            return place;
+        const auto scope = hierarchy.scopeOf(*process.symbol);
+        return scope.empty() ? place : place + " in " + scope;
     }
 
     // The reset branch runs at the reset edge as well as at each clock edge.
@@ -3979,7 +4076,7 @@ struct Reader {
         };
         std::vector<Combinational> comb;
         std::vector<const ProceduralBlockSymbol *> closed;
-        std::vector<std::pair<const Statement *, Edges>> blocks;
+        std::vector<std::pair<Process, Edges>> clocked;
         std::vector<Continuous> assigns;
         std::map<string, const Expression *> nets;
         std::vector<const BlockStatement *> properties;
@@ -4112,7 +4209,7 @@ struct Reader {
                 require(p->procedureKind == ProceduralBlockKind::AlwaysFF ||
                             p->procedureKind == ProceduralBlockKind::Always,
                         "expected always_ff or always");
-                blocks.emplace_back(&st->stmt, edgesOf(st->timing));
+                clocked.emplace_back(Process{&st->stmt, p}, edgesOf(st->timing));
                 if (p->procedureKind == ProceduralBlockKind::AlwaysFF)
                     exclusive.insert(&st->stmt);
             } else if (auto labelled = b.as_if<BlockStatement>()) {
@@ -4178,8 +4275,11 @@ struct Reader {
         enableGates();
 
         auto enabled = model.add({1, false}, true);
-        for (const auto &[block, edges] : blocks)
-            lowerClocked(*block, edges, enabled);
+        for (const auto &[process, edges] : clocked) {
+            lowerClocked(*process.body, edges, enabled);
+            processes.push_back(process);
+        }
+        interleave();
         registerResets();
         for (auto [guard, location] : sampledGuards) {
             Place place(location);

@@ -91,6 +91,7 @@
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
 | `always_ff @(posedge clk)`、`always @(posedge clk)` | 可 | 1 つのプロセスが使うのは、1 つのクロックの片方のエッジ |
+| 同じレジスタかメモリーに代入する 2 つのプロセス | 可 | [どちらの順序も調べる](faq.ja.md#q40-2-つのプロセスが同じレジスタやメモリーに代入するとどう扱われますか)。両方を `always` で書き、非同期リセットと遅延は使わない。3 つは不可 |
 | `@(negedge clk)`、`clk_i` のような別の名前のクロック | 可 | クロックはトップの入力。検査器がそこから見つけるので、オプションは要らない |
 | 1 つの設計での `@(posedge clk)` と `@(negedge clk)` | 可 | [エッジはすべてサンプルになる](faq.ja.md#q38-1-つのクロックの両方のエッジを使う設計はどう扱われますか)ので、1 周期は 2 サンプル |
 | `assign gclk = clk;`、クロックをそのまま通すだけの子 | 可 | その配線も同じクロックとして扱う |
@@ -301,6 +302,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 信号 `b` を読むタスクを `always_comb` で呼ぶ | `a task in combinational logic may read only …: b` | `task` を `function void` にするか、`b` を引数で渡す |
 | `always_ff` の `t(q);` で、レジスタ `q` に出力を受け取る | `in a clocked process a task can only return variables …` | タスクの中で `q <= v;` とするか、`logic v; t(v); q <= v;` と書く |
 | `while (…)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
+| 2 つの `always_ff` による `mem` への代入 | `multiple drivers for mem[0]` | 両方を `always` にするか、1 つのブロックにまとめる |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |

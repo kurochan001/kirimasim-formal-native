@@ -39,7 +39,9 @@ cases = [
     ("logic [1:0] wide; p: assert property (@(posedge clk) wide == 2'd0);", 2, None),
     ("logic q; always_latch if (x) q <= y;" + prop, 2, None),
     ("p: assert property (@(posedge clk) $past(x));", 2, None),
-    ("logic q; always @(posedge clk) q <= y; always @(posedge clk) q <= x;" + prop, 2, None),
+    ("logic q; always_ff @(posedge clk) q <= y; always_ff @(posedge clk) q <= x;" + prop, 2, None),
+    # Either process can run last.
+    ("logic q; always @(posedge clk) q <= y; always @(posedge clk) q <= x;" + prop, 1, "FAILED"),
     ("p: assert property (@(posedge clk) !x |-> x);", 1, "FAILED"),
     ("p: assert property (@(posedge clk) x == x) $display(\"action\");", 2, None),
     ("a: assume property (@(posedge clk) x);", 2, None),
