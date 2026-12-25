@@ -70,6 +70,17 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
 } // namespace
 
 std::vector<bool> Model::needed() const {
+    return needed(properties, true);
+}
+
+std::string Model::onlyNeededBy(ExprId id) const {
+    if (needed({}, true).at(id)) return {};
+    for (const auto &p : properties)
+        if (needed({&p, 1}, false).at(id)) return p.id;
+    return {};
+}
+
+std::vector<bool> Model::needed(std::span<const Property> checks, bool design) const {
     std::vector<bool> result(expressions.size());
     std::vector<ExprId> open;
     auto need = [&](ExprId id) {
@@ -83,21 +94,23 @@ std::vector<bool> Model::needed() const {
         for (const auto &index : update.word)
             if (auto id = std::get_if<ExprId>(&index)) need(*id);
     };
-    std::ranges::for_each(updates, written);
-    std::set<std::string> signals;
-    for (const auto &reset : resets) {
-        std::ranges::for_each(reset.updates, written);
-        for (const auto &source : reset.sources)
-            signals.insert(source.signal);
+    if (design) {
+        std::ranges::for_each(updates, written);
+        std::set<std::string> signals;
+        for (const auto &reset : resets) {
+            std::ranges::for_each(reset.updates, written);
+            for (const auto &source : reset.sources)
+                signals.insert(source.signal);
+        }
+        for (ExprId id = 0; id < expressions.size(); ++id)
+            if (auto name = std::get_if<std::string>(&expressions[id].value))
+                if (signals.contains(*name)) need(id);
+        for (const auto &[name, id] : initial)
+            need(id);
+        for (const auto &clock : clocks)
+            if (clock.gate) need(clock.gate->enable);
     }
-    for (ExprId id = 0; id < expressions.size(); ++id)
-        if (auto name = std::get_if<std::string>(&expressions[id].value))
-            if (signals.contains(*name)) need(id);
-    for (const auto &[name, id] : initial)
-        need(id);
-    for (const auto &clock : clocks)
-        if (clock.gate) need(clock.gate->enable);
-    for (const auto &p : properties) {
+    for (const auto &p : checks) {
         if (p.disable) need(*p.disable);
         for (auto attempt : p.attempts())
             for (const auto *sequence : {&attempt->lhs, &attempt->rhs})

@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -435,6 +436,10 @@ struct Model {
     // For each expression whether a register, a clock or a property depends on it. Nothing in a
     // report shows the others, such as a wire that nothing reads.
     std::vector<bool> needed() const;
+    // The label of a property that depends on the expression if nothing but properties does.
+    std::string onlyNeededBy(ExprId id) const;
+    // The same as needed() for some of the properties, with or without the rest of the design.
+    std::vector<bool> needed(std::span<const Property> checks, bool design) const;
     // The value at sample 0 if the initial values alone determine it, up to 64 bits.
     std::optional<std::uint64_t> valueAtStart(ExprId id) const;
     // The bits of a constant, lowest first. Nothing for unusual constant expressions.
@@ -484,6 +489,8 @@ struct Model {
     std::set<std::string> levelsOfClocks;
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
+    // The labels of what the user left out. Nothing else in the model refers to it.
+    std::set<std::string> skipped;
     // Memories whose accesses are all known. A search can follow these instead of the words.
     std::map<std::string, Memory> memories;
     std::unordered_map<ExprId, MemoryRead> reads;
@@ -558,8 +565,10 @@ struct Result {
     bool allUnsat() const;
 };
 
-// A proof needs a register for each word of a memory.
-Model readDesign(const std::string &top, const std::string &source, bool proof = false);
+// Read the design without the assertions and covers that have one of these labels. A proof needs
+// a register for each word of a memory.
+Model readDesign(const std::string &top, const std::string &source,
+                 const std::vector<std::string> &skipped, bool proof = false);
 enum class SearchMode { Properties, Antecedents };
 Result search(const Model &model, int depth, const Budget &budget,
               SearchMode mode = SearchMode::Properties);

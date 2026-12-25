@@ -715,7 +715,7 @@ def rejected(exe):
     fails(one + "always_ff @(posedge b) p <= a;" + goal, "unknown signal or clock used as data: a")
     fails(one + "always @(posedge b) q <= y;" + goal, "multiple drivers for q")
     fails(one + other + "k: assert property (@(posedge a) x |=> @(posedge b) y); endmodule",
-          "expected one clock in a property (design.sv:")
+          "expected one clock in a property, in property k (design.sv:")
     fails(one + other + "sequence s; @(posedge b) y; endsequence "
           "k: cover property (@(posedge a) s); endmodule", "expected one clock in a property")
     fails(one + "always_ff @(posedge b) begin p <= y; k: assert ($past(y)); end endmodule",

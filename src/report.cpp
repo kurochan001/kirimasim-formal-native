@@ -173,13 +173,19 @@ void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
     if (witness.mayBeCanceled) out << R"(,"may_be_canceled":true)";
 }
 
+// The assumptions, and what the user left out.
 void writeAssumptions(std::ostream &out, const Model &model) {
-    bool first = true;
+    auto list = [&](std::string_view key, const auto &names) {
+        out << ",\"" << key << "\":[";
+        for (bool first = true; const auto &name : names)
+            out << (std::exchange(first, false) ? "\"" : ",\"") << name << '"';
+        out << ']';
+    };
+    std::vector<std::string> assumed;
     for (const auto &p : model.properties)
-        if (p.kind == Property::Assume && !p.id.empty()) {
-            out << (first ? "" : ",") << '"' << p.id << '"';
-            first = false;
-        }
+        if (p.kind == Property::Assume && !p.id.empty()) assumed.push_back(p.id);
+    list("assumptions", assumed);
+    if (!model.skipped.empty()) list("skipped", model.skipped);
 }
 
 // The verdict depends on this assumption, so every report has it.
@@ -345,9 +351,9 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     NewFile file(dir / "report.json");
     auto &out = file.stream();
     out << "{\"schema\":\"kirimasim-formal/1\",\"backend\":\"native\",\"top\":\"" << model.top
-        << "\",\"depth\":" << depth << ",\"assumptions\":[";
+        << "\",\"depth\":" << depth;
     writeAssumptions(out, model);
-    out << "],\"properties\":[";
+    out << ",\"properties\":[";
     bool first = true;
     for (std::size_t i = 0; i < model.properties.size(); ++i) {
         const auto &p = model.properties[i];
@@ -495,9 +501,9 @@ int reportInduction(const Model &model, const Candidate &candidate, const Checke
     out << R"({"schema":"kirimasim-formal/induction/1","backend":"native","top":")" << model.top
         << R"(","target":{"id":")" << candidate.target.id << R"(","kind":")"
         << (candidate.target.kind == Property::Assert ? "assert" : "cover") << R"("},"invariant":")"
-        << candidate.expression << R"(","assumptions":[)";
+        << candidate.expression << '"';
     writeAssumptions(out, model);
-    out << R"(],"checks":{)";
+    out << R"(,"checks":{)";
     bool sat = false, pending = false;
     auto write = [&](std::string_view name, const Obligation &check) {
         sat |= !check.trace.empty();
@@ -556,9 +562,7 @@ int reportKInduction(const Model &model, const KPlan &plan, int k, const KInduct
     out << R"(,"k":)" << k << R"(,"first_sample":)" << plan.firstSample
         << R"(,"simple_path":true)";
     if (plan.history) out << R"(,"step_history_samples":)" << plan.history;
-    out << R"(,"assumptions":[)";
     writeAssumptions(out, model);
-    out << ']';
     writeHelpers(out, plan);
     auto writeChecks = [&](std::size_t i) {
         out << R"("checks":{)";
@@ -618,9 +622,8 @@ int reportInvariant(const Model &model, const KPlan &plan, const FoundInvariant 
         out << '}';
     };
     out << R"({"schema":"kirimasim-formal/invariant/1","backend":"native","top":")" << model.top
-        << R"(","assumptions":[)";
+        << '"';
     writeAssumptions(out, model);
-    out << ']';
     writeHelpers(out, plan);
     out << R"(,"depth":)" << result.depth << R"(,"targets":[)";
     for (std::size_t i = 0; i < plan.targets.size(); ++i) {

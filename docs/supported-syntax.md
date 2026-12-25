@@ -4,7 +4,7 @@
 
 [Modules and types](#modules-and-types) · [Expressions](#expressions) · [Combinational logic](#combinational-logic) · [Clocked logic](#clocked-logic) · [Functions and tasks](#functions-and-tasks) · [Asynchronous reset](#asynchronous-reset) · [Memories](#memories) · [Hierarchy](#hierarchy) · [Assertions](#assertions) · [Limits of each check](#limits-of-each-check) · [Rewriting what is rejected](#rewriting-what-is-rejected)
 
-When the checker finds something that it does not support, it stops with exit code 2 before solving and creates no output directory. It never ignores such a construct and goes on.
+When the checker finds something that it does not support, it stops with exit code 2 before solving and creates no output directory. It never ignores such a construct and goes on. If only one assertion or cover is in the way, you can leave it out yourself with [`--skip`](reference.md#options).
 
 Each "yes" and "no" below was confirmed with a small design, most recently on 2026-12-24. If you are in a hurry, look for your message in the [table of rewrites](#rewriting-what-is-rejected).
 
@@ -297,6 +297,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 
 - A problem with a whole signal, such as a missing driver or a combinational cycle, names its declaration. With two drivers it names the second one.
 - Text from a macro counts as the place that uses the macro. In a module with several instances the place is in the module and does not say which instance is meant.
+- If a property is the problem, its full label stands before the place, as in `…, in property u_fifo.p_live (fifo.sv:24:17)`. `needed by property` means that the problem is in a signal that only properties need. If the property is an assertion or a cover, [`--skip u_fifo.p_live`](reference.md#options) leaves it out. If the message names no property, the problem is usually outside the properties.
 - `no assertions or cover goals` names the module. A wrong label, depth or `--invariant` has no place in the source.
 - For `slang rejected source`, read the diagnostics from slang printed just before it.
 

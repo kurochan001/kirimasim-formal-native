@@ -363,11 +363,118 @@ const ForLoopStatement *declaredLoop(const StatementList &list) {
     return loop;
 }
 
+// The statements y++, ++y, y-- and --y.
+const UnaryExpression *increment(const Expression &e) {
+    auto u = e.as_if<UnaryExpression>();
+    if (!u || (u->op != UnaryOperator::Preincrement && u->op != UnaryOperator::Postincrement &&
+               u->op != UnaryOperator::Predecrement && u->op != UnaryOperator::Postdecrement))
+        return nullptr;
+    return u;
+}
+
+// Looks for anything in an assertion that changes the design or where a process goes on. A sequence
+// can have variables of its own, and so can the functions that it calls.
+struct Changes : ASTVisitor<Changes, VisitFlags::AllGood> {
+    bool found = false;
+    std::set<const Symbol *> called = {};
+    // Whether the statement is one of a function and not of the action.
+    bool inside = false;
+
+    bool isOwn(const Symbol &symbol) const {
+        if (symbol.kind == SymbolKind::LocalAssertionVar) return true;
+        for (auto scope = symbol.getParentScope(); scope; scope = scope->asSymbol().getParentScope())
+            if (called.contains(&scope->asSymbol())) return true;
+        return false;
+    }
+
+    void write(const Expression &left) {
+        if (auto value = left.as_if<ValueExpressionBase>()) {
+            found = found || !isOwn(value->symbol);
+        } else if (auto element = left.as_if<ElementSelectExpression>()) {
+            write(element->value());
+        } else if (auto part = left.as_if<RangeSelectExpression>()) {
+            write(part->value());
+        } else if (auto member = left.as_if<MemberAccessExpression>()) {
+            write(member->value());
+        } else if (auto all = left.as_if<ConcatenationExpression>()) {
+            for (auto operand : all->operands())
+                write(*operand);
+        } else {
+            found = true;
+        }
+    }
+
+    void handle(const AssignmentExpression &e) {
+        write(e.left());
+        visitDefault(e);
+    }
+
+    void handle(const UnaryExpression &e) {
+        if (auto step = increment(e)) write(step->operand());
+        visitDefault(e);
+    }
+
+    void handle(const CallExpression &e) {
+        // Tasks such as $readmemh and methods such as reverse write to their arguments. Other
+        // functions of the system with outputs assign them.
+        static const std::set<std::string_view> tasks{
+            "$display", "$write", "$strobe", "$monitor", "$error",
+            "$warning", "$info",  "$fatal",  "$finish",  "$stop"};
+        if (auto subroutine = std::get_if<const SubroutineSymbol *>(&e.subroutine)) {
+            if (called.insert(*subroutine).second) {
+                const bool outer = std::exchange(inside, true);
+                (*subroutine)->getBody().visit(*this);
+                inside = outer;
+            }
+        } else if (const auto name = e.getSubroutineName();
+                   e.type->isVoid() && !tasks.contains(name)) {
+            found = true;
+        }
+        visitDefault(e);
+    }
+
+    template <typename T>
+        requires std::derived_from<T, Statement>
+    void handle(const T &s) {
+        switch (s.kind) {
+            case StatementKind::Empty:
+            case StatementKind::List:
+            case StatementKind::Block:
+            case StatementKind::ExpressionStatement:
+            case StatementKind::VariableDeclaration:
+            case StatementKind::Conditional:
+            case StatementKind::Case:
+            case StatementKind::ImmediateAssertion:
+            case StatementKind::ConcurrentAssertion:
+                break;
+            // A function takes no time, so these stay in it.
+            case StatementKind::Return:
+            case StatementKind::Break:
+            case StatementKind::Continue:
+            case StatementKind::ForLoop:
+            case StatementKind::RepeatLoop:
+            case StatementKind::ForeachLoop:
+            case StatementKind::WhileLoop:
+            case StatementKind::DoWhileLoop:
+            case StatementKind::ForeverLoop:
+                found = found || !inside;
+                break;
+            default:
+                found = true;
+        }
+        visitDefault(s);
+    }
+};
+
 struct Reader {
     Model model;
     frontend::Hierarchy hierarchy;
     const Scope *top = nullptr;
     std::set<string> labels;
+    // The labels that --skip names.
+    std::set<string> unwanted;
+    // The label of the property that is being read. It stays after a rejection, for the message.
+    string current;
     // Turns a location into text for messages.
     std::function<string(slang::SourceLocation)> position;
     // The declaration of each signal and memory word, for problems found after reading.
@@ -437,6 +544,7 @@ struct Reader {
         slang::SourceRange range;
         const char *name;
         std::optional<ExprId> result;
+        string property;
     };
     std::vector<NeedsValue> fromStart;
     // Only once all registers are known.
@@ -476,7 +584,7 @@ struct Reader {
     std::set<string> undriven;
     unsigned iterations = 0;
     // $past reads no sample before 0 if these guards are false there.
-    std::vector<std::pair<ExprId, slang::SourceLocation>> sampledGuards;
+    std::vector<std::tuple<ExprId, slang::SourceLocation, string>> sampledGuards;
     unsigned sampledCalls = 0;
     // The value of what slang leaves empty at the output of a child or of a task.
     std::optional<ExprId> given;
@@ -1504,7 +1612,7 @@ struct Reader {
     // Without an X they are the same as "==" and 0. The registers are known only at the end, and
     // so is whether anything depends on the result.
     void withoutX(ExprId id, const Expression &e, const char *name, std::optional<ExprId> result) {
-        fromStart.push_back({id, e.sourceRange, name, result});
+        fromStart.push_back({id, e.sourceRange, name, result, current});
     }
 
     ExprId identical(const BinaryExpression &b, BitType type, int past) {
@@ -3064,15 +3172,6 @@ struct Reader {
         });
     }
 
-    // The statements y++, ++y, y-- and --y.
-    static const UnaryExpression *increment(const Expression &e) {
-        auto u = e.as_if<UnaryExpression>();
-        if (!u || (u->op != UnaryOperator::Preincrement && u->op != UnaryOperator::Postincrement &&
-                   u->op != UnaryOperator::Predecrement && u->op != UnaryOperator::Postdecrement))
-            return nullptr;
-        return u;
-    }
-
     template <typename Value> void blocking(const Expression &left, Value value) {
         const auto parts = targets(left);
         std::vector<std::pair<string, Destination>> places;
@@ -4134,11 +4233,33 @@ struct Reader {
         }
     }
 
+    // Leave out an assertion or a cover that the user has named. Its text can have anything that
+    // slang accepts as long as it only looks at the design. Its clock still counts as one of the
+    // design. In a loop the label stands for the check of every pass.
+    template <typename T> bool leavesOut(const BlockStatement &block, const T &a) {
+        if (unwanted.empty() || !block.blockSymbol) return false;
+        const auto id = hierarchy.label(*block.blockSymbol);
+        if (!unwanted.contains(id)) return false;
+        require(a.assertionKind != AssertionKind::Assume &&
+                    a.assertionKind != AssertionKind::Restrict,
+                "--skip cannot leave out an assumption: " + id);
+        Changes changes;
+        block.body.visit(changes);
+        require(!changes.found, "--skip cannot leave out what can change the design: " + id);
+        model.skipped.insert(id);
+        if (block.syntax) skipped.insert(block.syntax);
+        return true;
+    }
+
     void immediate(const BlockStatement &block, const ImmediateAssertionStatement &a) {
+        if (leavesOut(block, a)) return;
+        const bool labelled = block.blockSymbol && block.syntax && block.syntax == a.syntax;
+        const auto outer = std::exchange(
+            current, labelled ? hierarchy.label(*block.blockSymbol) : string{});
         const auto guard = frame.path.guard;
         require(!resetBranch, "assertions in an asynchronous reset branch are not supported");
         // A named begin/end block around an unlabeled statement is not a label.
-        require(block.syntax && block.syntax == a.syntax && !a.isDeferred && !a.isFinal,
+        require(labelled && !a.isDeferred && !a.isFinal,
                 "expected a labelled non-deferred immediate assertion");
         auto [kind, id] = propertyInfo(block, a.assertionKind, a.ifTrue, a.ifFalse);
         auto calls = sampledCalls;
@@ -4149,7 +4270,7 @@ struct Reader {
             require(!model.hasSeveralClocks() && !blockGated,
                     clockKind() + "only a concurrent property can use sampled functions");
             require(!resetBlock, "sampled functions in a block with an asynchronous reset");
-            sampledGuards.emplace_back(guard, block.sourceRange.start());
+            sampledGuards.emplace_back(guard, block.sourceRange.start(), current);
         }
         // The guard is false at sample 0, so begin one sample earlier and let the
         // check start at sample 1, where $past has a sample to read.
@@ -4165,6 +4286,7 @@ struct Reader {
         model.properties.back().clock = blockClock;
         for (auto id : {guard, condition})
             if (sampled && model.readsBefore(id)) model.properties.back().readsBefore = true;
+        current = outer;
     }
 
     // The conditions of one property. Terms can share an expression. It is read once, with the
@@ -4365,6 +4487,8 @@ struct Reader {
         Place place(block.sourceRange);
         auto a = block.body.as_if<ConcurrentAssertionStatement>();
         require(a, "expected a labelled assertion");
+        if (leavesOut(block, *a)) return;
+        if (block.blockSymbol) current = hierarchy.label(*block.blockSymbol);
         auto [kind, id] = propertyInfo(block, a->assertionKind, a->ifTrue, a->ifFalse);
         auto &scope = *block.blockSymbol->getParentScope();
         // A named property may have a clock and a condition of its own.
@@ -4833,11 +4957,13 @@ struct Reader {
         }
         interleave();
         registerResets();
-        for (auto [guard, location] : sampledGuards) {
+        for (const auto &[guard, location, property] : sampledGuards) {
             Place place(location);
+            current = property;
             require(model.valueAtStart(guard) == 0,
                     "sampled functions require a guard that is false at sample 0");
         }
+        current.clear();
         // Simulation leaves the final value in the variable. The model has no such value.
         for (const auto &name : loopVariables) {
             Place place(declared.at(name));
@@ -4874,17 +5000,29 @@ struct Reader {
             model.definitions.emplace(name, value);
             model.initial.erase(name);
         }
-        for (auto block : properties)
+        for (auto block : properties) {
             property(*block);
+            current.clear();
+        }
         for (auto check : late)
             lateCheck(*check);
+        for (const auto &label : unwanted)
+            require(model.skipped.contains(label),
+                    "--skip expects the label of an assertion or a cover, not " + label);
         splitReleases();
         const auto needed = model.needed();
-        for (const auto &[value, range, name, result] : fromStart) {
+        // Tell which property to leave out if that would help.
+        auto reader = [&](ExprId id) {
+            const auto label = model.onlyNeededBy(id);
+            return label.empty() ? label : ", needed by property " + label;
+        };
+        for (const auto &[value, range, name, result, property] : fromStart) {
             if (result && !needed.at(*result)) continue;
             Place place(range);
-            const auto why = uncertain().reason(value);
-            require(!why, "the result of " + string(name) + " depends on an X: " + (why ? *why : ""));
+            if (const auto why = uncertain().reason(value))
+                throw std::invalid_argument(
+                    "the result of " + string(name) + " depends on an X: " + *why +
+                    (property.empty() ? result ? reader(*result) : "" : ", in property " + property));
         }
         for (ExprId id = 0; id < model.expressions.size(); ++id) {
             const auto &expr = model.expressions[id];
@@ -4894,7 +5032,8 @@ struct Reader {
                 if (found == declared.end()) continue;
                 Place place(found->second);
                 require(!loopVariables.contains(*name), "loop variable read outside: " + *name);
-                require(!needed[id] || !undriven.contains(*name), "undriven signal: " + *name);
+                if (needed[id] && undriven.contains(*name))
+                    throw std::invalid_argument("undriven signal: " + *name + reader(id));
             }
         }
         for (const auto &name : undriven) {
@@ -4924,8 +5063,10 @@ struct Reader {
 };
 } // namespace
 
-Model readDesign(const std::string &top, const std::string &source, bool proof) {
+Model readDesign(const std::string &top, const std::string &source,
+                 const std::vector<std::string> &skipped, bool proof) {
     Reader reader;
+    reader.unwanted.insert(skipped.begin(), skipped.end());
     reader.proof = proof;
     reader.model.top = ident(top);
     auto tree = slang::syntax::SyntaxTree::fromFile(source);
@@ -4958,7 +5099,9 @@ Model readDesign(const std::string &top, const std::string &source, bool proof) 
                                   (*tree)->getSourceBufferIds().front(), source);
     };
     auto reject = [&](const std::invalid_argument &e, slang::SourceLocation location) {
-        throw std::invalid_argument(string(e.what()) + " (" + reader.position(location) + ")");
+        const auto &label = reader.current;
+        throw std::invalid_argument(e.what() + (label.empty() ? label : ", in property " + label) +
+                                    " (" + reader.position(location) + ")");
     };
     Place::rejected.reset();
     reader.sourcesOfX.emplace((*tree)->root());
