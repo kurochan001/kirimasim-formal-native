@@ -263,9 +263,9 @@ interface は、モジュールの間の信号をまとめたものです。
 | 対象 | 規則 |
 |---|---|
 | 同じサンプルで終わるプロパティ | 入力とレジスタを読む式なら自由に書ける |
-| 複数サンプルにわたる `assert` と `cover` | 入力かレジスタを 1 つだけ読む項の論理和。`always_comb` の信号は不可。レジスタは 1 回の代入で次の値になること |
+| 複数サンプルにわたる `assert` と `cover` | こちらも自由に書ける。複数の信号で決まる条件では、落ち着いた後の値だけを数え、証拠に [`may_be_canceled`](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) が付くことがある |
 | 上限のないもの | 複数サンプルにわたるときと同じ |
-| 複数サンプルにわたる `assume` | 同じ。さらに、条件が読む入力は 1 ビットに限る。探索は、[これらの入力のパルス](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか)がサンプルの間にある場合も調べる |
+| 複数サンプルにわたる `assume` | 入力かレジスタを 1 つだけ読む項の論理和。入力は 1 ビットに限る。`always_comb` の信号は不可。レジスタは 1 回の代入で次の値になること。探索は、[これらの入力のパルス](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか)がサンプルの間にある場合も調べる |
 | `default disable iff` | 条件を明示していない並行プロパティに適用する。即時アサーションには影響しない |
 | `--antecedents` | 取り消されなかった検査の前件だけを数える |
 
@@ -336,6 +336,6 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
 | `assign gclk = clk && en;` と `always_ff @(posedge gclk)` | `expected a latch that holds the enable of the gated clock gclk` | `always_latch if (!clk) held = en;` と `assign gclk = clk && held;`、または `always_ff @(posedge clk) if (en) …` |
 | `always_ff @(posedge clk) half <= !half;` と `always_ff @(posedge half)` | `expected an input of the top module as a clock: half` | `always_ff @(posedge clk) if (!half) …`、または `half` をトップの入力にする |
-| `disable iff (rst && en)` | `disable iff across samples requires …` | `rst` だけにするか、`rst \|\| flush` のような論理和にする |
+| 複数サンプルにわたる `assume` の `disable iff (rst && en)` | `disable iff across samples requires …` | `rst` だけにするか、`rst \|\| flush` のような論理和にする |
 
 位置を見ても原因が分からないときは、アサーションやインスタンスを減らしながら、同じメッセージが出る最小の形を探します。

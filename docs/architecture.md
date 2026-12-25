@@ -81,7 +81,7 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 | [dependencies.cpp](../src/dependencies.cpp) | Finds combinational loops, constants and the signals behind a reset |
 | [reset.cpp](../src/reset.cpp) | Checks a reset that needs several signals at once and turns it into products of levels |
 | [model.hpp](../src/model.hpp) | Types of the `Model`: expressions, updates, resets, properties, results |
-| [encoding.cpp](../src/encoding.cpp) | Turns the `Model` into Z3 formulas for each sample |
+| [encoding.cpp](../src/encoding.cpp), [moment.cpp](../src/moment.cpp) | Turn the `Model` into Z3 formulas for each sample, and for the moments in which signals change |
 | [cone.cpp](../src/cone.cpp) | Finds what each goal depends on and divides the goals into groups |
 | [search.cpp](../src/search.cpp) | The bounded check with a solver for each group, and its shortcut for depths of 32 or more |
 | [induction.cpp](../src/induction.cpp) | The three checks of an invariant, and the parser for `--invariant` |

@@ -175,7 +175,7 @@ First check the exit code and standard error. Common causes are the following.
 | `asynchronous reset values must be constant` | The reset branch reads a signal. Assign literals or parameters there. |
 | `disable iff cannot read a signal with a delay: q` | At an edge the condition still sees the old value of `q`, and a moment later the new one. Use a signal without a delay. The other messages about delays are explained in [Q39](#q39-how-does-the-checker-treat-delays-such-as-q--1-d). |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
-| `disable iff across samples ...` | A property spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
+| `disable iff across samples ...` | An assumption spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. An `assert` or a `cover` accepts them all. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
 | `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
 
 Look for any other `invalid or unsupported: …` in the [rewrites of the list of supported syntax](supported-syntax.md#rewriting-what-is-rejected).
@@ -265,7 +265,15 @@ SystemVerilog watches the current value of `rst`, not only its value at the edge
 
 An assumption is different. Canceling it releases the inputs, so a pulse can allow a path that no other behavior shows. If an assumption spans several samples, each input in its `disable iff` can therefore have a pulse between two samples as well. With `assume property (@(posedge clk) disable iff (rst) req |=> req);` a request may go away after a pulse of `rst`, even if `rst` is 0 at every sample. The report then lists the pulse in `reset_pulses`. Write `disable iff (1'b0)` if the assumption should hold without exception.
 
-For properties spanning several samples, `rst && en` is rejected. If `rst` falls while `en` rises, the order of the two changes decides whether both are briefly high. A condition such as `rst || flush` has no such dependence.
+A condition can need several signals, as in `rst && en`. If `rst` falls while `en` rises, the order of the two changes decides whether both are briefly high, and such a moment cancels a check as well. A condition such as `rst || flush` has no such dependence. For `assert` and `cover` over several samples, `rst && en` counts only once all signals have settled after a change. This gives the following results.
+
+| Result | What it means for other orders of the changes |
+|---|---|
+| `BOUNDED_SAFE`, `NOT_REACHED` | The same in every order, because a short moment can only cancel more checks |
+| `FAILED`, `COVERED` | The checker prefers a path on which no order can cancel the check |
+| The same with `"may_be_canceled": true` | At this sample there is no such path. A simulator can cancel the check, and then a replay does not confirm it |
+
+The same applies to a signal from `always_comb`, which can take other values while the block runs, and to a register that one edge assigns several times. An assumption over several samples cannot have such a condition, because a short moment could release the inputs.
 
 The condition may also read registers. An attempt starts after the edge at its first sample, so a register counts there with its new value. From then on every value counts, up to the one after the edge at the last sample. With `disable iff (r)` and a register `r`, the request above gives:
 

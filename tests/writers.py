@@ -337,7 +337,7 @@ def rejections(exe):
              "two processes with an asynchronous reset assign q"),
             (two + "always @(posedge clk or posedge q) if (q) r <= 0; else r <= x;",
              "two assignments at one edge could pulse the asynchronous reset from q"),
-            (two + "k: cover property (@(posedge clk) disable iff (q) x ##1 y);",
+            (two + "k: assume property (@(posedge clk) disable iff (q) x ##1 y);",
              "disable iff across samples requires"),
             ("always @(posedge clk) q <= x; always @* q = y;", "assignment to non-state signal"),
             ("always @(posedge clk) q <= x; assign q = y;", "assignment to non-state signal")):

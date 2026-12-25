@@ -463,7 +463,6 @@ struct Reader {
     };
     std::vector<Process> processes;
     std::set<string> shared;
-    std::set<string> procedural;
     // Right operands of && and || that a constant left operand decides, or not.
     SyntaxNodes skipped, evaluated;
     // The functions with X bits, and what is known about expressions with such bits.
@@ -2719,6 +2718,39 @@ struct Reader {
         block.visit(visitor);
     }
 
+    // The signals that start a block again when they change, also those that a function reads.
+    std::set<string> triggers(const Statement &block, const Drives &own) {
+        std::set<string> result;
+        std::vector<const Statement *> bodies{&block};
+        std::set<const SubroutineSymbol *> known;
+        auto calls = makeVisitor([&](auto &self, const CallExpression &c) {
+            if (auto called = std::get_if<const SubroutineSymbol *>(&c.subroutine))
+                if (known.insert(*called).second) bodies.push_back(&(*called)->getBody());
+            self.visitDefault(c);
+        });
+        while (!bodies.empty()) {
+            const auto body = bodies.back();
+            bodies.pop_back();
+            body->visit(calls);
+            eachRead(*body, [&](const Expression &e) {
+                const auto &root = rootOf(e);
+                const auto array = memoryOf(root);
+                if ((array && isMemory(*array)) || isMemory(root)) {
+                    result.emplace();
+                } else if (isSignal(e)) {
+                    const auto name = nameOf(root);
+                    const auto it = own.find(name);
+                    // What the block has assigned itself does not start it.
+                    if (it == own.end())
+                        result.insert(name);
+                    else if (std::ranges::contains(it->second, false))
+                        result.emplace();
+                }
+            });
+        }
+        return result;
+    }
+
     // Call the function for each signal of an event list.
     static void eachEvent(const TimingControl &tc, auto use) {
         if (auto list = tc.as_if<EventListControl>())
@@ -3921,7 +3953,8 @@ struct Reader {
         if (vectors.empty()) return;
         splitInputs(vectors);
         for (const auto &p : model.properties)
-            if (p.disable && p.isDelayed() && !model.hasSingleSignalTerms(*p.disable))
+            if (p.kind == Property::Assume && p.disable && p.isDelayed() &&
+                !model.mixedTerms(*p.disable).empty())
                 p.reject(needsSingleSignals);
     }
 
@@ -3939,7 +3972,7 @@ struct Reader {
                 "asynchronous reset must combine bits of inputs and registers with and, or, not "
                 "and ?:");
         require(std::ranges::none_of(model.wiresOf(signal),
-                                     [&](auto &name) { return procedural.contains(name); }),
+                                     [&](auto &name) { return model.blocks.contains(name); }),
                 "asynchronous reset cannot come from always_comb logic");
         for (const auto &name : model.wiresOf(signal))
             require(!delayed.contains(name),
@@ -4297,7 +4330,7 @@ struct Reader {
         return model.add({1, false}, Unary{Unary::ReduceOr, id});
     }
 
-    std::optional<ExprId> disableOf(const Expression &e, int duration) {
+    std::optional<ExprId> disableOf(const Expression &e, bool assumed) {
         Place place(e.sourceRange);
         auto id = expression(e);
         auto constant = std::get_if<bool>(&model.expressions.at(id).value);
@@ -4316,13 +4349,10 @@ struct Reader {
         // Inputs reach the design one at a time. With rst && x a step from
         // (0, 1) to (1, 0) may pass through (1, 1) and cancel, depending on the
         // order. An OR of single-input terms that is false before and after the
-        // step stays false in between. Registers must also not take a third value.
-        require(duration == 0 || model.hasSingleSignalTerms(id), needsSingleSignals);
-        // A block may write an intermediate value whenever any of its inputs change.
-        require(duration == 0 || std::ranges::none_of(model.wiresOf(id), [&](auto &name) {
-                    return procedural.contains(name);
-                }),
-                "disable iff across samples cannot read always_comb logic");
+        // step stays false in between. Registers must also not take a third value, and a block
+        // may write one whenever any of its inputs change. A moment that the search does not
+        // see could release an assumption. For an assertion the report tells that it is possible.
+        require(!assumed || model.mixedTerms(id).empty(), needsSingleSignals);
         return id;
     }
 
@@ -4453,7 +4483,7 @@ struct Reader {
             }
         // An explicit condition replaces the default of the enclosing scope.
         auto disable = condition ? condition : scope.getCompilation().getDefaultDisable(scope);
-        if (disable) result.disable = disableOf(*disable, duration);
+        if (disable) result.disable = disableOf(*disable, kind == Property::Assume && duration > 0);
         result.disableReadsState = result.disable && model.readsState(*result.disable);
         if (open) {
             result.open = true;
@@ -4759,7 +4789,6 @@ struct Reader {
             if (init) define(name, expression(*init));
         for (std::size_t i = 0; i < assigns.size(); ++i)
             continuous(assigns[i], driven[i].drives);
-        auto netlist = model.definitions;
         for (std::size_t i = 0; i < comb.size(); ++i) {
             const auto &own = driven[assigns.size() + i].drives;
             if (comb[i].latch)
@@ -4767,12 +4796,18 @@ struct Reader {
             else
                 lowerCombinational(*comb[i].body, comb[i].follows, own);
             if (comb[i].events) coversReads(*comb[i].events, *comb[i].body, own);
+            for (const auto &[name, bits] : own)
+                if (parts.contains(name))
+                    runs(bits, [&](unsigned offset, unsigned width) {
+                        model.blocks.emplace(partName(name, offset, width), i);
+                    });
+                else
+                    model.blocks.emplace(name, i);
+            model.triggers.push_back(triggers(*comb[i].body, own));
         }
         for (std::size_t i = 0; i < comb.size(); ++i)
             if (comb[i].events)
                 starts(*comb[i].events, *comb[i].body, driven[assigns.size() + i].drives);
-        for (auto &[name, id] : model.definitions)
-            if (!netlist.contains(name)) procedural.insert(name);
         for (auto &[name, init] : nets) {
             Place place(declared.at(name));
             if (!model.definitions.contains(name) && !parts.contains(name)) undriven.insert(name);

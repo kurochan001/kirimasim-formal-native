@@ -451,15 +451,21 @@ struct Model {
     int pulseMoments() const;
     // Where a bit comes from, through wires, selections, concatenations and conversions.
     // Nothing for a 0 that a conversion adds.
-    std::optional<BitOf> source(ExprId id, unsigned offset) const;
+    std::optional<BitOf> source(ExprId id, unsigned offset, bool throughBlocks = true) const;
     // The levels of which at least one is present exactly if a one-bit expression
     // has the given value. Nothing if no such list exists.
     std::optional<std::vector<BitLevel>> levels(ExprId id, bool value) const;
     // The same with several levels at once, one product for each way through the expression.
     std::optional<Products> products(ExprId id, bool value) const;
-    // True for an OR of terms that each follow one signal along one path. Such a
-    // term takes no value other than its old and new ones while signals settle.
-    bool hasSingleSignalTerms(ExprId id) const;
+    // A condition is an OR of terms. A term that follows one signal along one path takes no value
+    // other than its old and new ones while signals settle. These are the expressions of the
+    // terms that can.
+    std::vector<ExprId> mixedTerms(ExprId id) const;
+    // The wires that always_comb and similar blocks assign, maybe several times in one run, with
+    // the number of the block. For each block the signals that start it again. An empty name
+    // stands for others.
+    std::map<std::string, std::size_t, std::less<>> blocks;
+    std::vector<std::set<std::string>> triggers;
     // At a clock edge the bit cannot reach the level and leave it again because of
     // two assignments. Without a level, only one assignment may change the register.
     bool writtenOnce(const std::string &state, std::optional<BitLevel> level) const;
@@ -533,6 +539,8 @@ struct Witness {
     std::vector<Pulse> pulses;
     // The witness needs these values. It holds for any value of the other reads.
     std::vector<UnknownRead> unknownReads;
+    // While signals change, the condition of the disable iff could be true for a moment.
+    bool mayBeCanceled = false;
 };
 struct Finding : Witness {
     int checkedSamples = 0;

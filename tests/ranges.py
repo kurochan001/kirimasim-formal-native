@@ -393,7 +393,7 @@ def rejected(exe):
           "sequence has more than 256 alternatives")
     fails("cover property (@(posedge clk) (a ##1 b) intersect (a ##2 b))",
           "the lengths of the two sequences never fit")
-    fails("cover property (@(posedge clk) disable iff (a && b) a or (a ##1 b))",
+    fails("assume property (@(posedge clk) disable iff (a && b) a or (a ##1 b))",
           "disable iff across samples requires an OR of terms")
 
 

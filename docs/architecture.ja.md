@@ -81,7 +81,7 @@
 | [dependencies.cpp](../src/dependencies.cpp) | 組合せループ、定数、リセットの元になる信号を調べる |
 | [reset.cpp](../src/reset.cpp) | 複数の信号がそろって有効になるリセットを調べ、信号の値の積の和に変える |
 | [model.hpp](../src/model.hpp) | `Model` の型。式、代入、リセット、プロパティ、結果 |
-| [encoding.cpp](../src/encoding.cpp) | `Model` をサンプルごとの Z3 の式に変える |
+| [encoding.cpp](../src/encoding.cpp)、[moment.cpp](../src/moment.cpp) | `Model` を、サンプルごとの Z3 の式と、信号が変わる途中の式に変える |
 | [cone.cpp](../src/cone.cpp) | 目標ごとに依存する部分を調べ、目標を組に分ける |
 | [search.cpp](../src/search.cpp) | 有界検査。組ごとにソルバーを使う。深さ 32 以上の短縮も含む |
 | [induction.cpp](../src/induction.cpp) | 不変条件の 3 つの検査と、`--invariant` の式の読み取り |

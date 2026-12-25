@@ -94,7 +94,7 @@ def main():
              "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
              "declared range, or an X literal"),
             ("  logic r = 0;\n  always_ff @(posedge clk) r <= !r;\n"
-             "  p1: assert property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
+             "  p1: assume property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
              "disable iff across samples requires an OR of terms that each follow one input or "
              "one register assigned at most once per edge"),
             ("  logic q;\n  always_ff @(posedge /*^*/x[a]) q <= a;", "expected a signal"),

@@ -614,7 +614,7 @@ def rejected(exe):
           "expected a delay or repetition count up to 256")
     fails("assert property (@(posedge clk) (a ##1 b[->200]) |-> q)",
           "a sequence without an upper bound needs more than 256 states")
-    fails("assert property (@(posedge clk) disable iff (a && b) a |-> q until b)",
+    fails("assume property (@(posedge clk) disable iff (a && b) a |-> q until b)",
           "disable iff across samples requires")
 
 

@@ -680,17 +680,22 @@ def rejections(exe):
         run_case(exe, with_reset(f"logic b; {clocked} begin {body} end"), 4, 0, ())
 
     across = "disable iff across samples requires an OR of terms"
-    block = "disable iff across samples cannot read always_comb logic"
     memory = "disable iff cannot read with an index that may lie"
     design = head + """ logic a, b, e; logic [1:0] n; logic [1:0] mem [0:2];
       wire w = a && b; wire l = a; logic z; always_comb z = a;
       always_ff @(posedge clk) begin a <= d; b <= rst; n <= n + 1; if (rst) n <= 0;
         e <= 1; if (d) e <= 0; mem[two] <= n; end
     """
+    # With several signals or a block an assertion can be canceled by a moment between two values,
+    # and an assumption released.
+    for condition in ("a && b", "w", "l != a", "n == 0", "e", "a != rst", "z"):
+        rejected(exe, ["m", "4"], f"{design} e1: assume property (@(posedge clk) disable iff "
+                 f"({condition}) d |=> d);\n g: cover property (@(posedge clk) d);\nendmodule\n",
+                 across)
     for condition, body, result in (
-            ("a && b", "d |=> d", across), ("w", "d |=> d", across), ("l != a", "d |=> d", across),
-            ("n == 0", "d |=> d", across), ("e", "d |=> d", across),
-            ("a != rst", "d |=> d", across), ("z", "d |=> d", block),
+            ("a && b", "d |=> d", 1), ("w", "d |=> d", 1), ("l != a", "d |=> d", 1),
+            ("n == 0", "d |=> d", 1), ("e", "d |=> d", 0), ("a != rst", "d |=> d", 0),
+            ("z", "d |=> d", 0),
             ("mem[two] == 0", "d", memory), ("$past(a)", "d", ""),
             ("!e", "d |=> d", 0), ("n == 0 && w || z", "d", 1), ("mem[1] == 0", "d", 1),
             ("!(l || rst)", "d", 1)):
