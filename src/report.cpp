@@ -184,7 +184,19 @@ void writeDelays(std::ostream &out, const Model &model) {
     if (model.ignoresDelays) out << R"(,"delays":"ignored")";
 }
 
-void writeSignals(std::ostream &out, const Model &model, bool details = false) {
+// The words of large memories that the traces have.
+using Words = std::map<std::string, Access>;
+
+void addWords(Words &words, const Model &model, const Result &result) {
+    if (model.large.empty()) return;
+    for (const auto &finding : result.findings)
+        if (!finding.trace.empty())
+            for (const auto &[name, digits] : finding.trace.front())
+                if (auto word = model.largeWord(name)) words.emplace(name, *word);
+}
+
+void writeSignals(std::ostream &out, const Model &model, bool details = false,
+                  const Words &words = {}) {
     // Most designs use the rising edge of "clk", which needs no entry.
     auto writeClock = [&](const Clock &clock) {
         out << R"({"name":")" << clock.name << R"(","edge":")"
@@ -235,6 +247,14 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
         }
         out << '}';
     }
+    if (!model.large.empty()) {
+        out << R"(,"large_memories":{)";
+        for (std::string_view next; const auto &[name, memory] : model.large) {
+            out << std::exchange(next, ",") << '"' << name << R"(":)";
+            writeRanges(memory.ranges);
+        }
+        out << '}';
+    }
     out << R"(,"signals":{)";
     bool first = true;
     auto inputs = model.inputs;
@@ -243,7 +263,14 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
             inputs.erase(bit);
         inputs.emplace(name, split.type);
     }
-    for (const auto *group : {&std::as_const(inputs), &model.states}) {
+    auto states = model.states;
+    auto storage = details ? model.storage : std::map<std::string, std::string>();
+    for (const auto &[name, word] : words) {
+        states.emplace(name, model.large.at(word.memory).type);
+        if (auto it = storage.find(word.memory); it != storage.end())
+            storage.emplace(name, it->second + name.substr(word.memory.size()));
+    }
+    for (const auto *group : {&std::as_const(inputs), &std::as_const(states)}) {
         for (const auto &[name, type] : *group) {
             if (model.isHelper(name) || model.levelsOfClocks.contains(name)) continue;
             if (!first) out << ',';
@@ -255,7 +282,7 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
                 << R"(","width":)" << type.width << R"(,"signed":)"
                 << (type.isSigned ? "true" : "false") << R"(,"left":)" << type.left
                 << R"(,"right":)" << type.right;
-            if (auto it = model.storage.find(name); details && it != model.storage.end())
+            if (auto it = storage.find(name); it != storage.end())
                 out << R"(,"storage":")" << it->second << '"';
             out << '}';
         }
@@ -263,7 +290,8 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     out << '}';
 }
 
-void writeDetails(std::ostream &out, const Model &model, const Budget &budget) {
+void writeDetails(std::ostream &out, const Model &model, const Budget &budget,
+                  const Words &words = {}) {
     writeDelays(out, model);
     out << R"(,"budget":{"query_timeout_ms":)" << budget.queryMs << R"(,"total_timeout_s":)";
     if (budget.totalSeconds)
@@ -275,7 +303,7 @@ void writeDetails(std::ostream &out, const Model &model, const Budget &budget) {
     out << R"(},"versions":{"native":")" << KF_VERSION << R"(","slang":")"
         << versions.slangVersion() << R"(","slang_revision":")" << KF_SLANG_REV << R"(","z3":")"
         << versions.z3() << R"("})";
-    writeSignals(out, model, true);
+    writeSignals(out, model, true, words);
 }
 
 std::string_view reason(const Finding &finding, const Result &result, int depth) {
@@ -355,11 +383,15 @@ int report(const Model &model, int depth, const Result &result, const Options &o
                                       : "COVERED";
     out << "],\"status\":\"" << status << '"';
     if (inconsistent) out << ",\"first_illegal\":" << result.firstIllegal;
+    Words words;
+    addWords(words, model, result);
+    if (antecedents) addWords(words, model, *antecedents);
     if (options.details) {
-        writeDetails(out, model, options.budget);
+        writeDetails(out, model, options.budget, words);
     } else {
         writeDelays(out, model);
-        if (model.hasVectors() || model.hasSeveralClocks()) writeSignals(out, model);
+        if (model.hasVectors() || model.hasSeveralClocks())
+            writeSignals(out, model, false, words);
     }
     if (result.pathStop && (options.details || result.pathStop == Stop::Interrupted))
         out << R"(,"stop_reason":")" << nameOf(*result.pathStop) << '"';

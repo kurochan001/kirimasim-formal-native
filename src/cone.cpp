@@ -69,12 +69,18 @@ class Dependencies {
                 numbers.emplace(name, names.size());
                 names.push_back(name);
             }
+        for (const auto &[name, memory] : model.large) {
+            numbers.emplace(name, names.size());
+            names.push_back(name);
+        }
         reads.resize(names.size());
         sources.resize(names.size());
         auto read = [&](const Update &update) {
             const auto state = numbers.at(update.state);
             reads[state].insert(reads[state].end(), {update.guard, update.rhs});
             if (update.index) reads[state].push_back(update.index->selector);
+            for (const auto &index : update.word)
+                if (auto id = std::get_if<ExprId>(&index)) reads[state].push_back(*id);
             return state;
         };
         for (const auto &update : model.updates)
@@ -112,6 +118,8 @@ class Dependencies {
                     find(numbers.at(*name));
             } else if (auto unknown = std::get_if<Unknown>(&expr.value)) {
                 find(names.size() + unknown->read);
+            } else if (auto access = std::get_if<Access>(&expr.value)) {
+                find(numbers.at(access->memory));
             }
             eachOperand(expr, [&](ExprId operand) { self(self, operand); });
         };
@@ -184,7 +192,7 @@ class Dependencies {
 
 bool Cone::isWhole(const Model &model) const {
     const auto all = std::ranges::count(model.properties, Property::Assume, &Property::kind);
-    return signals.size() == model.inputs.size() + model.states.size() &&
+    return signals.size() == model.inputs.size() + model.states.size() + model.large.size() &&
            std::cmp_equal(assumptions.size(), all);
 }
 

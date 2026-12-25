@@ -152,7 +152,7 @@ int run(int argc, char **argv) {
         auto args = parse(argc, argv, options);
         if (!versions.supported()) throw std::invalid_argument("Z3 5.3.3 required");
         if (options.target) {
-            auto model = native::readDesign(args[0], args[1]);
+            auto model = native::readDesign(args[0], args[1], true);
             auto predicate = native::candidate(model, *options.target, options.invariant);
             createOutput(args[2]);
             auto result = native::checkCandidate(model, predicate, options.budget);
@@ -161,14 +161,14 @@ int run(int argc, char **argv) {
         if (!options.kTargets.empty()) {
             auto k = positive("K", args[1]);
             if (k > 255) throw std::invalid_argument("K must be 1..255");
-            auto model = native::readDesign(args[0], args[2]);
+            auto model = native::readDesign(args[0], args[2], true);
             auto plan = native::prepareKInduction(model, options.kTargets);
             createOutput(args[3]);
             auto result = native::kInduct(model, plan, k, options.budget);
             return native::reportKInduction(model, plan, k, result, options.budget, args[3]);
         }
         if (!options.proved.empty()) {
-            auto model = native::readDesign(args[0], args[1]);
+            auto model = native::readDesign(args[0], args[1], true);
             auto plan = native::prepareKInduction(model, options.proved);
             createOutput(args[2]);
             auto result = native::findInvariant(model, plan, options.budget);

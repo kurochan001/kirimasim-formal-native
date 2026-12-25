@@ -66,6 +66,13 @@ class BoundShortcut {
         return answer ? std::optional(*answer) : std::nullopt;
     }
 
+    // The words of such a memory have no value of their own at a later sample.
+    bool hasLargeMemory(const Cone &cone) const {
+        return std::ranges::any_of(model.large, [&](const auto &memory) {
+            return cone.signals.contains(memory.first);
+        });
+    }
+
   public:
     BoundShortcut(const Model &model, unsigned allowance, const Budget &budget)
         : model(model), allowance(allowance), first(ctx, budget) {}
@@ -74,7 +81,7 @@ class BoundShortcut {
     // even an already satisfied set of covers could hide a later first_illegal.
     bool pathsContinue(const Cone &legality) {
         // The extension shortcut is restricted to assumptions on one frame.
-        if (model.delayedAssumption()) return false;
+        if (model.delayedAssumption() || hasLargeMemory(legality)) return false;
         Encoder encoder(model, ctx, &legality);
         Queries queries(first);
         auto &solver = queries.solver;
@@ -97,7 +104,7 @@ class BoundShortcut {
                                            return attempt->open || attempt->duration() > 1;
                                        });
         };
-        if (std::ranges::any_of(group.open, late)) return false;
+        if (std::ranges::any_of(group.open, late) || hasLargeMemory(group.cone)) return false;
         Encoder encoder(model, ctx, &group.cone);
         Queries queries(first);
         auto &solver = queries.solver;
@@ -213,11 +220,15 @@ class Search {
         });
         encoder->pulseOnly(solver, pulses, t);
         for (int i = 0; i <= t; ++i) {
-            solver.add(encoder->matches(part.trace[i], i, true, true));
-            auto others = rest->trace[i];
+            // The words of a large memory follow from those at the start.
+            auto own = part.trace[i], others = rest->trace[i];
+            if (i) std::erase_if(own, [&](auto &one) { return model.largeWord(one.first); });
             std::erase_if(others, [&](const auto &entry) {
-                return cone.signals.contains(entry.first);
+                const auto word = model.largeWord(entry.first);
+                return word ? i || cone.signals.contains(word->memory)
+                            : cone.signals.contains(entry.first);
             });
+            solver.add(encoder->matches(own, i, true, true));
             solver.add(encoder->matches(others, i, true, true));
         }
         for (int i = 0; i <= t; ++i)

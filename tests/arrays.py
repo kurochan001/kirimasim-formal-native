@@ -660,9 +660,7 @@ def rejected(exe):
     fails("logic q [2][2]; always_ff @(posedge clk) q[0] <= '{x[0], 1}; assign q[1] = '{0, 1};",
           "combinational logic must drive every bit or none of q")
     fails("logic q [128][129]; always_ff @(posedge clk) q <= '{default: x[0]};",
-          "at most 16384 memory words")
-    fails("logic q [128][129] = '{default: 1}; always_ff @(posedge clk) q[x][i] <= 1;",
-          "at most 16384 memory words")
+          "expected accesses to single words of a memory with more than 16384 words: q")
     fails("logic q [2][2]; always_ff @(posedge clk) q[x][2] <= 1;", "selection outside memory: q")
     fails("logic q [4:5][2]; always_ff @(posedge clk) q[x][i] <= 1;",
           "no address selects a word of memory: q")
@@ -677,7 +675,6 @@ def rejected(exe):
     fails(one + "int n; always_comb begin w = '{x, x}; repeat (x) w[0] = 0; end",
           "expected a constant number of repetitions")
     fails("int q []; always_comb foreach (q[i]) q[i] = 0;", "expected a packed type")
-    fails("logic w [16385]; always_ff @(posedge clk) w[x] <= 1;", "at most 16384 memory words")
     fails(one + "assign w = '{x, x}; logic y; assign y = x inside {w};",
           "expected no array in a set of values")
 

@@ -57,10 +57,12 @@ The `Model` has a register for each word of a memory. The bounded search does no
 
 | | A register for each word | Following the accesses |
 |---|---|---|
-| Used by | Proofs, the check of a complete witness, memories that are copied as a whole, reset by a loop, or read by a `disable iff` | All other memories in the bounded search |
+| Used by | Proofs, the check of a complete witness, memories that are copied as a whole, reset by a loop, or read by a `disable iff` | All other memories in the bounded search, and always above 16,384 words |
 | Grows with | Number of words × depth | Reads × writes × depth² |
 
 A hit found in this way is checked with the registers, like every other. A [test](../tests/accesses.py) compares both ways on random designs.
+
+A memory with more than 16,384 words has no registers in the `Model` at all, only its accesses. The witness is then checked by following the accesses for the whole design, and `trace` has the words that this path uses. [Another test](../tests/large_memories.py) spreads the words of a small memory over a large one and compares the results.
 
 ## Source files
 

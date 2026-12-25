@@ -56,4 +56,15 @@ class Words {
                 std::optional<ExprId> unknown) const;
 };
 
+// An access to a memory of Model::large, with the condition for indices that select a word if
+// others are possible.
+struct LargeAccess {
+    Access access;
+    std::optional<ExprId> inside;
+
+    static LargeAccess indexed(Model &model, const std::string &base,
+                               const std::vector<Subscript> &subscripts);
+    ExprId read(Model &model) const;
+};
+
 } // namespace native::frontend
