@@ -49,6 +49,8 @@ class Sampled:
             first = rng.randrange(1 << width) if rng.random() < 0.6 else None
             self.registers.append(Signal(name, width, kind, first,
                                          0 if first is None and kind == "bit" else first))
+        # An output port gets its first value in the header.
+        self.outputs = [r for r in self.registers if rng.random() < 0.4]
         # An always_comb variable or a net. Neither has a value before the first edge.
         kind = rng.choice(["logic", "bit"])
         self.wire = Signal("w", 1, kind, None, 0 if kind == "bit" else None)
@@ -114,10 +116,12 @@ class Sampled:
     def source(self):
         def declared(s):
             return f"{s.kind} {f'[{s.width - 1}:0] ' if s.width > 1 else ''}{s.name}"
-        ports = ", ".join("input " + declared(s) for s in self.inputs)
+        first = {r: declared(r) + ("" if r.first is None else f" = {r.first}")
+                 for r in self.registers}
+        ports = ", ".join(["input " + declared(s) for s in self.inputs] +
+                          ["output " + first[r] for r in self.outputs])
         lines = [f"module m(input logic clk, {ports});"]
-        for r in self.registers:
-            lines.append(f"  {declared(r)}{'' if r.first is None else f' = {r.first}'};")
+        lines += [f"  {first[r]};" for r in self.registers if r not in self.outputs]
         body = f" {self.wire_op} ".join(self.wire_from)
         lines.append(f"  {declared(self.wire)};")
         lines.append(f"  always_comb w = {body};")

@@ -405,7 +405,11 @@ def acceptance(exe, rng, count):
             counts["constant"] += 1
         elif expected:
             # The checker does not see that a register always decides alone in "a & b | a & !b".
-            careful = wild and "two levels of registers" in r.stderr
+            # It also lets a register change together with an input, which could reset it.
+            twice = Counter(name for _, name, _ in leaves(gates) if name in STATES)
+            careful = wild and ("two levels of registers" in r.stderr or
+                                "while an input changes" in r.stderr and
+                                max(twice.values(), default=0) > 1)
             check(careful or r.stdout.strip() == "BOUNDED_SAFE", (source, r))
             counts["accepted" if not careful else "rejected with care"] += 1
         else:

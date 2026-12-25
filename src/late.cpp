@@ -2,13 +2,15 @@
 #include "late.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 namespace native {
-void LateReads::add(int step) {
-    for (const auto &update : model.updates)
-        if (update.process == steps.size()) writers[update.state].insert(step);
-    steps.push_back(step);
+void LateReads::add(std::optional<int> step) {
+    if (step)
+        for (const auto &update : model.updates)
+            if (update.process == steps.size()) writers[update.state].insert(*step);
+    steps.push_back(step.value_or(std::numeric_limits<int>::max()));
     for (const auto &reset : model.resets)
         for (const auto &source : reset.sources)
             if (const auto writer = writers.find(source.signal); writer != writers.end())

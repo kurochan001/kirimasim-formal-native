@@ -36,11 +36,19 @@ ResetFunction::ResetFunction(const Model &model, std::optional<Products> found) 
     require(found.has_value(), "asynchronous reset must combine bits of inputs and registers with "
                                "and, or, not and ?:");
     products = std::move(*found);
+    // An input that never changes cannot have both levels, not even for a moment.
+    std::erase_if(products, [&](const auto &product) {
+        return std::ranges::any_of(product, [&](const BitLevel &level) {
+            return model.stable.contains(level.signal) &&
+                   product.contains({level.signal, level.bit, !level.level});
+        });
+    });
     // The registers come first, so that the values of the inputs are the high bits.
     std::set<std::pair<std::string, unsigned>> inputs;
     for (const auto &product : products)
         for (const auto &level : product)
-            (model.inputs.contains(level.signal) ? inputs : registers).insert(bitOf(level));
+            (model.inputs.contains(level.signal) || model.stable.contains(level.signal)
+                 ? inputs : registers).insert(bitOf(level));
     bits.assign(registers.begin(), registers.end());
     bits.insert(bits.end(), inputs.begin(), inputs.end());
     require(bits.size() <= 12, "an asynchronous reset can read at most 12 signals");
@@ -123,9 +131,12 @@ std::vector<BitLevel> ResetFunction::levels() const {
 }
 
 bool ResetFunction::equals(const Products &other) const {
-    for (const auto &product : other)
+    for (const auto &product : other) {
+        // With both levels of a bit this one never holds, and the constructor may have left it out.
+        if (std::ranges::adjacent_find(product, {}, bitOf) != product.end()) continue;
         for (const auto &level : product)
             if (!std::ranges::contains(bits, bitOf(level))) return false;
+    }
     for (unsigned values = 0; values < 1u << bits.size(); ++values)
         if (isActive(products, values) != isActive(other, values)) return false;
     return true;

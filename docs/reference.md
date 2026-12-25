@@ -34,6 +34,7 @@ Put these arguments after `kirimasim-formal-native`.
 | `--details` | None | Off | Bounded | Adds reasons, limits, the signal table and versions to `report.json` |
 | `--skip` | Label | None | All | Leaves out the `assert` or `cover` with this label, for example one that the checker does not support. Repeat the option for several of them. The report lists them in `skipped`, and the verdict does not cover them. Assumptions, checks in `initial` blocks and assertions that can change the design, such as `assert (a) else q <= 0;`, cannot be left out. The source stays as it is, so a replay still runs them |
 | `--free` | Signal | None | All | Gives this signal any value at every sample, like an input. For signals that have no driver on purpose. Without the option such a signal is an error. Give the name as the message `undriven signal: u.pick` does, and an array as a whole. Repeat the option for several signals. The report lists them in `free`. See [FAQ Q41](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value) |
+| `--stable` | Input of the top | None | All | Lets this input keep one value for the whole run. The check covers all of its values. Such an input can select a clock. Give a port of an interface as `bus.sel`. An unpacked array or a clock cannot be named. Repeat the option for several inputs. The report lists them in `stable`. See [FAQ Q43](faq.md#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) |
 | `--antecedents` | None | Off | Bounded | Also checks whether the antecedent of each assertion can hold. Turns on `--details`. One clock only, and no property at a gated one |
 | `--query-timeout-ms` | 1 to 2147483647 | 3000 | All | Limit for one solver query in milliseconds |
 | `--total-timeout-s` | 1 to 2147483647 | None | All | Limit from startup in seconds |
@@ -46,7 +47,7 @@ Put these arguments after `kirimasim-formal-native`.
 - Options can stand anywhere. Both `--total-timeout-s 60` and `--total-timeout-s=60` work.
 - After `--`, words that start with `-` are positional arguments too.
 - In a bounded check each limit also turns on `--details`. The JSON files of the other checks always hold the details.
-- An option can be repeated only to give another label to `--k-induct`, `--find-invariant` or `--skip`, or another signal to `--free`.
+- An option can be repeated only to give another label to `--k-induct`, `--find-invariant` or `--skip`, or another signal to `--free` or `--stable`.
 
 ## Exit codes
 
@@ -89,6 +90,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `assumptions` | Always | Names of the `assume`s in use |
 | `skipped` | With `--skip` | Labels of the assertions and covers that were left out. No verdict in the file covers them |
 | `free` | With `--free` | Signals without a driver that can have any value. If one of them only lacks its driver by mistake, the verdict is about another design |
+| `stable` | With `--stable` | Inputs that keep one value for the whole run. The verdict covers each value, but no run in which one of them changes |
 | `properties` | Always | One result per goal, see the next table |
 | `status` | Always | Overall verdict |
 | `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
@@ -238,7 +240,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | Entry | Meaning |
 |---|---|
 | `clock.name`, `.edge` | Clock port of the top and `posedge` or `negedge`. Missing for the rising edge of `clk` |
-| `clocks[].name`, `.edge` | The same for each clock, in place of `clock`, if there are several. A clock has two entries if the design uses both of its edges. Gated clocks and clocks from registers are not listed |
+| `clocks[].name`, `.edge` | The same for each clock, in place of `clock`, if there are several. A clock has two entries if the design uses both of its edges. Gated clocks, clocks from registers and those behind a multiplexer are not listed |
 | `clock.vector`, `clocks[].vector` | Only if the clock is one bit of an input, such as `ck[1]`: `name` and `width` of the input, and the place of the `bit`, counted from the right |
 | `arrays.<name>` | Declared bounds of an unpacked array among the inputs, such as `[[3, 0]]` for `a [3:0]`, one pair for each dimension. Its elements are inputs with names such as `a[2]`. Missing without such an input |
 | `interfaces.<name>.type`, `.modport`, `.ranges` | An interface at a port of the top, its modport and, for an array of interfaces, the declared bounds as in `arrays`. Its signals have names such as `b.valid` or `b[2].valid`. Missing without such a port |

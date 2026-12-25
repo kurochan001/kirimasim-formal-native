@@ -27,6 +27,8 @@ constexpr std::string_view usage =
     "                        option for several of them\n"
     "  --free SIGNAL         Give a signal without a driver any value at each sample, like an\n"
     "                        input, and list it in the report. Repeat the option for several\n"
+    "  --stable INPUT        Let an input keep one value, which can be any, for the whole run, and\n"
+    "                        list it in the report. Repeat the option for several inputs\n"
     "  --antecedents         Also check assertion triggers within the bound\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
     "  --query-timeout-ms N  Limit each solver query (default 3000 ms)\n"
@@ -78,7 +80,7 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (key != "--query-timeout-ms" && key != "--total-timeout-s" &&
             key != "--memory-limit-mb" && key != "--induct" && key != "--invariant" &&
             key != "--k-induct" && key != "--find-invariant" && key != "--skip" &&
-            key != "--free")
+            key != "--free" && key != "--stable")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
             (key == "--total-timeout-s" && options.budget.totalSeconds) ||
@@ -88,14 +90,17 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
             throw std::invalid_argument("missing value for " + std::string(key));
         auto value = split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1);
         if (key == "--k-induct" || key == "--find-invariant" || key == "--skip" ||
-            key == "--free") {
+            key == "--free" || key == "--stable") {
             auto &labels = key == "--k-induct" ? options.kTargets
                            : key == "--skip"   ? options.choices.skipped
                            : key == "--free"   ? options.choices.free
+                           : key == "--stable" ? options.choices.stable
                                                : options.proved;
             if (value.empty() || std::ranges::contains(labels, value))
                 throw std::invalid_argument("invalid or repeated " +
-                                            std::string(key == "--free" ? "signal" : "label") +
+                                            std::string(key == "--free"     ? "signal"
+                                                        : key == "--stable" ? "input"
+                                                                            : "label") +
                                             " for " + std::string(key));
             labels.emplace_back(value);
             continue;

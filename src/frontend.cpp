@@ -482,6 +482,8 @@ struct Reader {
     std::set<string> unwanted;
     // The signals that --free names.
     std::set<string> wanted;
+    // Whether a process is read once more for another source of its clock.
+    bool copied = false;
     static constexpr auto onlyUndriven = "--free expects a signal without a driver, not ";
     // The label of the property that is being read. It stays after a rejection, for the message.
     string current;
@@ -580,13 +582,20 @@ struct Reader {
     };
     std::vector<Process> processes;
     std::set<string> shared;
+    // A process is there once for each source that its clock can have. This is the first one.
+    std::vector<std::size_t> originals;
     // The clock of each of them, and its reset if it has one.
     std::vector<std::size_t> processClocks;
     std::vector<std::optional<AsyncReset>> processResets;
     // The clocks from registers with an edge that a reset can make.
     std::map<std::size_t, string> cleared;
-    // The positions of the immediate checks in processes at a clock from a register.
-    std::set<std::size_t> lateImmediates;
+    // The clocks of immediate checks, by the positions of the property and the attempt. Nothing
+    // for a process at a clock from a register, whose expressions were checked before.
+    std::map<std::pair<std::size_t, std::size_t>, std::optional<std::size_t>> immediates;
+    // For a clock whether the stable inputs select its source, and the entries that have the
+    // edges of all sources of a clock.
+    std::map<std::size_t, ExprId> selected;
+    std::map<std::size_t, std::size_t> joined;
     // Right operands of && and || that a constant left operand decides, or not.
     SyntaxNodes skipped, evaluated;
     // The functions with X bits, and what is known about expressions with such bits.
@@ -702,8 +711,10 @@ struct Reader {
         if (found && !c->iffCondition && (rising || c->edge == EdgeKind::NegEdge))
             if (const auto result = hierarchy.edgeOf(*found, rising)) return *result;
         string all;
-        for (const auto &clock : hierarchy.clocks)
-            if (!found || clock.name == hierarchy.clocks[*found].name)
+        for (std::size_t i = 0; i < hierarchy.clocks.size(); ++i)
+            if (const auto &clock = hierarchy.clocks[i];
+                (!found || clock.name == hierarchy.clocks[*found].name) &&
+                hierarchy.variantsOf(i).front() == i)
                 all += (all.empty() ? "@(" : " or @(") +
                        string(clock.rising ? "posedge " : "negedge ") + clock.name + ")";
         throw std::invalid_argument("only " + all + " is supported");
@@ -1655,7 +1666,8 @@ struct Reader {
         auto look = [&](auto &self, ExprId at) -> void {
             const auto &expr = model.expressions.at(at);
             if (auto name = std::get_if<string>(&expr.value))
-                onlyInputs = onlyInputs && model.inputs.contains(*name);
+                onlyInputs = onlyInputs &&
+                             (model.inputs.contains(*name) || model.stable.contains(*name));
             else if (std::holds_alternative<Unknown>(expr.value) ||
                      std::holds_alternative<Access>(expr.value))
                 onlyInputs = false;
@@ -2134,7 +2146,7 @@ struct Reader {
     // declaration, also for a wire. A two-state type starts with 0.
     ExprId atDeclaration(const Symbol &symbol, const string &name, BitType type) {
         const auto variable = frontend::Hierarchy::signal(symbol).as_if<VariableSymbol>();
-        if (variable && variable->getInitializer()) {
+        if (variable && hierarchy.firstValueOf(*variable)) {
             if (auto it = replaced.find(name); it != replaced.end()) return it->second;
             if (auto it = tables.find(name); it != tables.end()) return it->second;
             if (auto it = model.initial.find(name); it != model.initial.end()) return it->second;
@@ -2154,7 +2166,7 @@ struct Reader {
                 return;
             const auto variable = symbol.as_if<VariableSymbol>();
             known = known && !isLocal(symbol) && !isMemory(value) &&
-                    ((variable && variable->getInitializer()) ||
+                    ((variable && hierarchy.firstValueOf(*variable)) ||
                      !symbol.as<ValueSymbol>().getType().isFourState());
         }));
         if (!known) return std::nullopt;
@@ -2170,7 +2182,8 @@ struct Reader {
             const auto &symbol = frontend::Hierarchy::signal(value->symbol);
             const auto variable = symbol.as_if<VariableSymbol>();
             return e.type->isFourState() && !e.type->isUnpackedArray() && !isLocal(symbol) &&
-                   (symbol.kind == SymbolKind::Net || (variable && !variable->getInitializer()));
+                   (symbol.kind == SymbolKind::Net ||
+                    (variable && !hierarchy.firstValueOf(*variable)));
         }
         if (auto c = e.as_if<ConversionExpression>())
             return e.type->isFourState() && e.type->getBitWidth() <=
@@ -3651,14 +3664,57 @@ struct Reader {
         return bitsOf(expression(expr), bit, 1);
     }
 
+    // Whether the inputs that select the clocks have one of the values in a part of this table.
+    ExprId choose(const std::vector<bool> &table, std::size_t first, std::size_t count,
+                  std::size_t select) {
+        const auto part = table | std::views::drop(first) | std::views::take(count);
+        if (std::ranges::adjacent_find(part, std::ranges::not_equal_to{}) == part.end())
+            return model.add({1, false}, bool{part.front()});
+        const auto half = count / 2;
+        if (std::ranges::equal(part | std::views::take(half), part | std::views::drop(half)))
+            return choose(table, first, half, select + 1);
+        const auto &[symbol, place] = hierarchy.selects.at(select);
+        const auto name = hierarchy.name(*symbol);
+        const auto bit = this->part(model.add(model.states.at(name), name),
+                                    static_cast<unsigned>(place), 1);
+        const auto low = choose(table, first, half, select + 1);
+        const auto high = choose(table, first + half, half, select + 1);
+        return model.add({1, false}, Mux{bit, high, low});
+    }
+
+    // Whether a clock has this source. Two sources of one clock exclude each other in a way that
+    // later checks can see.
+    std::optional<ExprId> isSelected(std::size_t clock) {
+        if (hierarchy.modesOf(clock).size() == hierarchy.modeCount) return std::nullopt;
+        auto single = [&](std::size_t one) {
+            if (auto it = selected.find(one); it != selected.end()) return it->second;
+            std::vector<bool> table;
+            const auto own = hierarchy.modesOf(one);
+            for (auto mode : hierarchy.modes)
+                table.push_back(own.contains(mode));
+            return selected.emplace(one, choose(table, 0, table.size(), 0)).first->second;
+        };
+        auto result = single(clock);
+        for (auto other : hierarchy.variantsOf(clock))
+            if (other != clock) result = both(result, negated(single(other)));
+        return result;
+    }
+
     // The enable must not change while its clock is at the level after the edge. Only a latch
-    // that is closed for all of this time is sure to hold it.
-    void enableGates(LateReads &late, int step) {
+    // that is closed for all of this time is sure to hold it, or an input that never changes.
+    void enableGates(std::vector<LateReads> &reads, int step) {
         for (const auto &[clock, gate] : hierarchy.gates) {
             if (hierarchy.stepsOf(clock) != step) continue;
+            auto &late = reads.at(*gate.modes.begin());
             const auto &name = hierarchy.clocks[clock].name;
+            const auto chosen = isSelected(clock);
+            if (gate.never) {
+                model.clocks[clock].gate->enable = model.add({1, false}, false);
+                continue;
+            }
             if (gate.state) {
-                model.clocks[clock].gate->enable = changes(late, clock);
+                const auto edge = changes(late, clock);
+                model.clocks[clock].gate->enable = chosen ? both(*chosen, edge) : edge;
                 continue;
             }
             Place place(gate.logic->sourceRange);
@@ -3673,8 +3729,13 @@ struct Reader {
                 const auto &value = model.expressions.at(id).value;
                 require(!std::holds_alternative<Unknown>(value), frontend::needsLatch(name));
                 if (auto signal = std::get_if<string>(&value)) {
+                    if (model.stable.contains(*signal)) return;
                     if (auto it = latches.find(*signal); it != latches.end()) {
-                        require(sources.contains(it->second.clock), frontend::needsLatch(name));
+                        for (auto mode : gate.modes) {
+                            const auto closing = hierarchy.inMode(it->second.clock, mode);
+                            require(closing && sources.contains(*closing),
+                                    frontend::needsLatch(name));
+                        }
                         return;
                     }
                     auto wire = model.definitions.find(*signal);
@@ -3685,6 +3746,7 @@ struct Reader {
             };
             auto &result = model.clocks[clock].gate->enable;
             if (const auto &source = model.clocks[gate.source].gate) result = source->enable;
+            if (chosen) result = both(result, *chosen);
             for (const auto &term : gate.enables) {
                 const auto one = bitOf(term);
                 holds(holds, one);
@@ -3702,7 +3764,8 @@ struct Reader {
         Place place(declared.at(name));
         for (const auto &update : model.updates)
             if (writes(update, name, bit))
-                require(processClocks.at(update.process) == gate.source,
+                require(std::ranges::contains(hierarchy.variantsOf(gate.source),
+                                              processClocks.at(update.process)),
                         "expected one process that assigns the clock " + clockName(clock));
         for (const bool level : {false, true})
             require(model.writtenOnce(name, BitLevel{name, bit, level}),
@@ -3776,13 +3839,21 @@ struct Reader {
     }
 
     // At the edges of another clock a latch can be closed and hold an earlier value.
-    void checkLatch(ExprId id, std::optional<std::size_t> clock) const {
+    void checkLatch(ExprId id, const std::vector<std::size_t> &clocks) const {
         if (latches.empty()) return;
+        auto agrees = [&](const Transparent &latch, std::size_t clock) {
+            return std::ranges::all_of(hierarchy.modesOf(clock), [&](std::size_t mode) {
+                const auto closing = hierarchy.inMode(latch.clock, mode);
+                return closing && hierarchy.comesFrom(clock, hierarchy.baseOf(*closing));
+            });
+        };
         for (const auto &name : model.wiresOf(id)) {
             const auto latch = latches.find(name);
             if (latch == latches.end()) continue;
             Place place(declared.at(name));
-            require(clock && hierarchy.comesFrom(*clock, hierarchy.baseOf(latch->second.clock)),
+            require(!clocks.empty() && std::ranges::all_of(clocks, [&](std::size_t clock) {
+                        return agrees(latch->second, clock);
+                    }),
                     "expected reads of a latch only at the edges of its clock: " + name);
         }
     }
@@ -3792,24 +3863,41 @@ struct Reader {
         auto update = [&](const Update &one) {
             const auto clock = processClocks.at(one.process);
             if (hierarchy.stepsOf(clock)) return;
-            checkLatch(one.guard, clock);
-            checkLatch(one.rhs, clock);
-            if (one.index) checkLatch(one.index->selector, clock);
+            checkLatch(one.guard, {clock});
+            checkLatch(one.rhs, {clock});
+            if (one.index) checkLatch(one.index->selector, {clock});
         };
         std::ranges::for_each(model.updates, update);
         for (const auto &[name, memory] : model.memories)
             for (const auto &write : memory.writes)
                 update(write.update);
         for (const auto &[name, latch] : latches)
-            checkLatch(model.definitions.at(name), latch.clock);
+            checkLatch(model.definitions.at(name), hierarchy.variantsOf(latch.clock));
         for (std::size_t i = 0; i < model.properties.size(); ++i)
-            for (auto attempt : model.properties[i].attempts()) {
-                if (lateImmediates.contains(i)) continue;
+            for (std::size_t j = 0; auto attempt : model.properties[i].attempts()) {
+                const auto check = immediates.find({i, j++});
+                if (check != immediates.end() && !check->second) continue;
+                const auto own = check == immediates.end() ? attempt->clock : *check->second;
+                const auto &sources = model.clocks.at(own).sources;
                 for (auto *sequence : {&attempt->lhs, &attempt->rhs})
                     for (const auto &term : *sequence)
-                        checkLatch(term.test, attempt->clock);
-                if (attempt->disable) checkLatch(*attempt->disable, std::nullopt);
+                        checkLatch(term.test, sources.empty() ? std::vector{own} : sources);
+                if (attempt->disable) checkLatch(*attempt->disable, {});
             }
+    }
+
+    // The clock of a property has the edges of all sources that the clock can have.
+    std::size_t clockOfProperty(std::size_t clock) {
+        const auto all = hierarchy.variantsOf(clock);
+        if (all.size() == 1) return isGated(clock) ? clock : hierarchy.inputOf(clock);
+        const auto [it, isNew] = joined.try_emplace(clock, model.clocks.size());
+        if (isNew) {
+            const auto &one = hierarchy.clocks[clock];
+            Clock result{one.name, one.rising, one.other};
+            result.sources = all;
+            model.clocks.push_back(std::move(result));
+        }
+        return it->second;
     }
 
     void begin(const Statement *process, ExprId guard) {
@@ -3826,7 +3914,8 @@ struct Reader {
             throw std::invalid_argument(onlyUndriven + it->second);
         require(!parts.contains(key),
                 "combinational logic must drive every bit or none of " + key);
-        require((model.states.contains(key) || isLarge(key)) && !model.definitions.contains(key),
+        require((model.states.contains(key) || isLarge(key)) &&
+                    !model.definitions.contains(key) && !model.stable.contains(key),
                 "assignment to non-state signal");
         auto &drivers = driver.at(key);
         for (unsigned i = offset; i < offset + width; ++i) {
@@ -4067,7 +4156,13 @@ struct Reader {
         const int step = hierarchy.stepsOf(edges.clock);
         blockGated = isGated(edges.clock);
         processResets.emplace_back();
-        if (edges.reset) {
+        const auto original = std::ranges::find(processes, &body, &Process::body);
+        originals.push_back(static_cast<std::size_t>(original - processes.begin()));
+        const bool isCopy = original != processes.end();
+        // The reset does not depend on the source of the clock.
+        if (edges.reset && isCopy) {
+            processResets.back() = processResets.at(originals.back());
+        } else if (edges.reset) {
             begin(&body, enabled);
             asyncReset(body, *edges.reset);
             if (blockGated || model.hasSeveralClocks())
@@ -4082,16 +4177,42 @@ struct Reader {
         for (const auto &[name, memory] : model.memories)
             writes.emplace(name, memory.writes.size());
         begin(&body, gate && !step ? gate->enable : enabled);
+        copied = isCopy;
         execute(body);
+        copied = false;
         frame = {};
         resetBlock = false;
         processClocks.push_back(edges.clock);
-        if (!step) return;
+        if (step) readLate(body, edges, late, updates, checks, writes);
+        const auto clock = step ? std::nullopt : std::optional(edges.clock);
+        for (auto i = checks; i < model.properties.size(); ++i) {
+            if (!isCopy) {
+                immediates.emplace(std::pair{i, 0}, clock);
+                continue;
+            }
+            // Another source of the clock gives the same check once more.
+            auto &one = model.properties[i];
+            const auto same = std::ranges::find(model.properties, one.id, &Property::id);
+            const auto place = static_cast<std::size_t>(same - model.properties.begin());
+            immediates.emplace(std::pair{place, same->others.size() + 1}, clock);
+            same->others.push_back(std::move(one));
+        }
+        if (!isCopy) return;
+        model.properties.erase(model.properties.begin() + static_cast<std::ptrdiff_t>(checks),
+                               model.properties.end());
+    }
+
+    // Replace what a process at a clock from a register reads by the values at its later edge.
+    void readLate(const Statement &body, const Edges &edges, LateReads &late,
+                  std::size_t updates, std::size_t checks,
+                  std::map<string, std::size_t> &writes) {
+        const auto gate = model.clocks[edges.clock].gate;
+        const int step = hierarchy.stepsOf(edges.clock);
         // The enable describes the present sample, but the process runs a little later.
         Place place(body.sourceRange);
         LateReads::Reader reader{step};
         auto read = [&](ExprId &id) {
-            checkLatch(id, edges.clock);
+            checkLatch(id, {edges.clock});
             id = late.value(reader, id);
         };
         auto word = [&](std::vector<std::variant<int, ExprId>> &indices) {
@@ -4113,7 +4234,6 @@ struct Reader {
             }
         for (auto i = checks; i < model.properties.size(); ++i) {
             auto &check = model.properties[i];
-            lateImmediates.insert(i);
             auto &first = (check.lhs.empty() ? check.rhs : check.lhs).front().test;
             for (auto *sequence : {&check.lhs, &check.rhs})
                 for (auto &term : *sequence)
@@ -4144,14 +4264,17 @@ struct Reader {
     void interleave() {
         std::map<string, std::set<std::size_t>> writers;
         for (const auto &update : model.updates)
-            writers[storeOf(update.state)].insert(update.process);
+            writers[storeOf(update.state)].insert(originals.at(update.process));
         std::map<std::pair<std::size_t, std::size_t>, std::set<string>> pairs;
         for (const auto &key : shared) {
             Place place(declared.at(key));
             const auto &both = writers.at(storeOf(key));
             require(both.size() == 2, "more than two processes assign " + key);
-            require(hierarchy.stepsOf(processClocks[*both.begin()]) == 0 &&
-                        hierarchy.stepsOf(processClocks[*both.rbegin()]) == 0,
+            require(std::ranges::none_of(std::views::iota(std::size_t{0}, processes.size()),
+                                         [&](std::size_t i) {
+                                             return both.contains(originals[i]) &&
+                                                    hierarchy.stepsOf(processClocks[i]);
+                                         }),
                     "two processes assign " + key + ", one of them at a clock from a register");
             require(!delayed.contains(key), "two processes with delays assign " + key);
             require(std::ranges::none_of(model.resets,
@@ -4188,7 +4311,8 @@ struct Reader {
             const auto count = model.updates.size();
             for (std::size_t i = 0; i < count; ++i)
                 if (const auto &update = model.updates[i];
-                    update.process == first && names.contains(storeOf(update.state))) {
+                    originals.at(update.process) == first &&
+                    names.contains(storeOf(update.state))) {
                     if (auto it = followed.find(storeOf(update.state)); it != followed.end())
                         ++it->second;
                     model.updates.push_back(again(update));
@@ -4198,7 +4322,7 @@ struct Reader {
                     auto &writes = it->second.writes;
                     const auto size = writes.size();
                     for (std::size_t i = 0; i < size; ++i)
-                        if (writes[i].update.process == first) {
+                        if (originals.at(writes[i].update.process) == first) {
                             auto write = writes[i];
                             write.update = again(std::move(write.update));
                             writes.push_back(std::move(write));
@@ -4210,9 +4334,10 @@ struct Reader {
     // Processes of a loop or of several instances have the same place.
     string nameOf(const Process &process) const {
         const auto place = position(process.symbol->location);
-        if (std::ranges::count_if(processes, [&](const Process &other) {
-                return position(other.symbol->location) == place;
-            }) == 1)
+        if (std::ranges::none_of(processes, [&](const Process &other) {
+                return other.symbol != process.symbol &&
+                       position(other.symbol->location) == place;
+            }))
             return place;
         const auto scope = hierarchy.scopeOf(*process.symbol);
         return scope.empty() ? place : place + " in " + scope;
@@ -4349,7 +4474,7 @@ struct Reader {
     // A register that drives a reset settles after the edge and may be reset itself.
     void registerResets() {
         auto isRegister = [&](const BitLevel &source) {
-            return model.states.contains(source.signal);
+            return model.states.contains(source.signal) && !model.stable.contains(source.signal);
         };
         auto drives = [&](const AsyncReset &reset, const BitLevel &source) {
             return std::ranges::any_of(reset.updates, [&](const Update &update) {
@@ -4414,7 +4539,7 @@ struct Reader {
                     !id.starts_with("_assume_"),
                 "reserved property label");
         id = hierarchy.label(*block.blockSymbol);
-        require(labels.insert(id).second, "duplicate property label");
+        require(labels.insert(id).second || copied, "duplicate property label");
         switch (kind) {
             case AssertionKind::Assert:
                 return {Property::Assert, id};
@@ -4722,9 +4847,11 @@ struct Reader {
             clock(clocking->as<ClockingBlockSymbol>().getEvent());
         }
         Property result{kind, id, {}, {}};
-        result.clock = isGated(*ticks) ? *ticks : hierarchy.inputOf(*ticks);
-        if (auto it = cleared.find(hierarchy.baseOf(*ticks)); it != cleared.end())
-            throw std::invalid_argument("a reset makes an edge between two samples: " + it->second);
+        result.clock = clockOfProperty(*ticks);
+        for (auto one : hierarchy.variantsOf(*ticks))
+            if (auto it = cleared.find(hierarchy.baseOf(one)); it != cleared.end())
+                throw std::invalid_argument("a reset makes an edge between two samples: " +
+                                            it->second);
         result.position = position(block.sourceRange.start());
         Conditions conditions;
         const auto known = model.outsideReads.size();
@@ -5029,7 +5156,8 @@ struct Reader {
                 }
                 if (hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
-                    model.inputs.emplace(n, type);
+                    if (hierarchy.stable.contains(&s)) model.stable.insert(n);
+                    (model.stable.contains(n) ? model.states : model.inputs).emplace(n, type);
                     continue;
                 }
                 // Classify derived values after collecting all drivers, independent of
@@ -5168,9 +5296,13 @@ struct Reader {
         for (auto &[name, bits] : parts)
             driver.erase(name);
         model.checkDependencies();
-        LateReads reads(model);
-        for (const auto &[name, latch] : latches)
-            reads.close(name, hierarchy.stepsOf(latch.clock), latch.direct);
+        std::vector<LateReads> reads;
+        for (std::size_t mode = 0; mode < hierarchy.modeCount; ++mode) {
+            auto &late = reads.emplace_back(model);
+            for (const auto &[name, latch] : latches)
+                if (const auto clock = hierarchy.inMode(latch.clock, mode))
+                    late.close(name, hierarchy.stepsOf(*clock), latch.direct);
+        }
         enableGates(reads, 0);
 
         auto enabled = model.add({1, false}, true);
@@ -5178,20 +5310,25 @@ struct Reader {
             if (edges.reset) splitInputs(model.inputsOf(expression(edges.reset->expr)));
         // A process at a clock from a register needs to know how the register changes.
         int last = 0;
-        for (const auto &[process, edges] : clocked)
-            last = std::max(last, hierarchy.stepsOf(edges.clock));
         for (const auto &[clock, gate] : hierarchy.gates)
             last = std::max(last, hierarchy.stepsOf(clock));
         for (int step = 0; step <= last; ++step) {
             if (step) enableGates(reads, step);
-            for (const auto &[process, edges] : clocked) {
-                if (hierarchy.stepsOf(edges.clock) != step) continue;
-                lowerClocked(*process.body, edges, enabled, reads);
-                processes.push_back(process);
-                reads.add(step);
-            }
+            for (const auto &[process, edges] : clocked)
+                for (auto clock : hierarchy.variantsOf(edges.clock)) {
+                    if (hierarchy.stepsOf(clock) != step || hierarchy.isNever(clock)) continue;
+                    const auto modes = hierarchy.modesOf(clock);
+                    lowerClocked(*process.body, {clock, edges.reset}, enabled,
+                                 reads.at(*modes.begin()));
+                    processes.push_back(process);
+                    for (std::size_t mode = 0; mode < reads.size(); ++mode)
+                        reads[mode].add(modes.contains(mode) ? std::optional(step) : std::nullopt);
+                }
         }
-        for (const auto &[original, copy] : reads.copies) {
+        std::vector<std::pair<ExprId, ExprId>> copies;
+        for (const auto &late : reads)
+            copies.insert(copies.end(), late.copies.begin(), late.copies.end());
+        for (const auto &[original, copy] : copies) {
             // A copy has the same operator, but other operands.
             const auto one = std::ranges::find(comparisons, original, &Compared::result);
             if (one == comparisons.end()) continue;
@@ -5227,8 +5364,14 @@ struct Reader {
             if (std::ranges::none_of(drivers, [](auto owner) { return owner; })) {
                 // Without another assignment the first value stays, as in a table.
                 const auto large = model.large.find(name);
-                if (auto first = model.initial.find(name); first != model.initial.end())
+                if (auto first = model.initial.find(name); first != model.initial.end()) {
+                    // The resets already have this variable as a register.
+                    for (const auto &reset : model.resets)
+                        require(!std::ranges::contains(reset.sources, name, &BitLevel::signal),
+                                "expected an assignment to a signal of an asynchronous reset: " +
+                                    name);
                     tables.insert(*first);
+                }
                 else if (large == model.large.end() || !large->second.initial)
                     undriven.insert(name);
                 continue;
@@ -5334,6 +5477,7 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
     Reader reader;
     reader.unwanted.insert(choices.skipped.begin(), choices.skipped.end());
     reader.wanted.insert(choices.free.begin(), choices.free.end());
+    reader.hierarchy.held.insert(choices.stable.begin(), choices.stable.end());
     reader.proof = proof;
     reader.model.top = ident(top);
     auto tree = slang::syntax::SyntaxTree::fromFile(source);

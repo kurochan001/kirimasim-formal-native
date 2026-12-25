@@ -196,6 +196,7 @@ void writeAssumptions(std::ostream &out, const Model &model) {
     for (const auto &[signal, name] : model.free)
         free.insert(name);
     if (!free.empty()) list("free", free);
+    if (!model.stable.empty()) list("stable", model.stable);
 }
 
 // The verdict depends on this assumption, so every report has it.
@@ -229,7 +230,7 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
     if (model.hasSeveralClocks()) {
         out << R"(,"clocks":[)";
         for (std::string_view next; const auto &one : model.clocks) {
-            if (one.gate) break;
+            if (!one.isInput()) break;
             out << std::exchange(next, ",");
             writeClock(one);
         }
@@ -299,8 +300,8 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
             out << '"' << name << R"(":{"kind":")"
                 << (ticks                      ? "clock"
                     : model.free.contains(name) ? "free"
-                    : group == &inputs          ? "input"
-                                                : "state")
+                    : group == &inputs || model.stable.contains(name) ? "input"
+                                                                      : "state")
                 << R"(","width":)" << type.width << R"(,"signed":)"
                 << (type.isSigned ? "true" : "false") << R"(,"left":)" << type.left
                 << R"(,"right":)" << type.right;

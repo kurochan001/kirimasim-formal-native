@@ -184,7 +184,7 @@ Uncertain::Uncertain(const Model &m) : model(m) {
     };
     for (const auto &[name, type] : model.states)
         if (!model.initial.contains(name) && !model.definitions.contains(name) &&
-            name != model.balanced)
+            name != model.balanced && !model.stable.contains(name))
             lose(name, name + " has no first value");
     for (const auto &[name, memory] : model.large)
         if (!memory.initial) lose(name, name + " has no first value");

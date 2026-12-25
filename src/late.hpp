@@ -3,6 +3,7 @@
 
 #include "model.hpp"
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -17,7 +18,8 @@ namespace native {
 // before. The register Model::balanced tells which of the two holds for the whole run.
 //
 // A step is the number of registers between the input and a clock. Registers of an earlier step
-// have changed when a process runs, and those of its own step or a later one have not.
+// have changed when a process runs, and those of its own step or a later one have not. If inputs
+// select between clocks, the steps depend on the mode, and each mode has an object of its own.
 class LateReads {
     Model &model;
     // The clock of each process that has been read, and its step.
@@ -69,8 +71,8 @@ class LateReads {
 
     explicit LateReads(Model &model) : model(model) {}
 
-    // Count one more process, after its updates are in the model.
-    void add(int step);
+    // Count one more process, after its updates are in the model. Without a step it never runs.
+    void add(std::optional<int> step);
     void close(const std::string &latch, int step, bool atOnce) {
         latches.emplace(latch, Closing{step, atOnce});
     }

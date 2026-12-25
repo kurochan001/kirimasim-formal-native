@@ -113,7 +113,9 @@ class Spread {
             for (auto &reset : model.resets) {
                 if (!std::ranges::contains(reset.updates, name, &Update::state)) continue;
                 for (const auto &source : reset.sources)
-                    if (model.states.contains(source.signal)) throw Unsupported{};
+                    if (model.states.contains(source.signal) &&
+                        !model.stable.contains(source.signal))
+                        throw Unsupported{};
                 follow(name, reset.updates);
             }
         }

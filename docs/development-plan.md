@@ -612,6 +612,20 @@ The [new test](../tests/register_clocks.py) has a model that runs the processes 
 
 In a survey of 3,080 modules of public designs this step alone adds none. 1,579 are accepted as before, and 17 stop at their clocks. 8 of these choose a clock with a multiplexer, for example for a scan mode behind a divider. Another 8 have a constant in place of an oscillator, and one gets its clock from a module without source. Clocks behind multiplexers are the next step.
 
+**Clocks that an input selects, 2026-12-26.** Many designs choose a clock with a multiplexer, mostly for a test or scan mode. The checker now accepts this if the input that selects never changes. The new option `--stable` names such an input. [FAQ Q43](faq.md#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) shows an example. This is one more step of D10.
+
+- A change of the select input could make an edge of its own, which no sample shows. So the checker needs the promise, and an assumption about the samples is not enough. The report lists the inputs in `stable`.
+- The check covers every value of these inputs. The checker follows the clocks once for each value and reads a process once for each clock that it can have. Only the copy for the value of the run is active.
+- An input of `--stable` belongs to the state without ever changing. So the option works in all modes, also for inputs that select no clock. A reset that never changes has no pulses.
+- A clock can stop for some values. First values, resets and latches behind it are still checked for these values.
+- A select signal from a register is still rejected, because it changes while the design runs. The same holds for a multiplexer in `always_comb`.
+
+The [new test](../tests/clock_muxes.py) writes a separate design with fixed clocks for each value of the inputs and compares the results. On 960 random designs in bounded checks and 813 in proofs (seeds 11 to 19 and 21 to 23) all results agreed, apart from a few steps of k-induction that only one of the two could prove. Each of the 6,204 witnesses was right for its own value. The simulator confirmed all 844 that it was given. Designs of other tests behind a selected clock gave the same results in all 3,555 runs, and 907 runs with an input held by the option never contradicted those with an assumption that says the same. Of 39 kinds of deliberate errors the tests detected 33. For the other six we found no design whose result they change.
+
+In the survey of 3,080 modules of public designs an input selects the clock in five of those that were rejected. With the option two are accepted, both a multiplexer and nothing else. The other three get past their clocks and stop at another form behind them. Nothing else changed.
+
+**This change also corrects an error in every version since [#62](https://github.com/kurochan001/kirimasim-formal-native/pull/62).** For a register that gets its first value at an output port, such as `output logic q = 0`, functions such as `$changed(q)` ignored this value at the first sample and compared with X. So `$changed(q)` was always true there. An assertion could fail or hold wrongly at this sample. Registers that are declared inside the module were right. The test of these functions now puts registers at ports as well. A reset that reads a variable which nothing assigns ended with an internal error. It is now a normal rejection.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -851,7 +865,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
-| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks and clocks from registers are implemented, also as bits of a vector and with both edges |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks, clocks from registers and clocks that an input selects are implemented, also as bits of a vector and with both edges |
 
 ## 8. Risks and mitigations
 

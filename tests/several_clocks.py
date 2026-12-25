@@ -515,8 +515,8 @@ endmodule
 """
 
 
-def results(exe, source, depth, code):
-    _, report = run(exe, source, ["--details", "m", str(depth)], code)
+def results(exe, source, depth, code, options=()):
+    _, report = run(exe, source, [*options, "--details", "m", str(depth)], code)
     return {p["id"]: (p["status"], p.get("sample")) for p in report["properties"]}, report
 
 
@@ -696,7 +696,7 @@ def rejected(exe):
         check(not report and message in line, (body, message, line))
     top = "expected an input of the top module as a clock: "
     fails(one + "wire g = b ^ x; always_ff @(posedge g) p <= y;" + goal,
-          top + "g (design.sv:2:60)")
+          top + "g; --stable can hold inputs that select it (design.sv:2:60)")
     fails(one + "always_comb p = q; logic z; always_ff @(posedge p) z <= y;" + goal, top + "p (")
     fails(one + "always_ff @(posedge two[x]) p <= y;" + goal, "expected a signal (design.sv:2:52)")
     fails(one + "always_ff @(posedge two[x] or posedge rst) if (rst) p <= 0; else p <= y;" + goal,

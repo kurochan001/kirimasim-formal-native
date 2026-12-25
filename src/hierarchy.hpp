@@ -39,6 +39,7 @@ struct Term {
     const slang::ast::Expression *expr;
     std::uint64_t place;
     bool value;
+    bool operator==(const Term &) const = default;
 };
 
 // The parts of a block such as "if (!clk) q = d;". It is open while the bit has the value.
@@ -60,12 +61,15 @@ class Hierarchy {
     // The clocks and every bit that only passes one on, with the position of the clock. If both
     // edges are in use, it is that of the first entry.
     std::map<Bit, std::size_t> ticks;
+    // The bit that each clock is, by its position.
+    std::vector<Bit> bits;
     const Symbol *root = nullptr;
     // The outputs that get a first value where the port is declared.
     std::map<const Symbol *, const slang::ast::PortSymbol *> outputsWithValue;
 
     void checkPort(const slang::ast::PortSymbol &port);
     void findClock(const Scope &top);
+    bool chainHasValue(std::size_t clock) const;
     void connect(const slang::ast::InstanceSymbol &child);
     void fromOutside(const slang::ast::InstanceSymbol &interface, std::string_view modport);
     void collect(const Scope &scope, const std::string &path);
@@ -77,8 +81,18 @@ class Hierarchy {
     // assign it.
     static bool shared(const Symbol &symbol);
 
+    // The names of the inputs that keep one value for the whole run, and these inputs.
+    std::set<std::string> held;
+    std::set<const Symbol *> stable;
+    // The bits of them that select the clocks. The first bit is the highest one of a choice, and
+    // each choice belongs to one mode. In a mode every clock has at most one source.
+    std::vector<Bit> selects;
+    std::vector<std::size_t> modes;
+    std::size_t modeCount = 1;
+
     // The inputs of the top that are clocks, or bits of them, and then the gated clocks and
-    // those that a register makes, each after the one that it comes from.
+    // those that a register makes, each after the one that it comes from. A clock has an entry
+    // for each of its sources, and behind a register one for each mode.
     std::vector<Clock> clocks;
     // A gated clock has an edge at those of its source at which all enables have their value.
     struct Gate {
@@ -88,17 +102,29 @@ class Hierarchy {
         // Or the bit of a register that is the clock. It has an edge where the source makes it
         // change.
         std::optional<Bit> state;
+        // The modes in which this is the source of the clock.
+        std::set<std::size_t> modes;
         // Whether something can take the clock from a wire, which gets its first value only
         // after the start.
         bool passes = false;
+        // Whether the clock keeps its level in these modes. The source is any input then.
+        bool never = false;
     };
     std::map<std::size_t, Gate> gates;
+    // All entries for the same edge of the same clock.
+    std::vector<std::size_t> variantsOf(std::size_t clock) const;
+    // The one that counts in a mode. Nothing if the clock has no edge there.
+    std::optional<std::size_t> inMode(std::size_t clock, std::size_t mode) const;
+    // The modes in which an entry counts.
+    std::set<std::size_t> modesOf(std::size_t clock) const;
     // The input behind a clock.
     std::size_t inputOf(std::size_t clock) const;
     // The last register or input behind a clock, or the clock itself.
     std::size_t baseOf(std::size_t clock) const;
     // How many registers lie between the input and a clock.
     int stepsOf(std::size_t clock) const;
+    // Whether the clock keeps its level in the modes of this entry.
+    bool isNever(std::size_t clock) const;
     // Whether each edge of the first clock is also one of the second.
     bool comesFrom(std::size_t clock, std::size_t source) const;
     // Whether some register is a clock.
@@ -119,7 +145,7 @@ class Hierarchy {
     void read(const Scope &top);
     std::optional<std::size_t> clockOf(const Bit &bit) const;
     std::optional<std::size_t> clockOf(const slang::ast::Expression &expr) const;
-    // The entry for one edge of the clock at this position, if anything uses this edge.
+    // The first entry for one edge of the clock at this position, if anything uses this edge.
     std::optional<std::size_t> edgeOf(std::size_t clock, bool rising) const;
     // Whether some bit of a signal is a clock without a value. No bit of it has one then.
     bool isClock(const Symbol &symbol) const;

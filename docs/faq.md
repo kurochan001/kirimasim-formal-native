@@ -154,7 +154,7 @@ First check the exit code and standard error. Common causes are the following.
 | `only @(posedge clk) is supported` | The event has `iff`, or it uses the edge of a gated clock that its gate does not pass on. The message names the edges that work. |
 | `expected one edge of a clock for each process` | The process has both edges of one clock in its event. Write a process for each edge. See [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). |
 | `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
-| `expected an input of the top module as a clock: …` | This clock comes from logic that is no gate, such as a multiplexer, or from a register that is assigned with `=`. For the check, use the clock itself and the condition as an enable, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
+| `expected an input of the top module as a clock: …` | This clock comes from logic that is no gate, or from a register that is assigned with `=`. If an input selects the clock and never changes, name it with `--stable`. See [Q43](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects). Otherwise use the clock itself and the condition as an enable for the check, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
 | `two assignments at one edge could pulse the clock …`, `the first value could make an edge at the start: …`, `a reset makes an edge between two samples …` | A register is this clock, and it could have an edge that no edge of its own clock makes. Assign it once in each branch, start it with the level before the edge, or give the same reset to all processes at this edge. See [Q42](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes). |
 | `expected one driver of the clock …` | Two assignments or outputs drive the wire of this clock, or something drives an input of the top. With different values the clock would be unknown. |
 | `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
@@ -547,7 +547,7 @@ slow_enough: assume property (@(posedge fast) 3'(now - last) < 4);
 - For a property about signals of both sides, take the clock at whose edges it should be checked. It reads the signals of the other side as they are at that time.
 - To check that an asynchronous FIFO keeps the order of its data, let a free input choose one word and follow only that word. `--find-invariant` can prove such a property for every relation of the clocks.
 - **The checker does not model metastability.** A register that samples a changing signal takes the old or the new value, but no other. The bits of a bus do not arrive at different times either. Check with a CDC tool that each crossing has a synchronizer.
-- A clock that a multiplexer makes is rejected. If you make it an input of the top, the check covers more behavior than the design has, so an assertion that holds is right for the real design too. [Gated clocks](#q37-how-does-the-checker-treat-a-gated-clock) and [clocks from registers](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) work without that.
+- If the checker rejects the logic that makes a clock, make this clock an input of the top. The check then covers more behavior than the design has, so an assertion that holds is right for the real design too. [Gated clocks](#q37-how-does-the-checker-treat-a-gated-clock), [clocks from registers](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) and [clocks that an input selects](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) work without that.
 
 ### Q37. How does the checker treat a gated clock?
 
@@ -581,7 +581,7 @@ Both assertions hold. `clk` is still the only clock of the design, so each sampl
 | `assign g = clk & en;` without a latch | No |
 | `gate u(.clk, .en(en[i]), .g(bank[i]));` with `@(posedge bank[i])`, or `assign bank = {4{clk}} & held;` | Yes |
 | A gate behind [a clock from a register](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) | Yes |
-| A clock from a multiplexer | No |
+| A gate in front of [a multiplexer](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) or behind it | Yes, with `--stable` for the input that selects |
 
 - **Why a gate without a latch is rejected.** If `en` changes while `clk` is 1, `g` has an edge in the middle of the cycle, as in the third row of the figure. Registers then change at a time that is no sample. If something outside the design prevents this, write `always_ff @(posedge clk) if (en)` for the check.
 - At the edges of its clock, a latch has the value that its input had just before. Processes and properties of this clock and of clocks gated from it can read it. A `disable iff` or another clock would see it closed too, so there it is rejected.
@@ -777,4 +777,44 @@ end
 - The depth and `K` count the edges of `clk`. `--induct` and `--antecedents` work with properties at `clk`, but not at `div`.
 - An invariant can contain `balanced_clocks`. It is 1 for the last column of the first table and 0 for simulation, and it never changes.
 - The [replay tool](../tools/replay.py) replays paths without one of these entries. For the others it says why it cannot, because a simulator chooses the order itself.
-- A clock behind a multiplexer is still rejected.
+- A clock behind a multiplexer works if [its select input keeps one value](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects).
+
+### Q43. How does the checker treat a clock that a multiplexer selects?
+
+A multiplexer can make an edge of its own. If `test` changes in the design below while `clk` and `half` differ, `g` changes at that moment, which is no sample. The checker therefore needs to know that `test` never changes. The option `--stable` says so for an input of the top.
+
+![Waveforms of a design with always_ff @(posedge clk) half <= !half; assign g = test ? clk : half; and always_ff @(posedge g) n <= n + 1;. clk rises at samples 0 to 4. half rises just after samples 0, 2 and 4 and falls just after samples 1 and 3. If test is 0 for the whole run, g is half, and the values of n at samples 0 to 4 are 0, 1, 1, 2 and 2. If test is 1 for the whole run, g is clk, and the values of n are 0, 1, 2, 3 and 4.](diagrams/selected-clock.svg)
+
+```systemverilog
+module top(input logic clk, test);
+  logic half = 0, g;
+  logic [2:0] n = 0;
+  always_ff @(posedge clk) half <= !half;
+  assign g = test ? clk : half;
+  always_ff @(posedge g) n <= n + 1;
+  ap_test: assert property (@(posedge clk) test |=> n == 3'($past(n) + 1));
+  ap_half: assert property (@(posedge clk) !test ##2 1 |-> n == 3'($past(n, 2) + 1));
+  ap_same: assert property (@(posedge clk) 1 |=> n != $past(n));
+endmodule
+```
+
+```bash
+build/kirimasim-formal-native --stable test top 10 top.sv out
+```
+
+The option does not choose the value. The checker follows both runs, so `ap_test` and `ap_half` are checked for the value that they are about, and both hold. `ap_same` fails at sample 2, and `test` is 0 in its `trace`. The report has `"stable":["test"]`, because the verdict does not cover a design in which `test` changes while it runs.
+
+| Form | Accepted |
+|---|---|
+| `assign g = test ? clk : half;`, `(clk & test) \| (half & ~test)`, `ck[sel]`, also as a cell | Yes, with `--stable` for the input that selects |
+| `assign g = clk ^ invert;`, `clk & on`, `clk \| off` | Yes, with `--stable` for the other input |
+| A constant that selects, such as `.test(1'b0)` or a parameter | Yes, without the option |
+| A register that selects, or an input that can change | No |
+| A multiplexer in `always_comb` or in a function | No |
+
+- Gates and dividers work in front of the multiplexer and behind it. The latch of a gate has to follow the same clock as the gate for every value of the input.
+- An assumption such as `$stable(test)` is not enough. It only speaks about the samples, and the input could still change and return between two of them.
+- To look at one value only, add an assumption such as `assume property (@(posedge clk) !test)`.
+- The option also helps without such a clock, for example for a configuration input. All checks can use it. The input then belongs to the state, so an invariant can read it, and a reset that never changes has no pulses.
+- Up to 8 bits of the inputs may select clocks, and they may lead to up to 16 different sets of clocks.
+- A circuit that switches between two clocks while it runs selects them with registers. For the check, make the clock behind it an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks).
