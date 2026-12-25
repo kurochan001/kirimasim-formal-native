@@ -393,12 +393,8 @@ def rejected(exe):
           "sequence has more than 256 alternatives")
     fails("cover property (@(posedge clk) (a ##1 b) intersect (a ##2 b))",
           "the lengths of the two sequences never fit")
-    fails("cover property (@(posedge clk) a ##[1:2] ($past(b, 2) == b))",
-          "$past requires 2 previous samples, but only 1 is certain here")
     fails("cover property (@(posedge clk) disable iff (a && b) a or (a ##1 b))",
           "disable iff across samples requires an OR of terms")
-    fails("assert property (@(posedge clk) a ##[1:2] a |-> $past(b, 2) == b)",
-          "$past requires 2 previous samples, but only 1 is certain here")
 
 
 def main():

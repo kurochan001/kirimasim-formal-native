@@ -367,6 +367,8 @@ z3::expr Encoder::encode(ExprId id, int t) const {
     }
     if (auto since = std::get_if<Since>(&expr.value))
         return t < since->first ? ctx.bool_val(false) : eval(since->operand, t - since->back);
+    if (auto early = std::get_if<Early>(&expr.value))
+        return eval(t < early->first ? early->before : early->after, t);
     if (auto calm = std::get_if<Calm>(&expr.value)) {
         auto result = ctx.bool_val(true);
         addCalm(result, *calm, t);

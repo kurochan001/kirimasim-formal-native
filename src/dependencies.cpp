@@ -8,7 +8,7 @@
 namespace native {
 namespace {
 struct Uses {
-    bool unknown = false;
+    bool unknown = false, early = false;
     std::size_t reads = 0;
     std::set<std::string> inputs, states, wires;
 };
@@ -43,6 +43,11 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
         } else if (auto access = std::get_if<Access>(&value)) {
             ++uses.reads;
             uses.states.insert(access->memory);
+        }
+        if (std::holds_alternative<Early>(value)) {
+            // It is not a constant, even if both of its values are.
+            ++uses.reads;
+            uses.early = true;
         }
         if (auto since = std::get_if<Since>(&value); since && since->back)
             earlier.push_back(since->operand);
@@ -79,6 +84,116 @@ std::optional<Access> Model::largeWord(std::string_view name) const {
     return std::nullopt;
 }
 
+// The registers without a first value start as X, and so does what an index outside the range or
+// an X literal gives. Follow them forward to everything that reads them.
+Uncertain::Uncertain(const Model &m) : model(m) {
+    std::vector<std::vector<ExprId>> readers(model.expressions.size());
+    std::map<std::string, std::vector<ExprId>, std::less<>> named;
+    for (ExprId id = 0; id < model.expressions.size(); ++id) {
+        const auto &expr = model.expressions[id];
+        eachOperand(expr, [&](ExprId operand) { readers[operand].push_back(id); });
+        if (auto name = std::get_if<std::string>(&expr.value)) named[*name].push_back(id);
+        if (auto access = std::get_if<Access>(&expr.value)) named[access->memory].push_back(id);
+    }
+    // What each expression gives a value to.
+    std::map<ExprId, std::vector<std::string>> wires, states;
+    for (const auto &[name, id] : model.definitions)
+        wires[id].push_back(name);
+    auto writes = [&](const Update &update) {
+        states[update.guard].push_back(update.state);
+        states[update.rhs].push_back(update.state);
+        if (update.index) states[update.index->selector].push_back(update.state);
+        for (const auto &index : update.word)
+            if (auto id = std::get_if<ExprId>(&index)) states[*id].push_back(update.state);
+    };
+    std::ranges::for_each(model.updates, writes);
+    // A reset can be X as well as its values.
+    std::multimap<std::string, std::string> resets;
+    for (const auto &reset : model.resets) {
+        std::ranges::for_each(reset.updates, writes);
+        for (const auto &source : reset.sources)
+            for (const auto &update : reset.updates)
+                resets.emplace(source.signal, update.state);
+    }
+
+    std::vector<ExprId> open;
+    auto mark = [&](ExprId id, const std::string *why) {
+        if (known.try_emplace(id, why).second) open.push_back(id);
+    };
+    std::vector<std::string> changed;
+    auto lose = [&](const std::string &name, const std::string &why) {
+        if (registers.try_emplace(name, why).second) changed.push_back(name);
+    };
+    for (const auto &[name, type] : model.states)
+        if (!model.initial.contains(name) && !model.definitions.contains(name))
+            lose(name, name + " has no first value");
+    for (const auto &[name, memory] : model.large)
+        if (!memory.initial) lose(name, name + " has no first value");
+    for (ExprId id = 0; id < model.expressions.size(); ++id)
+        if (auto unknown = std::get_if<Unknown>(&model.expressions[id].value))
+            if (const auto why = cause(unknown->read)) mark(id, why);
+    while (!open.empty() || !changed.empty()) {
+        if (!changed.empty()) {
+            const auto name = std::move(changed.back());
+            changed.pop_back();
+            const auto &why = registers.at(name);
+            for (auto id : named[name])
+                mark(id, &why);
+            const auto [first, last] = resets.equal_range(name);
+            for (const auto &reset : std::ranges::subrange(first, last))
+                lose(reset.second, why);
+            continue;
+        }
+        const auto id = open.back();
+        open.pop_back();
+        const auto why = known.at(id);
+        for (auto reader : readers[id])
+            mark(reader, why);
+        if (auto it = wires.find(id); it != wires.end())
+            for (const auto &name : it->second)
+                for (auto reader : named[name])
+                    mark(reader, why);
+        if (auto it = states.find(id); it != states.end())
+            for (const auto &name : it->second)
+                lose(name, *why);
+    }
+    // Everything else that the design reads has a value.
+    for (ExprId id = 0; id < model.expressions.size(); ++id)
+        known.try_emplace(id, nullptr);
+}
+
+const std::string *Uncertain::cause(std::size_t read) {
+    while (reads.size() <= read) {
+        const auto &one = model.outsideReads.at(reads.size());
+        // The order of two processes is open, but each gives a value.
+        reads.push_back(!one.processes.empty() ? ""
+                        : one.memory.empty()   ? "there is an X at " + one.literal + one.start
+                                               : "an index can lie outside " + one.memory);
+    }
+    return reads[read].empty() ? nullptr : &reads[read];
+}
+
+const std::string *Uncertain::reason(ExprId id) {
+    if (auto it = known.find(id); it != known.end()) return it->second;
+    const auto &expr = model.expressions.at(id);
+    const std::string *result = nullptr;
+    auto look = [&](const std::string &name) {
+        if (auto it = registers.find(name); it != registers.end()) result = &it->second;
+    };
+    if (auto name = std::get_if<std::string>(&expr.value)) {
+        auto wire = model.definitions.find(*name);
+        if (wire != model.definitions.end()) result = reason(wire->second);
+        else look(*name);
+    }
+    if (auto access = std::get_if<Access>(&expr.value)) look(access->memory);
+    if (auto unknown = std::get_if<Unknown>(&expr.value)) result = cause(unknown->read);
+    eachOperand(expr, [&](ExprId operand) {
+        if (!result) result = reason(operand);
+    });
+    known.emplace(id, result);
+    return result;
+}
+
 void Model::checkDependencies() const {
     if (!definitions.empty()) walk(*this, std::nullopt);
 }
@@ -96,6 +211,7 @@ int Model::history(ExprId root) const {
         eachOperand(expressions.at(id),
                     [&](ExprId operand) { result = std::max(result, self(self, operand)); });
         if (auto u = std::get_if<Unary>(&value)) result += u->op == Unary::Past;
+        if (auto early = std::get_if<Early>(&value)) result = std::max(0, result - early->first);
         known.emplace(id, result);
         return result;
     };
@@ -106,6 +222,7 @@ bool Model::readsState(ExprId id) const {
     const auto uses = walk(*this, id);
     return uses.unknown || !uses.states.empty();
 }
+bool Model::readsBefore(ExprId id) const { return walk(*this, id).early; }
 bool Model::readsUnknown(ExprId id) const { return walk(*this, id).unknown; }
 std::set<std::string> Model::statesOf(ExprId id) const { return walk(*this, id).states; }
 
@@ -203,12 +320,28 @@ std::optional<std::vector<bool>> Model::constantBits(ExprId id) const {
     }
     if (auto u = std::get_if<Unary>(&value)) {
         const bool sign = u->op == Unary::SignExtend, invert = u->op == Unary::Invert;
-        if (!sign && !invert && u->op != Unary::Convert) return std::nullopt;
+        if (u->op == Unary::Past || u->op == Unary::Negate) return std::nullopt;
         auto bits = constantBits(u->operand);
         if (!bits) return std::nullopt;
+        const auto ones = std::ranges::count(*bits, true);
+        if (u->op == Unary::Not) return std::vector{ones == 0};
+        if (u->op == Unary::ReduceAnd) return std::vector{ones == std::ssize(*bits)};
+        if (u->op == Unary::ReduceOr) return std::vector{ones != 0};
+        if (u->op == Unary::ReduceXor) return std::vector{ones % 2 != 0};
         bits->resize(type.width, sign && bits->back());
         if (invert) bits->flip();
         return bits;
+    }
+    if (auto b = std::get_if<Binary>(&value);
+        b && (b->op == Binary::Equal || b->op == Binary::NotEqual || b->op == Binary::And ||
+              b->op == Binary::Or)) {
+        const auto left = constantBits(b->left), right = constantBits(b->right);
+        if (!left || !right) return std::nullopt;
+        if (b->op == Binary::Equal || b->op == Binary::NotEqual)
+            return std::vector{(*left == *right) == (b->op == Binary::Equal)};
+        const bool one = std::ranges::contains(*left, true);
+        const bool other = std::ranges::contains(*right, true);
+        return std::vector{b->op == Binary::And ? one && other : one || other};
     }
     if (auto s = std::get_if<Select>(&value); s && !s->index) {
         auto bits = constantBits(s->operand);

@@ -46,10 +46,15 @@ def main():
     vector = "  logic [3:0] q;\n"
     for body, message in (
             # While an expression or a statement is read, the smallest part counts.
-            ("  wire w = a & (b\n    ^ (/*^*/x === x) != 0);", "unsupported binary operation"),
+            ("  wire w = a & (b\n    ^ (/*^*/x ** x) != 0);",
+             "unsupported binary operand widths"),
+            # What a register can hold is known only once everything has been read.
+            (vector + "  wire w = a & (b\n    ^ (/*^*/q[1:0] === x) != 0);\n  always_ff @(posedge "
+             "clk) q <= {q[1:0], x};", "the result of === depends on an X: q has no first value"),
             ("  wire [1:0] w = x / (/*^*/x + x);", "expected a constant divisor other than 0"),
-            ("  wire w = /*^*/$isunknown(x);", "unsupported call of $isunknown"),
-            ("  wire w = a\n    && /*^*/$rose(b);", "sampled functions require a previous sample"),
+            ("  wire w = /*^*/$countbits(x, 1'b1);", "unsupported call of $countbits"),
+            ("  wire w = a\n    && /*^*/$rose(b);",
+             "sampled functions are only supported in assertions"),
             (vector + "  always_comb begin\n    q = 0;\n    for (int i = 0; i < 2; i++)\n"
              "      if (a) /*^*/q[i + 3 +: 2] = x;\n  end", "selection outside declared range"),
             (vector + "  assign {/*^*/q[3:1], q[1:0]} = 5'd0;",
@@ -95,8 +100,10 @@ def main():
             ("  logic q;\n  always_ff @(posedge /*^*/x[a]) q <= a;", "expected a signal"),
             ("  p1: assert property (@(/*^*/posedge clk iff a) a);",
              "only @(posedge clk) is supported"),
-            ("  /*^*/p1: assert property (@(posedge clk) a) $display(b);",
-             "expected a labelled assertion without a pass action"),
+            ("  p1: assert property (@(posedge clk) a)\n    else /*^*/$finish;",
+             "the action of a property can only print messages"),
+            ("  initial begin\n    /*^*/c: assert (0);\n  end",
+             "a check in an initial block fails"),
             (vector + "  assign q[3:1] = 0;\n  assign (strong0, weak1) /*^*/q[0] = a;",
              "expected a continuous assignment without strength"),
             (vector + "  assign q[3:1] = 0;\n  assign /*^*/q[4] = a;",

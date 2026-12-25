@@ -295,6 +295,15 @@ def directed(exe):
               "1 ##3 $past(i, 2) < 3 |-> $past(mem[i], 2) == $past(d, 3)); "
               "n: assert property (@(posedge clk) 1 ##3 $past(i, 2) < 3 |-> "
               "mem[$past(i, 2)] == $past(d));", depth=6)
+    # Before the first sample $past has any value, unless the declaration gives one.
+    for text, samples in (("1 |=> $past(d, 2) == d", 1), ("1 ##2 1 |-> $past(d, 3) == d", 2),
+                          ("1 |=> $past(r, 2) == 0", 3), ("d == 1 |-> $past(r) == 0", 2)):
+        data = safe(exe, f"p: assert property (@(posedge clk) {text});", 1)
+        got = data["properties"][0]
+        check(got["sample"] == samples and bool(got.get("unknown_reads")) == ("== d" in text), data)
+    data = safe(exe, "logic v = 0; always_ff @(posedge clk) begin v <= 1; if (v) p: assert "
+                     "($past(a, 2) == a); end", 1)
+    check(data["properties"][0]["sample"] == 1, data)
     # Local names of a loop and of a function in an initial block.
     safe(exe, "function logic [3:0] f(input logic [3:0] v); return v + 1; endfunction "
               "logic [3:0] t; initial begin : start t = f(2); t = {t[0], t[3:1]}; end "
@@ -328,12 +337,6 @@ def rejected(exe):
           "expected a signal in the top module or its instances: a")
     fails("sequence s; a ##[1:300] b; endsequence p: cover property (@(posedge clk) s);",
           "expected a delay or repetition count with an upper bound")
-    fails("p: assert property (@(posedge clk) 1 |=> $past(d, 2) == d);",
-          "$past requires 2 previous samples, but only 1 is certain here")
-    fails("p: assert property (@(posedge clk) 1 ##2 1 |-> $past(d, 3) == d);",
-          "$past requires 3 previous samples, but only 2 are certain here")
-    fails("logic v = 0; always_ff @(posedge clk) begin v <= 1; if (v) p: assert "
-          "($past(a, 2) == a); end", "$past requires 2 previous samples, but only 1 is certain")
     fails("p: assert property (@(posedge clk) 1 |=> $past(d, , a) == d);",
           "unsupported arguments of $past")
     # First values
@@ -357,7 +360,7 @@ def rejected(exe):
     fails("bit [3:0] t; initial t = 4'bx;" + tail, "an initial block can only assign constants: t")
     fails("logic t; initial t = 0; always_comb t = a;" + goal,
           "expected an uninitialized combinational destination: t")
-    fails("logic t; initial t = 0;" + goal, "undriven state bit: t")
+    fails("logic [1:0] t; always_ff @(posedge clk) t[0] <= a;" + goal, "undriven state bit: t")
     fails("logic [3:0] t; integer i = 0; initial begin $display(\"%d\", i++); t = 0; end" + tail,
           "unsupported call of $display")
     fails("logic t; always_comb begin t = a; $finish; end" + goal, "unsupported call of $finish")

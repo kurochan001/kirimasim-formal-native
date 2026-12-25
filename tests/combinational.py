@@ -18,7 +18,7 @@ def test(exe, source, code=0, options=(), message="", depth=3):
         sv.write_text(source)
         p = subprocess.run([exe, "m", str(depth), sv, out, *options], capture_output=True,
                            text=True, timeout=60)
-        check(p.returncode == code, (source, p))
+        check(p.returncode in ((0, 1, 4) if code is None else (code,)), (source, p))
         if code == 2:
             check(not out.exists() and p.stderr.rstrip().splitlines()[-1].startswith(
                 f"invalid or unsupported: {message}"), (source, message, p))

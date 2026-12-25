@@ -127,13 +127,12 @@ def main():
     directed(exe)
     for body in [
         "assert(x);", "begin : block assert(x); end", "p: assert #0 (x);",
-        "p: assert final (x);", "p: assert (x) $display(x);",
-        'p: assert(x) else $fatal(1, "error");', "p: assume(x) else $error(x);",
-        'p: cover(x) $display("hit");', "p: assert($past(x));",
+        "p: assert final (x);", "p: assert (x) $finish;", "p: assert(x) else q = 1;",
+        "p: cover(x) begin q = x; end", "p: assert($past(x));",
         "p: assert property (@(posedge clk) x);", "_assert_0: assert(x);",
-        "if (1'b0) begin p: assert(x) $display(x); end",
+        "if (1'b0) begin p: assert(x) $finish; end",
     ]:
-        test(exe, "module m(input logic clk, x); always @(posedge clk) begin " + body +
+        test(exe, "module m(input logic clk, x); logic q; always @(posedge clk) begin " + body +
              " end other: cover property (@(posedge clk) x); endmodule", 2)
     for process in ("always_comb", "always @*", "initial", "always @(posedge clk or negedge clk)"):
         test(exe, f"module m(input logic clk, x); {process} begin p: assert(x); end "

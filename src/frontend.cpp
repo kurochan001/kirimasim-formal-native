@@ -69,6 +69,7 @@ constexpr unsigned maxIterations = 65536;
 // Every tool has to support this width, says the standard.
 constexpr int maxWidth = 65536;
 constexpr auto tooManyWords = "at most 16384 memory words";
+constexpr auto onlyPrints = "the action of a property can only print messages";
 constexpr auto differentWords =
     "expected the same first value in all words of a memory with more than 16384 words: ";
 constexpr auto onlyWords =
@@ -418,10 +419,27 @@ struct Reader {
         bool initial = false;
         // A latch that is assigned without blocking.
         bool nonblocking = false;
+        // A condition of a property, which can use $past at the start.
+        bool check = false;
+        // Registers have the value from their declaration.
+        bool declared = false;
         // The target of "y += a" while its value is being read.
         const Expression *modified = nullptr;
     };
     Frame frame;
+    // The values of the signals that only a declaration or an initial block assigns.
+    std::map<string, ExprId> tables;
+    // The values from declarations that an initial block replaces.
+    std::map<string, ExprId> replaced;
+    // Values that must not be X at any time, with the operator or function that needs it.
+    struct NeedsValue {
+        ExprId value;
+        slang::SourceRange range;
+        const char *name;
+    };
+    std::vector<NeedsValue> fromStart;
+    // Only once all registers are known.
+    std::optional<Uncertain> unsure;
     // The variables of blocks and functions. The names cannot collide with signals.
     std::map<const Symbol *, string> variables;
     std::map<string, BitType> variableTypes;
@@ -1053,7 +1071,7 @@ struct Reader {
     // Some bits of the value that a chain of selections starts from. Only these bits need a
     // value, and only their drivers are read.
     ExprId bitsAt(const Expression &root, BitType type, unsigned place, int past) {
-        if (auto ref = root.as_if<ValueExpressionBase>())
+        if (auto ref = root.as_if<ValueExpressionBase>(); ref && !frame.declared)
             if (const auto kind = frontend::Hierarchy::signal(ref->symbol).kind;
                 kind == SymbolKind::Variable || kind == SymbolKind::FormalArgument ||
                 kind == SymbolKind::Net)
@@ -1114,6 +1132,10 @@ struct Reader {
 
     string sourceName(const Expression &root) const {
         if (auto memory = memoryOf(root)) return nameOf(*memory);
+        // A constant can come from a package, which has no path.
+        if (auto ref = root.as_if<ValueExpressionBase>();
+            ref && ref->symbol.kind == SymbolKind::Parameter)
+            return string(ref->symbol.name);
         return shown(nameOf(root));
     }
 
@@ -1478,8 +1500,25 @@ struct Reader {
         return model.add(type, Binary{op->second, left, expression(b.right(), past)});
     }
 
+    // In simulation "===" and "$isunknown" can tell an X from 0 and 1, which the model cannot.
+    // Without an X they are the same as "==" and 0. The registers are known only at the end.
+    void withoutX(ExprId id, const Expression &e, const char *name) {
+        fromStart.push_back({id, e.sourceRange, name});
+    }
+
+    ExprId identical(const BinaryExpression &b, BitType type, int past) {
+        if (auto value = constant(b); value.isInteger()) return literal(type, value.integer());
+        const bool same = b.op == BinaryOperator::CaseEquality;
+        const auto left = expression(b.left(), past), right = expression(b.right(), past);
+        for (auto side : {left, right})
+            withoutX(side, b, same ? "===" : "!==");
+        return model.add(type, Binary{same ? Binary::Equal : Binary::NotEqual, left, right});
+    }
+
     ExprId binary(const BinaryExpression &b, BitType type, int past) {
         if (auto result = decided(b, type)) return *result;
+        if (b.op == BinaryOperator::CaseEquality || b.op == BinaryOperator::CaseInequality)
+            return identical(b, type, past);
         if (auto result = arithmetic(b, type, past)) return *result;
         if (b.op == BinaryOperator::WildcardEquality ||
             b.op == BinaryOperator::WildcardInequality) {
@@ -1828,6 +1867,10 @@ struct Reader {
         static const std::set<std::string_view> samples{"$past", "$stable", "$changed", "$rose",
                                                         "$fell"};
         const auto arguments = e.arguments();
+        if (function == "$isunknown" && arguments.size() == 1) {
+            withoutX(expression(*arguments[0], past), e, "$isunknown");
+            return model.add(type, false);
+        }
         const bool sample = samples.contains(function);
         require(sample || function == "$signed" || function == "$unsigned" ||
                     function == "$countones" || function == "$onehot" || function == "$onehot0",
@@ -1840,11 +1883,8 @@ struct Reader {
         } else
             require(arguments.size() == 1, "unsupported arguments of " + string(function));
         if (sample) {
-            require(past > 0, "sampled functions require a previous sample");
-            require(past >= depth, "$past requires " + std::to_string(depth) +
-                                         " previous samples, but only " + std::to_string(past) +
-                                         (past == 1 ? " is" : " are") + " certain here");
-            return sampled(function, *arguments[0], type, depth);
+            require(past > 0 || frame.check, "sampled functions are only supported in assertions");
+            return sampled(e, *arguments[0], type, depth, past);
         }
         const auto value = expression(*arguments[0], past);
         if (function == "$countones")
@@ -1855,34 +1895,148 @@ struct Reader {
         return model.add(type, Unary{Unary::Convert, value});
     }
 
-    ExprId sampled(std::string_view function, const Expression &arg, BitType result,
-                   int depth) {
+    // "past" tells how many earlier samples there are for certain.
+    ExprId sampled(const CallExpression &e, const Expression &arg, BitType result, int depth,
+                   int past) {
+        const auto function = e.getSubroutineName();
         ++sampledCalls;
         // Read only preceding frames. Recurse without allowing
         // sampled calls in the argument so no negative time is ever read.
         const bool outer = std::exchange(frame.sampling, true);
+        const bool check = std::exchange(frame.check, false);
         auto value = expression(arg);
         frame.sampling = outer;
-        auto type = model.expressions.at(value).type;
-        if (function == "$past") {
-            for (int i = 1; i < depth; ++i)
-                value = model.add(type, Unary{Unary::Past, value});
-            return model.add(result, Unary{Unary::Past, value});
-        }
-
-        if (function == "$stable" || function == "$changed") {
-            auto prior = model.add(type, Unary{Unary::Past, value});
-            auto op = function == "$stable" ? Binary::Equal : Binary::NotEqual;
-            return model.add(result, Binary{op, prior, value});
-        }
-
+        frame.check = check;
+        const bool rises = function == "$rose", edge = rises || function == "$fell";
         // A transition samples the rightmost bit for either index direction.
-        if (type.width != 1) value = model.add({1, false}, Select{value, 0});
-        auto prior = model.add({1, false}, Unary{Unary::Past, value});
-        auto low = function == "$rose" ? prior : value;
-        auto high = function == "$rose" ? value : prior;
-        auto wasLow = model.add({1, false}, Unary{Unary::Not, low});
-        return model.add(result, Binary{Binary::And, wasLow, high});
+        auto lowest = [&](ExprId id) {
+            return model.expressions.at(id).type.width == 1
+                       ? id
+                       : model.add({1, false}, Select{id, 0});
+        };
+        if (edge) value = lowest(value);
+        const auto type = model.expressions.at(value).type;
+        auto since = [&](ExprId prior) {
+            if (function == "$past") return model.add(result, Unary{Unary::Convert, prior});
+            if (!edge)
+                return model.add(result, Binary{function == "$stable" ? Binary::Equal
+                                                                      : Binary::NotEqual,
+                                                prior, value});
+            const auto wasLow = negated(rises ? prior : value);
+            return model.add(result, Binary{Binary::And, wasLow, rises ? value : prior});
+        };
+        auto prior = value;
+        for (int i = 1; i < depth; ++i)
+            prior = model.add(type, Unary{Unary::Past, prior});
+        const auto after = function == "$past" ? model.add(result, Unary{Unary::Past, prior})
+                                               : since(model.add(type, Unary{Unary::Past, prior}));
+        if (past >= depth) return after;
+
+        // The clock had no edge that long ago. The function then takes the value from the
+        // declaration, which is X for a signal without one.
+        std::optional<ExprId> before;
+        if (const auto first = declaredValue(arg)) {
+            before = since(edge ? lowest(*first) : *first);
+        } else if (frame.check && function != "$past" && startsAsX(arg) &&
+                   !uncertain().reason(value)) {
+            // An X differs from every value, and leaving it for 1 or 0 counts as an edge.
+            before = rises ? value : edge ? negated(value) : model.add(result, function != "$stable");
+        } else {
+            const auto open = model.add(type, Unknown{model.outsideReads.size()});
+            before = since(open);
+            // With several clocks the samples of the search do not count the edges of this one.
+            const auto early = !model.hasSeveralClocks() && model.clocks.size() == 1
+                                   ? model.add({1, false},
+                                               Early{model.add({1, false}, true),
+                                                     model.add({1, false}, false), depth})
+                                   : model.add({1, false}, true);
+            model.outsideReads.push_back({.memory = {},
+                                          .literal = {},
+                                          .processes = {},
+                                          .value = open,
+                                          .condition = early,
+                                          .firstSample = 0,
+                                          .start = position(e.sourceRange.start())});
+        }
+        return model.add(result, Early{*before, after, depth});
+    }
+
+    Uncertain &uncertain() {
+        if (!unsure) unsure.emplace(model);
+        return *unsure;
+    }
+
+    // The value that a signal has before the first edge for a sampled function. It comes from the
+    // declaration, also for a wire. A two-state type starts with 0.
+    ExprId atDeclaration(const Symbol &symbol, const string &name, BitType type) {
+        const auto variable = frontend::Hierarchy::signal(symbol).as_if<VariableSymbol>();
+        if (variable && variable->getInitializer()) {
+            if (auto it = replaced.find(name); it != replaced.end()) return it->second;
+            if (auto it = tables.find(name); it != tables.end()) return it->second;
+            if (auto it = model.initial.find(name); it != model.initial.end()) return it->second;
+        }
+        require(!symbol.as<ValueSymbol>().getType().isFourState(), "expected a first value");
+        return literal(type, slang::SVInt(type.width, 0, false));
+    }
+
+    // The value of an expression from the declarations of its signals alone.
+    std::optional<ExprId> declaredValue(const Expression &arg) {
+        bool known = true;
+        // A function in a property reads nothing but its arguments.
+        arg.visit(makeVisitor([&](auto &, const ValueExpressionBase &value) {
+            const auto &symbol = frontend::Hierarchy::signal(value.symbol);
+            if (value.symbol.kind == SymbolKind::Parameter ||
+                value.symbol.kind == SymbolKind::EnumValue)
+                return;
+            const auto variable = symbol.as_if<VariableSymbol>();
+            known = known && !isLocal(symbol) && !isMemory(value) &&
+                    ((variable && variable->getInitializer()) ||
+                     !symbol.as<ValueSymbol>().getType().isFourState());
+        }));
+        if (!known) return std::nullopt;
+        const bool outer = std::exchange(frame.declared, true);
+        const auto result = expression(arg);
+        frame.declared = outer;
+        return result;
+    }
+
+    // Whether all bits of the expression are X if its signals are.
+    bool startsAsX(const Expression &e) {
+        if (auto value = e.as_if<ValueExpressionBase>()) {
+            const auto &symbol = frontend::Hierarchy::signal(value->symbol);
+            const auto variable = symbol.as_if<VariableSymbol>();
+            return e.type->isFourState() && !e.type->isUnpackedArray() && !isLocal(symbol) &&
+                   (symbol.kind == SymbolKind::Net || (variable && !variable->getInitializer()));
+        }
+        if (auto c = e.as_if<ConversionExpression>())
+            return e.type->isFourState() && e.type->getBitWidth() <=
+                                                c->operand().type->getBitWidth() &&
+                   startsAsX(c->operand());
+        if (auto u = e.as_if<UnaryExpression>()) return startsAsX(u->operand());
+        if (auto b = e.as_if<BinaryExpression>()) {
+            switch (b->op) {
+                case BinaryOperator::Equality:
+                case BinaryOperator::Inequality:
+                case BinaryOperator::LessThan:
+                case BinaryOperator::LessThanEqual:
+                case BinaryOperator::GreaterThan:
+                case BinaryOperator::GreaterThanEqual:
+                case BinaryOperator::Add:
+                case BinaryOperator::Subtract:
+                case BinaryOperator::BinaryXor:
+                case BinaryOperator::BinaryXnor:
+                    return startsAsX(b->left()) || startsAsX(b->right());
+                case BinaryOperator::BinaryAnd:
+                case BinaryOperator::BinaryOr:
+                case BinaryOperator::LogicalAnd:
+                case BinaryOperator::LogicalOr:
+                    return startsAsX(b->left()) && startsAsX(b->right());
+                default:
+                    return false;
+            }
+        }
+        if (auto one = step(e)) return !one->selector && startsAsX(one->value);
+        return false;
     }
 
     // Bits of a signal that the current block assigns or that has several drivers.
@@ -1954,7 +2108,9 @@ struct Reader {
             }
             if (auto value = bindings ? bindings->findLocal(&ref->symbol) : nullptr)
                 return literal(type, value->integer());
-            return valueOf(nameOf(e), type);
+            const auto name = nameOf(e);
+            if (frame.declared) return atDeclaration(ref->symbol, name, type);
+            return valueOf(name, type);
         }
         if (auto c = e.as_if<ConversionExpression>()) {
             require(!e.type->isUnpackedArray() && !c->operand().type->isUnpackedArray(),
@@ -2015,6 +2171,7 @@ struct Reader {
         }
         if (auto in = e.as_if<InsideExpression>()) return inside(*in, past);
         if (auto c = e.as_if<CallExpression>()) return call(*c, type, past);
+        if (e.as_if<StringLiteral>()) return fold(e, type, "expected a string of known length");
         throw std::invalid_argument("unsupported RTL expression");
     }
 
@@ -2659,7 +2816,11 @@ struct Reader {
 
     // Read one statement of a block or of a function.
     void execute(const Statement &s) {
-        if (frame.path.ended || (frame.initial && idle(s))) return;
+        if (frame.path.ended) return;
+        if (frame.initial && s.kind != StatementKind::VariableDeclaration && idle(s)) {
+            forgetOptions(s);
+            return;
+        }
         Place place(s.sourceRange);
         if (auto block = s.as_if<BlockStatement>()) {
             require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
@@ -2700,6 +2861,8 @@ struct Reader {
             leave(Exit::Return);
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             assignment(st->expr);
+        } else if (auto check = s.as_if<ImmediateAssertionStatement>(); check && frame.initial) {
+            startCheck(*check);
         } else
             require(s.kind == StatementKind::Empty,
                     frame.task       ? "unsupported statement in a task"
@@ -2783,12 +2946,29 @@ struct Reader {
         });
     }
 
+    // Whether the action of a property only prints. That $fatal also ends the simulation changes
+    // nothing up to the failure.
+    static bool reports(const Statement &s) {
+        if (auto block = s.as_if<BlockStatement>())
+            return block->blockKind == StatementBlockKind::Sequential && reports(block->body);
+        if (auto list = s.as_if<StatementList>())
+            return std::ranges::all_of(list->list, [](auto child) { return reports(*child); });
+        auto st = s.as_if<ExpressionStatement>();
+        return st ? prints(st->expr) || prints(st->expr, messages) : s.kind == StatementKind::Empty;
+    }
+    static inline const std::set<std::string_view> messages{"$error", "$warning", "$info",
+                                                            "$fatal"};
+
     // Whether a statement only prints. Its arguments must not change anything.
-    static bool prints(const Expression &e) {
-        static const std::set<std::string_view> tasks{"$display", "$write", "$strobe", "$monitor"};
+    static bool prints(const Expression &e, const std::set<std::string_view> &tasks = {
+                                                "$display", "$write", "$strobe", "$monitor"}) {
         auto call = e.as_if<CallExpression>();
         if (!call || !call->isSystemCall() || !tasks.contains(call->getSubroutineName()))
             return false;
+        return changesNothing(e);
+    }
+
+    static bool changesNothing(const Expression &e) {
         bool changes = false;
         auto visitor = makeVisitor(
             [&](auto &, const AssignmentExpression &) { changes = true; },
@@ -2806,6 +2986,8 @@ struct Reader {
 
     void assignment(const Expression &e) {
         if (prints(e)) return;
+        // A message in a branch that the parameters exclude.
+        if (prints(e, messages) && decided(frame.path.guard) == false) return;
         if (auto called = e.as_if<CallExpression>()) {
             require(!called->isSystemCall(),
                     "unsupported call of " + string(called->getSubroutineName()));
@@ -2971,12 +3153,105 @@ struct Reader {
         }
         if (auto branch = s.as_if<ConditionalStatement>();
             branch && branch->conditions.size() == 1 && !branch->conditions[0].pattern) {
-            auto holds = known(*branch->conditions[0].expr);
-            auto taken = holds && holds->isTrue() ? &branch->ifTrue : branch->ifFalse;
-            return holds && (!taken || idle(*taken));
+            const auto &test = *branch->conditions[0].expr;
+            auto holds = known(test);
+            auto passes = [&](const Statement *taken) { return !taken || idle(*taken); };
+            if (holds) return passes(holds->isTrue() ? &branch->ifTrue : branch->ifFalse);
+            return changesNothing(test) && idle(branch->ifTrue) && passes(branch->ifFalse);
         }
-        if (auto st = s.as_if<ExpressionStatement>()) return prints(st->expr);
+        if (auto st = s.as_if<ExpressionStatement>()) return prints(st->expr) || asksUser(st->expr);
+        if (auto declaration = s.as_if<VariableDeclStatement>()) {
+            auto init = declaration->symbol.getInitializer();
+            return !init || changesNothing(*init);
+        }
         return s.kind == StatementKind::Empty;
+    }
+
+    // The variable of a block that an option on the command line of the simulator sets.
+    static const Symbol *asksUser(const Expression &e) {
+        if (auto cast = e.as_if<ConversionExpression>()) return asksUser(cast->operand());
+        auto call = e.as_if<CallExpression>();
+        if (!call || !call->isSystemCall() || call->arguments().size() != 2 ||
+            call->getSubroutineName() != "$value$plusargs")
+            return nullptr;
+        auto to = call->arguments()[1]->as_if<AssignmentExpression>();
+        auto name = (to ? &to->left() : call->arguments()[1])->as_if<NamedValueExpression>();
+        return name && isLocal(name->symbol) ? &name->symbol : nullptr;
+    }
+
+    // Nobody knows the options, so such a variable has no value afterwards.
+    void forgetOptions(const Statement &s) {
+        s.visit(makeVisitor([&](auto &, const ExpressionStatement &st) {
+            const auto symbol = asksUser(st.expr);
+            const auto name = symbol ? variables.find(symbol) : variables.end();
+            if (name == variables.end()) return;
+            const auto width = typeOfValue(name->second).width;
+            frame.path.locals.insert_or_assign(name->second, frontend::Bits(width));
+        }));
+    }
+
+    // The checks of a block "#1ps; a: assert (w);", which look at the nets once they are driven.
+    // Nothing if the block has other statements or no delay.
+    std::vector<const ImmediateAssertionStatement *> lateChecks(const Statement &body) const {
+        std::vector<const ImmediateAssertionStatement *> found;
+        bool late = false;
+        auto visit = [&](auto &self, const Statement &s) -> bool {
+            if (auto block = s.as_if<BlockStatement>())
+                return block->blockKind == StatementBlockKind::Sequential &&
+                       self(self, block->body);
+            if (auto list = s.as_if<StatementList>())
+                return std::ranges::all_of(list->list,
+                                           [&](auto child) { return self(self, *child); });
+            if (auto timed = s.as_if<TimedStatement>()) {
+                late = late || timed->timing.kind == TimingControlKind::Delay;
+                return timed->timing.kind == TimingControlKind::Delay && self(self, timed->stmt);
+            }
+            if (auto check = s.as_if<ImmediateAssertionStatement>(); check && late) {
+                found.push_back(check);
+                return check->assertionKind == AssertionKind::Assert ||
+                       check->assertionKind == AssertionKind::Assume;
+            }
+            return s.kind == StatementKind::Empty || idle(s);
+        };
+        if (!visit(visit, body)) found.clear();
+        return found;
+    }
+
+    // Only constants have the same value at all times.
+    void lateCheck(const ImmediateAssertionStatement &check) {
+        Place place(check.sourceRange);
+        const auto id = expression(check.cond);
+        auto signals = model.statesOf(id);
+        signals.merge(model.inputsOf(id));
+        const string only = "a check after a delay in an initial block can only read constants";
+        for (const auto &name : signals)
+            throw std::invalid_argument(undriven.contains(name) ? "undriven signal: " + name
+                                                                : only + ", not " + name);
+        require(!model.readsUnknown(id), only);
+        for (auto action : {check.ifTrue, check.ifFalse})
+            require(!action || reports(*action), onlyPrints);
+        const auto value = model.valueAtStart(id);
+        require(value.has_value(), "expected a check of constants in an initial block");
+        require(*value != 0, "a check in an initial block fails");
+    }
+
+    // A check of what the same initial block has assigned before.
+    void startCheck(const ImmediateAssertionStatement &check) {
+        if (decided(frame.path.guard) == false) return;
+        const auto holds = decided(expression(check.cond));
+        const bool asserts = check.assertionKind == AssertionKind::Assert ||
+                             check.assertionKind == AssertionKind::Assume;
+        require(asserts && holds && decided(frame.path.guard),
+                "expected a check of constants in an initial block");
+        for (auto action : {check.ifTrue, check.ifFalse})
+            require(!action || reports(*action), onlyPrints);
+        require(*holds, "a check in an initial block fails");
+    }
+
+    // The truth of a condition if it is a constant.
+    std::optional<bool> decided(ExprId id) const {
+        const auto bits = model.constantBits(id);
+        return bits ? std::optional(std::ranges::contains(*bits, true)) : std::nullopt;
     }
 
     // The large memories in an initial block. A loop cannot reach the words of a larger one.
@@ -3050,6 +3325,8 @@ struct Reader {
             require(bits || any, "an initial block can only assign constants: " + name);
             require(initialized.emplace(name, body.sourceRange).second,
                     "several initial blocks assign " + name);
+            if (auto old = model.initial.find(name); old != model.initial.end())
+                replaced.insert(*old);
             if (any) {
                 model.initial.erase(name);
                 continue;
@@ -3793,15 +4070,11 @@ struct Reader {
 
     std::pair<Property::Kind, string> propertyInfo(const BlockStatement &block, AssertionKind kind,
                                                    const Statement *pass, const Statement *fail) {
-        require(block.blockSymbol && (!pass || pass->kind == StatementKind::Empty),
-                "expected a labelled assertion without a pass action");
-        if (fail) {
-            auto st = fail->as_if<ExpressionStatement>();
-            auto call = st ? st->expr.as_if<CallExpression>() : nullptr;
-            require(kind == AssertionKind::Assert && call && call->isSystemCall() &&
-                        call->getSubroutineName() == "$error" && call->arguments().size() == 1 &&
-                        call->arguments()[0]->as_if<StringLiteral>(),
-                    "only else $error with a literal message is supported");
+        require(block.blockSymbol, "expected a labelled assertion");
+        for (auto action : {pass, fail}) {
+            if (!action) continue;
+            Place place(action->sourceRange);
+            require(reports(*action), onlyPrints);
         }
         auto id = ident(block.blockSymbol->name);
         require(!id.starts_with("_assert_") && !id.starts_with("_cover_") &&
@@ -3852,6 +4125,8 @@ struct Reader {
         }
         model.properties.back().position = position(block.sourceRange.start());
         model.properties.back().clock = blockClock;
+        for (auto id : {guard, condition})
+            if (sampled && model.readsBefore(id)) model.properties.back().readsBefore = true;
     }
 
     // The conditions of one property. Terms can share an expression. It is read once, with the
@@ -3925,8 +4200,11 @@ struct Reader {
         if (!term.expression) return negated(matched(all, term.unless, term.offset));
         auto read = [&](const Expression &e) {
             auto known = all.read.find(&e);
-            if (known == all.read.end())
+            if (known == all.read.end()) {
+                frame.check = true;
                 known = all.read.emplace(&e, expression(e, all.history.at(&e))).first;
+                frame.check = false;
+            }
             return known->second;
         };
         const auto id = read(*term.expression);
@@ -4093,6 +4371,7 @@ struct Reader {
         result.position = position(block.sourceRange.start());
         Conditions conditions;
         const auto known = model.outsideReads.size();
+        const auto read = model.expressions.size();
         std::vector<Sequence> lhs(1), rhs;
         auto negation = body->as_if<UnaryAssertionExpr>();
         auto b = body->as_if<BinaryAssertionExpr>();
@@ -4192,6 +4471,9 @@ struct Reader {
             other.disableReadsState = result.disableReadsState;
             result.others.push_back(std::move(other));
         }
+        result.readsBefore = std::ranges::any_of(
+            model.expressions | std::views::drop(read),
+            [](const Expr &expr) { return std::holds_alternative<Early>(expr.value); });
         // The earlier edge can be any number of samples back.
         require((!model.hasSeveralClocks() && !model.isGated(result)) ||
                     std::ranges::none_of(model.outsideReads | std::views::drop(known),
@@ -4446,8 +4728,12 @@ struct Reader {
         for (auto latch : closed)
             hold(*latch);
         ignoreClock(assigns, nets);
-        for (auto body : initials)
-            initialize(*body);
+        std::vector<const ImmediateAssertionStatement *> late;
+        for (auto body : initials) {
+            const auto checks = lateChecks(*body);
+            late.insert(late.end(), checks.begin(), checks.end());
+            if (checks.empty()) initialize(*body);
+        }
 
         // Resolve every expression after collecting declarations, even on unreachable paths.
         std::vector<Driver> driven;
@@ -4524,13 +4810,18 @@ struct Reader {
         }
         for (const auto &[name, drivers] : driver) {
             Place place(declared.at(name));
-            if (std::ranges::none_of(drivers, [](auto owner) { return owner; }) &&
-                !initialized.contains(name)) {
-                undriven.insert(name);
+            if (std::ranges::none_of(drivers, [](auto owner) { return owner; })) {
+                // Without another assignment the first value stays, as in a table.
+                const auto large = model.large.find(name);
+                if (auto first = model.initial.find(name); first != model.initial.end())
+                    tables.insert(*first);
+                else if (large == model.large.end() || !large->second.initial)
+                    undriven.insert(name);
                 continue;
             }
+            // A bit that nothing assigns keeps its first value.
             for (auto owner : drivers)
-                require(owner, "undriven state bit: " + name);
+                require(owner || model.initial.contains(name), "undriven state bit: " + name);
             auto start = initialized.find(name);
             if (start == initialized.end()) continue;
             Place block(start->second);
@@ -4539,8 +4830,19 @@ struct Reader {
                     "an always_ff block must be the only one that assigns " + name +
                         "; use an initializer");
         }
+        for (const auto &[name, value] : tables) {
+            model.definitions.emplace(name, value);
+            model.initial.erase(name);
+        }
         for (auto block : properties)
             property(*block);
+        for (auto check : late)
+            lateCheck(*check);
+        for (const auto &[value, range, name] : fromStart) {
+            Place place(range);
+            const auto why = uncertain().reason(value);
+            require(!why, "the result of " + string(name) + " depends on an X: " + (why ? *why : ""));
+        }
         splitReleases();
         for (const auto &expr : model.expressions) {
             const auto access = std::get_if<Access>(&expr.value);

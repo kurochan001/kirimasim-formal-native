@@ -111,6 +111,8 @@ void writeUnknownReads(std::ostream &out, const Model &model,
             reads.emplace(sample, "last_writer", one.processes.at(digits == "1"));
         else if (!one.literal.empty())
             reads.emplace(sample, "literal", one.literal);
+        else if (!one.start.empty())
+            reads.emplace(sample, "before_start", one.start);
         else
             reads.emplace(sample, "memory", one.memory);
     }

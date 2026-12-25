@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -90,6 +91,12 @@ struct Since {
     ExprId operand;
     int back, first;
 };
+// The first operand before sample "first", which is the number of samples that the other one
+// reads back. The clock had no edge that long ago.
+struct Early {
+    ExprId before, after;
+    int first;
+};
 // The condition of a disable iff does not cancel an attempt at this sample, or between the
 // last one and this one if the attempt did not start here.
 struct Calm {
@@ -105,7 +112,7 @@ struct Access {
 struct Expr {
     BitType type;
     std::variant<bool, std::string, Literal, Unary, Binary, Select, Concat, Mux, Unknown, Since,
-                 Calm, Access>
+                 Early, Calm, Access>
         value;
 };
 
@@ -129,6 +136,9 @@ template <typename E, typename F> void eachOperand(E &expr, F visit) {
         visit(m->no);
     } else if (auto since = std::get_if<Since>(&expr.value)) {
         visit(since->operand);
+    } else if (auto early = std::get_if<Early>(&expr.value)) {
+        visit(early->before);
+        visit(early->after);
     } else if (auto calm = std::get_if<Calm>(&expr.value)) {
         visit(calm->condition);
     } else if (auto access = std::get_if<Access>(&expr.value)) {
@@ -136,6 +146,23 @@ template <typename E, typename F> void eachOperand(E &expr, F visit) {
             if (auto id = std::get_if<ExprId>(&index)) visit(*id);
     }
 }
+
+struct Model;
+// Tells which values can be X in simulation although every input has a value.
+class Uncertain {
+    const Model &model;
+    // Why a register can be X.
+    std::map<std::string, std::string> registers;
+    // The same for the values asked for so far, or null.
+    std::unordered_map<ExprId, const std::string *> known;
+    // The same for each entry of outsideReads, empty if both of its values are known.
+    std::deque<std::string> reads;
+    const std::string *cause(std::size_t read);
+
+  public:
+    explicit Uncertain(const Model &model);
+    const std::string *reason(ExprId id);
+};
 
 struct Update {
     std::string state;
@@ -221,6 +248,8 @@ struct OutsideRead {
     ExprId value, condition;
     // With $past in the address there is nothing to read at earlier samples.
     int firstSample;
+    // Or the place of a sampled function that reads a signal before the first edge of its clock.
+    std::string start = {};
 };
 
 struct TimedTest {
@@ -246,6 +275,8 @@ struct Property {
     bool open = false;
     // "not" of a sequence has the sequence as its left-hand side, which must never match.
     bool negated = false;
+    // A condition reads back further than the start of the attempt, so it has an Early value.
+    bool readsBefore = false;
     // The position of its clock in Model::clocks.
     std::size_t clock = 0;
     // Attempts of other lengths under the same label. With a ##[1:3] b |-> c there are three
@@ -396,6 +427,8 @@ struct Model {
     // How many samples $past reaches back.
     int history(ExprId id) const;
     bool readsState(ExprId id) const;
+    // True if the value has an Early one.
+    bool readsBefore(ExprId id) const;
     // True if the value can depend on a memory read that selects no word.
     bool readsUnknown(ExprId id) const;
     bool isConstant(ExprId id) const;
@@ -462,7 +495,7 @@ struct Model {
     // The first property of each kind, or null. An open one reads all earlier samples.
     const Property *delayedAssumption() const {
         for (const auto &p : properties)
-            if (p.kind == Property::Assume && p.isDelayed()) return &p;
+            if (p.kind == Property::Assume && (p.isDelayed() || p.readsBefore)) return &p;
         return nullptr;
     }
     const Property *disabled() const {

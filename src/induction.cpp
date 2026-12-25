@@ -126,6 +126,8 @@ Candidate candidate(Model &model, std::string_view label,
     if (auto p = model.disabled()) p->reject("induction does not support disable iff");
     if (!model.resets.empty())
         throw std::invalid_argument("induction does not support asynchronous reset");
+    if (target->readsBefore)
+        target->reject("induction requires a previous sample for sampled functions");
     if (!model.outsideReads.empty())
         throw std::invalid_argument(
             "induction requires addresses inside each memory and no X literal, and a single "

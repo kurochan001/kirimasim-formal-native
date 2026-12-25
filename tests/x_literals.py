@@ -544,8 +544,9 @@ def rejected(exe):
 
     # Comparisons in which an X matches only an X.
     for value in ("a === 1'bx", "a !== 1'bx", "1'bx === 1'bx", "(^d) === 1'bx"):
-        fails(f"wire y = {value};", "unsupported binary operation")
-    fails("wire y = $isunknown(d);", "unsupported call of $isunknown")
+        fails(f"wire y = {value};", f"the result of {'!==' if '!' in value else '==='} depends "
+              "on an X: there is an X at ")
+    fails("wire y = $isunknown({d, 1'bx});", "the result of $isunknown depends on an X: ")
     fails("logic y; always_comb case (s) 2'b1x: y = 1; default: y = 0; endcase",
           "X/Z bits in an item of case")
     fails("logic y; always_comb case (s) {a, 1'bx}: y = 1; default: y = 0; endcase",

@@ -57,7 +57,8 @@
 | `s.valid`、`q[i].data[3:0]`、`q[i][j +: 2]` | 可 | メンバーと添字はどの順でも続けられる。その次元の範囲を外れた添字は不明な値を読み、隣の要素には及ばない |
 | `'{a, b}`、`'{valid: 1, data: a}`、`'{4{a}}`、`'{default: 0}` | 可 | パックド型とアンパックド配列に使える。`default` の値は、当てはまるすべてのメンバーの型に合うこと |
 | `y = {<<{a}};`、`y = {<<8{a, b}};`、`y = {>>{a, b}};` | 可 | 右辺の全体として使う場合だけ。`y` の幅のほうが広ければ、右側を 0 で埋める |
-| `===`、`!==`、`$isunknown`、`$countbits` | 不可 | |
+| `===`、`!==`、`$isunknown(a)` | 条件付き | すべての入力に値があるとき、比べる値のどこも X になり得ない場合だけ。初期値のないレジスタは X になり得る。[Q35](faq.ja.md#q35-1bx-はどう扱われますか) を参照 |
+| `$countbits` | 不可 | |
 | `1'bx`、`'x`、`4'b1xx0`、`{4{1'bx}}` | 条件付き | X の各ビットは、サンプルごとに任意の値になる（[Q35](faq.ja.md#q35-1bx-はどう扱われますか)）。使えるのは、代入、条件、ポート接続、関数の本体など、設計が動作中に評価する場所。プロパティ、範囲、generate の条件、ループの見出し、非同期リセットの値には使えない |
 | `localparam logic [1:0] P = 'x;`、`enum logic [1:0] {A, NONE = 'x}`、`parameter OP = 7'b1??0011` | 条件付き | X のリテラルを書ける場所で値として読める。`casez` の項目のようなパターンにも使える。X と Z の意味はリテラルと同じ。値に書けるのは、リテラル、ほかの定数、連接、代入パターン。ほかの演算子は使えない。`bit` のような 2 値の型には X を入れられない |
 | `1'bz`、`'z` | 不可 | 例外は、上のパターンと、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
@@ -105,7 +106,9 @@
 | `q <= d;`、`q[3:1] <= …;`、`q[i +: 4] <= …;`、`{q, r} <= …;` | 可 | ノンブロッキング代入だけ。右辺は更新前の値を読み、最後の有効な代入が優先される。連接では、添字がどの値でも同じビットに 2 回代入しないこと |
 | `q <= #1 d;`、`q <= #(DELAY) d;` | 可 | 遅延は定数に限る。[変化する時刻を遅らせるだけ](faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか)として扱う。代入の前に待つ `#1 q <= d;` は拒否する |
 | すべてのビットに駆動元があること | 必須 | 一部のビットだけに駆動元があるレジスタは拒否する。駆動元がまったくないレジスタやメモリーのワードは、どこかで読むと拒否する。別々のプロセスで駆動するビットは重ねられない |
-| `initial` でのパラメーターの検査 `initial assert (W > 1);` | 可 | 条件が定数の `if` の中にも書ける。成り立てば無視し、成り立たなければ設計を拒否する |
+| `initial assert (W > 1);` のような `initial` の中の検査 | 可 | 定数と、そのブロックが代入した変数を調べられる。`if` の中や、`#1ps` のような遅延の後にも書ける。成り立てば無視し、成り立たなければ設計を拒否する。遅延の後で読めるのは定数だけ |
+| `logic [7:0] rom [256] = '{…};`、`initial for (…) rom[i] = f(i);` | 可 | ほかに代入がなければ、定数の表として読む。大きさに制限はない |
+| `initial void'($value$plusargs("n=%0d", n));` | 可 | 無視する。`n` は値を持たず、表示するだけの文でしか読めない |
 | `if`、`case`、`begin … end` | 可 | |
 | `casez`、`casex`、`case (a) inside`、`unique`、`priority` | 可 | 組合せ論理と同じ |
 | `for`、`break`、`continue` | 可 | 開始値、条件、更新が定数で決まれば展開する。合計 65,536 回まで |
@@ -219,18 +222,28 @@ interface は、モジュールの間の信号をまとめたものです。
 | `##[1:$]`、`a[*0:$]`、`a[->2]`、`a[=2]`、`##[+]` や `a[*]` などの短い形 | 条件付き | 有界検査で使える。後件では、`a[*1:$] ##1 b` のように、失敗することがありうる形だけ。1 つのシーケンスの状態は 256 個まで。覚えるサンプルごとに 1 個が必要で、`intersect` などで組み合わせると、その積まで増えることがある。`a[->2]` と `a[=2]` の `a` では、宣言した範囲の外を指しうる添字を使えない |
 | `s_until`、`s_eventually p`、`strong(##[1:$] a)`、`not always p` | 不可 | 終わりのない経路でしか反証できない |
 | `accept_on`、`reject_on` | 不可 | |
-| `$past(q)`、`$rose`、`$fell`、`$stable`、`$changed` | 条件付き | 入れ子は不可。前のサンプルが必ずある位置で使う |
-| `$past(q, 3)` | 条件付き | `1 ##3 1 \|-> …` のように、その数のサンプルの後で使う。即時の検査では不可 |
+| `$past(q)`、`$past(q, 3)`、`$rose`、`$fell`、`$stable`、`$changed` | 可 | 入れ子は不可。実行の最初のサンプルでの値は下を参照。プロセスの中では、サンプル 0 で偽になる条件の下だけ |
 | `sequence s(a); … endsequence`、`property p(a); … endproperty` | 可 | 引数、クロック、`disable iff` も書ける。変数と再帰は不可 |
 | `default clocking @(posedge clk); endclocking` | 可 | `cb.valid` のような、クロッキングブロックの信号は使えない |
 | `disable iff`、`default disable iff` | 可 | 条件は入力とレジスタを読める。細かい規則は [Q27](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) |
-| `else $error("…");` | 可 | 文字列 1 つだけ。実行はしない |
+| `else $error("…", a);`、条件の後の `$info("…");` | 可 | 失敗時にも成功時にも書ける。`$error`、`$warning`、`$info`、`$fatal`、`$display`、`$write`、`$strobe`、`$monitor` を、`begin … end` で複数並べることもできる。実行はしない |
+| ほかの動作をするアクション | 不可 | |
 | 即時の `assert`、`assume`、`cover` | 可 | クロックエッジで動くプロセスの中だけ。選ばれた分岐で、更新前の値を調べる。名前付きブロックの名前はラベルに含まれる |
 | `always_comb` の即時アサーション、`assert #0`、`assert final` | 不可 | |
 | 名前のないアサーション | 不可 | |
-| 成功時の処理 | 不可 | |
 
 `$rose` と `$fell` は最下位ビットを、`$stable` と `$changed` は値全体を比べます。即時の検査で `$past` を使うときは、`if (past_valid)` のように、初期値からサンプル 0 で偽と分かる条件の中に置きます。
+
+サンプル 0 には前のサンプルがありません。シミュレーションと同じく、並行アサーションは宣言にある値を読みます。
+
+| 信号 | サンプル 0 の前の値 |
+|---|---|
+| `logic q = 1;` | 1。`initial` ブロックが別の値を代入していても同じ |
+| 初期化子のない `bit`、`int` などの 2 値の型。ワイヤーも同じ | 0 |
+| 入力や `logic q;` など、ほかのすべて | X |
+
+- X から値への変化は、`$rose`、`$fell`、`$changed` では変化に数え、`$stable` では一致と見なしません。このため、サンプル 0 の `$rose(a)` は `a` と同じです。
+- ほかの場合、検査器は X を任意の値として扱います。証拠に特定の値が必要なら、`unknown_reads` にその場所が出ます。したがって、`q == $past(a)` のようなアサーションはサンプル 0 で失敗することがあります。1 サンプル後から調べるには `1'b1 |=> q == $past(a)` と書きます。
 
 `assert` と `assume` は、それぞれの条件を必要なサンプルで調べます。`cover` は、列全体が一致したサンプルで到達とします。
 
@@ -314,8 +327,9 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `while (…)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
 | 2 つの `always_ff` による `mem` への代入 | `multiple drivers for mem[0]` | 両方を `always` にするか、1 つのブロックにまとめる |
 | `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment` | `q <= q + 1;` |
-| `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
-| `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
+| 設計の中の `y <= $past(d);` | `sampled functions are only supported in assertions` | 前の値を持つレジスタ |
+| `logic [1:0] state;` に対する `state === 2'b01` | `the result of === depends on an X: state has no first value` | `state == 2'b01`。または `logic [1:0] state = 0;` のような初期値 |
+| `assert property (…) else count = count + 1;` | `the action of a property can only print messages` | `else $error("…");` |
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
 | `req \|-> s_eventually ack`、`busy s_until ack` | `only a path without an end can break this property …` | 同上。有界検査で反証できる部分だけなら `busy until ack` |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |

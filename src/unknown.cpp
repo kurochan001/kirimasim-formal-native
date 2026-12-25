@@ -32,6 +32,8 @@ bool Known::readsUnknown(ExprId id) {
     } else if (auto since = std::get_if<Since>(&value)) {
         // The operand can depend on the same value one sample earlier.
         result = model.readsUnknown(since->operand);
+    } else if (auto early = std::get_if<Early>(&value)) {
+        result = readsUnknown(early->before) || readsUnknown(early->after);
     } else if (auto calm = std::get_if<Calm>(&value)) {
         result = calm->readsState && !model.outsideReads.empty();
     } else if (std::holds_alternative<Access>(value)) {
@@ -71,6 +73,8 @@ z3::expr Known::value(ExprId id, int t) {
                                                    value(m->yes, t), value(m->no, t));
     } else if (auto since = std::get_if<Since>(&expr)) {
         result = t < since->first ? ctx.bool_val(true) : value(since->operand, t - since->back);
+    } else if (auto early = std::get_if<Early>(&expr)) {
+        result = value(t < early->first ? early->before : early->after, t);
     } else if (std::holds_alternative<Calm>(expr)) {
         // The condition itself reads no unknown value, but a register can take one here.
         result = transition(t);
