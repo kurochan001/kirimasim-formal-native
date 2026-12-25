@@ -2,6 +2,7 @@
 #include "hierarchy.hpp"
 #include "place.hpp"
 #include <algorithm>
+#include <functional>
 #include <ranges>
 #include <slang/ast/ASTVisitor.h>
 #include <slang/ast/EvalContext.h>
@@ -196,6 +197,17 @@ std::optional<Latch> latchOf(const ProceduralBlockSymbol &block) {
     return Latch{*signal, terms[0].value, &branch->ifTrue};
 }
 
+// Goes through an instance or all elements of an array of instances with their names.
+static void eachInstance(const Symbol &symbol, const string &path,
+                         const std::function<void(const InstanceSymbol &, const string &)> &use) {
+    if (auto child = symbol.as_if<InstanceSymbol>()) return use(*child, path);
+    // slang lists the elements from the lowest index on, whatever the declaration says.
+    const auto &array = symbol.as<InstanceArraySymbol>();
+    auto index = array.range.lower();
+    for (auto element : array.elements)
+        eachInstance(*element, path + "[" + std::to_string(index++) + "]", use);
+}
+
 namespace {
 // Collects the events with an edge in all modules.
 struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
@@ -223,12 +235,35 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     // The events of the process with several events around the present place.
     std::optional<std::size_t> process = std::nullopt;
     std::map<const Symbol *, std::vector<Source>> sources = {};
+    std::map<const InstanceBodySymbol *, string> ports = {};
     mutable std::map<Bit, Bit> origins = {};
 
-    Events(const Symbol &top, const std::set<const Symbol *> &inputs) : top(top) {
+    Events(const Symbol &top, const std::set<const Symbol *> &inputs,
+           const std::map<string, const InterfacePortSymbol *> &interfaces)
+        : top(top) {
         // Something outside the design drives its inputs.
         for (auto input : inputs) sources[input].push_back({0, widthOf(*input)});
         top.visit(*this);
+        for (const auto &[name, port] : interfaces)
+            eachInstance(*port->getConnection().first, name,
+                         [&](const InstanceSymbol &one, const string &path) {
+                             ports.emplace(&one.body, path);
+                             one.visit(*this);
+                         });
+    }
+
+    // The name of the interface at a port of the top that a signal belongs to. slang puts it
+    // beside the top.
+    std::optional<string> portOf(const Symbol &symbol) const {
+        const InstanceBodySymbol *outermost = nullptr;
+        for (auto scope = symbol.getParentScope(); scope;) {
+            const auto body = scope->asSymbol().as_if<InstanceBodySymbol>();
+            if (body) outermost = body;
+            scope = body ? body->parentInstance->getParentScope()
+                         : scope->asSymbol().getParentScope();
+        }
+        const auto it = ports.find(outermost);
+        return it == ports.end() ? std::nullopt : std::optional(it->second);
     }
 
     static std::uint64_t widthOf(const Symbol &symbol) {
@@ -424,10 +459,17 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     }
 };
 
-// The path of a signal without the top module, with the indices of a bit.
-string nameOf(const Bit &bit) {
-    const auto path = bit.symbol->getHierarchicalPath();
-    auto name = path.substr(path.find('.') + 1);
+// The path of a signal without the top module.
+string nameOf(const Symbol &symbol, const Events &events) {
+    const auto path = symbol.getHierarchicalPath();
+    const auto port = events.portOf(symbol);
+    const auto name = path.substr(path.find('.') + 1);
+    return port ? *port + "." + name : name;
+}
+
+// The same with the indices of a bit.
+string nameOf(const Bit &bit, const Events &events) {
+    auto name = nameOf(*bit.symbol, events);
     auto type = &bit.symbol->as<ValueSymbol>().getType();
     for (auto place = bit.place; widthOf(*type) > 1;) {
         const bool isArray = type->isPackedArray() || type->isUnpackedArray();
@@ -483,7 +525,7 @@ struct ClockTree {
 
     void add(const Bit &signal, bool rising) {
         const auto bit = events.outermost(signal);
-        const auto name = nameOf(bit);
+        const auto name = nameOf(bit, events);
         require(events.driversOf(bit) <= 1, "expected one driver of the clock " + name);
         if (inputs.contains(bit.symbol)) {
             Place place(bit.symbol->location);
@@ -531,7 +573,7 @@ string needsLatch(const string &clock) {
 // can do so as well, but its processes also read its value. Without such an input each process
 // and each property names its own clock.
 void Hierarchy::findClock(const Scope &top) {
-    const Events events(top.asSymbol(), inputs);
+    const Events events(top.asSymbol(), inputs, interfaces);
     std::set<Bit> common;
     for (bool first = true; const auto &control : events.controls) {
         std::set<Bit> here;
@@ -566,7 +608,8 @@ void Hierarchy::findClock(const Scope &top) {
     } else if (common.size() == 1) {
         use(*common.begin());
     } else if (events.controls.empty()) {
-        const auto clk = std::ranges::find(inputs, "clk", &Symbol::name);
+        const auto clk = std::ranges::find_if(
+            inputs, [&](auto input) { return input->name == "clk" && !events.portOf(*input); });
         require(clk != inputs.end() && Events::widthOf(**clk) == 1, "missing input clk");
         tree.add({*clk}, true);
     } else {
@@ -593,7 +636,7 @@ void Hierarchy::findClock(const Scope &top) {
     for (const auto &[bit, name, rises, falls] : tree.found) {
         Clock clock{name};
         if (const auto width = Events::widthOf(*bit.symbol); width > 1)
-            clock.vector = {string(bit.symbol->name), static_cast<unsigned>(width),
+            clock.vector = {nameOf(*bit.symbol, events), static_cast<unsigned>(width),
                             static_cast<unsigned>(bit.place)};
         for (const bool rising : {true, false})
             if (rising ? rises || !falls : falls) {
@@ -610,7 +653,7 @@ void Hierarchy::findClock(const Scope &top) {
     // A gated clock has the shortest of its names, such as that of the wire behind an output.
     for (const auto &[bit, clock] : ticks) {
         if (!gates.contains(clock)) continue;
-        const auto name = nameOf(bit);
+        const auto name = nameOf(bit, events);
         auto order = [](const string &text) {
             return std::tuple(std::ranges::count(text, '.'), text.size(), text);
         };
@@ -682,19 +725,6 @@ void Hierarchy::connect(const InstanceSymbol &child) {
     }
 }
 
-void Hierarchy::instances(const Symbol &symbol, const string &path) {
-    if (auto child = symbol.as_if<InstanceSymbol>()) {
-        connect(*child);
-        collect(child->body, path + ".");
-        return;
-    }
-    // slang lists the elements from the lowest index on, whatever the declaration says.
-    const auto &array = symbol.as<InstanceArraySymbol>();
-    auto index = array.range.lower();
-    for (auto element : array.elements)
-        instances(*element, path + "[" + std::to_string(index++) + "]");
-}
-
 void Hierarchy::collect(const Scope &scope, const string &path) {
     require(paths.emplace(&scope, path).second, "repeated elaborated scope");
     for (const auto &s : scope.members()) {
@@ -703,7 +733,11 @@ void Hierarchy::collect(const Scope &scope, const string &path) {
             s.kind == SymbolKind::Genvar)
             continue;
         if (s.kind == SymbolKind::Instance || s.kind == SymbolKind::InstanceArray) {
-            instances(s, path + ident(s.name));
+            eachInstance(s, path + ident(s.name),
+                         [&](const InstanceSymbol &child, const string &name) {
+                             connect(child);
+                             collect(child.body, name + ".");
+                         });
         } else if (auto block = s.as_if<GenerateBlockSymbol>()) {
             if (!block->isUninstantiated)
                 collect(*block, path + ident(block->getExternalName()) + ".");
@@ -721,12 +755,56 @@ void Hierarchy::collect(const Scope &scope, const string &path) {
     }
 }
 
+// An interface at the top gets its own input ports from outside, and what the modport lists as an
+// input as well, unless the interface drives it itself.
+void Hierarchy::fromOutside(const InstanceSymbol &interface, std::string_view modport) {
+    for (auto symbol : interface.body.getPortList()) {
+        auto port = symbol->as_if<PortSymbol>();
+        require(port, "expected a simple port of an interface");
+        checkPort(*port);
+        if (port->direction == ArgumentDirection::In) inputs.insert(port->internalSymbol);
+    }
+    std::set<const Symbol *> driven;
+    auto drive = [&](const Expression &left) {
+        left.visit(makeVisitor([&](auto &, const ValueExpressionBase &e) {
+            driven.insert(&signal(e.symbol));
+        }));
+    };
+    interface.body.visit(makeVisitor(
+        [&](auto &self, const AssignmentExpression &e) {
+            drive(e.left());
+            self.visitDefault(e);
+        },
+        [&](auto &self, const NetSymbol &net) {
+            if (net.getInitializer()) driven.insert(&net);
+            self.visitDefault(net);
+        }));
+    for (const auto &entry : interface.body.find(modport)->as<ModportSymbol>().members())
+        if (auto port = entry.as_if<ModportPortSymbol>()) {
+            Place place(port->location);
+            require(port->direction == ArgumentDirection::In ||
+                        port->direction == ArgumentDirection::Out,
+                    "only inputs and outputs in the modport of an interface at the top");
+            const auto &inside = signal(*port);
+            if (port->direction == ArgumentDirection::In && !driven.contains(&inside))
+                inputs.insert(&inside);
+        }
+}
+
 void Hierarchy::read(const Scope &top) {
     root = &top.asSymbol();
     for (const auto &s : top.members()) {
         Place place(s.location);
-        require(s.kind != SymbolKind::InterfacePort,
-                "expected no interface as a port of the top module");
+        if (auto port = s.as_if<InterfacePortSymbol>()) {
+            // slang makes an interface of its own for each such port of the top.
+            const auto [instance, modport] = port->getConnection();
+            require(instance && modport,
+                    "expected a modport for the interface at the top: " + string(port->name));
+            interfaces.emplace(ident(port->name), port);
+            eachInstance(*instance, "", [&](const InstanceSymbol &one, const string &) {
+                fromOutside(one, modport->name);
+            });
+        }
         if (auto p = s.as_if<PortSymbol>()) {
             checkPort(*p);
             if (p->direction == ArgumentDirection::In) inputs.insert(p->internalSymbol);
@@ -734,5 +812,10 @@ void Hierarchy::read(const Scope &top) {
     }
     findClock(top);
     collect(top, "");
+    for (const auto &[name, port] : interfaces)
+        eachInstance(*port->getConnection().first, name,
+                     [&](const InstanceSymbol &one, const string &path) {
+                         collect(one.body, path + ".");
+                     });
 }
 } // namespace native::frontend

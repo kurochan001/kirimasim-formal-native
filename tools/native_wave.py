@@ -91,16 +91,17 @@ def witness_vcd(top, signals, rows, clock=Clock()):
             yield f"{value}{keys[name]}" if len(value) == 1 else f"b{value} {keys[name]}"
 
     lines = [f"$comment Native two-state witness, sampled before {edge} $end",
-             "$timescale 1 ns $end", f"$scope module {top} $end",
-             *(f"$var wire {ports[name][0].width} {key} {name}"
-               f"{f' [{ports[name][0].width - 1}:0]' if ports[name][0].width > 1 else ''} $end"
-               for name, key in keys.items())]
+             "$timescale 1 ns $end", f"$scope module {top} $end"]
     names = {one.name for one in clocks}
     signals = {name: meta for name, meta in signals.items() if name not in names}
     codes = {}
     active = []
-    for name in sorted(signals, key=lambda key: key.split(".")):
-        meta = signals[name]
+    everything = signals | {name: {"width": bits[0].width, "left": bits[0].width - 1, "right": 0}
+                            for name, bits in ports.items()}
+    # The clocks come first, unless they belong to an interface.
+    for name in sorted(everything, key=lambda key: (key not in keys or "." in key,
+                                                    key.split("."))):
+        meta = everything[name]
         *path, leaf = name.split(".")
         while active != path[:len(active)]:
             active.pop()
@@ -108,7 +109,7 @@ def witness_vcd(top, signals, rows, clock=Clock()):
         for part in path[len(active):]:
             lines.append(f"$scope module {part} $end")
             active.append(part)
-        code = codes[name] = f"s{len(codes)}"
+        code = keys.get(name) or codes.setdefault(name, f"s{len(codes)}")
         indices = f" [{meta['left']}:{meta['right']}]" if meta["width"] > 1 else ""
         lines.append(f"$var wire {meta['width']} {code} {leaf}{indices} $end")
     lines.extend(["$upscope $end"] * (len(active) + 1))
@@ -155,6 +156,8 @@ def declarations(header, root, signals, clocks):
                 name = aliases[fields[4]]
             elif scope[:len(root)] == root:
                 name = ".".join([*scope[len(root):], fields[4]])
+            elif root == ["kf_tb", "dut"] and len(scope) > 1 and scope[1].startswith("port_"):
+                name = ".".join([scope[1].removeprefix("port_"), *scope[2:], fields[4]])
             else:
                 continue
             if name not in clocks and name not in signals:

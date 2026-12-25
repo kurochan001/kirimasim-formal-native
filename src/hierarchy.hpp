@@ -13,6 +13,7 @@ namespace slang::ast {
 class AssignmentExpression;
 class Expression;
 class InstanceSymbol;
+class InterfacePortSymbol;
 class ProceduralBlockSymbol;
 class Scope;
 class Statement;
@@ -61,7 +62,7 @@ class Hierarchy {
 
     void findClock(const Scope &top);
     void connect(const slang::ast::InstanceSymbol &child);
-    void instances(const Symbol &symbol, const std::string &path);
+    void fromOutside(const slang::ast::InstanceSymbol &interface, std::string_view modport);
     void collect(const Scope &scope, const std::string &path);
 
   public:
@@ -86,6 +87,8 @@ class Hierarchy {
 
     std::vector<const Symbol *> members;
     std::set<const Symbol *> inputs;
+    // The ports of the top with interfaces, which slang makes.
+    std::map<std::string, const slang::ast::InterfacePortSymbol *> interfaces;
     std::set<const Symbol *> childOutputs;
     std::map<const Symbol *, const slang::ast::Expression *> childInputs;
     // Outputs that do not share one value with a whole signal of the parent. The connection

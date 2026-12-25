@@ -187,7 +187,8 @@ interface は、モジュールの間の信号をまとめたものです。
 | 子のポート `bus.source b`、`bus b`、`interface b` | 可 | そのモジュールで `b.valid` の読み出しも代入もできる。1 つのビットを駆動できるのは、ほかと同じく 1 か所だけ |
 | インスタンス `b` を置いたモジュールでの `b.valid` | 可 | 読み出しも代入もできる |
 | `modport source(input ready, output valid);` | 可 | 信号、関数、タスクの名前だけを並べる。`.low(data[1:0])` の形は不可 |
-| トップモジュールのポートの interface | 不可 | インスタンスを置く小さなトップを書く |
+| トップモジュールのポート `bus.sink b`、`bus.sink b [2]` | 可 | modport を付ける。interface の入力と、modport の入力は、サンプルごとにどの値にもなり得る。ただし、interface 自身が駆動する信号は除く。名前は `b.valid` のようになる。パラメーターは既定値を使う |
+| トップモジュールのポート `bus b`、`interface b` | 不可 | どの信号が外から来るかは modport でしか分からない |
 | 仮想 interface（`virtual`） | 不可 | |
 
 プロパティの名前は `left.ap_sample`、`lane[1].unit.u.copy` のように、トップからの相対名になります。
@@ -288,7 +289,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 駆動元がないのに読んでいる `wire w;` | `undriven signal: w` | `assign w = …;`。どの値もあり得るなら、トップの入力にする |
 | 変数 `i` を使う `{c, q[i]} = …;` | `expected a constant index in a concatenation` | `t = …;`、`c = t[1];`、`q[i] = t[0];` |
 | 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |
-| `module sink(bus.sink b);` をトップにする | `expected no interface as a port of the top module` | `module top(input logic clk, valid);` に `bus b(.clk);`、`assign b.valid = valid;`、`sink s(b);` を書く |
+| `module sink(bus b);` をトップにする | `expected a modport for the interface at the top: b` | `module sink(bus.sink b);` とする。または `module top(input logic clk, valid);` に `bus b(.clk);`、`assign b.valid = valid;`、`sink s(b);` を書く |
 | `always_ff` のレジスタへの `initial q = 0;` | `an always_ff block must be the only one that assigns q; …` | `logic q = 0;` |
 | 変数 `b` で割る `a / b` | `expected a constant divisor other than 0` | `case (b) 1: y = a; 2: y = a / 2; …` |
 | `casez (a) 4'b1x??: …` | `X bits in an item of casez` | `casez (a) 4'b1???: …` |

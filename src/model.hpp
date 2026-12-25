@@ -342,6 +342,13 @@ struct Model {
     std::map<std::string, std::vector<Dimension>> shapes;
     // Unpacked arrays among the inputs. Each element is an input with a name such as a[1][3].
     std::map<std::string, std::vector<std::pair<int, int>>> inputArrays;
+    // The interfaces at the ports of the top. Their signals have names such as b.valid. The
+    // ranges are those of an array of interfaces.
+    struct Interface {
+        std::string type, modport;
+        std::vector<std::pair<int, int>> ranges;
+    };
+    std::map<std::string, Interface> interfaces;
     // Whether some signal has a delay. The model leaves it out.
     bool ignoresDelays = false;
     // Set if several expressions use one operand, so that the encoder must keep its terms.
