@@ -45,6 +45,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <ranges>
 #include <set>
@@ -378,6 +379,8 @@ struct Reader {
         bool left = false;
         // All paths did, so nothing gets here.
         bool ended = false;
+        // The delay of the last assignment to each register that has one.
+        std::map<string, double> delays;
     };
     enum class Exit { Break, Continue, Return };
     // The block or the function that is being read.
@@ -444,6 +447,13 @@ struct Reader {
     bool blockGated = false;
     // The registers of processes that do not run at every sample.
     std::set<string> waiting;
+    // Signals that change some time after what they depend on. For registers also the shortest
+    // delay in a reset branch and the longest one in the whole process.
+    std::set<string> delayed;
+    struct Delay {
+        double reset = std::numeric_limits<double>::infinity(), longest = 0;
+    };
+    std::map<string, Delay> delays;
     // The signals that latches drive, with the position of the clock that opens each of them.
     std::map<string, std::size_t> latches;
     // Signals of latches that no clock opens, with the reason that rejects a read.
@@ -1930,10 +1940,9 @@ struct Reader {
     static Continuous assignmentOf(const ContinuousAssignSymbol &symbol) {
         Place place(symbol.getAssignment().sourceRange);
         auto a = symbol.getAssignment().as_if<AssignmentExpression>();
-        require(a && !symbol.getDelay() && !a->timingControl && !a->isCompound() &&
-                    !a->isNonBlocking() && !symbol.getDriveStrength().first &&
-                    !symbol.getDriveStrength().second,
-                "expected a continuous assignment without delay or strength");
+        require(a && !a->timingControl && !a->isCompound() && !a->isNonBlocking() &&
+                    !symbol.getDriveStrength().first && !symbol.getDriveStrength().second,
+                "expected a continuous assignment without strength");
         return {*a};
     }
 
@@ -2186,6 +2195,10 @@ struct Reader {
         std::erase_if(no.locals, [&](const auto &one) { return !yes.locals.contains(one.first); });
         for (auto &[name, bits] : no.locals)
             bits.merge(model, typeOfValue(name), condition, yes.locals.at(name));
+        for (const auto &[name, delay] : yes.delays) {
+            auto &longest = no.delays[name];
+            longest = std::max(longest, delay);
+        }
         no.left = no.left || yes.left;
         // A third path may still turn out to have left, so the condition must be right.
         no.guard = model.add({1, false}, Binary{Binary::Or, yes.guard, no.guard});
@@ -2684,8 +2697,10 @@ struct Reader {
         if (frame.process) {
             auto left = a ? &a->left() : step ? &step->operand() : nullptr;
             if (!left || !writesVariables(*left)) {
-                require(a && a->isNonBlocking() && !a->timingControl && !a->isCompound(),
-                        "expected nonblocking assignment without delay");
+                require(a && a->isNonBlocking() && !a->isCompound() &&
+                            (!a->timingControl ||
+                             a->timingControl->kind == TimingControlKind::Delay),
+                        "expected nonblocking assignment");
                 return nonblocking(*a);
             }
             require(!sampledBranch, "sampled functions cannot control an assignment");
@@ -3230,6 +3245,59 @@ struct Reader {
             }
         }
         checkReset(first);
+        delay(a, first);
+    }
+
+    // Nothing else is taken to happen until a delay is over, so it only moves the change of a
+    // register. The last assignment still wins unless it overtakes an earlier one.
+    void delay(const AssignmentExpression &a, std::size_t first) {
+        double time = 0;
+        if (a.timingControl) {
+            const auto &expr = a.timingControl->as<DelayControl>().expr;
+            Place place(expr.sourceRange);
+            const auto real = constant(expr).convertToReal();
+            require(real && real.real() >= 0, "expected a constant delay");
+            time = real.real();
+        }
+        for (const auto &update : model.updates | std::views::drop(first)) {
+            const auto &name = update.state;
+            auto &before = frame.path.delays;
+            const auto last = before.find(name);
+            require(last == before.end() || last->second <= time,
+                    "an earlier assignment with a longer delay would win: " + name);
+            if (time) {
+                before.insert_or_assign(name, time);
+                delayed.insert(name);
+            } else if (!resetBranch) {
+                continue;
+            }
+            auto &all = delays[name];
+            all.longest = std::max(all.longest, time);
+            if (resetBranch) all.reset = std::min(all.reset, time);
+        }
+    }
+
+    // After an edge a register that drives a reset changes some time before the reset acts. The
+    // assignments of that edge must be over by then, and they must not come at the same time if
+    // the register that they change drives another reset.
+    void checkDelays(const AsyncReset &reset) const {
+        for (const auto &update : reset.updates) {
+            const auto &name = update.state;
+            const auto found = delays.find(name);
+            if (found == delays.end() || !found->second.longest) continue;
+            Place place(declared.at(name));
+            require(found->second.longest <= found->second.reset,
+                    "a reset from a register needs a delay as long as that of other assignments: " +
+                        name);
+            require(std::ranges::none_of(model.resets,
+                                         [&](const AsyncReset &other) {
+                                             return std::ranges::any_of(
+                                                 other.sources, [&](const BitLevel &source) {
+                                                     return source.signal == name;
+                                                 });
+                                         }),
+                    "a register with a delay cannot pass on a reset from a register: " + name);
+        }
     }
 
     void checkReset(std::size_t first) const {
@@ -3277,6 +3345,9 @@ struct Reader {
         require(std::ranges::none_of(model.wiresOf(signal),
                                      [&](auto &name) { return procedural.contains(name); }),
                 "asynchronous reset cannot come from always_comb logic");
+        for (const auto &name : model.wiresOf(signal))
+            require(!delayed.contains(name),
+                    "asynchronous reset cannot come through a net with a delay: " + name);
 
         auto inner = &body;
         while (true) {
@@ -3354,6 +3425,8 @@ struct Reader {
                                          source.bit < update.offset + width));
             });
         };
+        for (const auto &reset : model.resets)
+            if (std::ranges::any_of(reset.sources, isRegister)) checkDelays(reset);
         for (auto &reset : model.resets)
             for (const auto &source : reset.sources | std::views::filter(isRegister)) {
                 // The process would run twice after one edge, the second time without a reset.
@@ -3627,6 +3700,12 @@ struct Reader {
         auto id = expression(e);
         auto constant = std::get_if<bool>(&model.expressions.at(id).value);
         if (constant && !*constant) return std::nullopt;
+        // At the last sample the condition would still have its old value.
+        auto signals = model.wiresOf(id);
+        signals.merge(model.statesOf(id));
+        for (const auto &name : signals)
+            require(!delayed.contains(name), "disable iff cannot read a signal with a delay: " +
+                                                 name);
         // After an edge the address can differ from its sampled value, but the model
         // has one unknown value per read and sample.
         require(!model.readsUnknown(id),
@@ -3961,8 +4040,9 @@ struct Reader {
                     auto net = s.as_if<NetSymbol>();
                     require(!v.getInitializer() &&
                                 (!net || (net->netType.netKind == NetType::Wire &&
-                                          !net->getDelay() && !net->isImplicit)),
+                                          !net->isImplicit)),
                             "invalid child output destination");
+                    if (net && net->getDelay()) delayed.insert(n);
                     continue;
                 }
                 if (hierarchy.childInputs.contains(&s)) {
@@ -3979,10 +4059,10 @@ struct Reader {
                 // the declaration order of nets, assignments and clocked processes.
                 model.states.emplace(n, type);
                 if (auto net = s.as_if<NetSymbol>()) {
-                    require(net->netType.netKind == NetType::Wire && !net->getDelay() &&
-                                !net->isImplicit && !net->getDriveStrength().first &&
-                                !net->getDriveStrength().second,
+                    require(net->netType.netKind == NetType::Wire && !net->isImplicit &&
+                                !net->getDriveStrength().first && !net->getDriveStrength().second,
                             "expected a simple wire: " + n);
+                    if (net->getDelay()) delayed.insert(n);
                     nets.emplace(n, net->getInitializer());
                     continue;
                 }
@@ -3998,7 +4078,11 @@ struct Reader {
             }
             if (auto a = s.as_if<ContinuousAssignSymbol>()) {
                 assigns.push_back(assignmentOf(*a));
-                if (hierarchy.drivesClocks(assigns.back().assignment.left())) assigns.pop_back();
+                if (hierarchy.drivesClocks(assigns.back().assignment.left()))
+                    assigns.pop_back();
+                else if (a->getDelay())
+                    for (const auto &target : targets(assigns.back().assignment.left()))
+                        delayed.insert(nameOf(rootOf(target.expr), true));
                 continue;
             }
             auto p = s.as_if<ProceduralBlockSymbol>();
@@ -4153,6 +4237,7 @@ struct Reader {
         }
         checkLatches();
         keepAccesses();
+        model.ignoresDelays = !delayed.empty();
     }
 };
 } // namespace

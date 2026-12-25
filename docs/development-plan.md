@@ -478,6 +478,15 @@ In the survey of public designs, 983 of 1,054 modules are accepted instead of 97
 
 The [new test](../tests/reset_functions.py) writes random functions with random gates. A model in which each gate can see a change earlier or later than the others decides whether a function is safe. On 960 functions (seeds 21 to 24, 240 each) the checker accepted no unsafe one. It rejected 18 safe ones of the kind `a & b | a & !b`, in which `a` alone decides. An event simulator then checks designs with such resets, 480 in bounded checks and 240 in proofs. For 3,840 pairs of states it also follows every sequence of input changes between two samples until nothing new appears. All verdicts and samples agreed. A directed case needs five changes in a fixed order. The tests of several clocks, gated clocks and both edges use the new designs as well. Of 50 kinds of deliberate errors 48 were detected, and the other two change no result.
 
+**Delays, 2026-12-25.** Many designs write `q <= #1 d` to make waveforms easier to read. The checker rejected every delay. Now it leaves delays in nonblocking assignments, continuous assignments and nets out, under the assumption that each of them is over before an input or a clock changes again. The report names this assumption, as [FAQ Q39](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d) explains.
+
+- The assumption alone is not enough, because delays also change the order of what follows one edge. If the first of two assignments has the longer delay, it arrives last. A register that a reset from another register clears at the same edge can get its data after the reset. A `disable iff` that reads a delayed register sees its old value right after the edge. The checker rejects these designs.
+- The replay tool gives such a design a period of 10,000 ns, so that all delays fit in.
+
+The [new test](../tests/delays.py) adds random delays to designs of the other tests. Of 811 such designs (seeds 11 to 13) 545 kept all verdicts and samples, 247 were rejected for one of the known reasons, and 19 had been rejected without delays as well. In addition the simulator ran designs with and without delays side by side, while the inputs changed at random times. All 47 designs that the checker accepts behaved in the same way. Of the 153 that it rejects, 49 really differed. The tests detected all 24 kinds of deliberate errors.
+
+In the survey of public designs 984 of 1,054 modules are accepted instead of 983, and none is lost.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

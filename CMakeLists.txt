@@ -187,6 +187,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-reset-functions COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/reset_functions.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-delays COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/delays.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-loops COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/loops.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-memories COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/memories.py"

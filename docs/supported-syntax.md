@@ -67,7 +67,7 @@ Widths and signs follow the types and conversions that slang determines.
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `assign y = …;`, `wire y = …;` | Yes | No delay or strength |
+| `assign y = …;`, `wire y = …;` | Yes | Also [with a delay](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d), such as `assign #1 y = a;`. No strength |
 | `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value. A block with `@` that reads only registers with a first value needs `always_comb`, because nothing starts it at time 0 |
 | `always @(a or b[3:0])`, `always @(a, b)` | Yes | The list must have every bit that the block reads, also in indices. Otherwise simulation would keep an old value. Entries are signals or parts of them with constant indices. The block cannot read a memory |
 | `if`, `case`, `for`, `foreach`, `repeat (4)` | Yes | A `case` takes the first matching item. [Loops](#clocked-logic) are unrolled |
@@ -100,6 +100,7 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `wire n = ~clk;` with `@(posedge n)` | Yes | The same as `@(negedge clk)` |
 | Both edges of a clock in one process, a gate without a latch, such as `clk && en`, a clock made by a register or a multiplexer | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
+| `q <= #1 d;`, `q <= #(DELAY) d;` | Yes | The delay must be constant and [only moves the change](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d). `#1 q <= d;`, which waits before the assignment, is rejected |
 | A driver for every bit | Required | A register with a driver for some bits only is rejected. A register or a word of a memory without any driver is rejected if something reads it. Separate processes must drive different bits |
 | Checks of parameters in `initial`, `initial assert (W > 1);` | Yes | Also inside `if` with a constant condition. They are ignored if they hold, and otherwise the design is rejected |
 | `if`, `case`, `begin … end` | Yes | |
@@ -300,7 +301,7 @@ The checker accepts every form in the right column.
 | A task in `always_comb` that reads a signal `b` | `a task in combinational logic may read only …: b` | `function void` instead of `task`, or pass `b` as an argument |
 | `t(q);` in `always_ff` with an output `q` | `in a clocked process a task can only return variables …` | `q <= v;` in the task, or `logic v; t(v); q <= v;` |
 | `while (…)` | `unsupported sequential statement` | `for` with constant bounds, and `break` |
-| `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment without delay` | `q <= q + 1;` |
+| `q++;`, `q += 1;` in `always_ff` | `expected nonblocking assignment` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |

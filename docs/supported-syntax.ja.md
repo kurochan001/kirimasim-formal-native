@@ -67,7 +67,7 @@
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| `assign y = …;`、`wire y = …;` | 可 | 遅延と強度は不可 |
+| `assign y = …;`、`wire y = …;` | 可 | `assign #1 y = a;` のように[遅延](faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか)を付けてもよい。強度は不可 |
 | `always_comb`、`always @*` | 可 | ブロッキング代入を使う。どの経路でも、すべてのビットの値を決める。`@` の付いたブロックが初期値のあるレジスタしか読まないときは、時刻 0 に実行されないので、`always_comb` を使う |
 | `always @(a or b[3:0])`、`always @(a, b)` | 可 | ブロックが読むビットは、添字に使うものも含めて、すべてリストに書く。抜けがあると、シミュレーションでは古い値が残るため。リストに書けるのは、信号か、定数の添字で選んだその一部。このブロックからメモリーは読めない |
 | `if`、`case`、`for`、`foreach`、`repeat (4)` | 可 | `case` は最初に一致した項目を選ぶ。[ループ](#クロック付きの論理)は展開する |
@@ -100,6 +100,7 @@
 | `wire n = ~clk;` と `@(posedge n)` | 可 | `@(negedge clk)` と同じ |
 | 1 つのプロセスでの両方のエッジ、`clk && en` のようなラッチのないゲート、レジスタやマルチプレクサーで作ったクロック | 不可 | |
 | `q <= d;`、`q[3:1] <= …;`、`q[i +: 4] <= …;`、`{q, r} <= …;` | 可 | ノンブロッキング代入だけ。右辺は更新前の値を読み、最後の有効な代入が優先される。連接では、添字がどの値でも同じビットに 2 回代入しないこと |
+| `q <= #1 d;`、`q <= #(DELAY) d;` | 可 | 遅延は定数に限る。[変化する時刻を遅らせるだけ](faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか)として扱う。代入の前に待つ `#1 q <= d;` は拒否する |
 | すべてのビットに駆動元があること | 必須 | 一部のビットだけに駆動元があるレジスタは拒否する。駆動元がまったくないレジスタやメモリーのワードは、どこかで読むと拒否する。別々のプロセスで駆動するビットは重ねられない |
 | `initial` でのパラメーターの検査 `initial assert (W > 1);` | 可 | 条件が定数の `if` の中にも書ける。成り立てば無視し、成り立たなければ設計を拒否する |
 | `if`、`case`、`begin … end` | 可 | |
@@ -300,7 +301,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 信号 `b` を読むタスクを `always_comb` で呼ぶ | `a task in combinational logic may read only …: b` | `task` を `function void` にするか、`b` を引数で渡す |
 | `always_ff` の `t(q);` で、レジスタ `q` に出力を受け取る | `in a clocked process a task can only return variables …` | タスクの中で `q <= v;` とするか、`logic v; t(v); q <= v;` と書く |
 | `while (…)` | `unsupported sequential statement` | 範囲が定数の `for` と `break` |
-| `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment without delay` | `q <= q + 1;` |
+| `q++;`、`q += 1;`（`always_ff`） | `expected nonblocking assignment` | `q <= q + 1;` |
 | `a \|=> q == $past(q, 2)` | `$past requires 2 previous samples, but only 1 is certain here` | `1 ##1 a \|=> q == $past(q, 2)` |
 | `q == $past(q)` | `sampled functions require a previous sample` | `1'b1 \|=> q == $past(q)` |
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |

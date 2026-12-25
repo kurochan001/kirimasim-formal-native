@@ -162,6 +162,9 @@ def read_witness(path, target, deposits):
     require(all(name in elements for name, meta in signals.items()
                 if meta["kind"] == "input" and "[" in name), "missing array")
     goal["arrays"] = report.get("arrays", {})
+    require(report.get("delays", "ignored") == "ignored", "invalid delays")
+    # The checker takes every delay to be over before anything else happens.
+    goal["unit"] = 1000 if "delays" in report else 1
     # The name of a memory stands for all of its words.
     deposits = [name for given in deposits for name in ([given] if given in signals else [
         word for word in signals if re.fullmatch(re.escape(given) + r"(?:\[-?[0-9]+\])+", word)
@@ -205,7 +208,11 @@ def read_witness(path, target, deposits):
     return top, signals, goal
 
 
-def undo_time_0(signals):
+def pause(time):
+    return f"    #{time:.10g};"
+
+
+def undo_time_0(signals, unit):
     """Take back what the start of the clocks does.
 
     At time 0 each clock goes from X to its level. For a clock with both edges this is an edge
@@ -220,14 +227,14 @@ def undo_time_0(signals):
     return ([f"  logic [{width - 1}:0] {first};" for first, (_, width) in registers.items()],
             ["    $assertoff(0, dut);", "    #0;",
              *(f"    {first} = dut.{name};" for first, (name, _) in registers.items()),
-             "    #0.5;",
+             pause(unit / 2),
              *(f"    force {{dut.{name}}} = {first};"
                for first, (name, _) in registers.items()),
-             "    #0.5;", "    $asserton(0, dut);",
+             pause(unit / 2), "    $asserton(0, dut);",
              *(f"    release {{dut.{name}}};" for name, _ in registers.values())])
 
 
-def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
+def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), unit=1):
     clocks = clocks_in(clock)
     vectors = ports_of(clocks)
     inputs = [name for name, meta in signals.items() if meta["kind"] == "input"]
@@ -260,29 +267,30 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
     for probe, name in probes(signals).items():
         lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = dut.{name};")
     early = any(has_both(one, clocks) for one in clocks)
-    declared, first = undo_time_0(signals) if early else ([], [])
+    declared, first = undo_time_0(signals, unit) if early else ([], [])
     lines += [*declared, "  initial begin", *first]
     for t, row in enumerate(rows):
         here = [p for p in pulses if p["before_sample"] == t]
         # If a reset needs several levels at once, the inputs go through the moments in order.
         # A moment without a pulse has the values of the sample.
         steps = range(max([p["moment"] + 1 for p in here if "moment" in p], default=0))
+        step_time = 0.001 if unit == 1 else 3 / max(len(steps), 1)
         for step in steps:
             left = {p["input"] for p in here if p["moment"] == step}
             for name in inputs:
                 value = 1 - int(row[name]) if name in left else row[name]
                 lines.append(f"    {drives[name]} = {signals[name]['width']}'b{value};")
-            lines.append("    #0.001;")
+            lines.append(pause(step_time * unit))
         for name in inputs:
             lines.append(f"    {drives[name]} = {signals[name]['width']}'b{row[name]};")
         # A pulse leaves the sampled level and returns to it before the clock edge.
         flips = [] if steps else [drives[p["input"]] for p in here]
         if flips:
             flip = " ".join(f"{name} = ~{name};" for name in flips)
-            lines.append(f"    #1; {flip} #1; {flip}")
-        wait = (3 if flips else 5) - (early and not t) - len(steps) / 1000
+            lines.append(f"{pause(unit)} {flip}{pause(unit)[3:]} {flip}")
+        wait = (3 if flips else 5) - (early and not t) - len(steps) * step_time
         if not t and deposits:
-            lines.append("    #1;")
+            lines.append(pause(unit))
             for name in deposits:
                 value = f"{signals[name]['width']}'b{row[name]}"
                 reg = signals[name].get("storage", name)
@@ -297,15 +305,15 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
                 else:
                     lines += [f"      force {state} = {value};", f"      release {state};"]
                 lines.append("    end")
-            lines.append(f"    #{wait - 1:g};")
+            lines.append(pause((wait - 1) * unit))
         else:
-            lines.append(f"    #{wait:g};")
+            lines.append(pause(wait * unit))
         edges = edges_at(clocks, row)
         rise = " ".join(f"{ticks[one]} = {int(one.rising)};" for one in edges)
         # A clock with both edges keeps its level until the other one.
         fall = " ".join(f"{ticks[one]} = {int(not one.rising)};" for one in edges
                         if not has_both(one, clocks))
-        lines.append(f"    {rise} #5; {fall}")
+        lines.append(f"    {rise}{pause(5 * unit)[3:]} {fall}")
     lines += ["    #1; $finish;", "  end", "endmodule"]
     return "\n".join(lines) + "\n"
 
@@ -353,7 +361,7 @@ def check_failure(stderr, design, target):
         if concurrent or immediate:
             times.append(int(match[3]))
     # Overlapping attempts of one sequence can fail together at this edge.
-    require(set(times) == {target["sample"] * 10000 + 5000},
+    require(set(times) == {(target["sample"] * 10000 + 5000) * target["unit"]},
             "could not confirm the labeled assertion at the requested edge")
 
 
@@ -379,7 +387,8 @@ def main():
             source = args.source.read_bytes()
         pulses, clocks = goal["reset_pulses"], goal["clocks"]
         wave = witness_vcd(top, signals, rows, clocks)
-        stimulus = bench(top, signals, rows, deposits, pulses, clocks, goal["arrays"])
+        stimulus = bench(top, signals, rows, deposits, pulses, clocks, goal["arrays"],
+                         goal["unit"])
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
         (root / "stimulus.sv").write_text(stimulus)
@@ -391,7 +400,8 @@ def main():
     try:
         (root / "design.sv").write_bytes(source)
         hits = simulate(sim, root, goal)
-        check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clocks)
+        check_wave((root / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clocks,
+                   goal["unit"])
         if goal["kind"] == "cover":
             # Attempts that began at different samples can match together at the last one. The
             # shorter prefix below shows that none matched before.
@@ -402,7 +412,8 @@ def main():
                 prefix.mkdir()
                 (prefix / "design.sv").write_bytes(source)
                 (prefix / "stimulus.sv").write_text(
-                    bench(top, signals, rows[:-1], deposits, pulses, clocks, goal["arrays"]))
+                    bench(top, signals, rows[:-1], deposits, pulses, clocks, goal["arrays"],
+                          goal["unit"]))
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)

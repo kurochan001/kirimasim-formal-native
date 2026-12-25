@@ -105,7 +105,7 @@ def main():
         "logic a; always_comb a = x; always @(posedge clk) a <= x;",
         "logic a; always_comb a = x; always_comb a = !x;",
         "logic a = 1'b1; assign a = x;",
-        "wire a; assign #1 a = x;",
+        "wire a; assign (strong0, weak1) a = x;",
         "wire a = x; assign a = !x;",
         "wire [1:0] a; assign a[0] = x; wire b = a[1];",
     ]:

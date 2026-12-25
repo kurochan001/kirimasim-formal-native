@@ -89,6 +89,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `status` | Always | Overall verdict |
 | `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
 | `signals`, `clock`, `clocks`, `arrays` | If a signal is wider than one bit, with several clocks, or details | [Signal table](#signal-table-limits-and-versions) |
+| `delays` | If the design has delays | `ignored`. See [FAQ Q39](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d) |
 | `budget`, `versions` | Details | [Limits and versions](#signal-table-limits-and-versions) |
 | `stop_reason` | If the search stopped early (details), or after a signal | [Reason](#reasons) |
 

@@ -365,8 +365,8 @@ def rejected(exe):
     fails("localparam logic [3:0] K = 4'b1x00; always_comb casez (a) K: y = 1; default: y = 0; "
           "endcase", "X bits in an item of casez")
     fails("always_comb y++;", "read before blocking assignment: y")
-    fails("always_ff @(posedge clk) y++;", "expected nonblocking assignment without delay")
-    fails("always_ff @(posedge clk) y += a;", "expected nonblocking assignment without delay")
+    fails("always_ff @(posedge clk) y++;", "expected nonblocking assignment")
+    fails("always_ff @(posedge clk) y += a;", "expected nonblocking assignment")
 
 
 def generated(exe, rng, sim):

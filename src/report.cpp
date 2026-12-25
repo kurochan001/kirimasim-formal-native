@@ -144,6 +144,11 @@ void writeAssumptions(std::ostream &out, const Model &model) {
         }
 }
 
+// The verdict depends on this assumption, so every report has it.
+void writeDelays(std::ostream &out, const Model &model) {
+    if (model.ignoresDelays) out << R"(,"delays":"ignored")";
+}
+
 void writeSignals(std::ostream &out, const Model &model, bool details = false) {
     // Most designs use the rising edge of "clk", which needs no entry.
     auto writeClock = [&](const Clock &clock) {
@@ -202,6 +207,7 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false) {
 }
 
 void writeDetails(std::ostream &out, const Model &model, const Budget &budget) {
+    writeDelays(out, model);
     out << R"(,"budget":{"query_timeout_ms":)" << budget.queryMs << R"(,"total_timeout_s":)";
     if (budget.totalSeconds)
         out << *budget.totalSeconds;
@@ -294,8 +300,9 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     if (inconsistent) out << ",\"first_illegal\":" << result.firstIllegal;
     if (options.details) {
         writeDetails(out, model, options.budget);
-    } else if (model.hasVectors() || model.hasSeveralClocks()) {
-        writeSignals(out, model);
+    } else {
+        writeDelays(out, model);
+        if (model.hasVectors() || model.hasSeveralClocks()) writeSignals(out, model);
     }
     if (result.pathStop && (options.details || result.pathStop == Stop::Interrupted))
         out << R"(,"stop_reason":")" << nameOf(*result.pathStop) << '"';
