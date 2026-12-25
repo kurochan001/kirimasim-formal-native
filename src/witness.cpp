@@ -15,10 +15,9 @@ void simplify(const Encoder &encoder, Queries &queries, Witness &witness, int en
         solver.push();
         for (const auto &name : encoder.resetInputs())
             for (int t = 0; t <= end; ++t)
-                if (std::ranges::none_of(allowed, [&](const Pulse &pulse) {
-                        return pulse.input == name && pulse.sample == t;
-                    }))
-                    solver.add(!encoder.pulse(name, t));
+                for (int moment = 0; moment < encoder.pulseMoments(); ++moment)
+                    if (!std::ranges::contains(allowed, Pulse{name, t, moment}))
+                        solver.add(!encoder.pulse(name, t, moment));
         auto answer = queries.check();
         bool found = answer && *answer == z3::sat;
         if (found) record(encoder, solver.get_model(), witness, end);
@@ -26,11 +25,19 @@ void simplify(const Encoder &encoder, Queries &queries, Witness &witness, int en
         return found;
     };
     if (witness.pulses.empty() || attempt({})) return;
+    // Prefer few moments, so that the order is easy to follow.
+    const auto last = std::ranges::max(witness.pulses, {}, &Pulse::moment).moment;
+    for (int moments = 1; moments <= last; ++moments) {
+        std::vector<Pulse> allowed;
+        for (const auto &name : encoder.resetInputs())
+            for (int t = 0; t <= end; ++t)
+                for (int moment = 0; moment < moments; ++moment)
+                    allowed.push_back({name, t, moment});
+        if (attempt(allowed)) break;
+    }
     for (const auto &pulse : std::vector(witness.pulses)) {
         auto rest = witness.pulses;
-        std::erase_if(rest, [&](const Pulse &other) {
-            return other.input == pulse.input && other.sample == pulse.sample;
-        });
+        std::erase(rest, pulse);
         if (rest.size() < witness.pulses.size()) attempt(rest);
     }
 }

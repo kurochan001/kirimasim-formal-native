@@ -144,11 +144,6 @@ def first_of(body):
     return Seq(f"(first_match({body.text}))", body.shortest, compute, body.unbounded)
 
 
-# Texts of parts that can never match, such as "x intersect y[->2]" or "x ##0 y[*0]". The
-# simulator rejects them even if the whole sequence can match without them.
-hopeless = set()
-
-
 def combined(rng, position, deep):
     one, two = sequence(rng, position, deep - 1), sequence(rng, position, deep - 1)
     kind = rng.choice(["or", "or", "and", "intersect", "throughout", "within"])
@@ -192,8 +187,6 @@ def sequence(rng, position, deep):
         result = joined(rng, sequence(rng, position, deep - 1), position, deep)
     else:
         result = combined(rng, position, deep)
-    if not possible(result):
-        hopeless.add(result.text)
     if rng.random() < 0.08:
         result = first_of(result)
     if rng.random() < 0.08:
@@ -277,6 +270,16 @@ def happens(node, h, canceled):
                for s in range(h.now + 1))
 
 
+def simulates(sim, text):
+    """The simulator rejects a sequence if it finds that some part of it can never match, as in
+    "x intersect y[->2]". It also takes "x[=0] ##0 y" and "x[=1] intersect y[->2]" for such."""
+    with tempfile.TemporaryDirectory() as tmp:
+        design = Path(tmp) / "design.sv"
+        design.write_text(text)
+        r = subprocess.run([sim, "--top=m", design], capture_output=True, text=True, timeout=60)
+    return "sequence must admit at least one match" not in r.stdout + r.stderr
+
+
 def generated(exe, rng, sim, skipped):
     cancel = rng.random() < 0.3
     text, canceled = rng.choice([("x", lambda row: row["x"]), ("!y", lambda row: not row["y"])]) \
@@ -352,14 +355,16 @@ def generated(exe, rng, sim, skipped):
             check(happens(everything[name], History(h), canceled), (text, goal))
             check(not rule or not any(happens(rule, History(h[:n + 1]), lambda row: False)
                                       for n in range(len(h))), (text, goal))
-    # The simulator lacks $past of a wire and rejects sequences whose lengths cannot fit.
+    # The simulator lacks $past of a wire.
     replayed = [name for name in sorted(earliest)
-                if not any(word in source([name], rule) for word in ("$past", "within", *hopeless))]
+                if not any(word in source([name], rule) for word in ("$past", "within"))]
     if sim and replayed:
         name = rng.choice(replayed)
-        run_replay(exe, source([name], rule).replace(
+        alone = source([name], rule).replace(
             "m(input logic clk, x, y);", "m(input logic clk, x, y); logic q = 0; "
-            "always_ff @(posedge clk) q <= x;"), sim, name, None, DEPTH)
+            "always_ff @(posedge clk) q <= x;")
+        if simulates(sim, alone):
+            run_replay(exe, alone, sim, name, None, DEPTH)
     return len(names), len(earliest)
 
 

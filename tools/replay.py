@@ -197,8 +197,9 @@ def read_witness(path, target, deposits):
     pulses = goal.setdefault("reset_pulses", [])
     require(isinstance(pulses, list), "invalid reset pulses")
     for pulse in pulses:
-        require(isinstance(pulse, dict) and pulse.keys() == {"input", "before_sample"}
+        require(isinstance(pulse, dict) and pulse.keys() - {"moment"} == {"input", "before_sample"}
                 and type(pulse["before_sample"]) is int and 0 <= pulse["before_sample"] < len(rows)
+                and type(pulse.get("moment", 0)) is int and 0 <= pulse.get("moment", 0) < 1000
                 and signals.get(pulse["input"], {}).get("kind") == "input"
                 and signals[pulse["input"]]["width"] == 1, "invalid reset pulse")
     return top, signals, goal
@@ -262,14 +263,24 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
     declared, first = undo_time_0(signals) if early else ([], [])
     lines += [*declared, "  initial begin", *first]
     for t, row in enumerate(rows):
+        here = [p for p in pulses if p["before_sample"] == t]
+        # If a reset needs several levels at once, the inputs go through the moments in order.
+        # A moment without a pulse has the values of the sample.
+        steps = range(max([p["moment"] + 1 for p in here if "moment" in p], default=0))
+        for step in steps:
+            left = {p["input"] for p in here if p["moment"] == step}
+            for name in inputs:
+                value = 1 - int(row[name]) if name in left else row[name]
+                lines.append(f"    {drives[name]} = {signals[name]['width']}'b{value};")
+            lines.append("    #0.001;")
         for name in inputs:
             lines.append(f"    {drives[name]} = {signals[name]['width']}'b{row[name]};")
         # A pulse leaves the sampled level and returns to it before the clock edge.
-        flips = [drives[p["input"]] for p in pulses if p["before_sample"] == t]
+        flips = [] if steps else [drives[p["input"]] for p in here]
         if flips:
             flip = " ".join(f"{name} = ~{name};" for name in flips)
             lines.append(f"    #1; {flip} #1; {flip}")
-        wait = (3 if flips else 5) - (early and not t)
+        wait = (3 if flips else 5) - (early and not t) - len(steps) / 1000
         if not t and deposits:
             lines.append("    #1;")
             for name in deposits:
@@ -286,9 +297,9 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=()):
                 else:
                     lines += [f"      force {state} = {value};", f"      release {state};"]
                 lines.append("    end")
-            lines.append(f"    #{wait - 1};")
+            lines.append(f"    #{wait - 1:g};")
         else:
-            lines.append(f"    #{wait};")
+            lines.append(f"    #{wait:g};")
         edges = edges_at(clocks, row)
         rise = " ".join(f"{ticks[one]} = {int(one.rising)};" for one in edges)
         # A clock with both edges keeps its level until the other one.

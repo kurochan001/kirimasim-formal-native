@@ -74,7 +74,7 @@ else()
   add_library(kf_z3 ALIAS libz3)
 endif()
 add_executable(kirimasim-formal-native
-  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/range.cpp src/bits.cpp src/place.cpp src/sequence.cpp src/automaton.cpp src/property.cpp src/dependencies.cpp src/cone.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
+  src/main.cpp src/frontend.cpp src/hierarchy.cpp src/memory.cpp src/range.cpp src/bits.cpp src/place.cpp src/sequence.cpp src/automaton.cpp src/property.cpp src/dependencies.cpp src/reset.cpp src/cone.cpp src/encoding.cpp src/unknown.cpp src/witness.cpp src/search.cpp
   src/induction.cpp src/k_induction.cpp src/pdr.cpp src/paths.cpp src/relations.cpp src/invariant.cpp src/report.cpp
   src/helper.cpp src/text.cpp
   src/budget.cpp src/signals.cpp)
@@ -185,6 +185,8 @@ if(BUILD_TESTING)
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-register-resets COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/register_resets.py"
     $<TARGET_FILE:kirimasim-formal-native>)
+  add_test(NAME native-reset-functions COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/reset_functions.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-loops COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/loops.py"
     $<TARGET_FILE:kirimasim-formal-native>)
   add_test(NAME native-memories COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/memories.py"

@@ -62,6 +62,10 @@ class Block:
     def active(self, now):
         return any(now[name] == level for name, level in self.sources)
 
+    def begins(self, initial):
+        """Whether the initial values of the registers alone make the reset active."""
+        return any(initial.get(name) == level for name, level in self.sources)
+
     def run(self, now):
         """Return the assignments of one activation, in order."""
         if self.active(now):
@@ -96,7 +100,18 @@ class Block:
         body = " ".join(lines)
         if not self.sources:
             return f"always_ff @({self.event}) begin {body} end"
-        # Write the reset active high or low, directly or through a wire.
+        signal, high, test = self.reset(rng, wires, target)
+        events = [self.event, f"{'posedge' if high else 'negedge'} {signal}"]
+        if rng.random() < 0.3:
+            events.reverse()
+        clear = " ".join(f"{target(name)} <= 1'b{value:d};" for name, value in self.values.items())
+        if self.packed and len(self.values) == 2:
+            clear = f"v <= 2'b{self.values['b']:d}{self.values['a']:d};"
+        return (f"always_ff @({' or '.join(events)})\n"
+                f"    if ({test}) begin {clear} end else begin {body} end")
+
+    def reset(self, rng, wires, target):
+        """Write the reset active high or low, directly or through a wire."""
         high = rng.random() < 0.5
         terms = [(target(name) if rng.random() < 0.5 else name) if level == high else
                  f"{rng.choice('!~')}{name}" for name, level in self.sources]
@@ -108,14 +123,7 @@ class Block:
                                          f"wire {wire}; assign {wire} = {signal};"]))
                 signal = wire
         test = rng.choice([signal, f"{signal} == 1'b1"] if high else [f"!{signal}", f"~{signal}"])
-        events = [self.event, f"{'posedge' if high else 'negedge'} {signal}"]
-        if rng.random() < 0.3:
-            events.reverse()
-        clear = " ".join(f"{target(name)} <= 1'b{value:d};" for name, value in self.values.items())
-        if self.packed and len(self.values) == 2:
-            clear = f"v <= 2'b{self.values['b']:d}{self.values['a']:d};"
-        return (f"always_ff @({' or '.join(events)})\n"
-                f"    if ({test}) begin {clear} end else begin {body} end")
+        return signal, high, test
 
 
 class Machine:
@@ -123,7 +131,7 @@ class Machine:
         self.rng, self.blocks, self.initial = rng, blocks, initial
         # A reset that a declaration makes active may run its process at time zero or
         # not. Registers without a value may therefore take any value there.
-        self.declared = [b for b in blocks if any(initial.get(n) == v for n, v in b.sources)]
+        self.declared = [b for b in blocks if b.begins(initial)]
         self.moves = {}
 
     def settle(self, now, queue, seen, waiting=()):
@@ -204,12 +212,16 @@ def observe(goals, pending, move):
 class Design:
     # True if a reset that starts active requires an initial value of each register.
     needs_values = False
+    # True to give an initial value to each register that drives a reset.
+    known_sources = False
 
     def choose_clocks(self):
         """several_clocks.py gives each block and each goal a clock of its own."""
 
-    def __init__(self, rng, simple):
-        self.rng = rng
+    machine_type = Machine
+
+    def choose_blocks(self, rng):
+        """Return the processes and whether a and b share the first one."""
         together = rng.random() < 0.5
         inputs = [("r", 1), ("s", 0)]
         first = rng.choice([[], [inputs[0]], [inputs[1]]])
@@ -227,7 +239,12 @@ class Design:
         blocks.append(Block(rng, ["c", "d"] if joined else ["c"], sorted(sources)))
         if not joined:
             blocks.append(Block(rng, ["d"], rng.choice([[], [("c", rng.randrange(2))]])))
-        self.blocks = blocks
+        return blocks, together
+
+    def __init__(self, rng, simple):
+        self.rng = rng
+        self.blocks, together = self.choose_blocks(rng)
+        blocks = self.blocks
         self.vector = together and rng.random() < 0.6
         blocks[0].packed = self.vector and rng.random() < 0.6
         self.goals, lines = {}, []
@@ -272,16 +289,20 @@ class Design:
                     block.defaults[name] = rng.choice(values)
 
         self.initial = {name: rng.choice([None, False, True]) for name in STATES}
+        if self.known_sources:
+            for name in sorted({n for block in blocks for n, _ in block.sources if n in STATES} |
+                               ({"a", "b"} if self.vector else set())):
+                self.initial[name] = bool(self.initial[name])
         if self.vector and (self.initial["a"] is None or self.initial["b"] is None):
             self.initial["a"] = self.initial["b"] = None
         for block in blocks:
-            if any(self.initial[n] == v for n, v in block.sources if n in STATES):
+            if block.begins(self.initial):
                 for name, value in block.values.items():
                     if self.initial[name] is not None or self.needs_values:
                         self.initial[name] = value
         self.pulsing = sorted({n for b in blocks for n, _ in b.sources if n in INPUTS})
         # The search visits sets, so its order must not change the next design.
-        self.machine = Machine(random.Random(rng.random()), blocks, self.initial)
+        self.machine = self.machine_type(random.Random(rng.random()), blocks, self.initial)
         self.choose_clocks()
         wires, names = [], [n for n in STATES if not (self.vector and n in "ab")]
         body = [block.text(rng, wires, self.vector) for block in blocks]
@@ -297,18 +318,18 @@ class Design:
         self.source = "\n  ".join(["module m(input logic clk, r, s, x);", *declared,
                                    "wire wb = b;", *wires, *body, *lines]) + "\nendmodule\n"
 
-    def unreplayable(self, trace):
+    def unreplayable(self, entry):
         """Return whether a trace may need a reset to have made no edge at time zero.
 
         If only a declaration makes a reset active, simulators differ on that. The
         replay tool also cannot start a vector of which a reset sets one bit."""
-        row = self.row(trace[0])
+        row = self.row(entry["trace"][0])
         first = self.blocks[0]
         if self.vector and "v" in self.free and first.sources and len(first.values) == 1:
             return True
         return any(self.initial[name] is None and row[name] != value
-                   for block in self.blocks for name, value in block.values.items()
-                   if any(self.initial.get(n) == level for n, level in block.sources))
+                   for block in self.blocks if block.begins(self.initial)
+                   for name, value in block.values.items())
 
     def starts(self):
         for row in itertools.product((False, True), repeat=len(STATES)):
@@ -316,20 +337,22 @@ class Design:
             if all(self.initial[n] in (None, v) for n, v in state.items()):
                 yield state
 
+    def moves(self, before, pulsing):
+        """Yield the moves from a state to every next sample."""
+        for row in itertools.product((False, True), repeat=len(INPUTS)):
+            for n in range(len(pulsing) + 1):
+                for pulses in itertools.combinations(pulsing, n):
+                    yield self.machine.move(before, dict(zip(INPUTS, row)), pulses)
+
     def explore(self, depth=None, pulsing=None):
         """Return the first sample of each event, and whether some path never ends."""
         pulsing = self.pulsing if pulsing is None else pulsing
-        choices = [(dict(zip(INPUTS, row)), pulses)
-                   for row in itertools.product((False, True), repeat=len(INPUTS))
-                   for n in range(len(pulsing) + 1)
-                   for pulses in itertools.combinations(pulsing, n)]
         first, layer = {}, {(tuple(s.items()), frozenset()) for s in self.starts()}
         seen, following, t = set(layer), {}, 0
         while layer and t != depth:
             fresh = set()
             for node in layer:
-                for inputs, pulses in choices:
-                    move = self.machine.move(dict(node[0]), inputs, pulses)
+                for move in self.moves(dict(node[0]), pulsing):
                     if not self.legal(move):
                         continue
                     events, rest = observe(self.goals, node[1], move)
@@ -356,14 +379,20 @@ class Design:
             word["b"], word["a"] = (digit == "1" for digit in row["v"])
         return word
 
+    def pulses_of(self, entry):
+        return {(one["input"], one["before_sample"]) for one in entry.get("reset_pulses", [])}
+
+    def pulses_at(self, pulses, t, inputs):
+        """What the machine needs to know about the pulses before one sample."""
+        return tuple(sorted(name for name, sample in pulses if sample == t))
+
     def follow(self, trace, pulses):
         """Return the events at the end of a trace, or None if it is not a legal run."""
         for state in self.starts():
             pending, events, now = frozenset(), None, state
             for t, row in enumerate(map(self.row, trace)):
                 inputs = {name: row[name] for name in INPUTS}
-                at = tuple(sorted(name for name, sample in pulses if sample == t))
-                move = self.machine.move(now, inputs, at)
+                move = self.machine.move(now, inputs, self.pulses_at(pulses, t, inputs))
                 if not self.legal(move) or any(move[0][name] != row[name] for name in STATES):
                     break
                 events, pending = observe(self.goals, pending, move)
@@ -376,7 +405,7 @@ class Design:
 def witness(design, entry, name, trace, first, quiet):
     """Check one hit of a report. Return whether it needs a pulse."""
     sample = len(trace) - 1
-    pulses = {(i["input"], i["before_sample"]) for i in entry.get("reset_pulses", [])}
+    pulses = design.pulses_of(entry)
     check(sample == first[name], (design.source, name, first, entry))
     check(quiet is None or bool(pulses) == (quiet.get(name) != sample),
           (design.source, name, quiet, entry))
@@ -388,8 +417,8 @@ def witness(design, entry, name, trace, first, quiet):
     return bool(pulses)
 
 
-def bounded(exe, rng, sim):
-    design, depth = Design(rng, False), rng.randint(2, 5)
+def bounded(exe, rng, sim, kind=Design):
+    design, depth = kind(rng, False), rng.randint(2, 5)
     first, going = design.explore(depth)
     quiet = design.explore(depth, [])[0]
     failed = any(kind == "assert" and key in first for key, (kind, *_) in design.goals.items())
@@ -410,7 +439,7 @@ def bounded(exe, rng, sim):
             counts["witnesses"] += 1
             counts["pulses"] += witness(design, entry, name, entry["trace"], first, quiet)
             if sim and entry is p:
-                if design.unreplayable(entry["trace"]):
+                if design.unreplayable(entry):
                     counts["not replayed"] += 1
                 else:
                     replay(sim, design.source, report, key, design.free)
@@ -418,9 +447,9 @@ def bounded(exe, rng, sim):
     return counts
 
 
-def proved(exe, rng, smt):
+def proved(exe, rng, smt, kind=Design):
     """Compare both unbounded modes with a search of all states."""
-    design = Design(rng, True)
+    design = kind(rng, True)
     first, endless = design.explore()
     # The first eight samples are searched for a contradiction before anything else.
     early_end = not endless and not design.explore(8)[1]
@@ -605,7 +634,8 @@ def late(exe, rng):
 def rejections(exe):
     head = "module m(input logic clk, rst, d, input logic [1:0] two);\n"
     goal = "\n p: assert property (@(posedge clk) q |-> q);\nendmodule\n"
-    form = "asynchronous reset must be an OR of scalar inputs and register bits"
+    form = "asynchronous reset must combine scalar inputs and register bits with and, or, not"
+    pair = "an asynchronous reset cannot need two levels of registers at once: b0, b1"
     twice = "two assignments at one edge could pulse the asynchronous reset from b"
     cycle = "an asynchronous reset cannot depend on a register that it resets"
     start = "an asynchronous reset that starts active requires equal initial and reset values of q"
@@ -620,11 +650,12 @@ def rejections(exe):
             (f"logic b; {clocked} begin if (d) b <= rst; b <= 0; end", twice),
             (f"logic b; {clocked} begin case (two) 0: b <= 1; endcase b <= d; end", twice),
             (f"logic b = 1; {clocked} b <= d; ", None),
-            (f"logic b0, b1; wire b = b0 && b1; {clocked} begin b0 <= d; b1 <= b0; end", form),
+            (f"logic b0, b1; wire b = b0 && b1; {clocked} begin b0 <= d; b1 <= b0; end", pair),
             (f"logic b0, b1; wire b = b0 ^ b1; {clocked} begin b0 <= d; b1 <= b0; end", form),
             (f"logic [1:0] n; wire b = n == 2; {clocked} n <= n + 1;", form),
             ("wire b = two[1];", form), ("wire b = 1'b0;", form),
-            (f"logic b0; wire b = b0 || 1'b1; {clocked} b0 <= d;", form),
+            (f"logic b0; wire b = b0 || 1'b1; {clocked} b0 <= d;",
+             "an asynchronous reset must be able to change"),
             (f"logic b0, b; always_comb b = b0; {clocked} b0 <= d;",
              "asynchronous reset cannot come from always_comb logic")):
         if reason:

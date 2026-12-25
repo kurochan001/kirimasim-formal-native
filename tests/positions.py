@@ -73,7 +73,8 @@ def main():
             ("  localparam logic [1:0] P = 1 ? 2'b01 : 2'b /*^*/0z;", "explicit X/Z literal"),
             ("  localparam logic [1:0] P = 2'b0z;\n  wire [1:0] y = /*^*/P;",
              "X/Z bits in a constant"),
-            ("  localparam logic [1:0] /*^*/P = 2'(1) / 2'(0);", "expected a known integral parameter"),
+            ("  localparam logic [1:0] /*^*/P = 2'(1) / 2'(0);",
+             "expected a known integral parameter"),
             ("  p1: assert property (@(posedge clk) a ##1 b |-> /*^*/a [->2]);",
              "no number of samples can break this property, so it needs an upper bound"),
             ("  p1: assert property (@(posedge clk)\n    b and (a or /*^*/(a s_until b)));",
@@ -114,8 +115,10 @@ def main():
             # Asynchronous resets.
             ("  logic q;\n  always_ff @/*^*/(posedge clk or posedge a or posedge b) q <= 0;",
              "expected a clock and one asynchronous reset"),
-            ("  logic q;\n  always_ff @(posedge clk or /*^*/posedge (a && b)) if (a && b) q <= 0; "
-             "else q <= 1;", "asynchronous reset must be an OR of scalar inputs and register bits"),
+            ("  logic q;\n  always_ff @(posedge clk or /*^*/posedge (a && x[0]))\n"
+             "    if (a && x[0]) q <= 0; else q <= 1;",
+             "asynchronous reset must combine scalar inputs and register bits "
+             "with and, or, not and ?:"),
             ("  logic q;\n  always_ff @(posedge clk or posedge a) begin\n    /*^*/q <= b;\n  end",
              "expected one if statement on the asynchronous reset"),
             ("  logic q, r;\n  always_ff @(posedge clk or posedge a)\n    if (a) begin\n"

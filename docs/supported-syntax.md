@@ -138,8 +138,9 @@ Each process can have one, in the form `always_ff @(posedge clk or negedge rst_n
 |---|---|
 | Body | A single `if` whose first branch tests the active level |
 | Reset values | Constants only. No assertion inside this branch |
-| Sources | One-bit inputs and register bits, possibly through ports and continuous assignments, but not through `always_comb` |
-| Combination | Any one source makes it active. `rst_n && !clear` is fine for an active-low reset, `a && b` is not for an active-high one |
+| Sources | One-bit inputs and register bits, possibly through ports and continuous assignments, but not through `always_comb`. At most 12 if it needs several of them at once |
+| Combination | `and`, `or`, `not`, `?:` and comparisons with 0 or 1, such as `rst_n && !clear` or `scan_mode ? scan_rst_n : rst_n` |
+| Several registers | While the inputs stay the same, one register alone must be enough. For an active-high reset `a && q` with an input `a` is fine, `p && q` with two registers is not |
 | Reset from a register | That register may have a reset too, but not one that depends on itself |
 | One bit of an input vector, both set and reset | Not supported |
 

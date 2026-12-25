@@ -101,7 +101,9 @@ z3::expr hasLevel(const z3::expr &word, const BitLevel &source) {
 
 Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone, bool follow)
     : model(model), ctx(ctx), inputs(model.inputs), registers(model.states), updates(model.updates),
-      resets(model.resets) {
+      resets(model.resets), moments(model.pulseMoments()),
+      hasFunctions(std::ranges::any_of(
+          model.resets, [](const auto &reset) { return !reset.products.empty(); })) {
     for (std::size_t i = 0; i < model.properties.size(); ++i)
         if (const auto &p = model.properties[i];
             p.kind == Property::Assume && (!cone || cone->assumptions.contains(i)))
@@ -348,8 +350,25 @@ z3::expr Encoder::encode(ExprId id, int t) const {
     return z3::ite(truth(eval(mux.condition, t)), eval(mux.yes, t), eval(mux.no, t));
 }
 
+z3::expr Encoder::pulse(const std::string &input, int t, int moment) const {
+    const auto number = moment ? std::to_string(moment) : "";
+    return ctx.bool_const((input + "!pulse" + number + "@" + std::to_string(t)).c_str());
+}
+
 z3::expr Encoder::pulse(const std::string &input, int t) const {
-    return ctx.bool_const((input + "!pulse@" + std::to_string(t)).c_str());
+    auto result = pulse(input, t, 0);
+    for (int moment = 1; moment < moments; ++moment)
+        result = result || pulse(input, t, moment);
+    return result;
+}
+
+void Encoder::pulseOnly(z3::solver &solver, const std::vector<Pulse> &pulses, int last) const {
+    for (const auto &name : resetInputs())
+        for (int t = 0; t <= last; ++t)
+            for (int moment = 0; moment < moments; ++moment) {
+                const auto term = pulse(name, t, moment);
+                solver.add(std::ranges::contains(pulses, Pulse{name, t, moment}) ? term : !term);
+            }
 }
 
 z3::expr Encoder::updated(const z3::expr &word, const Update &update, const z3::expr &rhs,
@@ -417,7 +436,8 @@ z3::expr Encoder::written(const std::string &name, const std::vector<unsigned> &
 // Inputs change once before sample t. A reset that is active there, or was
 // briefly active in the gap, has already replaced the value from the last edge.
 // The resets are in order, so a register that drives one has its final value.
-void Encoder::settle(States &states, int t) const {
+void Encoder::settle(States &states, int t, bool starts) const {
+    if (hasFunctions) return settleInSteps(states, t, starts);
     for (const auto &reset : resets) {
         auto active = ctx.bool_val(false);
         for (const auto &source : reset.sources) {
@@ -434,6 +454,101 @@ void Encoder::settle(States &states, int t) const {
             if (t || !reset.startsActive || model.initial.contains(update.state))
                 write(states, update, active, t);
     }
+}
+
+z3::expr Encoder::acts(const AsyncReset &reset, const States &states, int t,
+                       std::optional<int> moment, const Known &known) const {
+    auto input = [&](const BitLevel &level) {
+        auto word = value(level.signal, t);
+        return hasLevel(moment && pulsing.contains(level.signal)
+                            ? word != pulse(level.signal, t, *moment)
+                            : word,
+                        level);
+    };
+    auto result = ctx.bool_val(false);
+    if (reset.products.empty()) {
+        for (const auto &source : reset.sources)
+            if (auto state = states.find(source.signal); state == states.end()) {
+                result = result || input(source);
+            } else {
+                auto bit = known.find({source.signal, source.bit});
+                auto present = hasLevel(state->second, source);
+                result = result || (bit == known.end() ? present : present && bit->second);
+            }
+        return result;
+    }
+    // What the inputs have to be for each level of a bit that may be unknown.
+    std::map<BitLevel, z3::expr> open;
+    for (const auto &product : reset.products) {
+        auto given = ctx.bool_val(true);
+        const BitLevel *bit = nullptr;
+        for (const auto &level : product)
+            if (states.contains(level.signal))
+                bit = &level;
+            else
+                given = given && input(level);
+        if (bit) {
+            const auto present = given && hasLevel(states.at(bit->signal), *bit);
+            if (auto it = known.find({bit->signal, bit->bit}); it != known.end()) {
+                auto [other, isNew] = open.try_emplace(*bit, given);
+                if (!isNew) other->second = other->second || given;
+                given = present && it->second;
+            } else {
+                given = present;
+            }
+        }
+        result = result || given;
+    }
+    for (const auto &[level, given] : open)
+        if (auto other = open.find({level.signal, level.bit, !level.level});
+            level.level && other != open.end())
+            result = result || (given && other->second);
+    return result;
+}
+
+// If a reset needs several levels at once, it matters which inputs change together and which
+// registers earlier changes have already reset. Every moment has inputs of its own. The last
+// one has those of the sample. A register can lose the level that a reset needs at the same
+// time as the inputs bring the others, so each reset sees the registers before and after.
+void Encoder::settleInSteps(States &states, int t, bool starts) const {
+    States now;
+    Known known;
+    for (const auto &reset : resets)
+        for (const auto &source : reset.sources)
+            if (auto state = states.find(source.signal); state != states.end()) {
+                now.insert(*state);
+                if (starts && !model.initial.contains(source.signal))
+                    known.emplace(std::pair{source.signal, source.bit}, ctx.bool_val(false));
+            }
+    auto changes = [&](const AsyncReset &reset, const Update &update) {
+        // See settle for the start.
+        return t || !reset.startsActive || model.initial.contains(update.state);
+    };
+    std::vector<z3::expr> acted(resets.size(), ctx.bool_val(false));
+    for (int moment = 0; moment <= moments; ++moment) {
+        const auto before = now;
+        const auto knownBefore = known;
+        const bool last = moment == moments;
+        const auto change = last ? std::nullopt : std::optional(moment);
+        for (std::size_t i = 0; i < resets.size(); ++i) {
+            const auto active = acts(resets[i], before, t, change, knownBefore) ||
+                                acts(resets[i], now, t, change, last ? Known{} : known);
+            acted[i] = acted[i] || active;
+            for (const auto &update : resets[i].updates) {
+                if (!now.contains(update.state) || !changes(resets[i], update)) continue;
+                write(now, update, active, t);
+                const auto width = model.expressions.at(update.rhs).type.width;
+                for (auto &[bit, isKnown] : known)
+                    if (bit.first == update.state &&
+                        (update.index || (update.offset <= bit.second &&
+                                          bit.second < update.offset + width)))
+                        isKnown = isKnown || active;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < resets.size(); ++i)
+        for (const auto &update : resets[i].updates)
+            if (changes(resets[i], update)) write(states, update, acted[i], t);
 }
 
 // Every register takes its new value at once. One that drives a reset then acts
@@ -456,6 +571,10 @@ Encoder::Edge Encoder::edge(int t, bool helpers) const {
         for (const auto &source : reset.sources) {
             if (!registers.contains(source.signal)) continue;
             if (!result.assigned) result.assigned = next;
+            if (!reset.products.empty()) {
+                active = acts(reset, *result.assigned, t) || acts(reset, next, t);
+                break;
+            }
             active = active || hasLevel(result.assigned->at(source.signal), source) ||
                      hasLevel(next.at(source.signal), source);
         }
@@ -492,7 +611,7 @@ void Encoder::initialize(z3::solver &solver) const {
             first.emplace(name, start(name));
         }
     }
-    settle(first, 0);
+    settle(first, 0, true);
     for (const auto &[name, expr] : first)
         solver.add(value(name, 0) == expr);
 }
@@ -500,8 +619,7 @@ void Encoder::initialize(z3::solver &solver) const {
 void Encoder::startAnywhere(z3::solver &solver) const {
     if (resets.empty()) return;
     // A pulse before sample 0 would only select some of these states.
-    for (const auto &name : resetInputs())
-        solver.add(!pulse(name, 0));
+    pulseOnly(solver, {}, 0);
     States first;
     for (const auto &[name, type] : registers)
         first.emplace(name, value(name, 0));
@@ -725,8 +843,10 @@ Trace Encoder::trace(const z3::model &solution, int end) const {
 std::vector<Pulse> Encoder::pulses(const z3::model &solution, int end) const {
     std::vector<Pulse> result;
     for (int t = 0; t <= end; ++t)
-        for (const auto &name : resetInputs())
-            if (solution.eval(pulse(name, t), true).is_true()) result.push_back({name, t});
+        for (int moment = 0; moment < moments; ++moment)
+            for (const auto &name : resetInputs())
+                if (solution.eval(pulse(name, t, moment), true).is_true())
+                    result.push_back({name, t, moment});
     return result;
 }
 

@@ -166,11 +166,19 @@ struct BitLevel {
     auto operator<=>(const BitLevel &) const = default;
 };
 
+// An OR of products of levels. A product with both levels of a bit is never true, but it can be
+// for a moment while the bit changes.
+using Products = std::set<std::set<BitLevel>>;
+
 // Constant assignments made while one of the sources has its active level, with
 // or without a clock edge. Input sources are scalar.
 struct AsyncReset {
     std::vector<BitLevel> sources;
     std::vector<Update> updates;
+    // Not empty if the reset needs several levels at once, such as a multiplexer for a scan
+    // mode. It is active while one of these is true, and the sources are the levels that it
+    // reads. No product has two levels of registers.
+    Products products = {};
     // A register that starts at its active level makes no edge at time zero. The
     // registers without an initial value then keep an arbitrary one at sample 0.
     bool startsActive = false;
@@ -358,9 +366,14 @@ struct Model {
     // The inputs that can change for a moment between two samples. Such a pulse can reset a
     // register, and it can release the environment from an assumption over several samples.
     std::set<std::string> pulsingInputs() const;
+    // How often the inputs may have to change between two samples to reach every state that
+    // resets can lead to. One is enough unless a reset needs several levels at once.
+    int pulseMoments() const;
     // The levels of which at least one is present exactly if a one-bit expression
     // has the given value. Nothing if no such list exists.
     std::optional<std::vector<BitLevel>> levels(ExprId id, bool value) const;
+    // The same with several levels at once, one product for each way through the expression.
+    std::optional<Products> products(ExprId id, bool value) const;
     // True for an OR of terms that each follow one signal along one path. Such a
     // term takes no value other than its old and new ones while signals settle.
     bool hasSingleSignalTerms(ExprId id) const;
@@ -413,10 +426,13 @@ struct Model {
 // Binary digits in declaration order. Preserve width and all leading zeros.
 using Frame = std::vector<std::pair<std::string, std::string>>;
 using Trace = std::vector<Frame>;
-// The input leaves its level and returns to it before this sample's clock edge.
+// The input leaves its level and returns to it before this sample's clock edge. Inputs with the
+// same moment do so together.
 struct Pulse {
     std::string input;
     int sample;
+    int moment = 0;
+    bool operator==(const Pulse &) const = default;
 };
 // An index in Model::outsideReads and the value that the solver chose for it.
 struct UnknownRead {

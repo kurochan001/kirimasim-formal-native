@@ -206,6 +206,12 @@ class Search {
         auto signals = cone.signals;
         signals.insert(legality.cone.signals.begin(), legality.cone.signals.end());
         encoder->quiet(solver, t, signals);
+        auto pulses = part.pulses;
+        std::erase_if(pulses, [&](const Pulse &p) { return !cone.signals.contains(p.input); });
+        std::ranges::copy_if(rest->pulses, std::back_inserter(pulses), [&](const Pulse &p) {
+            return !cone.signals.contains(p.input);
+        });
+        encoder->pulseOnly(solver, pulses, t);
         for (int i = 0; i <= t; ++i) {
             solver.add(encoder->matches(part.trace[i], i, true, true));
             auto others = rest->trace[i];
@@ -213,13 +219,6 @@ class Search {
                 return cone.signals.contains(entry.first);
             });
             solver.add(encoder->matches(others, i, true, true));
-            for (const auto &name : encoder->resetInputs()) {
-                const auto &pulses = cone.signals.contains(name) ? part.pulses : rest->pulses;
-                const bool pulsed = std::ranges::any_of(pulses, [&](const Pulse &pulse) {
-                    return pulse.input == name && pulse.sample == i;
-                });
-                solver.add(pulsed ? encoder->pulse(name, i) : !encoder->pulse(name, i));
-            }
         }
         for (int i = 0; i <= t; ++i)
             solver.add(path[static_cast<std::size_t>(i)]);
