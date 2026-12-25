@@ -413,6 +413,11 @@ def main():
     counts = collections.Counter()
     witnesses = sum(generated(exe, rng, sim, counts) for _ in range(args.count))
     deep = sum(late(exe, rng) for _ in range(args.count))
+    # Only few witnesses need a pulse, so go on until there is one.
+    for _ in range(5 * args.count if args.count >= 40 else 0):
+        if counts["witnesses with a pulse"]:
+            break
+        witnesses += generated(exe, rng, sim, counts)
     pulses = counts["witnesses with a pulse"]
     check(args.count < 40 or (witnesses and deep and pulses), "no useful cases")
     print(f"{args.count} designs, {witnesses} witnesses ({pulses} with a pulse) and {args.count} "

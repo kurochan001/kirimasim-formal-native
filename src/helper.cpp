@@ -187,7 +187,9 @@ class Builder {
                 return findSources(right, negative);
             }
         }
-        const auto inputs = model.inputsOf(id);
+        // A wire can have bits of several inputs, so follow the only bit that counts here.
+        const auto bit = expr.type.width == 1 ? model.source(id, 0) : std::nullopt;
+        const auto inputs = model.inputsOf(bit ? bit->id : id);
         if (std::ranges::none_of(inputs, [&](auto &name) { return pulsing.contains(name); }))
             return;
         const auto levels = model.levels(id, !negative);

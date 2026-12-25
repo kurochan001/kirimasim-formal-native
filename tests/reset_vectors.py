@@ -332,6 +332,24 @@ def directed(exe, sim):
         check(line == status and "rst[" not in json.dumps(report), (options, line, report))
 
 
+def conditions(exe):
+    """Conditions on two bits of one wire must be the same in a proof as on two inputs."""
+    either = [f"disable iff ({sign}{bit})" for sign in ("", "!") for bit in ("w[0]", "w[1]")] + [""]
+    for one, other in itertools.product(either, either):
+        body = f"""
+          logic [1:0] q = 2;
+          always_ff @(posedge clk) q <= {{q[0], w[0]}};
+          e: assume property (@(posedge clk) {one} (q != 1) ##[1:$] w[0] |-> q[0]);
+          p: assert property (@(posedge clk) {other} (q != 1) ##[1:$] w[0] |-> q[0]);
+        endmodule"""
+        vector = "input logic [2:0] u, input logic [3:2] v);\n wire [1:0] w = {u[1], v[2]};"
+        for mode in (["--k-induct", "p", "m", "4"], ["--find-invariant", "p", "m"]):
+            lines = []
+            for ports, text in ((vector, body), ("r, d);", body.replace("w[1]", "r").replace("w[0]", "d"))):
+                lines.append(run(exe, f"module m(input logic clk, {ports}{text}", mode)[0])
+            check(lines[0] == lines[1] and lines[0] != "", (one, other, mode, lines))
+
+
 def rejections(exe):
     head = "module m(input logic clk, d, input logic [2:0] v);\n logic q;\n"
     tail = "\n p: assert property (@(posedge clk) d |-> d);\nendmodule\n"
@@ -365,6 +383,7 @@ def main():
     rng = random.Random(args.seed)
     directed(args.native, args.sim)
     rejections(args.native)
+    conditions(args.native)
     vectors = whole(args.native, rng, args.sim)
     for _ in range(4 * args.count):
         reachable(args.native, rng)
