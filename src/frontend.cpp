@@ -4071,7 +4071,8 @@ struct Reader {
         for (const auto &[name, port] : hierarchy.interfaces) {
             auto &interface = model.interfaces[name];
             interface = {ident(port->interfaceDef->name), ident(port->modport), {}};
-            for (const auto &range : port->getDeclaredRange().value())
+            const auto ranges = port->getDeclaredRange().value();
+            for (const auto &range : ranges)
                 interface.ranges.emplace_back(range.left, range.right);
         }
         // The conditions follow once the latches have values.
