@@ -71,7 +71,20 @@ class Encoder {
     Port portOf(const Memory &memory, const Access &access, int t) const;
     z3::expr addressOf(const Memory &memory, std::size_t place) const;
     z3::expr stored(const Accesses &accesses, const z3::expr &address, int t) const;
-    void settle(States &states, int t) const;
+    // How often the inputs can leave their levels together between two samples.
+    int moments = 1;
+    bool hasFunctions = false;
+    // Bits of registers without an initial value, and whether a reset has set them.
+    using Known = std::map<std::pair<std::string, unsigned>, z3::expr>;
+    // Whether a reset acts with the given registers. The inputs have their values at sample t,
+    // except for those that leave their level at the given moment. A bit that is not known yet
+    // only counts if both of its values would do.
+    z3::expr acts(const AsyncReset &reset, const States &states, int t,
+                  std::optional<int> moment = {}, const Known &known = {}) const;
+    // At the start of a run a register without an initial value is unknown until a reset sets it
+    // or the inputs of sample 0 have arrived.
+    void settle(States &states, int t, bool starts = false) const;
+    void settleInSteps(States &states, int t, bool starts) const;
     Edge edge(int t, bool helpers = true) const;
     // The term for a sample with the registers at other values.
     z3::expr with(const States &states, const z3::expr &term, int t) const;
@@ -109,8 +122,13 @@ class Encoder {
     // No sample or pulse from start through end cancels the attempt.
     z3::expr active(const Property &property, int start, int end) const;
     const std::set<std::string> &resetInputs() const { return pulsing; }
-    // The input visits its other level and returns between samples t - 1 and t.
+    // The input visits its other level and returns between samples t - 1 and t, at one moment or
+    // at any of them.
+    z3::expr pulse(const std::string &input, int t, int moment) const;
     z3::expr pulse(const std::string &input, int t) const;
+    int pulseMoments() const { return moments; }
+    // Exactly the given pulses happen from sample 0 through the last one.
+    void pulseOnly(z3::solver &solver, const std::vector<Pulse> &pulses, int last) const;
     // An attempt that starts at sample 0 fails, on a path that is legal up to that check.
     // The path has to reach sample "lastDue" of the assertion.
     z3::expr failsFrom(const Property &property) const;

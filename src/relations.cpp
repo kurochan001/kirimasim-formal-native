@@ -164,6 +164,8 @@ class Walks {
                     if (model.inputs.contains(source.signal)) {
                         chances[source.signal] = source.level ? 1 : 63;
                         chances[source.signal + "!pulse"] = 1;
+                        for (int moment = 1; moment < encoder.pulseMoments(); ++moment)
+                            chances[source.signal + "!pulse" + std::to_string(moment)] = 1;
                     }
             z3::expr_vector none(ctx);
             if (!choose(initial, none, start, false)) return;

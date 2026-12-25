@@ -195,16 +195,11 @@ std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
             encoder.transition(solver, t - 1);
             same = same && encoder.matches(frame, t, false, true);
         }
-        for (const auto &name : encoder.resetInputs()) {
-            bool pulsed = std::ranges::any_of(pulses, [&](const Pulse &pulse) {
-                return pulse.input == name && pulse.sample == t;
-            });
-            solver.add(pulsed ? encoder.pulse(name, t) : !encoder.pulse(name, t));
-        }
         for (const auto &p : model.properties)
             if (p.kind == Property::Assume && t >= p.firstDue())
                 same = same && encoder.holds(p, t);
     }
+    encoder.pulseOnly(solver, pulses, static_cast<int>(trace.size()) - 1);
     solver.add(!same);
     using Chosen = std::set<std::size_t>;
     std::vector<z3::expr> names;

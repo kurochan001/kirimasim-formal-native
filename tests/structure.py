@@ -87,7 +87,8 @@ def packages(exe):
              "expected a packed type")):
         test(exe, package + text + " endmodule", 2, message=message)
     # The value of a constant must be known, also in a package that is only used by name.
-    for value, message in (("2'b1x", "a constant with X/Z bits can only be a value or a pattern: X"),
+    pattern = "a constant with X/Z bits can only be a value or a pattern: X"
+    for value, message in (("2'b1x", pattern),
                            ("bit'(1'bx)", "X/Z bits in a two-state constant: X")):
         test(exe, f"package p; localparam logic [1:0] X = {value}; endpackage " + head.format(
             "", "a: assert property (@(posedge clk) p::X == 2'd2); endmodule"), 2, message=message)

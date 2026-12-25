@@ -67,4 +67,5 @@ jobs:
           ccache --show-stats
           echo "Configure and build took ${SECONDS}s (cache hit: ${CACHE_HIT:-false})." >> "$GITHUB_STEP_SUMMARY"
       - name: Check the CLI, build settings, random designs and shared cases
-        run: ctest --test-dir build -V --output-on-failure
+        # The runners have four cores. Leave one of them for tests with a time limit.
+        run: ctest --test-dir build -j3 -V --output-on-failure

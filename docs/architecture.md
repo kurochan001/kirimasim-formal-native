@@ -77,6 +77,7 @@ A hit found in this way is checked with the registers, like every other. A [test
 | [bits.cpp](../src/bits.cpp) | Keeps the value of each bit of a combinational signal while its assignments are read |
 | [place.cpp](../src/place.cpp) | Remembers the place in the source that is being read, for the message of a rejection |
 | [dependencies.cpp](../src/dependencies.cpp) | Finds combinational loops, constants and the signals behind a reset |
+| [reset.cpp](../src/reset.cpp) | Checks a reset that needs several signals at once and turns it into products of levels |
 | [model.hpp](../src/model.hpp) | Types of the `Model`: expressions, updates, resets, properties, results |
 | [encoding.cpp](../src/encoding.cpp) | Turns the `Model` into Z3 formulas for each sample |
 | [cone.cpp](../src/cone.cpp) | Finds what each goal depends on and divides the goals into groups |

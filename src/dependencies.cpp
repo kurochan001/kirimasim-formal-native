@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "model.hpp"
 #include <algorithm>
+#include <ranges>
 #include <stdexcept>
 
 namespace native {
@@ -210,27 +211,28 @@ std::optional<std::vector<bool>> Model::constantBits(ExprId id) const {
     return std::nullopt;
 }
 
+// Every expression with levels is 0 or 1, also if a conversion made it wider.
+static std::optional<bool> digitOf(const Model &model, ExprId id) {
+    const auto &value = model.expressions.at(id).value;
+    if (auto bit = std::get_if<bool>(&value)) return *bit;
+    // Sign extension preserves 0 and 1 unless the source is a single bit.
+    if (auto u = std::get_if<Unary>(&value);
+        u && (u->op == Unary::Convert || (u->op == Unary::SignExtend &&
+                                          model.expressions.at(u->operand).type.width > 1)))
+        return digitOf(model, u->operand);
+    if (auto word = std::get_if<Literal>(&value))
+        if (word->decimal == "0" || word->decimal == "1") return word->decimal == "1";
+    return std::nullopt;
+}
+
 std::optional<std::vector<BitLevel>> Model::levels(ExprId root, bool wanted) const {
     using Levels = std::optional<std::vector<BitLevel>>;
-    // Every accepted expression is 0 or 1, also if a conversion made it wider.
-    auto digit = [&](auto &self, ExprId id) -> std::optional<bool> {
-        const auto &value = expressions.at(id).value;
-        if (auto bit = std::get_if<bool>(&value)) return *bit;
-        // Sign extension preserves 0 and 1 unless the source is a single bit.
-        if (auto u = std::get_if<Unary>(&value);
-            u && (u->op == Unary::Convert ||
-                  (u->op == Unary::SignExtend && expressions.at(u->operand).type.width > 1)))
-            return self(self, u->operand);
-        if (auto word = std::get_if<Literal>(&value))
-            if (word->decimal == "0" || word->decimal == "1") return word->decimal == "1";
-        return std::nullopt;
-    };
     std::map<std::pair<ExprId, bool>, Levels> known;
     auto visit = [&](auto &self, ExprId id, bool value) -> Levels {
         if (auto it = known.find({id, value}); it != known.end()) return it->second;
         const auto &expr = expressions.at(id);
         auto compute = [&]() -> Levels {
-            if (auto constant = digit(digit, id))
+            if (auto constant = digitOf(*this, id))
                 return *constant == value ? Levels{} : std::vector<BitLevel>{};
             if (auto name = std::get_if<std::string>(&expr.value)) {
                 if (auto it = definitions.find(*name); it != definitions.end())
@@ -265,9 +267,9 @@ std::optional<std::vector<BitLevel>> Model::levels(ExprId root, bool wanted) con
             auto b = std::get_if<Binary>(&expr.value);
             if (!b) return std::nullopt;
             if (b->op == Binary::Equal || b->op == Binary::NotEqual) {
-                auto constant = digit(digit, b->right);
+                auto constant = digitOf(*this, b->right);
                 auto operand = constant ? b->left : b->right;
-                if (!constant) constant = digit(digit, b->left);
+                if (!constant) constant = digitOf(*this, b->left);
                 if (!constant) return std::nullopt;
                 return self(self, operand, (*constant == (b->op == Binary::Equal)) == value);
             }
@@ -293,6 +295,98 @@ std::optional<std::vector<BitLevel>> Model::levels(ExprId root, bool wanted) con
         return result;
     };
     return visit(visit, root, wanted);
+}
+
+std::optional<Products> Model::products(ExprId id, bool value) const {
+    using Result = std::optional<Products>;
+    constexpr std::size_t limit = 256;
+    auto both = [](const Result &left, const Result &right) -> Result {
+        if (!left || !right || left->size() * right->size() > limit) return std::nullopt;
+        Products result;
+        for (const auto &a : *left)
+            for (auto b : *right) {
+                b.insert(a.begin(), a.end());
+                result.insert(std::move(b));
+            }
+        return result;
+    };
+    auto either = [](Result left, Result right) -> Result {
+        if (!left || !right || left->size() + right->size() > limit) return std::nullopt;
+        left->merge(*right);
+        return left;
+    };
+    auto visit = [&](auto &self, ExprId id, bool value) -> Result {
+        const auto &expr = expressions.at(id);
+        if (auto constant = digitOf(*this, id))
+            return *constant == value ? Products{{}} : Products{};
+        if (auto list = levels(id, value)) {
+            Products result;
+            for (const auto &level : *list)
+                result.insert({level});
+            return result;
+        }
+        if (auto name = std::get_if<std::string>(&expr.value)) {
+            auto it = definitions.find(*name);
+            return it == definitions.end() ? Result{} : self(self, it->second, value);
+        }
+        if (auto u = std::get_if<Unary>(&expr.value)) {
+            if (u->op == Unary::Convert) return self(self, u->operand, value);
+            if (u->op == Unary::Not || (u->op == Unary::Invert && expr.type.width == 1))
+                return self(self, u->operand, !value);
+        }
+        if (auto mux = std::get_if<Mux>(&expr.value))
+            return either(both(self(self, mux->condition, true), self(self, mux->yes, value)),
+                          both(self(self, mux->condition, false), self(self, mux->no, value)));
+        auto b = std::get_if<Binary>(&expr.value);
+        if (!b) return std::nullopt;
+        if (b->op == Binary::Equal || b->op == Binary::NotEqual) {
+            for (const auto &[side, other] : {std::pair{b->left, b->right}, {b->right, b->left}})
+                if (auto constant = digitOf(*this, side))
+                    return self(self, other, (*constant == (b->op == Binary::Equal)) == value);
+            return std::nullopt;
+        }
+        const bool isOr = b->op == Binary::Or || b->op == Binary::BitOr;
+        if (!isOr && b->op != Binary::And && b->op != Binary::BitAnd) return std::nullopt;
+        auto left = self(self, b->left, value), right = self(self, b->right, value);
+        return isOr == value ? either(std::move(left), std::move(right)) : both(left, right);
+    };
+    return visit(visit, id, value);
+}
+
+int Model::pulseMoments() const {
+    // Between two samples a reset gives its registers their final values once. So does any
+    // number of changes of the inputs that brings no reset to act for the first time. This
+    // leaves at most one useful moment for each function and each other level that matters.
+    std::set<Products> functions;
+    std::set<std::string> read, feeding;
+    for (const auto &reset : resets) {
+        if (reset.products.empty()) continue;
+        functions.insert(reset.products);
+        for (const auto &source : reset.sources)
+            (inputs.contains(source.signal) ? read : feeding).insert(source.signal);
+    }
+    if (functions.empty()) return 1;
+    std::set<BitLevel> alone;
+    // The resets are in order, so go back from the functions to what changes their registers.
+    for (const auto &reset : resets | std::views::reverse) {
+        const bool feeds = std::ranges::any_of(
+            reset.updates, [&](const Update &update) { return feeding.contains(update.state); });
+        for (const auto &source : reset.sources)
+            if (!inputs.contains(source.signal)) {
+                if (feeds) feeding.insert(source.signal);
+            } else if (reset.products.empty() && (feeds || read.contains(source.signal))) {
+                alone.insert(source);
+            }
+    }
+    // A pulse can also cancel what the search assumes.
+    for (const auto &p : properties)
+        for (auto attempt : p.attempts())
+            if (attempt->disable && p.kind != Property::Cover)
+                for (const auto &input : inputsOf(*attempt->disable))
+                    if (read.contains(input))
+                        for (const bool level : {false, true})
+                            alone.insert({input, 0, level});
+    return static_cast<int>(functions.size() + alone.size());
 }
 
 std::string Model::bitName(const std::string &signal, unsigned offset) const {

@@ -77,6 +77,7 @@
 | [bits.cpp](../src/bits.cpp) | 組合せ論理の代入を読む間、信号の値を 1 ビットずつ保持する |
 | [place.cpp](../src/place.cpp) | 読んでいるソースの位置を覚え、拒否のメッセージに付ける |
 | [dependencies.cpp](../src/dependencies.cpp) | 組合せループ、定数、リセットの元になる信号を調べる |
+| [reset.cpp](../src/reset.cpp) | 複数の信号がそろって有効になるリセットを調べ、信号の値の積の和に変える |
 | [model.hpp](../src/model.hpp) | `Model` の型。式、代入、リセット、プロパティ、結果 |
 | [encoding.cpp](../src/encoding.cpp) | `Model` をサンプルごとの Z3 の式に変える |
 | [cone.cpp](../src/cone.cpp) | 目標ごとに依存する部分を調べ、目標を組に分ける |

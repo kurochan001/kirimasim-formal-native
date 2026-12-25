@@ -163,7 +163,9 @@ First check the exit code and standard error. Common causes are the following.
 | `sampled functions require a previous sample` | Move `$past(q)` to a position with a guaranteed previous sample, e.g. after `##1`. `$past(q, 2)` needs two of them. |
 | `sampled functions require a guard that is false at sample 0` | An immediate check uses `$past` where sample 0 can reach it. Declare `logic past_valid = 0;`, set it to 1 in a clocked process and put the check under `if (past_valid)`. |
 | `expected a constant loop ...` | The start, condition and step of a `for` loop may depend only on constants and enclosing loop variables. |
-| `asynchronous reset must be an OR ...` | The reset must be active as soon as one of its signals is. `rst_n && !clear` works for an active-low reset, but not a combination that needs two signals at once, a bit of a vector input or a comparison such as `state == 2`. See [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset). |
+| `asynchronous reset must combine scalar inputs ...` | The reset reads something else, such as a bit of a vector input or a comparison like `state == 2`. Combine one-bit inputs and register bits with `and`, `or`, `not` and `?:`. See [Q28](#q28-how-does-the-checker-treat-an-asynchronous-reset). |
+| `an asynchronous reset cannot need two levels of registers at once: p, q` | Two registers that change at the same edge could activate the reset for a moment. Put the condition into one register and use that as the reset. |
+| `an asynchronous reset could be active for a moment while an input changes: s` | With some values of the registers only a glitch of the gates can activate the reset, as in `(s \|\| q) && (!s \|\| q)` while `q` is 0. Simplify the expression, here to `q`. |
 | `two assignments at one edge could pulse ...` | A register that drives a reset is set active and then inactive in one step, as in `clear <= 1; if (x) clear <= 0;`. The reset process would run twice after one edge. Use `if` and `else`, or assign the inactive value first. |
 | `an asynchronous reset that starts active ...` | The register that drives the reset is active from its declaration on. Give the named register an initial value equal to its reset value, or none. |
 | `asynchronous reset values must be constant` | The reset branch reads a signal. Assign literals or parameters there. |
@@ -297,7 +299,18 @@ wire ready = sync[1];
 always_ff @(posedge clk or negedge ready) if (!ready) q <= 0; else q <= d;
 ```
 
-`q` is cleared in the same time step in which `ready` falls, whether after a clock edge or after `rst_n` falls between two edges. The edge that raises `ready` still clears `q`, because the process reads the old value. So `!ready |-> !q` holds at every sample. A register that is active only until another reset takes it back resets `q` too. The reset may combine several scalar inputs and register bits, as in `wire clear_n = rst_n && !clear;`, if any one of them is enough to make it active. A register cannot be part of a reset that changes it.
+`q` is cleared in the same time step in which `ready` falls, whether after a clock edge or after `rst_n` falls between two edges. The edge that raises `ready` still clears `q`, because the process reads the old value. So `!ready |-> !q` holds at every sample. A register that is active only until another reset takes it back resets `q` too. A register cannot be part of a reset that changes it.
+
+The reset may also combine several one-bit inputs and register bits, as in `wire clear_n = rst_n && !clear;` or in this multiplexer for a scan mode.
+
+```systemverilog
+wire core_rst_n = scan_mode ? scan_rst_n : rst_n;
+always_ff @(posedge clk or negedge core_rst_n) if (!core_rst_n) q <= 0; else q <= d;
+```
+
+Here two signals together make the reset active, for example `scan_mode` at 1 and `scan_rst_n` at 0. The inputs can go through several combinations of values between two samples, so `q` can be cleared even if `core_rst_n` is 1 at every sample. The checker allows as many such moments as the resets of the design can tell apart. Each entry of `reset_pulses` then says in `moment` when the input changes, counted from 0 in each gap. Inputs without an entry have the same value as at the sample that follows, and entries with the same `moment` belong together. `[{"input":"a","before_sample":1,"moment":0},{"input":"b","before_sample":1,"moment":0}]` means that `a` and `b` both change for a moment before sample 1.
+
+The simulator does not always repeat such a result. If two inputs of the reset change together, it can see one of them first, and the reset is then active for a moment that the report does not have. It also starts the process if the reset turns from 0 to X, which can happen while the reset reads a register without a first value. The replay tool then says `replay not verified`.
 
 A declaration such as `logic [1:0] sync = 0;` is not an edge. If only that makes the reset active, simulation leaves `q` at X until the first clock edge, or clears it if a wire lies between and the simulator evaluates it late enough. At sample 0 the checker then tries both values of `q`, and a failure that needs the other value may not replay. Give `q` its reset value as the initial value to rule this out.
 

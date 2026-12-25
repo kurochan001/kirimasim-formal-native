@@ -92,6 +92,7 @@ def random_designs(args, rng):
     import instances
     import interfaces
     import k_resets
+    import reset_functions
     import scopes
     makers = {
         "async_reset": lambda exe: async_reset.generated(exe, rng, None),
@@ -101,6 +102,8 @@ def random_designs(args, rng):
         "instances": lambda exe: instances.generated(exe, rng),
         "interfaces": lambda exe: interfaces.generated(exe, rng, None),
         "k_resets": lambda exe: k_resets.generated(exe, rng, Counter(), None, None),
+        "reset_functions": lambda exe: reset_functions.bounded(exe, rng, None,
+                                                               reset_functions.Functions),
         "scopes": lambda exe: scopes.generated(exe, rng, None),
     }
     with tempfile.TemporaryDirectory() as tmp:

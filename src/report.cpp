@@ -92,6 +92,25 @@ void writeUnknownReads(std::ostream &out, const Model &model,
     out << ']';
 }
 
+// At a moment without a pulse all inputs have the values of the sample. Only the first one
+// between two others can matter, so number the moments without the rest.
+std::vector<Pulse> renumbered(std::vector<Pulse> pulses) {
+    std::map<int, std::map<int, int>> numbers;
+    for (const auto &pulse : pulses)
+        numbers[pulse.sample][pulse.moment] = 0;
+    for (auto &[sample, moments] : numbers) {
+        int last = -1, next = -1;
+        for (auto &[moment, number] : moments) {
+            next += moment > last + 1 ? 2 : 1;
+            last = moment;
+            number = next;
+        }
+    }
+    for (auto &pulse : pulses)
+        pulse.moment = numbers.at(pulse.sample).at(pulse.moment);
+    return pulses;
+}
+
 // Samples show only the settled level of a reset, so list the pulses separately.
 // Also list the reads outside the declared range and the X literals that the witness needs.
 void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
@@ -100,9 +119,17 @@ void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
     writeTrace(out, model, witness.trace, helpers);
     if (!witness.pulses.empty()) {
         out << R"(,"reset_pulses":[)";
-        for (std::size_t i = 0; i < witness.pulses.size(); ++i)
-            out << (i ? "," : "") << R"({"input":")" << witness.pulses[i].input
-                << R"(","before_sample":)" << witness.pulses[i].sample << '}';
+        // The order matters only if a reset needs several levels at once.
+        const bool ordered = std::ranges::any_of(
+            model.resets, [](const auto &reset) { return !reset.products.empty(); });
+        const auto pulses = renumbered(witness.pulses);
+        for (std::size_t i = 0; i < pulses.size(); ++i) {
+            const auto &pulse = pulses[i];
+            out << (i ? "," : "") << R"({"input":")" << pulse.input << R"(","before_sample":)"
+                << pulse.sample;
+            if (ordered) out << R"(,"moment":)" << pulse.moment;
+            out << '}';
+        }
         out << ']';
     }
     writeUnknownReads(out, model, witness.unknownReads);

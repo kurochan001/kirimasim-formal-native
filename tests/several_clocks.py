@@ -339,7 +339,7 @@ def bounded(exe, rng, sim, make=Several, count=None):
         counts["at one clock"] += several and any(sum(row[n] for n in design.names) == 1
                                                     for row in p["trace"])
         falling = design.edges[design.clocks[key]] == "negedge"
-        if design.unreplayable(p["trace"]) or falling:
+        if design.unreplayable(p) or falling:
             replay(None, design.source, report, key, design.free)
             counts["exported"] += 1
         else:
@@ -419,9 +419,15 @@ def recorded(args, rng):
     import long_proofs
     import properties
     import ranges
+    import reset_functions
     import unbounded
     import x_literals
     space = argparse.Namespace
+    # With several clocks a process has to read its reset, which tells it from the clock. If the
+    # reset starts active, each register needs an initial value. A register without one that
+    # drives a reset gets its value at sample 0, which can be an edge of the other clock.
+    reset_functions.Function.in_other_words = False
+    reset_functions.Functions.needs_values = reset_functions.Functions.known_sources = True
     makers = [lambda exe: accesses.compare(exe, rng, 4, {}),
               lambda exe: async_reset.generated(exe, rng, None),
               lambda exe: declarations.generated(exe, rng),
@@ -431,6 +437,8 @@ def recorded(args, rng):
                                                 Counter()),
               lambda exe: properties.generated(exe, rng, None, []),
               lambda exe: ranges.generated(exe, rng, None),
+              lambda exe: reset_functions.gaps(exe, rng),
+              lambda exe: reset_functions.bounded(exe, rng, None, reset_functions.Functions),
               lambda exe: unbounded.generated(exe, rng, None, []),
               lambda exe: unbounded.limited(rng, exe, None),
               lambda exe: x_literals.generated(exe, rng, None, Counter())]

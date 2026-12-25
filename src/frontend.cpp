@@ -7,6 +7,7 @@
 #include "place.hpp"
 #include "property.hpp"
 #include "range.hpp"
+#include "reset.hpp"
 #include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Lookup.h>
@@ -3265,8 +3266,14 @@ struct Reader {
         const bool high = event.edge == EdgeKind::PosEdge;
         auto signal = expression(event.expr);
         auto sources = model.levels(signal, high);
-        require(sources && !sources->empty() && model.expressions.at(signal).type.width == 1,
-                "asynchronous reset must be an OR of scalar inputs and register bits");
+        std::optional<ResetFunction> function;
+        if (!sources) {
+            function.emplace(model, model.products(signal, high));
+            sources = function->levels();
+        }
+        require(!sources->empty() && model.expressions.at(signal).type.width == 1,
+                "asynchronous reset must combine scalar inputs and register bits with and, or, "
+                "not and ?:");
         require(std::ranges::none_of(model.wiresOf(signal),
                                      [&](auto &name) { return procedural.contains(name); }),
                 "asynchronous reset cannot come from always_comb logic");
@@ -3285,7 +3292,10 @@ struct Reader {
         auto branch = inner->as_if<ConditionalStatement>();
         require(branch && branch->conditions.size() == 1 && !branch->conditions[0].pattern,
                 "expected one if statement on the asynchronous reset");
-        require(model.levels(expression(*branch->conditions[0].expr), true) == sources,
+        const auto test = expression(*branch->conditions[0].expr);
+        const auto tested = function ? model.products(test, true) : std::nullopt;
+        require(function ? tested && function->equals(*tested)
+                         : model.levels(test, true) == sources,
                 "the first branch must test the active level of the asynchronous reset");
 
         auto updates = std::move(model.updates);
@@ -3298,7 +3308,8 @@ struct Reader {
         std::erase_if(updates, [&](const Update &update) {
             return model.valueAtStart(update.guard) == 0;
         });
-        model.resets.push_back({std::move(*sources), std::move(updates)});
+        auto &reset = model.resets.emplace_back(std::move(*sources), std::move(updates));
+        if (function) reset.products = function->possible();
     }
 
     // A register that is active from its declaration on makes no edge at time zero.
@@ -3351,10 +3362,13 @@ struct Reader {
                         "two assignments at one edge could pulse the asynchronous reset from " +
                             source.signal);
                 auto initial = model.initial.find(source.signal);
-                if (initial != model.initial.end() &&
+                if (reset.products.empty() && initial != model.initial.end() &&
                     model.constantBits(initial->second).value().at(source.bit) == source.level)
                     reset.startsActive = true;
             }
+        for (auto &reset : model.resets)
+            if (!reset.products.empty())
+                reset.startsActive = ResetFunction(model, reset.products).startsActive(model);
         for (const auto &reset : model.resets)
             if (reset.startsActive) keepsInitialValues(reset);
 
