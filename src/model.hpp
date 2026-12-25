@@ -509,6 +509,9 @@ struct Model {
     std::vector<Property> properties;
     // The labels of what the user left out. Nothing else in the model refers to it.
     std::set<std::string> skipped;
+    // The inputs that are signals without a driver, with the name that the user gave. The words of
+    // an array share its name.
+    std::map<std::string, std::string> free;
     // Memories whose accesses are all known. A search can follow these instead of the words.
     std::map<std::string, Memory> memories;
     std::unordered_map<ExprId, MemoryRead> reads;
@@ -583,10 +586,16 @@ struct Result {
     bool allUnsat() const;
 };
 
-// Read the design without the assertions and covers that have one of these labels. A proof needs
-// a register for each word of a memory.
-Model readDesign(const std::string &top, const std::string &source,
-                 const std::vector<std::string> &skipped, bool proof = false);
+// What the user says about single parts of the design.
+struct Choices {
+    // The labels of the assertions and covers to leave out.
+    std::vector<std::string> skipped;
+    // Signals without a driver that can have any value at each sample.
+    std::vector<std::string> free;
+};
+// A proof needs a register for each word of a memory.
+Model readDesign(const std::string &top, const std::string &source, const Choices &choices,
+                 bool proof = false);
 enum class SearchMode { Properties, Antecedents };
 Result search(const Model &model, int depth, const Budget &budget,
               SearchMode mode = SearchMode::Properties);

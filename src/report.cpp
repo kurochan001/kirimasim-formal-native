@@ -187,6 +187,10 @@ void writeAssumptions(std::ostream &out, const Model &model) {
         if (p.kind == Property::Assume && !p.id.empty()) assumed.push_back(p.id);
     list("assumptions", assumed);
     if (!model.skipped.empty()) list("skipped", model.skipped);
+    std::set<std::string> free;
+    for (const auto &[signal, name] : model.free)
+        free.insert(name);
+    if (!free.empty()) list("free", free);
 }
 
 // The verdict depends on this assumption, so every report has it.
@@ -288,7 +292,10 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
             const bool ticks = model.hasSeveralClocks() && group == &inputs &&
                                std::ranges::contains(model.clocks, name, &Clock::tick);
             out << '"' << name << R"(":{"kind":")"
-                << (ticks ? "clock" : group == &inputs ? "input" : "state")
+                << (ticks                      ? "clock"
+                    : model.free.contains(name) ? "free"
+                    : group == &inputs          ? "input"
+                                                : "state")
                 << R"(","width":)" << type.width << R"(,"signed":)"
                 << (type.isSigned ? "true" : "false") << R"(,"left":)" << type.left
                 << R"(,"right":)" << type.right;

@@ -676,3 +676,48 @@ If the ports never write to one address in the real system, state that as an ass
 - At most two processes may assign one register or one memory. With three, some orders would be missing: `more than two processes assign q`.
 - Such a register can have no asynchronous reset and no delay.
 - The replay tool stops at evidence with `last_writer`, because the simulator chooses the order itself. `--induct` rejects these designs. `--k-induct` and `--find-invariant` accept them.
+
+### Q41. How do I check something for any entry or any value?
+
+Follow one entry and leave open which one. A common way to write this is a signal without a driver, together with an assumption that keeps its value. The assertion then has to hold for every choice.
+
+```systemverilog
+module store_checks(input logic clk, we, input logic [3:0] wa, ra,
+                    input logic [7:0] d, q);
+  logic [3:0] pick;
+  logic [7:0] last = 0;
+  same: assume property (@(posedge clk) ##1 $stable(pick));
+  always_ff @(posedge clk) if (we && wa == pick) last <= d;
+  read: assert property (@(posedge clk) ra == pick |-> q == last);
+endmodule
+
+module store(input logic clk, we, input logic [3:0] wa, ra,
+             input logic [7:0] d, output logic [7:0] q);
+  logic [7:0] mem [16] = '{default: 0};
+  always_ff @(posedge clk) if (we) mem[wa] <= d;
+  assign q = mem[ra];
+  store_checks checks(.*);
+endmodule
+```
+
+`last` remembers what the last write to the entry `pick` stored there, and `read` compares each read of this entry with it. This covers all 16 entries with one register of 8 bits.
+
+In most designs a signal without a driver is a mistake, so the checker rejects `pick` at first:
+
+```text
+invalid or unsupported: undriven signal: checks.pick (store.sv:3:15)
+```
+
+If the driver is missing on purpose, give the name to `--free`:
+
+```bash
+build/kirimasim-formal-native --free checks.pick store 10 store.sv out
+```
+
+This prints `BOUNDED_SAFE`. The report has `"free":["checks.pick"]`, so a reader can see what was left open.
+
+- Without `same` the signal can have another value at every sample, like an input. `read` then fails, because `last` would belong to another entry.
+- Name each signal, exactly as the message does. An option for all of them at once would also hide the ones that you forgot to connect.
+- A signal with a driver, an input or a register is rejected with `--free expects a signal without a driver, not q`. This includes a signal with an initial value, such as `logic f = 0;`. An array can have up to 256 words and is named as a whole. A clock has to be an input of the top.
+- The option works in all checks. Here `--find-invariant checks.read` proves the assertion for any number of samples.
+- The [replay tool](../tools/replay.py) drives these signals from the testbench. In a plain simulation they are X or Z.

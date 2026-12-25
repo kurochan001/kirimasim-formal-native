@@ -25,6 +25,8 @@ constexpr std::string_view usage =
     "  --invariant EXPR      State predicate for --induct (default: negate the goal)\n"
     "  --skip LABEL          Leave out one assert or cover and list it in the report. Repeat the\n"
     "                        option for several of them\n"
+    "  --free SIGNAL         Give a signal without a driver any value at each sample, like an\n"
+    "                        input, and list it in the report. Repeat the option for several\n"
     "  --antecedents         Also check assertion triggers within the bound\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
     "  --query-timeout-ms N  Limit each solver query (default 3000 ms)\n"
@@ -44,7 +46,8 @@ unsigned positive(std::string_view key, std::string_view text) {
 
 struct Command : native::Options {
     std::optional<std::string> target, invariant;
-    std::vector<std::string> kTargets, proved, skipped;
+    std::vector<std::string> kTargets, proved;
+    native::Choices choices;
     bool antecedents = false;
 };
 
@@ -74,7 +77,8 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         auto key = arg.substr(0, split);
         if (key != "--query-timeout-ms" && key != "--total-timeout-s" &&
             key != "--memory-limit-mb" && key != "--induct" && key != "--invariant" &&
-            key != "--k-induct" && key != "--find-invariant" && key != "--skip")
+            key != "--k-induct" && key != "--find-invariant" && key != "--skip" &&
+            key != "--free")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
             (key == "--total-timeout-s" && options.budget.totalSeconds) ||
@@ -83,12 +87,16 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (split == arg.npos && ++i == argc)
             throw std::invalid_argument("missing value for " + std::string(key));
         auto value = split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1);
-        if (key == "--k-induct" || key == "--find-invariant" || key == "--skip") {
+        if (key == "--k-induct" || key == "--find-invariant" || key == "--skip" ||
+            key == "--free") {
             auto &labels = key == "--k-induct" ? options.kTargets
-                           : key == "--skip"   ? options.skipped
+                           : key == "--skip"   ? options.choices.skipped
+                           : key == "--free"   ? options.choices.free
                                                : options.proved;
             if (value.empty() || std::ranges::contains(labels, value))
-                throw std::invalid_argument("invalid or repeated label for " + std::string(key));
+                throw std::invalid_argument("invalid or repeated " +
+                                            std::string(key == "--free" ? "signal" : "label") +
+                                            " for " + std::string(key));
             labels.emplace_back(value);
             continue;
         }
@@ -156,7 +164,7 @@ int run(int argc, char **argv) {
         auto args = parse(argc, argv, options);
         if (!versions.supported()) throw std::invalid_argument("Z3 5.3.3 required");
         if (options.target) {
-            auto model = native::readDesign(args[0], args[1], options.skipped, true);
+            auto model = native::readDesign(args[0], args[1], options.choices, true);
             auto predicate = native::candidate(model, *options.target, options.invariant);
             createOutput(args[2]);
             auto result = native::checkCandidate(model, predicate, options.budget);
@@ -165,14 +173,14 @@ int run(int argc, char **argv) {
         if (!options.kTargets.empty()) {
             auto k = positive("K", args[1]);
             if (k > 255) throw std::invalid_argument("K must be 1..255");
-            auto model = native::readDesign(args[0], args[2], options.skipped, true);
+            auto model = native::readDesign(args[0], args[2], options.choices, true);
             auto plan = native::prepareKInduction(model, options.kTargets);
             createOutput(args[3]);
             auto result = native::kInduct(model, plan, k, options.budget);
             return native::reportKInduction(model, plan, k, result, options.budget, args[3]);
         }
         if (!options.proved.empty()) {
-            auto model = native::readDesign(args[0], args[1], options.skipped, true);
+            auto model = native::readDesign(args[0], args[1], options.choices, true);
             auto plan = native::prepareKInduction(model, options.proved);
             createOutput(args[2]);
             auto result = native::findInvariant(model, plan, options.budget);
@@ -183,7 +191,7 @@ int run(int argc, char **argv) {
         auto [end, err] = std::from_chars(raw.data(), raw.data() + raw.size(), depth);
         if (err != std::errc{} || end != raw.data() + raw.size() || depth < 2 || depth > 256)
             throw std::invalid_argument("depth must be 2..256 samples");
-        auto model = native::readDesign(args[0], args[2], options.skipped);
+        auto model = native::readDesign(args[0], args[2], options.choices);
         if (options.antecedents && !model.looksAtEverySample())
             throw std::invalid_argument(
                 "--antecedents requires a single clock with one edge and without a gate");

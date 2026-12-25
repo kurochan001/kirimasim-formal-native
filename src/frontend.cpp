@@ -479,6 +479,9 @@ struct Reader {
     std::set<string> labels;
     // The labels that --skip names.
     std::set<string> unwanted;
+    // The signals that --free names.
+    std::set<string> wanted;
+    static constexpr auto onlyUndriven = "--free expects a signal without a driver, not ";
     // The label of the property that is being read. It stays after a rejection, for the message.
     string current;
     // Turns a location into text for messages.
@@ -649,7 +652,9 @@ struct Reader {
             require(!hierarchy.childOutputs.contains(&signal) &&
                         !hierarchy.childInputs.contains(&signal),
                     "assignment to a connected port");
-        return hierarchy.name(n->symbol);
+        auto name = hierarchy.name(n->symbol);
+        require(!writing || !wanted.contains(name), onlyUndriven + name);
+        return name;
     }
     // Whether the block of combinational logic that is being read assigns all of a signal.
     // Such a signal does not start the block again.
@@ -1291,7 +1296,7 @@ struct Reader {
 
     // Give each word of a memory a register, or each element of an input an input of its own.
     // False if there are too many of them.
-    bool declareMemory(const ValueSymbol &v, bool input = false) {
+    bool declareMemory(const ValueSymbol &v, bool input = false, bool isFree = false) {
         std::vector<slang::ConstantRange> ranges;
         std::uint64_t count = 1;
         auto element = &v.getType();
@@ -1316,6 +1321,10 @@ struct Reader {
                 require(signals.emplace(name, type).second, "duplicate memory word: " + name);
                 shape(name, *element);
                 declared.emplace(name, v.location);
+                if (isFree) {
+                    model.free.emplace(name, base);
+                    if (path != base) model.storage.emplace(name, stored);
+                }
                 if (input) return;
                 driver[name].resize(type.width);
                 if (path != base) model.storage.emplace(name, stored);
@@ -1336,7 +1345,7 @@ struct Reader {
             }
         };
         declare(declare, base, path, start, 0);
-        if (input)
+        if (input && !isFree)
             for (const auto &range : ranges)
                 model.inputArrays[base].emplace_back(range.left, range.right);
         memories.emplace(base, std::move(ranges));
@@ -3709,6 +3718,8 @@ struct Reader {
     void write(const string &key, unsigned offset, unsigned width, ExprId guard, ExprId rhs,
                std::optional<BitIndex> index = std::nullopt) {
         require(!wireArrays.contains(key), tooManyWords);
+        if (auto it = model.free.find(key); it != model.free.end())
+            throw std::invalid_argument(onlyUndriven + it->second);
         require(!parts.contains(key),
                 "combinational logic must drive every bit or none of " + key);
         require((model.states.contains(key) || isLarge(key)) && !model.definitions.contains(key),
@@ -3967,6 +3978,16 @@ struct Reader {
     static string storeOf(const string &key) {
         const auto name = key.rfind('.');
         return key.substr(0, key.find('[', name == string::npos ? 0 : name));
+    }
+
+    // The name that --free needs: the array if no element of it has a driver.
+    string withoutDriver(const string &name) const {
+        const auto store = storeOf(name);
+        const bool whole = memories.contains(store) && !isLarge(store) &&
+                           std::ranges::all_of(wordsOf(store), [&](const string &word) {
+                               return undriven.contains(word);
+                           });
+        return whole ? store : name;
     }
 
     // Simulation runs the processes of one edge in any order, so either of two can have the last
@@ -4807,6 +4828,21 @@ struct Reader {
                     continue;
                 }
                 auto array = v.getType().getCanonicalType().as_if<FixedSizeUnpackedArrayType>();
+                // An output of a child has the name of the signal that it is connected to.
+                const bool isFree = wanted.contains(hierarchy.name(s)) &&
+                                    !hierarchy.childOutputs.contains(&s);
+                if (isFree) {
+                    Place place(s.location);
+                    require(!v.getInitializer() && !hierarchy.inputs.contains(&s) &&
+                                !hierarchy.childInputs.contains(&s),
+                            onlyUndriven + hierarchy.name(s));
+                    if (array) {
+                        require(s.kind == SymbolKind::Variable && declareMemory(v, true, true),
+                                "--free allows at most 256 words in an array: " +
+                                    hierarchy.name(s));
+                        continue;
+                    }
+                }
                 if (array && hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
                     require(declareMemory(v, true), "at most 256 words in an input");
@@ -4843,15 +4879,22 @@ struct Reader {
                 }
                 // Classify derived values after collecting all drivers, independent of
                 // the declaration order of nets, assignments and clocked processes.
-                model.states.emplace(n, type);
+                if (isFree) {
+                    model.inputs.emplace(n, type);
+                    model.free.emplace(n, n);
+                    if (auto path = hierarchy.path(s); path != n) model.storage.emplace(n, path);
+                } else {
+                    model.states.emplace(n, type);
+                }
                 if (auto net = s.as_if<NetSymbol>()) {
                     require(net->netType.netKind == NetType::Wire &&
                                 !net->getDriveStrength().first && !net->getDriveStrength().second,
                             "expected a simple wire: " + n);
                     if (net->getDelay()) delayed.insert(n);
-                    nets.emplace(n, net->getInitializer());
+                    if (!isFree) nets.emplace(n, net->getInitializer());
                     continue;
                 }
+                if (isFree) continue;
                 driver[n].resize(type.width);
                 if (auto path = hierarchy.path(s); path != n) model.storage.emplace(n, path);
                 if (v.getType().isFourState()) fourState.insert(n);
@@ -5030,6 +5073,12 @@ struct Reader {
         }
         for (auto check : late)
             lateCheck(*check);
+        for (const auto &name : wanted) {
+            require(!memories.contains(storeOf(name)) || memories.contains(name),
+                    "--free takes an array only as a whole, not " + name);
+            require(std::ranges::contains(model.free | std::views::values, name),
+                    onlyUndriven + name);
+        }
         for (const auto &label : unwanted)
             require(model.skipped.contains(label),
                     "--skip expects the label of an assertion or a cover, not " + label);
@@ -5068,7 +5117,8 @@ struct Reader {
                 Place place(found->second);
                 require(!loopVariables.contains(*name), "loop variable read outside: " + *name);
                 if (needed[id] && undriven.contains(*name))
-                    throw std::invalid_argument("undriven signal: " + *name + reader(id));
+                    throw std::invalid_argument("undriven signal: " + withoutDriver(*name) +
+                                                reader(id));
             }
         }
         for (const auto &name : undriven) {
@@ -5098,10 +5148,11 @@ struct Reader {
 };
 } // namespace
 
-Model readDesign(const std::string &top, const std::string &source,
-                 const std::vector<std::string> &skipped, bool proof) {
+Model readDesign(const std::string &top, const std::string &source, const Choices &choices,
+                 bool proof) {
     Reader reader;
-    reader.unwanted.insert(skipped.begin(), skipped.end());
+    reader.unwanted.insert(choices.skipped.begin(), choices.skipped.end());
+    reader.wanted.insert(choices.free.begin(), choices.free.end());
     reader.proof = proof;
     reader.model.top = ident(top);
     auto tree = slang::syntax::SyntaxTree::fromFile(source);

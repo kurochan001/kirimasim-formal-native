@@ -78,7 +78,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `unique`, `unique0`, `priority` | Yes | Treated as if the word were absent. Violations are not checked, and a path without a value is still a latch |
 | `y += a;`, `y <<= 1;`, `y++;` | Yes | As a statement of its own. `y` must have a value before it |
 | `logic t;`, `automatic logic t = a;` in a block | Yes | Every path must assign `t` before it is read. `t` does not appear in `trace` |
-| `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector. Bits may stay without a driver if nothing reads them |
+| `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector. Bits may stay without a driver if nothing reads them. A signal without any driver can have [any value](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value) if you name it with `--free` |
 | `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable. For a part such as `s.data[i]` this holds for `s.data` only |
 | `logic [7:0] w [4];`, also `w [2][3]` | Yes | An array that only combinational logic drives. It may have several dimensions and is not in `trace`. Assign it as a whole, in slices or by element |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice. In `always_comb` an index can also be a variable, as in `{c, q[i]}`, if no part of the concatenation changes `i` |
@@ -308,7 +308,7 @@ The checker accepts every form in the right column.
 | `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` or `always_comb` |
 | `logic q = 0;` and `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
-| `wire w;` without a driver, on which a register, a clock or a property depends | `undriven signal: w` | `assign w = …;`, or an input of the top if every value is possible |
+| `wire w;` without a driver, on which a register, a clock or a property depends | `undriven signal: w` | `assign w = …;`. If every value is possible, an input of the top or the option [`--free w`](reference.md#options) |
 | `{i, q[i]} = …;` | `a concatenation cannot assign what an index in it reads` | `t = …;`, `q[i] = t[0];`, `i = t[1];`, in the order that you mean |
 | `.en()` at an input | `unconnected input: en` | `.en(1'b1)` |
 | `module sink(bus b);` as the top | `expected a modport for the interface at the top: b` | `module sink(bus.sink b);`. Or `module top(input logic clk, valid);` with `bus b(.clk);`, `assign b.valid = valid;` and `sink s(b);` |
