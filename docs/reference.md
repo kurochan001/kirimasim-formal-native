@@ -32,6 +32,7 @@ Put these arguments after `kirimasim-formal-native`.
 | Option | Value | Default | Checks | Effect |
 |---|---|---|---|---|
 | `--details` | None | Off | Bounded | Adds reasons, limits, the signal table and versions to `report.json` |
+| `--skip` | Label | None | All | Leaves out the `assert` or `cover` with this label, for example one that the checker does not support. Repeat the option for several of them. The report lists them in `skipped`, and the verdict does not cover them. Assumptions, checks in `initial` blocks and assertions that can change the design, such as `assert (a) else q <= 0;`, cannot be left out. The source stays as it is, so a replay still runs them |
 | `--antecedents` | None | Off | Bounded | Also checks whether the antecedent of each assertion can hold. Turns on `--details`. One clock only, and no property at a gated one |
 | `--query-timeout-ms` | 1 to 2147483647 | 3000 | All | Limit for one solver query in milliseconds |
 | `--total-timeout-s` | 1 to 2147483647 | None | All | Limit from startup in seconds |
@@ -85,6 +86,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `schema`, `backend` | Always | Name of the format and `native` |
 | `top`, `depth` | Always | Values of the arguments |
 | `assumptions` | Always | Names of the `assume`s in use |
+| `skipped` | With `--skip` | Labels of the assertions and covers that were left out. No verdict in the file covers them |
 | `properties` | Always | One result per goal, see the next table |
 | `status` | Always | Overall verdict |
 | `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
@@ -117,7 +119,7 @@ The overall `status` is the first row that applies.
 
 ## induction.json
 
-The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
+The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `skipped`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
 
 | Entry | Meaning |
 |---|---|

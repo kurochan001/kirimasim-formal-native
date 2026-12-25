@@ -4,6 +4,7 @@
 The comment /*^*/ stands right before the expected place. It is part of the design that
 the checker reads.
 """
+import re
 import subprocess
 import sys
 import tempfile
@@ -35,10 +36,20 @@ def rejection(exe, files, *args, main="m.sv"):
 def design(exe, body, message, tail=TAIL):
     text = HEAD + body + tail
     line, column = place(text)
-    expected = f"invalid or unsupported: {message} (m.sv:{line}:{column})\n"
     # Other tools expect exactly one line that starts with these words.
     got = rejection(exe, {"m.sv": text})
-    check(got == expected, (text, expected, got))
+    found = re.fullmatch(re.escape(f"invalid or unsupported: {message}") +
+                         r"(?:, (in|needed by) property (\w+))?" +
+                         re.escape(f" (m.sv:{line}:{column})\n"), got)
+    check(found, (text, message, got))
+    # The property that has the place in its text, or any if only a signal in it is the problem.
+    properties = {p[1]: p.span() for p in re.finditer(
+        r"(?:/\*\^\*/)?\b(\w+)\s*:\s*(?:assert|assume|cover)\b[^;]*;", text)}
+    around = [name for name, (start, end) in properties.items() if start <= text.index(MARK) < end]
+    check(found[2] is None or found[2] in properties, (text, got))
+    # --skip cannot leave out a check in an initial block, so its label would not help.
+    if around and "  initial" not in text:
+        check([found[2]] == around and found[1] == "in", (text, around, got))
 
 
 def main():
@@ -227,12 +238,12 @@ def main():
     # The main file keeps the name from the command line.
     text = HEAD + "  wire w; c: cover property (@(posedge clk) w);" + TAIL
     got = rejection(exe, {"m.sv": text}, main="./m.sv")
-    check(got == "invalid or unsupported: undriven signal: w (./m.sv:2:8)\n", got)
+    check(got == "invalid or unsupported: undriven signal: w, needed by property c (./m.sv:2:8)\n", got)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp).resolve() / "deep.sv"
         path.write_text(text)
         got = rejection(exe, {}, "m", "3", path, "out")
-        check(got == f"invalid or unsupported: undriven signal: w ({path}:2:8)\n", got)
+        check(got == f"invalid or unsupported: undriven signal: w, needed by property c ({path}:2:8)\n", got)
 
     # A child instance counts where its module is written, a port where it is connected.
     child = "module c(input logic clk, d, output logic q);\n  assign q = {body};\nendmodule\n"

@@ -32,6 +32,7 @@
 | オプション | 値 | 既定 | 使える検査 | 働き |
 |---|---|---|---|---|
 | `--details` | なし | 付けない | 有界検査 | 理由、上限、信号表、版を `report.json` に加える |
+| `--skip` | ラベル | なし | すべて | このラベルの `assert` か `cover` を外す。検査器が対応していないアサーションなどに使う。複数あれば、その数だけ付ける。レポートの `skipped` に載り、判定には含まれない。仮定、`initial` ブロックの検査、`assert (a) else q <= 0;` のように設計を変え得るアサーションは外せない。ソースは変えないので、再生では外したものも動く |
 | `--antecedents` | なし | 付けない | 有界検査 | アサーションの前件が成り立つかも調べる。`--details` も有効になる。クロックが 1 つで、ゲートされたクロックのプロパティがない設計だけ |
 | `--query-timeout-ms` | 1〜2147483647 | 3000 | すべて | ソルバーへの 1 問の上限（ミリ秒） |
 | `--total-timeout-s` | 1〜2147483647 | なし | すべて | 起動からの上限（秒） |
@@ -85,6 +86,7 @@
 | `schema`、`backend` | いつも | 形式の名前と `native` |
 | `top`、`depth` | いつも | 引数の値 |
 | `assumptions` | いつも | 使った `assume` の名前 |
+| `skipped` | `--skip` を付けたとき | 外したアサーションと `cover` のラベル。このファイルの判定には含まれない |
 | `properties` | いつも | 目標ごとの結果。次の表を参照 |
 | `status` | いつも | 全体の判定 |
 | `first_illegal` | `INCONSISTENT` | 合法な経路がなくなった最初のサンプル |
@@ -117,7 +119,7 @@
 
 ## induction.json
 
-`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
+`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`skipped`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
 
 | 項目 | 意味 |
 |---|---|

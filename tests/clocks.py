@@ -225,7 +225,7 @@ endmodule"""
     fails(q + "assign q = d; endmodule", "missing input clk")
     fails("module m; endmodule", "missing input clk")
     fails(q + process.format("posedge a") + goal.format("posedge a", "posedge a iff b") +
-          "endmodule", "only @(posedge a) is supported (design.sv:2:95)")
+          "endmodule", "only @(posedge a) is supported, in property c (design.sv:2:95)")
     # A signal that nothing reads may still be assigned from the clock.
     for unused in ("wire n = !a;", "logic n; assign n = ^{a, b};", "wire n; assign n = a;",
                    "logic [1:0] n; logic k; assign {n[1], {k, n[0]}} = {d, b, !a};",
