@@ -57,6 +57,7 @@
 | [#54](https://github.com/kurochan001/kirimasim-formal-native/pull/54) | [Asynchronous resets](docs/faq.md#q28-how-does-the-checker-treat-an-asynchronous-reset) that need several signals at once, such as a multiplexer for a scan mode |
 | [#55](https://github.com/kurochan001/kirimasim-formal-native/pull/55) | [Delays](docs/faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d) in assignments and nets, such as `q <= #1 d` |
 | [#56](https://github.com/kurochan001/kirimasim-formal-native/pull/56) | [Two processes](docs/faq.md#q40-how-does-the-checker-treat-two-processes-that-assign-the-same-register-or-memory) that assign the same register or memory, such as the ports of a dual-port RAM |
+| [#57](https://github.com/kurochan001/kirimasim-formal-native/pull/57) | Corrects an error in every version since #3: a reset whose `if` reads a wire [behind the signal of the event](docs/development-plan.md#p3-arrays-reset-sva-counterexample-replay) counted as safe, although simulation can miss it |
 
 **36 of the 38 handbook exercises now run as bounded checks and match the fork.** The other two compare with X and need [a decision](#1-finish-the-handbook-exercises). The eight exercises that ask for a proof pass with `--k-induct` over all of their assertions. `--find-invariant` proves each of their 62 assertions alone. It guesses relations between registers, searches with our own PDR, as decided in D9, and reports only [what passes separate checks](docs/development-plan.md#p5-ic3pdr-and-unbounded-verdicts). See [next steps](#next-steps).
 

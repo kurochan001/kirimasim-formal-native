@@ -652,7 +652,7 @@ module m(input logic a, b); logic u, w; part one(.ck(a), .q(u)), two(.ck(b), .q(
       endmodule""", 4, 0)
     check([one["name"] for one in report["clocks"]] == ["a", "b"], report)
     # The process reads its reset, also under another name or as a bit of a register.
-    for event, test in (("rst", "r"), ("r", "rst"), ("two[1]", "two[1]")):
+    for event, test in (("r", "r"), ("r", "rst"), ("two[1]", "two[1]")):
         found, report = results(exe, head + f"""
       wire r = rst; logic [1:0] two = 0; always_ff @(posedge a) two <= {{two[0], x}};
       always_ff @(posedge b or posedge {event}) if ({test}) p <= 0; else p <= x;

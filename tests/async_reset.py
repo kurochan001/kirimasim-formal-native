@@ -306,6 +306,26 @@ def rejections(exe):
                           "asynchronous reset cannot come from always_comb logic")):
         rejected(exe, ["m", "4"], f"{head} {wire}\n always_ff @(posedge clk or posedge k) "
                  f"if (k) q <= 0; else q <= d;{goal}", reason)
+    # The process may run before a wire that follows its event. What the event follows is settled.
+    for before, event, test, late in (
+            ("wire w = rst;", "rst", "w", "w"), ("wire w = rst, v = rst;", "w", "v", "v"),
+            ("logic w; always_comb w = rst;", "rst", "w", "w"),
+            ("wire w = !rst; wire v = !w;", "w == 0", "v", "v"),
+            ("wire [1:0] w; assign w[0] = rst; assign w[1] = w[0];", "w[0]", "w[1]", "w[1:1]"),
+            ("logic w; always_ff @(posedge clk) w <= d; wire v = w;", "w", "v", "v"),
+            ("late u(.clk, .rst, .d);", "rst", "rst", "u.w"),
+            ("wire w = rst;", "w", "rst", None), ("wire w = rst; wire v = w;", "v", "w", None),
+            ("wire [1:0] w; assign w[0] = rst; assign w[1] = w[0];", "w[1]", "w[0]", None),
+            ("wire w = rst; localparam ON = 1;", "rst", "rst || !ON && w", None)):
+        source = (f"module late(input logic clk, rst, d); logic q; wire w = rst;\n"
+                  f" always_ff @(posedge clk or posedge rst) if (w) q <= 0; else q <= d;\nendmodule\n"
+                  f"{head} {before}\n always_ff @(posedge clk or posedge {event}) "
+                  f"if ({test}) q <= 0; else q <= d;{goal}")
+        if late:
+            rejected(exe, ["m", "4"], source,
+                     f"the first branch can run before {late} follows the asynchronous reset")
+        else:
+            run_case(exe, source, 4, 0, ())
     source = f"{head} always_ff @(posedge clk or posedge rst) {good}{goal}"
     rejected(exe, ["--induct", "p", "--invariant", "1'b1", "m"], source,
              "induction does not support asynchronous reset")

@@ -57,6 +57,7 @@
 | [#54](https://github.com/kurochan001/kirimasim-formal-native/pull/54) | スキャンモードのマルチプレクサーなど、複数の信号がそろって有効になる[非同期リセット](docs/faq.ja.md#q28-非同期リセットはどう扱われますか) |
 | [#55](https://github.com/kurochan001/kirimasim-formal-native/pull/55) | `q <= #1 d` のような、代入とネットの[遅延](docs/faq.ja.md#q39-q--1-d-のような遅延はどう扱われますか) |
 | [#56](https://github.com/kurochan001/kirimasim-formal-native/pull/56) | デュアルポート RAM の2つのポートのように、同じレジスタかメモリーに代入する[2つのプロセス](docs/faq.ja.md#q40-2-つのプロセスが同じレジスタやメモリーに代入するとどう扱われますか) |
+| [#57](https://github.com/kurochan001/kirimasim-formal-native/pull/57) | #3 以降のすべての版にあった誤りを修正。[イベントの信号から作ったワイヤー](docs/development-plan.ja.md#p3配列リセットsva反例の再生)を `if` で読むリセットは、シミュレーションではかからないことがあるのに、必ずかかるとみなしていた |
 
 **教材38課題のうち36課題を有界検査でき、結果はフォークと一致しました。** 残る2課題は X との比較を含み、[扱いの判断](#1-教材の課題を完了する)が必要です。証明を求める8課題は、全アサーションをまとめた `--k-induct` で成立しました。`--find-invariant` は、その62アサーションをそれぞれ単独で証明します。レジスタ間の関係を推測してから、D9 で決めた自前の PDR で探し、[別の検査に通った結果](docs/development-plan.ja.md#p5ic3pdr-と非有界判定)だけを報告します。[次の作業](#次の作業)に手順と判断の材料を示します。
 

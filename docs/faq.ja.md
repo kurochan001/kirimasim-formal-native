@@ -164,6 +164,7 @@ endmodule
 | `sampled functions require a guard that is false at sample 0` | 即時の検査の `$past` に、サンプル 0 で到達する可能性があります。`logic past_valid = 0;` を宣言し、クロック付きプロセスで 1 にして、検査を `if (past_valid)` の中に置きます。 |
 | `expected a constant loop ...` | `for` の開始値、条件、更新で参照できるのは、定数と外側のループ変数だけです。 |
 | `asynchronous reset must combine scalar inputs ...` | リセットが、ベクターの入力の 1 ビットや、`state == 2` のような比較を読んでいます。1 ビットの入力とレジスタのビットを、`and`、`or`、`not`、`?:` で組み合わせます。[Q28](#q28-非同期リセットはどう扱われますか) を参照してください。 |
+| `the first branch can run before rst follows the asynchronous reset` | `wire rst = !rst_n;` があるときの `negedge rst_n` と `if (rst)` のように、イベントの信号から作ったワイヤーを `if` が読んでいます。シミュレーションでは、プロセスが先に動いて `rst` の古い値を読み、リセットされないことがあります。両方で同じ信号を使います。この例なら `posedge rst` か `if (!rst_n)` です。 |
 | `an asynchronous reset cannot need two levels of registers at once: p, q` | 同じエッジで変わる 2 つのレジスタが、リセットを一瞬だけ有効にするおそれがあります。条件を 1 つのレジスタに入れて、それをリセットに使います。 |
 | `an asynchronous reset could be active for a moment while an input changes: s` | レジスタの値によっては、ゲートのグリッチだけでリセットが有効になります。`(s \|\| q) && (!s \|\| q)` で `q` が 0 のときがその例です。式を簡単にします。この例なら `q` です。 |
 | `two assignments at one edge could pulse ...` | リセットを作るレジスタに、`clear <= 1; if (x) clear <= 0;` のように、有効な値の後で無効な値を代入しています。1 回のエッジの後で、リセットを受けるプロセスが 2 回動いてしまいます。`if` と `else` で分けるか、無効な値を先に代入します。 |
