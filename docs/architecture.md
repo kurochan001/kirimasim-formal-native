@@ -70,7 +70,7 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 |---|---|
 | [main.cpp](../src/main.cpp) | Arguments, order of the work, exit code |
 | [frontend.cpp](../src/frontend.cpp) | Builds the `Model` from the slang tree. Most rejections are decided here |
-| [hierarchy.cpp](../src/hierarchy.cpp) | Instances and arrays of them, `bind`, port connections, `generate`, names relative to the top. Follows each clock back to an input, once for each value of the inputs that select clocks |
+| [hierarchy.cpp](../src/hierarchy.cpp) | Instances and arrays of them, `bind`, port connections, `generate`, names relative to the top. Follows each clock back to an input, once for each value of the inputs that select clocks and for each source of a circuit that switches between clocks |
 | [sequence.cpp](../src/sequence.cpp) | Expands sequences into all their ways to match, each a list of conditions with sample numbers |
 | [automaton.cpp](../src/automaton.cpp) | Turns sequences without an upper bound into automata with one state per sample, combines them, and finds the sample at which one can no longer match |
 | [property.cpp](../src/property.cpp) | Turns properties into clauses, each with a condition and the ways to satisfy it |

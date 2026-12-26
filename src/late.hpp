@@ -63,9 +63,10 @@ class LateReads {
     ExprId wire(Reader &reader, const std::string &name, ExprId id);
     ExprId changed(const std::string &name, int step);
     ExprId all(int step, ExprId id);
-    ExprId balanced();
 
   public:
+    // The register Model::balanced, which this adds if there is none yet.
+    ExprId balanced();
     // The expressions that were built again with other values, and what they became.
     std::vector<std::pair<ExprId, ExprId>> copies;
 

@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="960" height="500" viewBox="0 0 960 500">
+  <!-- SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception -->
+  <title id="title">Switching from one clock to another</title>
+  <desc id="desc">Waveforms of the two clocks c0 and c1, which are independent of each other, and of sel, which rises while c0 is low and c1 is high. sel ? c1 : c0 has an additional short pulse from there until c1 falls. The register e0 falls when c0 falls the next time. Only then e1 rises, at the next falling edge of c1. g = (c0 &amp; e0) | (c1 &amp; e1) has two whole pulses of c0, then stays low for a while and goes on with whole pulses of c1.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#476274"/>
+    </marker>
+    <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", sans-serif; fill: #152a37; }
+    .heading { font-size: 22px; font-weight: 700; }
+    .note { font-size: 14px; fill: #3d5361; }
+    .step { font-size: 16px; font-weight: 650; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13.5px; fill: #3d5361; }
+    .small { font-size: 13px; fill: #3d5361; }
+    .tag { font-size: 12.5px; font-weight: 650; fill: #2f5f99; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; fill: #476274; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .num { font-size: 13px; font-weight: 700; fill: #ffffff; text-anchor: middle; }
+    .middle { text-anchor: middle; }
+    .end { text-anchor: end; }
+    .muted { fill: #8a9aa5; }
+    .arrow { fill: none; stroke: #476274; stroke-width: 2; marker-end: url(#arrow); }
+    .thin { fill: none; stroke: #476274; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 2 5; }
+    .optional { stroke-dasharray: 7 5; }
+    .grid { fill: none; stroke: #b9c7cf; stroke-width: 1; stroke-dasharray: 3 4; }
+    .wave { fill: none; stroke: #2f5f99; stroke-width: 2.2; stroke-linejoin: round; }
+    .wave-muted { fill: none; stroke: #b2c2ca; stroke-width: 2.2; stroke-linejoin: round; }
+    .expect { fill: none; stroke: #c58a2e; stroke-width: 2.2; stroke-dasharray: 6 4; }
+    .box { fill: #f4f7f8; stroke: #b2c2ca; stroke-width: 1.5; }
+    .self { fill: #e3eefb; stroke: #3f7cc4; stroke-width: 2.5; }
+    .tests { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .sister { fill: #f6edf7; stroke: #9a5ba5; stroke-width: 1.5; }
+    .stop { fill: #fdf3e6; stroke: #c58a2e; stroke-width: 1.5; }
+    .result { fill: #edf6ef; stroke: #5b9a6b; stroke-width: 1.5; }
+    .loop { fill: #f6fbfa; stroke: #208174; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group { fill: #fafcfd; stroke: #7d93a1; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .band { fill: #fdf3e6; stroke: none; }
+    .badge { fill: #476274; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="498" rx="16" fill="#ffffff" stroke="#e0e8ec"/>
+  <text x="32" y="46" class="heading">Switching from one clock to another</text>
+  <text x="32" y="74" class="code">always_ff @(negedge c0) e0 &lt;= !sel &amp;&amp; !e1;  always_ff @(negedge c1) e1 &lt;= sel &amp;&amp; !e0;</text>
+  <text x="32" y="94" class="code">assign g = (c0 &amp; e0) | (c1 &amp; e1);</text>
+  <rect x="303.6" y="262" width="35.3" height="44" rx="4" class="band"/>
+  <rect x="441.6" y="310" width="234.3" height="140" rx="4" class="band"/>
+  <text x="140" y="145" class="step end mono">c0</text>
+  <path d="M165 154 H181.9 V126 H266.3 V154 H350.8 V126 H435.2 V154 H519.7 V126 H604.1 V154 H688.6 V126 H773 V154 H857.4 V126 H925" class="wave"/>
+  <text x="140" y="193" class="step end mono">c1</text>
+  <path d="M165 202 H219.9 V174 H333.9 V202 H447.9 V174 H561.9 V202 H675.9 V174 H789.9 V202 H903.9 V174 H925" class="wave"/>
+  <text x="140" y="241" class="step end mono">sel</text>
+  <path d="M165 250 H308.6 V222 H925" class="wave"/>
+  <text x="140" y="289" class="small end mono">sel ? c1 : c0</text>
+  <path d="M165 298 H181.9 V270 H266.3 V298 H308.6 V270 H333.9 V298 H447.9 V270 H561.9 V298 H675.9 V270 H789.9 V298 H903.9 V270 H925" class="wave-muted"/>
+  <text x="140" y="337" class="step end mono">e0</text>
+  <path d="M165 318 H441.6 V346 H925" class="wave"/>
+  <text x="140" y="385" class="step end mono">e1</text>
+  <path d="M165 394 H568.2 V366 H925" class="wave"/>
+  <text x="140" y="433" class="step end mono">g</text>
+  <path d="M165 442 H181.9 V414 H266.3 V442 H350.8 V414 H435.2 V442 H675.9 V414 H789.9 V442 H903.9 V414 H925" class="wave"/>
+  <text x="32" y="476" class="small">Colored bands: the multiplexer alone has a short pulse when sel changes. In g neither clock passes for a while.</text>
+</svg>

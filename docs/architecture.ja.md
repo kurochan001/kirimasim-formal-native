@@ -70,7 +70,7 @@
 |---|---|
 | [main.cpp](../src/main.cpp) | 引数、処理の順序、終了値 |
 | [frontend.cpp](../src/frontend.cpp) | slang の構文木から `Model` を作る。拒否のほとんどはここで決まる |
-| [hierarchy.cpp](../src/hierarchy.cpp) | インスタンスとその配列、`bind`、ポートの接続、`generate`、トップからの相対名。各クロックを入力までたどる。クロックを選ぶ入力があれば、その値ごとにたどる |
+| [hierarchy.cpp](../src/hierarchy.cpp) | インスタンスとその配列、`bind`、ポートの接続、`generate`、トップからの相対名。各クロックを入力までたどる。クロックを選ぶ入力があれば、その値ごとにたどる。クロックを切り替える回路では、元のクロックごとにたどる |
 | [sequence.cpp](../src/sequence.cpp) | シーケンスを一致の仕方ごとに分け、それぞれをサンプルの番号付きの条件に展開する |
 | [automaton.cpp](../src/automaton.cpp) | 上限のないシーケンスを、1 サンプルごとの状態を持つオートマトンに変換して組み合わせる。もう一致できなくなるサンプルも求める |
 | [property.cpp](../src/property.cpp) | プロパティを節に分ける。節は、条件と、それが成り立ったときに満たすべき一致の仕方からなる |

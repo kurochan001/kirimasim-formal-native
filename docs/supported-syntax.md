@@ -107,7 +107,8 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `wire n = ~clk;` with `@(posedge n)` | Yes | The same as `@(negedge clk)` |
 | `always_ff @(posedge clk) half <= !half;` with `@(posedge half)` | Yes | A [clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes), also one bit of a counter, behind a gate or as the clock of the next such register. Only one process may assign it, once in each branch. What changes together with this clock is read both as before and as after the edge |
 | `assign g = test ? clk : half;` with `@(posedge g)` | With `--stable test` | [The input that selects a clock](faq.md#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) must keep one value for the whole run. The check covers all of its values. A constant that selects needs no option. Also with `&` and `\|`, with an index or as a cell |
-| A gate without a latch, such as `clk && en`, a clock that a register selects | No | |
+| `assign g = (c0 & e0) \| (c1 & e1);` with `@(posedge g)` | Yes | A circuit that [switches between clocks while it runs](faq.md#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). Each enable comes from a latch, or from registers at the other edge of its clock. `clk & en` with such a register works too |
+| `clk && en` where `en` can change while `clk` is 1, `sel ? c1 : c0` with a register `sel` | No | Such a clock can have short pulses |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | `q <= #1 d;`, `q <= #(DELAY) d;` | Yes | The delay must be constant and [only moves the change](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d). `#1 q <= d;`, which waits before the assignment, is rejected |
 | A driver for every bit | Required | A register with a driver for some bits only is rejected. A register or a word of a memory without any driver is rejected if something reads it. Separate processes must drive different bits |
@@ -282,7 +283,7 @@ These rules apply to the condition of a `disable iff`.
 |---|---|---|---|
 | Targets | Every `assert` and `cover` | The `assert`s you name | One `assert` or `cover` you name |
 | Vectors and memories | Yes | Yes | No, only one-bit signals and words |
-| Several clocks, both edges of one clock, or a property at the edges of a gated clock, of one from a register or of one that an input selects | Yes, but not with `--antecedents` | Yes | No |
+| Several clocks, both edges of one clock, or a property at the edges of a gated clock, of one from a register or of one that something selects | Yes, but not with `--antecedents` | Yes | No |
 | `disable iff`, asynchronous reset | Yes | Yes | No |
 | Assumptions that reach a later sample | Yes | Yes | No |
 | Sequences without an upper bound, `until`, `always p` inside a property | Yes | Yes | No |
@@ -290,7 +291,7 @@ These rules apply to the condition of a `disable iff`.
 
 For the last three rows the proofs add [registers that remember what an attempt has seen](unbounded-proofs.md#assumptions-and-assertions-that-need-a-memory). If a `disable iff` belongs to such a property, a proof needs each term to compare its input with a constant, as in `rst`, `!ready` or `en == 0`. An expression such as `{rst, 1'b0} + 2'd1 == 3` is rejected with `a proof cannot follow the inputs of this disable iff between samples`.
 
-With several clocks, or both edges of one, all checks over several samples get such registers, also in a bounded check, and this limit of `disable iff` does not apply. Sampled functions such as `$past` then work only in concurrent properties. The same holds for properties and processes at the edges of a gated clock, of one from a register or of one that an input selects.
+With several clocks, or both edges of one, all checks over several samples get such registers, also in a bounded check, and this limit of `disable iff` does not apply. Sampled functions such as `$past` then work only in concurrent properties. The same holds for properties and processes at the edges of a gated clock, of one from a register or of one that something selects.
 
 ## Rewriting what is rejected
 

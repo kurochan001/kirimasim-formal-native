@@ -8,10 +8,6 @@
 #include <ranges>
 
 namespace native {
-namespace {
-constexpr BitType bit{1, false};
-
-// An identifier that starts like the text and is no signal of the model.
 std::string newName(const Model &model, std::string_view text, std::string_view ending) {
     std::string base;
     for (unsigned char c : text)
@@ -23,6 +19,9 @@ std::string newName(const Model &model, std::string_view text, std::string_view 
             return name;
     }
 }
+
+namespace {
+constexpr BitType bit{1, false};
 
 class Builder {
     Model &model;
@@ -455,13 +454,21 @@ void separateClocks(Model &model) {
     // The two edges of a clock follow each other in turn. Its level at the start is open.
     for (std::size_t i = 0; i + 1 < ticks.size() && model.clocks[i + 1].isInput(); ++i) {
         // With periods the times already tell which edge is next.
-        if (model.clocks[i].other != i + 1 || waits.contains(i)) continue;
         const auto &name = model.clocks[i].name;
+        if (model.clocks[i].other != i + 1 ||
+            (waits.contains(i) && !model.levelsOfClocks.contains(name)))
+            continue;
         const auto rises = ticks[i], falls = ticks[i + 1];
         model.states.emplace(name, bit);
         model.levelsOfClocks.insert(name);
         const auto high = model.add(bit, name), low = model.add(bit, Unary{Unary::Not, high});
         model.updates.push_back({name, model.add(bit, Binary{Binary::Or, rises, falls}), rises, 0});
+        if (waits.contains(i)) {
+            const auto next = model.add(bit, Binary{Binary::Less, waits.at(i + 1), waits.at(i)});
+            model.properties.push_back({Property::Assume, "", {},
+                                        {{0, model.add(bit, Binary{Binary::Equal, high, next})}}});
+            continue;
+        }
         for (const auto &[tick, level] : {std::pair{rises, low}, {falls, high}}) {
             const auto stays = model.add(bit, Unary{Unary::Not, tick});
             model.properties.push_back({Property::Assume, "", {}, {{0, model.add(bit,

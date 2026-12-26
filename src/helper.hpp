@@ -2,8 +2,13 @@
 #pragma once
 
 #include "model.hpp"
+#include <string>
+#include <string_view>
 
 namespace native {
+// A name that nothing in the design has.
+std::string newName(const Model &model, std::string_view text, std::string_view ending);
+
 // Proofs look at single steps. Let registers carry what an assumption, or an assertion without
 // an upper bound, still has to know about earlier samples. Afterwards every assumption is a
 // condition on one sample, and no property is open.

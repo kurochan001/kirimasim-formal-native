@@ -17,7 +17,8 @@ bool Known::readsUnknown(ExprId id) {
         auto wire = model.definitions.find(*name);
         result = wire != model.definitions.end()
                      ? readsUnknown(wire->second)
-                     : model.isHelper(*name) && !model.outsideReads.empty();
+                     : model.openGates.contains(*name) ||
+                           (model.isHelper(*name) && !model.outsideReads.empty());
     } else if (auto u = std::get_if<Unary>(&value)) {
         result = readsUnknown(u->operand);
     } else if (auto b = std::get_if<Binary>(&value)) {
@@ -102,9 +103,9 @@ z3::expr Known::holds(ExprId id, int t, bool expected) {
 
 // A register of the design may never take an unknown value. One that the checker added can, as
 // long as the goal does not depend on it, because it also carries the conditions of attempts
-// that show nothing.
+// that show nothing. What a latch of a gate held at the start is unknown.
 z3::expr Known::stored(const std::string &helper, int t) {
-    if (t == 0) return ctx.bool_val(true);
+    if (t == 0) return ctx.bool_val(!model.openGates.contains(helper));
     if (auto it = kept.find({helper, t}); it != kept.end()) return it->second;
     const auto &update = *std::ranges::find(model.updates, helper, &Update::state);
     const auto result = value(update.guard, t - 1) &&
@@ -117,7 +118,7 @@ z3::expr Known::stored(const std::string &helper, int t) {
 z3::expr Known::transition(int t) {
     auto result = ctx.bool_val(true);
     for (const auto &update : model.updates) {
-        if (model.isHelper(update.state)) continue;
+        if (model.isHelper(update.state) || model.openGates.contains(update.state)) continue;
         auto written = value(update.rhs, t);
         if (update.index) written = written && value(update.index->selector, t);
         for (const auto &index : update.word)
@@ -222,7 +223,10 @@ std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
     auto &solver = queries.solver;
     auto same = event(encoder);
     for (int t = 0; t < static_cast<int>(trace.size()); ++t) {
-        const auto &frame = trace[static_cast<std::size_t>(t)];
+        auto frame = trace[static_cast<std::size_t>(t)];
+        // The first values of these are among the reads.
+        std::erase_if(frame,
+                      [&](const auto &one) { return model.openGates.contains(one.first); });
         solver.add(encoder.matches(frame, t, true, t == 0));
         if (t) {
             encoder.transition(solver, t - 1);

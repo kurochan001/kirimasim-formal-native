@@ -155,11 +155,13 @@ First check the exit code and standard error. Common causes are the following.
 | `expected one edge of a clock for the process that assigns the clock …` | The process makes a clock and has both edges of its own clock in its event. Write a process for each edge, or use an input as the clock. See [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). |
 | `expected one clock for each process` | The event has edges of two different clocks. Both edges of one clock are possible, but not two clocks. |
 | `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
-| `expected an input of the top module as a clock: …` | This clock comes from logic that is no gate, or from a register that is assigned with `=`. If an input selects the clock and never changes, name it with `--stable`. See [Q43](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects). Otherwise use the clock itself and the condition as an enable for the check, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
-| `two assignments at one edge could pulse the clock …`, `the first value could make an edge at the start: …`, `a reset makes an edge between two samples …` | A register is this clock, and it could have an edge that no edge of its own clock makes. Assign it once in each branch, start it with the level before the edge, or give the same reset to all processes at this edge. See [Q42](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes). |
+| `expected an input of the top module as a clock: …` | This clock comes from logic that is no gate, or from a register that is assigned with `=`. If an input selects the clock and never changes, name it with `--stable`. See [Q43](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects). A circuit that switches while it runs needs an enable for each clock, see [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). Otherwise use the clock itself and the condition as an enable for the check, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
+| `two assignments at one edge could pulse the clock …`, `the first value could make an edge at the start: …`, `a reset makes an edge between two samples …` | A register is this clock, and it could have an edge that no edge of its own clock makes. Assign it once in each branch, start it with the level before the edge, or give the same reset to all processes at this edge and in the `disable iff` of all properties there. See [Q42](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes). A reset can also open a gate in [a circuit that switches between clocks](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
 | `expected one driver of the clock …` | Two assignments or outputs drive the wire of this clock, or something drives an input of the top. With different values the clock would be unknown. |
-| `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
+| `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, take the enable from a register at the other edge of the clock, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
 | `incomplete combinational assignment to …` | On some path the `always_comb` gives this signal no value. Assign a default at the beginning. If the design needs a latch, write `always_latch`. See [Q45](#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). |
+| `expected sources with one clock each for the clock …` | Logic joins this clock from several ones, and a gate stands between two places where clocks come together. Move the gate in front of the first place or behind the last one. See [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
+| `the clock of a latch has several sources, one of them behind a register: …` | This latch, for example in a gating cell, stands behind a circuit that switches between clocks, and one of these comes from a register. Gate each clock in front of the switch instead. See [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
 | `expected a latch that is open until the edge of a clock` | A clock opens this latch, but after the edge instead of before it, or other conditions play a part as well. For the rising edge write `if (!clk)`. |
 | `expected reads of a latch only at the edges of its clock: …` | A process or property of another clock, or a `disable iff`, reads the latch while it can be closed. Read its input there, or copy the value into a register first. |
 | `with several clocks an asynchronous reset that starts active …`, also `with both edges of a clock …` | Only a declaration makes the reset active, so nothing resets this register before the first edge of its own clock. Declare it with its reset value, or leave out the first value of the register that drives the reset. |
@@ -553,7 +555,7 @@ slow_enough: assume property (@(posedge fast) 3'(now - last) < 4);
 - For a property about signals of both sides, take the clock at whose edges it should be checked. It reads the signals of the other side as they are at that time.
 - To check that an asynchronous FIFO keeps the order of its data, let a free input choose one word and follow only that word. `--find-invariant` can prove such a property for every relation of the clocks.
 - **The checker does not model metastability.** A register that samples a changing signal takes the old or the new value, but no other. The bits of a bus do not arrive at different times either. Check with a CDC tool that each crossing has a synchronizer.
-- If the checker rejects the logic that makes a clock, make this clock an input of the top. The check then covers more behavior than the design has, so an assertion that holds is right for the real design too. [Gated clocks](#q37-how-does-the-checker-treat-a-gated-clock), [clocks from registers](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) and [clocks that an input selects](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) work without that.
+- If the checker rejects the logic that makes a clock, make this clock an input of the top. The check then covers more behavior than the design has, so an assertion that holds is right for the real design too. [Gated clocks](#q37-how-does-the-checker-treat-a-gated-clock), [clocks from registers](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes), [clocks that an input selects](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) and [circuits that switch between clocks](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) work without that.
 
 ### Q37. How does the checker treat a gated clock?
 
@@ -584,7 +586,8 @@ Both assertions hold. `clk` is still the only clock of the design, so each sampl
 | `always_latch if (!clk) held = en;`, also with `always @*` or `always @(clk or en)` | Yes |
 | Several enables, a gate behind another one, an inverter | Yes |
 | `assign g = clk \| held;` for the falling edge, with `if (clk)` in the latch | Yes |
-| `assign g = clk & en;` without a latch | No |
+| `assign g = clk & en;` with a register `en` that changes at `negedge clk` | Yes |
+| `assign g = clk & en;` with any other `en` and without a latch | No |
 | `gate u(.clk, .en(en[i]), .g(bank[i]));` with `@(posedge bank[i])`, or `assign bank = {4{clk}} & held;` | Yes |
 | A gate behind [a clock from a register](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) | Yes |
 | A gate in front of [a multiplexer](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) or behind it | Yes, with `--stable` for the input that selects |
@@ -779,7 +782,7 @@ end
 - One bit of a counter works too, and so do both edges, a gate behind the register and a register that is a clock of the next one. What several registers back has changed counts as new in simulation.
 - Properties read the values from before the edge of `clk`, as everywhere in SystemVerilog.
 - The clock needs one process that assigns it with `<=`. An assignment such as `d <= 0; if (x) d <= 1;` is rejected, because the clock could have a pulse there.
-- An asynchronous reset may set the clock to the level after its edge only if every process at this edge has the same reset. A first value has to be the level before the edge, or the event has to name the register itself and not a wire behind it.
+- An asynchronous reset may set the clock to the level after its edge only if every process at this edge has the same reset and every property there has it in its `disable iff`. Such a property cannot read a sample from before the start of an attempt. `$past(d)` in its first term does this, but `a |=> q == $past(d)` does not. A first value has to be the level before the edge, or the event has to name the register itself and not a wire behind it.
 - Either no assignment to a register has a delay or all of them have the same one.
 - The depth and `K` count the edges of `clk`. `--induct` and `--antecedents` work with properties at `clk`, but not at `div`.
 - An invariant can contain `balanced_clocks`. It is 1 for the last column of the first table and 0 for simulation, and it never changes.
@@ -816,7 +819,7 @@ The option does not choose the value. The checker follows both runs, so `ap_test
 | `assign g = test ? clk : half;`, `(clk & test) \| (half & ~test)`, `ck[sel]`, also as a cell | Yes, with `--stable` for the input that selects |
 | `assign g = clk ^ invert;`, `clk & on`, `clk \| off` | Yes, with `--stable` for the other input |
 | A constant that selects, such as `.test(1'b0)` or a parameter | Yes, without the option |
-| A register that selects, or an input that can change | No |
+| A register that selects, or an input that can change | No, but a circuit that [switches without short pulses](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) works |
 | A multiplexer in `always_comb` or in a function | No |
 
 - Gates and dividers work in front of the multiplexer and behind it. The latch of a gate has to follow the same clock as the gate for every value of the input.
@@ -824,7 +827,7 @@ The option does not choose the value. The checker follows both runs, so `ap_test
 - To look at one value only, add an assumption such as `assume property (@(posedge clk) !test)`.
 - The option also helps without such a clock, for example for a configuration input. All checks can use it. The input then belongs to the state, so an invariant can read it, and a reset that never changes has no pulses.
 - Up to 8 bits of the inputs may select clocks, and they may lead to up to 16 different sets of clocks.
-- A circuit that switches between two clocks while it runs selects them with registers. For the check, make the clock behind it an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks).
+- [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) describes circuits that switch between clocks while they run.
 
 ### Q44. How do I give the checker the periods of the clocks?
 
@@ -896,3 +899,60 @@ While `sel` is 0, `rdata` holds something from before. It can be the value of th
 - If the property needs what the latch holds, use a register instead, or assign a default first, as in `rdata = 0;` at the beginning of the block.
 - An asynchronous reset, a `disable iff` and the enable of a gated clock cannot read a held value, because they also react between two samples. If the design has a clock from a register, the latch needs `=` and not `<=`.
 - A latch that a clock opens, as in a gating cell, is no open value. [Q37](#q37-how-does-the-checker-treat-a-gated-clock) describes it.
+
+### Q46. How does the checker treat a circuit that switches between clocks while it runs?
+
+It reads the usual circuit as it is. A multiplexer alone can make a short pulse when `sel` changes. Such a circuit therefore has an enable for each clock, which changes only while this clock is low. Each clock waits until the other one is off.
+
+![Waveforms of the two clocks c0 and c1, which are independent of each other, and of sel, which rises while c0 is low and c1 is high. sel ? c1 : c0 has an additional short pulse from there until c1 falls. The register e0 falls when c0 falls the next time. Only then e1 rises, at the next falling edge of c1. g = (c0 & e0) | (c1 & e1) has two whole pulses of c0, then stays low for a while and goes on with whole pulses of c1.](diagrams/switched-clock.svg)
+
+```systemverilog
+module top(input logic c0, c1, sel);
+  logic e0 = 1, e1 = 0, g;
+  logic [2:0] n = 0;
+  always_ff @(negedge c0) e0 <= !sel && !e1;
+  always_ff @(negedge c1) e1 <= sel && !e0;
+  assign g = (c0 & e0) | (c1 & e1);
+  always_ff @(posedge g) n <= n + 1;
+  ap_one: assert property (@(posedge g) !(e0 && e1));
+  ap_count: assert property (@(posedge g) 1 |=> n == 3'($past(n) + 1));
+  cp_switch: cover property (@(posedge g) e0 ##[1:3] e1);
+endmodule
+```
+
+Both assertions hold, and `--find-invariant` proves them for any number of samples. `cp_switch` is reached at sample 3. `sel` can change at any time, so it needs no `--stable`.
+
+| Form | Accepted |
+|---|---|
+| `(c0 & e0) \| (c1 & e1)`, `~(~(c0 & e0) & ~(c1 & e1))`, `\|(ck & en)` for any number of clocks | Yes |
+| An enable from registers at the other edge of its clock, as above, also as `c0 & e0` alone | Yes |
+| An enable from a latch or a gating cell, as in [Q37](#q37-how-does-the-checker-treat-a-gated-clock) | Yes |
+| Dividers and gates in front of the switch or behind it | Yes, but no gate between two places where clocks come together, and none behind the switch if one of its clocks comes from a register |
+| An enable from registers at the same edge, `sel ? c1 : c0` with a register `sel` | No, because the clock really can have a short pulse |
+| `@(negedge g)` in this example | No, only the edge at which a pulse begins |
+| The same logic in `always_comb` or in a function | No |
+
+**The checker also finds switches that do not work.** A common variant has one more register for each side:
+
+```systemverilog
+always_ff @(posedge c0) a0 <= !sel && !e1;
+always_ff @(negedge c0) e0 <= a0;
+always_ff @(posedge c1) a1 <= sel && !e0;
+always_ff @(negedge c1) e1 <= a1;
+```
+
+Now `ap_one` fails at sample 5. `sel` changes back after `a0` has read it and before `a1` does, so both enables become 1. If the rest of the design keeps `sel` for long enough, say so with an assumption.
+
+If one clock ends a pulse exactly when the other one begins its own, `g` may have an edge there or stay high. The checker follows both cases. It prefers evidence that does not depend on this, and otherwise the report shows it:
+
+| Entry beside `trace` | Meaning |
+|---|---|
+| `"unknown_reads":[{"glitch":"g","sample":4}]` | At this sample the evidence needs an edge of `g` between the two pulses |
+| `"unknown_reads":[{"no_glitch":"g","sample":4}]` | It needs `g` without an edge there |
+| `"high_clocks":["c0"]` | `c0` has no edge in the whole trace and is high. This can keep `g` high |
+
+- If one of the clocks comes from a register, evidence with `balanced_clocks` can assume that the pulse of this register ends at any edge of another source. This only matters if two enables are 1 at the same time.
+- The checker needs both edges of these clocks, so each cycle takes two samples. Double the depth. [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock) explains this.
+- An asynchronous reset that turns an enable on makes an edge if its clock is high at this moment. Every process at `g` then needs the same reset, and every property at `g` needs it in its `disable iff`. Such a property cannot read a sample from before the start of an attempt. `$past(d)` or `$rose(d)` in its first term do this, but `a |=> q == $past(d)` does not.
+- The [replay tool](../tools/replay.py) confirms evidence without `glitch` and `no_glitch`. The two entries depend on the order inside a simulator.
+- [The checker does not model metastability](#q36-how-does-the-checker-treat-several-clocks). Registers that take `sel` and the other enable to a new clock need synchronizers in a real circuit.

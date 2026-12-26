@@ -117,6 +117,8 @@ void writeUnknownReads(std::ostream &out, const Model &model,
             reads.emplace(sample, "comparison", one.comparison);
         else if (!one.holding.empty())
             reads.emplace(sample, "held", one.holding);
+        else if (!one.glitch.empty())
+            reads.emplace(sample, digits == "1" ? "glitch" : "no_glitch", one.glitch);
         else if (!one.late.empty())
             reads.emplace(sample, digits == "1" ? "read_before_change" : "read_after_change",
                           one.late);
@@ -150,6 +152,25 @@ std::vector<Pulse> renumbered(std::vector<Pulse> pulses) {
     return pulses;
 }
 
+// The first edge of a clock tells its level before. Without an edge nothing would tell that it is
+// high for the whole trace, which keeps a clock that logic joins from others high as well.
+void writeHighClocks(std::ostream &out, const Model &model, const Trace &trace) {
+    if (std::ranges::all_of(model.outsideReads, [](auto &read) { return read.glitch.empty(); }))
+        return;
+    auto isOne = [](const Frame &frame, const std::string &name) {
+        return std::ranges::contains(frame, std::pair{name, std::string("1")});
+    };
+    std::string_view next = R"(,"high_clocks":[)";
+    for (const auto &clock : model.clocks)
+        if (clock.isInput() && clock.rising && clock.other && isOne(trace.front(), clock.name) &&
+            std::ranges::none_of(trace, [&](const Frame &frame) {
+                return isOne(frame, clock.tick()) ||
+                       isOne(frame, model.clocks[*clock.other].tick());
+            }))
+            out << std::exchange(next, ",") << '"' << clock.name << '"';
+    if (next == ",") out << ']';
+}
+
 // Samples show only the settled level of a reset, so list the pulses separately.
 // Also list the reads outside the declared range and the X literals that the witness needs.
 void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
@@ -180,6 +201,7 @@ void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
     if (witness.isBalanced(model))
         out << R"(,"balanced_clocks":true)";
     if (witness.mayBeCanceled) out << R"(,"may_be_canceled":true)";
+    writeHighClocks(out, model, witness.trace);
 }
 
 // The assumptions, and what the user left out.
@@ -500,6 +522,13 @@ static void writeHelpers(std::ostream &out, const KPlan &plan) {
             out << std::exchange(next, ",") << R"({"name":")" << name << R"(","clock":")"
                 << model.clocks[wait.clock].tick() << R"(","width":)" << model.states.at(name).width
                 << R"(,"period":)" << wait.period << '}';
+        out << ']';
+    }
+    if (!model.openGates.empty()) {
+        out << R"(,"open_gates":[)";
+        for (std::string_view next; const auto &[name, clock] : model.openGates)
+            out << std::exchange(next, ",") << R"({"name":")" << name << R"(","clock":")"
+                << model.clocks[clock].name << R"("})";
         out << ']';
     }
     if (model.helpers.empty()) return;

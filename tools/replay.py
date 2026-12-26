@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from native_wave import (Clock, Levels, check_wave, clocks_in, edges_at, has_both, ports_of,
+from native_wave import (Clock, Levels, check_wave, clocks_in, edges_at, has_both, is_same, ports_of,
                          probes, require, witness_vcd)
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
@@ -31,7 +31,8 @@ def failure_of(target, base):
     return dict(id=target, kind="assert", sample=base["sample"], trace=base["frames"],
                 unknown_reads=base.get("unknown_reads", []),
                 reset_pulses=base.get("reset_pulses", []),
-                balanced_clocks=base.get("balanced_clocks", False))
+                balanced_clocks=base.get("balanced_clocks", False),
+                high_clocks=base.get("high_clocks", []))
 
 
 def ranges_of(value, name):
@@ -236,12 +237,22 @@ def read_witness(path, target, deposits):
                      isinstance(value, str) and len(value) == width and set(value) <= {"0", "1"})
             require(valid, f"invalid {name} at sample {t}")
         require(edges_at(clocks, row), f"no clock has an edge at sample {t}")
+    # Without an edge in the trace only this list tells that a clock is high.
+    high = goal.get("high_clocks", [])
+    quiet = {one.name.partition(" ")[2] for one in clocks if has_both(one, clocks)
+             and not any(row[two.name] for row in rows for two in clocks if is_same(one, two))}
+    require(isinstance(high, list) and all(isinstance(name, str) for name in high)
+            and set(high) <= quiet, "invalid high clocks")
+    goal["clocks"] = [one._replace(high=one.name.partition(" ")[2] in high or next(
+        (not two.rising for row in rows for two in edges_at(clocks, row) if is_same(one, two)),
+        False)) for one in clocks]
     # Simulation reads X where the two-state model chose a value for the witness.
     unknown = goal.get("unknown_reads", [])
     require(isinstance(unknown, list) and all(
         isinstance(read, dict) and read.keys() - {"sample"} in (
             {"memory"}, {"literal"}, {"last_writer"}, {"before_start"}, {"comparison"},
-            {"read_before_change"}, {"read_after_change"}, {"held"}) and "sample" in read
+            {"read_before_change"}, {"read_after_change"}, {"held"}, {"glitch"},
+            {"no_glitch"}) and "sample" in read
         and all(isinstance(read[key], str) and read[key] for key in read if key != "sample")
         and re.fullmatch(PATH, read.get("memory", "m"))
         and type(read["sample"]) is int and 0 <= read["sample"] < len(rows)
@@ -255,7 +266,9 @@ def read_witness(path, target, deposits):
                                ("comparison", "a certain result of a comparison with X"),
                                ("read_before_change", "a late change of a wire"),
                                ("read_after_change", "an early change of a wire"),
-                               ("held", "a certain value that a latch holds"))
+                               ("held", "a certain value that a latch holds"),
+                               ("glitch", "an edge between two pulses of different clocks"),
+                               ("no_glitch", "no edge between two pulses of different clocks"))
              if any(key in read for read in unknown)]
     require(not unknown, "the witness needs " + " and ".join(needs))
     require(goal.get("balanced_clocks") is not True,
@@ -279,7 +292,7 @@ def pause(time):
     return f"    #{time:.10g};"
 
 
-def undo_time_0(signals, unit, places, row=None):
+def undo_time_0(signals, unit, places, row=None, given=()):
     """Take back what the start of the clocks does.
 
     At time 0 each clock goes from X to its level. For a clock with both edges this is an edge
@@ -288,7 +301,8 @@ def undo_time_0(signals, unit, places, row=None):
     it can be an edge of a reset. The inputs are X until then, so no memory is written.
 
     An input that never changes has its value already, so a reset can act at time 0 as well. With
-    the first sample in row, a register that has its value there keeps it.
+    the first sample in row, a register that has its value there keeps it. Those in "given" have
+    no first value. They get theirs here, because it can let a clock through that is high.
     """
     registers = {meta.get("storage", name): meta["width"] for name, meta in signals.items()
                  if meta["kind"] == "state"}
@@ -298,6 +312,8 @@ def undo_time_0(signals, unit, places, row=None):
     return ([f"  logic [{width - 1}:0] {first};" for first, (_, width) in registers.items()],
             ["    $assertoff(0, dut);", "    #0;",
              *(f"    {first} = {places(name)};" for first, (name, _) in registers.items()),
+             *(f"    if ({first} === 'x) {first} = {width}'b{given[name]};"
+               for first, (name, width) in registers.items() if name in given),
              pause(unit / 2),
              *(f"    if ({places(name)} === {width}'b{kept[name]}) {first} = {width}'b{kept[name]};"
                for first, (name, width) in registers.items() if kept),
@@ -361,7 +377,9 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
     for probe, name in probes(signals).items():
         lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = {places(name)};")
     early = undo or any(has_both(one, clocks) for one in clocks)
-    declared, first = undo_time_0(signals, unit, places, stable and rows[0]) if early else ([], [])
+    given = {signals[name].get("storage", name): rows[0][name] for name in deposits or ()}
+    declared, first = undo_time_0(signals, unit, places, stable and rows[0],
+                                  given) if early else ([], [])
     lines += [*declared, "  initial begin", *first]
     for t, row in enumerate(rows):
         here = [p for p in pulses if p["before_sample"] == t]
