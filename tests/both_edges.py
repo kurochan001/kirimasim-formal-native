@@ -2,12 +2,14 @@
 """Designs that use both edges of a clock.
 
 The random designs are those of several_clocks.py and gated_clocks.py, in which a clock can have
-processes and checks at both edges. In the reference a clock has a level, so that its edges
-follow each other in turn. Designs of other tests also get a process at the other edge of their
-clock. They must have the same results, with two samples in place of each.
+processes and checks at each edge or at both of them. In the reference a clock has a level, so
+that its edges follow each other in turn. Designs of other tests also get a process at the other
+edge of their clock. They must have the same results, with two samples in place of each. If
+instead every process and every check uses both edges, nothing at all may change.
 """
 import argparse
 import random
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -18,11 +20,11 @@ from several_clocks import (Several, bounded, facts, proved, recorded, replay, r
 
 
 class Both(Several):
-    both = 0.7
+    both, either = 0.7, 1
 
 
 class BothGated(Gated):
-    both = 0.7
+    both, either = 0.7, 1
 
 
 # What a design with samples at both edges cannot use.
@@ -36,6 +38,12 @@ def with_other_edge(source):
     end = source.index("endmodule", start)
     return (source[:end] + " logic kf_q = 0; always_ff @(negedge clk) kf_q <= !kf_q;\n"
             + source[end:])
+
+
+def at_both(rng, source):
+    """Every event with the clock gets both edges."""
+    return re.sub(r"\bposedge clk\b", lambda _: rng.choice([
+        "edge clk", "posedge clk or negedge clk", "negedge clk or posedge clk"]), source)
 
 
 def doubled(wanted):
@@ -52,10 +60,20 @@ def doubled(wanted):
 def compared(args, rng):
     counts = Counter()
     for source, options, code, wanted in recorded(args, rng):
+        # With several clocks a step of k-induction counts samples instead of attempts.
         if {"--k-induct", "--induct"} & {*options} or "module m(" not in source or \
                 "negedge clk" in source:
             continue
         options = [option for option in options if option != "--antecedents"]
+        design = at_both(rng, source)
+        line, report = run(args.native, design, options)
+        if any(limit in line for limit in LIMITS):
+            counts["limits at both edges"] += 1
+        else:
+            found = facts(report) if report else None
+            check(found == (wanted and (*wanted[:2], [*map(tuple, wanted[2])])),
+                  (design, options, wanted, found, line))
+            counts["the same at both edges"] += 1
         if "--find-invariant" not in options:
             check(options[-1].isdigit(), options)
             if int(options[-1]) > 32:
@@ -199,6 +217,92 @@ endmodule
           {"f": "FAILED"}, found)
 
 
+    # A register that takes data at both edges, as at a DDR interface. Its process can tell the
+    # edges apart. A check at both edges counts half cycles.
+    ddr = """module m(input logic clk, rst, input logic [1:0] d); logic [1:0] q, lo; logic up = 0;
+  always_ff @(posedge clk or negedge clk) q <= d;
+  always_ff @(edge clk or posedge rst)
+    if (rst) begin up <= 0; lo <= 0; end
+    else if (clk) up <= 1;
+    else begin up <= 0; lo <= d; end
+  a: assert property (@(edge clk) 1 |=> q == $past(d));
+  b: assert property (@(posedge clk) 1 |=> q == $past(d));
+  c: assert property (@(negedge clk or posedge clk) disable iff (rst) up |=> !up);
+  e: assert property (@(posedge clk) disable iff (rst) 1 |=> lo == q && !up);
+  f: cover property (@(edge clk) disable iff (rst) d == 1 ##1 d == 2 ##1 q == 2 && lo == 1);
+endmodule
+"""
+    found, report = results(exe, ddr, 6, 1)
+    check(found == {"a": ("BOUNDED_SAFE", None), "b": ("FAILED", 2), "c": ("BOUNDED_SAFE", None),
+                    "e": ("BOUNDED_SAFE", None), "f": ("COVERED", 2)}, found)
+    check(ticks_of(report) == ["posedge clk", "negedge clk"], report["clocks"])
+    replay(sim, ddr, report, "b", ["q", "lo"])
+    replay(None, ddr, report, "f", ["q", "lo"])
+    for name in "ace":
+        line, _ = run(exe, ddr, ["--find-invariant", name, "m"], 0)
+        check(line == "INVARIANT_FOUND", (name, line))
+        line, report = run(exe, ddr, ["--k-induct", name, "m", "3"], 0)
+        check(line == "ALL_UNSAT" and {h["clock"] for h in report["helpers"]} ==
+              {"posedge clk" if name == "e" else "clk"}, (name, line, report["helpers"]))
+
+    # Checks inside such a process, its assignments to a memory, and a second process that
+    # assigns the same register at one of the edges.
+    inside = """module m(input logic [1:0] ck, input logic x, input logic [1:0] at);
+  wire n = !ck[1]; logic p = 0, w = 0; logic mem [0:3];
+  always @(edge ck[1]) begin
+    p <= !p; if (!ck[1]) mem[at] <= x;
+    a: assert (!(p && x)); b: cover (p && ck[1] && x);
+  end
+  always @(posedge n or negedge n) if (n) w <= 1; else w <= 0;
+  always @(posedge ck[1]) if (x) w <= 1;
+  c: cover property (@(negedge ck[1]) w);
+  e: assert property (@(posedge ck[1]) w);
+  g: cover property (@(edge ck[1]) mem[0] && !mem[1] ##1 !mem[0]);
+endmodule
+"""
+    found, report = results(exe, inside, 5, 1)
+    check(found == {"a": ("FAILED", 1), "b": ("COVERED", 1), "c": ("COVERED", 1),
+                    "e": ("FAILED", 0), "g": ("COVERED", 1)}, found)
+    writer, = [p for p in report["properties"] if p["id"] == "c"]
+    check(writer["unknown_reads"][0]["last_writer"], writer)
+
+    # A divided clock of which a process uses both edges. With a balanced clock tree a register
+    # that takes the value of its own clock gets the old one.
+    divided = """module m(input logic clk, x); logic half = 0; logic [1:0] n = 0; logic up = 0;
+  always_ff @(posedge clk) half <= !half;
+  always_ff @(edge half) n <= n + 1;
+  always_ff @(posedge half or negedge half) up <= half;
+  a: assert property (@(posedge clk) up == half);
+  b: assert property (@(edge half) 1 |=> n == 2'($past(n) + 1));
+  c: assert property (@(posedge clk) n[0] == half);
+  e: cover property (@(posedge clk) n == 3);
+endmodule
+"""
+    found, report = results(exe, divided, 6, 1)
+    check(found == {"a": ("FAILED", 1), "b": ("BOUNDED_SAFE", None),
+                    "c": ("BOUNDED_SAFE", None), "e": ("COVERED", 3)}, found)
+    check([p["id"] for p in report["properties"] if p.get("balanced_clocks")] == ["a"], report)
+    replay(sim, divided, report, "e")
+    for name in "bc":
+        line, _ = run(exe, divided, ["--find-invariant", name, "m"], 0)
+        check(line == "INVARIANT_FOUND", (name, line))
+
+    # A register with a new value at each edge can reset another one and release an assumption.
+    reset = """module m(input logic clk, x, input logic [1:0] d); logic r = 0, q = 0;
+  always_ff @(edge clk) if (clk) r <= x; else r <= 0;
+  always_ff @(posedge clk or posedge r) if (r) q <= 0; else q <= 1;
+  e: assume property (@(posedge clk) disable iff (r) x |=> d == 0);
+  a: assert property (@(negedge clk) r |-> !q);
+  b: assert property (@(posedge clk) !r);
+  c: cover property (@(posedge clk) x ##1 d == 1);
+endmodule
+"""
+    found, report = results(exe, reset, 6, 0)
+    check(found == {"a": ("BOUNDED_SAFE", None), "b": ("BOUNDED_SAFE", None),
+                    "c": ("COVERED", 2)}, found)
+    replay(sim, reset, report, "c")
+
+
 def rejected(exe):
     head = "module m(input logic a, b, rst, x, output logic q, p);\n"
     both = "always_ff @(posedge a) q <= x; always_ff @(negedge a) p <= q; "
@@ -207,13 +311,40 @@ def rejected(exe):
     def fails(body, message, *args):
         line, report = run(exe, head + body, args or ("m", "4"), 2)
         check(not report and message in line, (body, message, line))
-    one = "expected one edge of a clock for each process (design.sv:2:"
-    fails("always_ff @(posedge a or negedge a) q <= x; " + goal, one)
-    fails(both + "logic r; always_ff @(negedge a or posedge a) r <= x; " + goal, one)
-    fails(both + "logic r; always_ff @(negedge a or posedge a) if (!a) r <= x; " + goal,
-          "expected a clock and one asynchronous reset")
-    fails(both + "logic r; always_ff @(edge a) r <= x; " + goal,
-          "expected posedge or negedge of a clock")
+    fails(both + "logic r; always_ff @(posedge a or posedge b) r <= x; always_ff @(posedge b) "
+          "p <= r; " + goal, "expected a clock and one asynchronous reset (design.sv:2:")
+    fails(both + "logic r; always_ff @(edge a or posedge b) if (b) r <= 0; else r <= x; logic s; "
+          "always_ff @(posedge b) s <= r; " + goal,
+          "expected one clock for each process (design.sv:2:")
+    fails(both + "logic r; always_ff @(edge a or posedge b or posedge rst) if (rst) r <= 0; "
+          "else r <= b; " + goal, "expected a clock and one asynchronous reset")
+    fails(both + "logic r; always_ff @(edge a or edge rst) if (rst) r <= 0; else r <= x; " + goal,
+          "expected posedge or negedge of an asynchronous reset")
+    # The level at a reset is that before the pulse, which can be either one.
+    fails(both + "logic r; always_ff @(edge a or posedge rst) if (rst) r <= a; else r <= x; " +
+          goal, "unknown signal or clock used as data: a")
+    # Only a process that both edges of the clock start knows its level.
+    fails("always_ff @(posedge a) q <= a; " + goal, "unknown signal or clock used as data: a")
+    fails(both + "logic r; always_ff @(negedge a) if (!a) r <= x; " + goal,
+          "unknown signal or clock used as data: a")
+    fails(both + "wire r = a; logic s; always_ff @(edge a) s <= r; " + goal,
+          "unknown signal or clock used as data: a")
+    fails(both + "k: cover property (@(edge a) a); endmodule",
+          "unknown signal or clock used as data: a")
+    fails(both + "logic s; always_ff @(edge a) c: assert ($past(a) || s); " + goal,
+          "sampled functions cannot read the clock of the process")
+    # Two clocks can have their edges at one sample, in either order.
+    fails("logic r = 0; always @(posedge a) r <= x; always @(posedge b) r <= 0; "
+          "always_ff @(posedge a or posedge r) if (r) p <= 0; else p <= x; "
+          "always_ff @(posedge a) q <= p; " + goal,
+          "two assignments at one edge could pulse the asynchronous reset from r")
+    # The register would have edges at both edges of its source.
+    fails("logic r = 0; always_ff @(edge a) r <= !r; always_ff @(posedge r) q <= x; " + goal,
+          "expected one edge of a clock for the process that assigns the clock r")
+    fails(both + "logic l; always_latch if (!a) l = x; logic r; always_ff @(edge a) r <= l; " +
+          goal, "expected reads of a latch only at the edges of its clock: l")
+    fails("logic l; always_latch if (!a) l = x; wire g = a & l; always_ff @(edge g) q <= x; " +
+          goal, "only @(posedge g) is supported")
     fails(both + "logic r; always_ff @(negedge a iff x) r <= x; " + goal,
           "only @(posedge a) or @(negedge a) is supported")
     fails(both + "k: cover property (@(a) q); endmodule",
@@ -223,6 +354,11 @@ def rejected(exe):
           "only @(posedge n) or @(negedge n) is supported")
     fails(both + "k: cover property (@(posedge a) q ##1 @(negedge a) p); endmodule",
           "expected one clock in a property")
+    # Several events of a property have to belong to one clock.
+    fails(both + "k: cover property (@(edge a or posedge rst) q); endmodule",
+          "only @(posedge a) or @(negedge a) is supported, in property k")
+    fails(both + "logic r; always_ff @(posedge b) r <= x; k: cover property (@(posedge a or "
+          "posedge b) q); endmodule", "expected a clock and one asynchronous reset")
     # A latch holds an earlier value at the edge that opens it.
     latch = "logic l; always_latch if (!a) l = x; always_ff @(posedge a) q <= l; "
     fails(latch + "always_ff @(negedge a) p <= l; " + goal,

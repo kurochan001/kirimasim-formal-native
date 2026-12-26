@@ -541,6 +541,8 @@ struct Reader {
         bool check = false;
         // Registers have the value from their declaration.
         bool declared = false;
+        // The clock of a process at both edges and its level after the edge that started it.
+        std::optional<std::pair<frontend::Bit, bool>> level;
         // The target of "y += a" while its value is being read.
         const Expression *modified = nullptr;
     };
@@ -591,10 +593,10 @@ struct Reader {
     // The clocks of immediate checks, by the positions of the property and the attempt. Nothing
     // for a process at a clock from a register, whose expressions were checked before.
     std::map<std::pair<std::size_t, std::size_t>, std::optional<std::size_t>> immediates;
-    // For a clock whether the stable inputs select its source, and the entries that have the
-    // edges of all sources of a clock.
-    std::map<std::size_t, ExprId> selected;
-    std::map<std::size_t, std::size_t> joined;
+    // Whether the stable inputs have certain values, for each set of values that selects a source
+    // of a clock. Then the entries that have the edges of all sources of a clock.
+    std::map<std::vector<bool>, ExprId> selected;
+    std::map<std::vector<std::size_t>, std::size_t> joined;
     // Right operands of && and || that a constant left operand decides, or not.
     SyntaxNodes skipped, evaluated;
     // The functions with X bits, and what is known about expressions with such bits.
@@ -701,14 +703,28 @@ struct Reader {
         return single ? "with both edges of a clock " : "with several clocks ";
     }
 
-    // The position of the clock in Model::clocks.
-    std::size_t clockOf(const TimingControl &tc) const {
+    // The positions of the edges of a clock in Model::clocks, with the rising one first.
+    std::vector<std::size_t> clockOf(const TimingControl &tc) const {
         Place place(tc.sourceRange);
+        std::vector<std::size_t> result;
+        if (auto list = tc.as_if<EventListControl>()) {
+            for (auto event : list->events)
+                for (auto one : clockOf(*event))
+                    if (!std::ranges::contains(result, one)) result.push_back(one);
+            require(std::ranges::all_of(result, [&](std::size_t one) {
+                        return hierarchy.edgeOf(result[0], hierarchy.clocks[one].rising) == one;
+                    }),
+                    "expected one clock in an event");
+            std::ranges::sort(result);
+            return result;
+        }
         auto c = tc.as_if<SignalEventControl>();
         const auto found = c ? hierarchy.clockOf(c->expr) : std::nullopt;
-        const bool rising = c && c->edge == EdgeKind::PosEdge;
-        if (found && !c->iffCondition && (rising || c->edge == EdgeKind::NegEdge))
-            if (const auto result = hierarchy.edgeOf(*found, rising)) return *result;
+        if (found && !c->iffCondition && c->edge != EdgeKind::None)
+            for (const bool rising : {true, false})
+                if (c->edge != (rising ? EdgeKind::NegEdge : EdgeKind::PosEdge))
+                    if (const auto one = hierarchy.edgeOf(*found, rising)) result.push_back(*one);
+        if (!result.empty()) return result;
         string all;
         for (std::size_t i = 0; i < hierarchy.clocks.size(); ++i)
             if (const auto &clock = hierarchy.clocks[i];
@@ -720,25 +736,44 @@ struct Reader {
     }
 
     struct Edges {
-        std::size_t clock;
+        // One edge of the clock or both.
+        std::vector<std::size_t> clocks;
         // The reset edge of "posedge clk or posedge rst", or null for the clock alone.
         const SignalEventControl *reset;
+        // The signal of the clock.
+        const Expression *signal;
     };
     Edges edgesOf(const TimingControl &tc) const {
         Place place(tc.sourceRange);
         auto list = tc.as_if<EventListControl>();
-        if (!list) return {clockOf(tc), nullptr};
-        require(list->events.size() == 2, "expected a clock and one asynchronous reset");
-        auto clock = list->events[0]->as_if<SignalEventControl>();
-        auto reset = list->events[1]->as_if<SignalEventControl>();
-        require(clock && reset, "expected a clock and one asynchronous reset");
-        if (!hierarchy.clockOf(clock->expr)) std::swap(clock, reset);
-        require(!hierarchy.clockOf(reset->expr), "expected one edge of a clock for each process");
-        const auto found = clockOf(*clock);
-        require(!reset->iffCondition &&
-                    (reset->edge == EdgeKind::PosEdge || reset->edge == EdgeKind::NegEdge),
+        if (!list) {
+            auto result = clockOf(tc);
+            return {std::move(result), nullptr, &tc.as<SignalEventControl>().expr};
+        }
+        Edges result{{}, nullptr, nullptr};
+        for (auto event : list->events) {
+            auto one = event->as_if<SignalEventControl>();
+            require(one, "expected a clock and one asynchronous reset");
+            if (!hierarchy.clockOf(one->expr)) {
+                require(!result.reset, "expected a clock and one asynchronous reset");
+                result.reset = one;
+                continue;
+            }
+            const auto clock = hierarchy.bitOf(one->expr);
+            require(!result.signal || hierarchy.bitOf(*result.signal) == clock,
+                    "expected one clock for each process");
+            require(one->edge != EdgeKind::None, "expected posedge or negedge of a clock");
+            result.signal = &one->expr;
+            for (auto edge : clockOf(*one))
+                if (!std::ranges::contains(result.clocks, edge)) result.clocks.push_back(edge);
+        }
+        require(result.signal, "expected a clock and one asynchronous reset");
+        std::ranges::sort(result.clocks);
+        const auto reset = result.reset;
+        require(!reset || (!reset->iffCondition &&
+                           (reset->edge == EdgeKind::PosEdge || reset->edge == EdgeKind::NegEdge)),
                 "expected posedge or negedge of an asynchronous reset");
-        return {found, reset};
+        return result;
     }
 
     // The bits of a structure, a union or an array of several dimensions are numbered from
@@ -1448,6 +1483,21 @@ struct Reader {
                     model.splitInputs.contains(name),
                 "unknown signal or clock used as data: " + name);
         return model.add(type, name);
+    }
+
+    // The value of the clock in a process that starts at both edges, unless the model has one
+    // anyway. With one edge the value would be a constant, and in hardware a race.
+    std::optional<ExprId> levelOf(const Expression &e) {
+        const bool selects = ValueExpressionBase::isKind(e.kind) ||
+                             e.kind == ExpressionKind::ElementSelect ||
+                             e.kind == ExpressionKind::MemberAccess;
+        if (!frame.level || frame.function || !selects ||
+            hierarchy.bitOf(e) != frame.level->first)
+            return std::nullopt;
+        const auto clock = hierarchy.clockOf(e);
+        if (!clock || hierarchy.hasValue(*clock)) return std::nullopt;
+        require(!frame.sampling, "sampled functions cannot read the clock of the process");
+        return model.add({1, false}, frame.level->second);
     }
 
     // Combinational logic assigns this array, so it has no state.
@@ -2267,6 +2317,7 @@ struct Reader {
 
     ExprId expression(const Expression &e, int past = false) {
         Place place(e.sourceRange);
+        if (auto level = levelOf(e)) return *level;
         auto type = typeOf(*e.type);
         if (auto n = e.as_if<IntegerLiteral>()) return literal(e, n->getValue());
         if (auto n = e.as_if<UnbasedUnsizedIntegerLiteral>()) return literal(e, n->getValue());
@@ -3682,16 +3733,17 @@ struct Reader {
     }
 
     // Whether a clock has this source. Two sources of one clock exclude each other in a way that
-    // later checks can see.
+    // later checks can see, also if one of them belongs to the other edge of the clock.
     std::optional<ExprId> isSelected(std::size_t clock) {
         if (hierarchy.modesOf(clock).size() == hierarchy.modeCount) return std::nullopt;
         auto single = [&](std::size_t one) {
-            if (auto it = selected.find(one); it != selected.end()) return it->second;
             std::vector<bool> table;
             const auto own = hierarchy.modesOf(one);
             for (auto mode : hierarchy.modes)
                 table.push_back(own.contains(mode));
-            return selected.emplace(one, choose(table, 0, table.size(), 0)).first->second;
+            const auto [it, isNew] = selected.try_emplace(table);
+            if (isNew) it->second = choose(table, 0, table.size(), 0);
+            return it->second;
         };
         auto result = single(clock);
         for (auto other : hierarchy.variantsOf(clock))
@@ -3885,14 +3937,18 @@ struct Reader {
             }
     }
 
-    // The clock of a property has the edges of all sources that the clock can have.
-    std::size_t clockOfProperty(std::size_t clock) {
-        const auto all = hierarchy.variantsOf(clock);
-        if (all.size() == 1) return isGated(clock) ? clock : hierarchy.inputOf(clock);
-        const auto [it, isNew] = joined.try_emplace(clock, model.clocks.size());
+    // The clock of a property has the edges of all sources that the clock can have. If the
+    // property uses both edges, it has all of these.
+    std::size_t clockOfProperty(const std::vector<std::size_t> &edges) {
+        std::vector<std::size_t> all;
+        for (auto edge : edges)
+            for (auto one : hierarchy.variantsOf(edge))
+                all.push_back(isGated(one) ? one : hierarchy.inputOf(one));
+        if (all.size() == 1) return all[0];
+        const auto [it, isNew] = joined.try_emplace(all, model.clocks.size());
         if (isNew) {
-            const auto &one = hierarchy.clocks[clock];
-            Clock result{one.name, one.rising, one.other};
+            const auto &one = hierarchy.clocks[edges[0]];
+            Clock result{one.name, one.rising, edges.size() == 1 ? one.other : std::nullopt};
             result.sources = all;
             model.clocks.push_back(std::move(result));
         }
@@ -4149,11 +4205,11 @@ struct Reader {
                     "asynchronous reset values must be constant");
     }
 
-    void lowerClocked(const Statement &body, const Edges &edges, ExprId enabled,
-                      LateReads &late) {
-        const auto gate = model.clocks[edges.clock].gate;
-        const int step = hierarchy.stepsOf(edges.clock);
-        blockGated = isGated(edges.clock);
+    void lowerClocked(const Statement &body, const Edges &edges, std::size_t clock,
+                      ExprId enabled, LateReads &late) {
+        const auto gate = model.clocks[clock].gate;
+        const int step = hierarchy.stepsOf(clock);
+        blockGated = isGated(clock);
         processResets.emplace_back();
         const auto original = std::ranges::find(processes, &body, &Process::body);
         originals.push_back(static_cast<std::size_t>(original - processes.begin()));
@@ -4170,30 +4226,32 @@ struct Reader {
             processResets.back() = model.resets.back();
         }
         resetBlock = edges.reset != nullptr;
-        blockClock = hierarchy.inputOf(edges.clock);
+        blockClock = hierarchy.inputOf(clock);
         const auto updates = model.updates.size(), checks = model.properties.size();
         std::map<string, std::size_t> writes;
         for (const auto &[name, memory] : model.memories)
             writes.emplace(name, memory.writes.size());
         begin(&body, gate && !step ? gate->enable : enabled);
+        if (const auto bit = hierarchy.bitOf(*edges.signal); bit && edges.clocks.size() > 1)
+            frame.level = {*bit, hierarchy.clocks[clock].rising};
         copied = isCopy;
         execute(body);
         copied = false;
         frame = {};
         resetBlock = false;
-        processClocks.push_back(edges.clock);
-        if (step) readLate(body, edges, late, updates, checks, writes);
-        const auto clock = step ? std::nullopt : std::optional(edges.clock);
+        processClocks.push_back(clock);
+        if (step) readLate(body, clock, late, updates, checks, writes);
+        const auto known = step ? std::nullopt : std::optional(clock);
         for (auto i = checks; i < model.properties.size(); ++i) {
             if (!isCopy) {
-                immediates.emplace(std::pair{i, 0}, clock);
+                immediates.emplace(std::pair{i, 0}, known);
                 continue;
             }
-            // Another source of the clock gives the same check once more.
+            // Another source or edge of the clock gives the same check once more.
             auto &one = model.properties[i];
             const auto same = std::ranges::find(model.properties, one.id, &Property::id);
             const auto place = static_cast<std::size_t>(same - model.properties.begin());
-            immediates.emplace(std::pair{place, same->others.size() + 1}, clock);
+            immediates.emplace(std::pair{place, same->others.size() + 1}, known);
             same->others.push_back(std::move(one));
         }
         if (!isCopy) return;
@@ -4202,16 +4260,16 @@ struct Reader {
     }
 
     // Replace what a process at a clock from a register reads by the values at its later edge.
-    void readLate(const Statement &body, const Edges &edges, LateReads &late,
+    void readLate(const Statement &body, std::size_t clock, LateReads &late,
                   std::size_t updates, std::size_t checks,
                   std::map<string, std::size_t> &writes) {
-        const auto gate = model.clocks[edges.clock].gate;
-        const int step = hierarchy.stepsOf(edges.clock);
+        const auto gate = model.clocks[clock].gate;
+        const int step = hierarchy.stepsOf(clock);
         // The enable describes the present sample, but the process runs a little later.
         Place place(body.sourceRange);
         LateReads::Reader reader{step};
         auto read = [&](ExprId &id) {
-            checkLatch(id, {edges.clock});
+            checkLatch(id, {clock});
             id = late.value(reader, id);
         };
         auto word = [&](std::vector<std::variant<int, ExprId>> &indices) {
@@ -4814,12 +4872,12 @@ struct Reader {
         auto &scope = *block.blockSymbol->getParentScope();
         // A named property may have a clock and a condition of its own.
         const Expression *condition = nullptr;
-        std::optional<std::size_t> ticks;
+        std::vector<std::size_t> ticks;
         const frontend::CheckClock clock = [&](const TimingControl &tc) {
-            const auto next = clockOf(tc);
+            auto next = clockOf(tc);
             Place place(tc.sourceRange);
-            require(!ticks || *ticks == next, "expected one clock in a property");
-            ticks = next;
+            require(ticks.empty() || ticks == next, "expected one clock in a property");
+            ticks = std::move(next);
         };
         auto body = &a->propertySpec;
         while (true) {
@@ -4841,17 +4899,18 @@ struct Reader {
             else
                 break;
         }
-        if (!ticks) {
+        if (ticks.empty()) {
             auto clocking = scope.getCompilation().getDefaultClocking(scope);
             require(clocking, "explicit property clock required");
             clock(clocking->as<ClockingBlockSymbol>().getEvent());
         }
         Property result{kind, id, {}, {}};
-        result.clock = clockOfProperty(*ticks);
-        for (auto one : hierarchy.variantsOf(*ticks))
-            if (auto it = cleared.find(hierarchy.baseOf(one)); it != cleared.end())
-                throw std::invalid_argument("a reset makes an edge between two samples: " +
-                                            it->second);
+        result.clock = clockOfProperty(ticks);
+        for (auto edge : ticks)
+            for (auto one : hierarchy.variantsOf(edge))
+                if (auto it = cleared.find(hierarchy.baseOf(one)); it != cleared.end())
+                    throw std::invalid_argument("a reset makes an edge between two samples: " +
+                                                it->second);
         result.position = position(block.sourceRange.start());
         Conditions conditions;
         const auto known = model.outsideReads.size();
@@ -5314,16 +5373,20 @@ struct Reader {
             last = std::max(last, hierarchy.stepsOf(clock));
         for (int step = 0; step <= last; ++step) {
             if (step) enableGates(reads, step);
-            for (const auto &[process, edges] : clocked)
-                for (auto clock : hierarchy.variantsOf(edges.clock)) {
+            for (const auto &[process, edges] : clocked) {
+                std::vector<std::size_t> all;
+                for (auto edge : edges.clocks)
+                    std::ranges::copy(hierarchy.variantsOf(edge), std::back_inserter(all));
+                for (auto clock : all) {
                     if (hierarchy.stepsOf(clock) != step || hierarchy.isNever(clock)) continue;
                     const auto modes = hierarchy.modesOf(clock);
-                    lowerClocked(*process.body, {clock, edges.reset}, enabled,
+                    lowerClocked(*process.body, edges, clock, enabled,
                                  reads.at(*modes.begin()));
                     processes.push_back(process);
                     for (std::size_t mode = 0; mode < reads.size(); ++mode)
                         reads[mode].add(modes.contains(mode) ? std::optional(step) : std::nullopt);
                 }
+            }
         }
         std::vector<std::pair<ExprId, ExprId>> copies;
         for (const auto &late : reads)

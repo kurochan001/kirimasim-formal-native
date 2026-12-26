@@ -58,6 +58,8 @@ class Block:
         self.values = {name: rng.random() < 0.5 for name in names if rng.random() < 0.9}
         self.defaults = {}
         self.packed = False
+        # A process at both edges of a clock can test the level for some of its registers.
+        self.levels, self.level, self.signal = {}, None, None
 
     def active(self, now):
         return any(now[name] == level for name, level in self.sources)
@@ -72,9 +74,10 @@ class Block:
             if self.packed and len(self.values) == 2:
                 return [self.values]
             return [{name: value} for name, value in self.values.items()]
-        values = {name: bool(NEXT[self.next[name]](now)) for name in self.names}
+        values = {name: bool(NEXT[self.next[name]](now)) for name in self.names
+                  if self.levels.get(name, self.level) == self.level}
         if self.packed:
-            return [values]
+            return [values] * bool(values)
         result = []
         for name, value in values.items():
             if name in self.defaults:
@@ -97,6 +100,11 @@ class Block:
                 lines.append(f"{target(name)} <= {expr};")
         if self.packed:
             lines = [f"v <= {{{self.next['b']}, {self.next['a']}}};"]
+        for i, name in enumerate(list(self.next)[:len(lines)]):
+            if name in self.levels:
+                test = rng.choice([self.signal, f"{self.signal} == 1"] if self.levels[name] else
+                                  [f"!{self.signal}", f"{self.signal} == 0"])
+                lines[i] = f"if ({test}) begin {lines[i]} end"
         body = " ".join(lines)
         if not self.sources:
             return f"always_ff @({self.event}) begin {body} end"

@@ -97,6 +97,8 @@ class Gated(Several):
         return first if name in self.copies or (not enables and first in self.names) else name
 
     def shown(self, name):
+        if name.startswith("edge "):
+            return wire(name)
         first = self.first(name)
         return first if first in self.names else min(
             other for other in self.gates if self.first(other) == first)

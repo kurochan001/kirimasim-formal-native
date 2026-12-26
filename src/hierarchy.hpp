@@ -145,6 +145,8 @@ class Hierarchy {
     void read(const Scope &top);
     std::optional<std::size_t> clockOf(const Bit &bit) const;
     std::optional<std::size_t> clockOf(const slang::ast::Expression &expr) const;
+    // The bit that an expression selects, if it is a constant place in a signal.
+    std::optional<Bit> bitOf(const slang::ast::Expression &expr) const;
     // The first entry for one edge of the clock at this position, if anything uses this edge.
     std::optional<std::size_t> edgeOf(std::size_t clock, bool rising) const;
     // Whether some bit of a signal is a clock without a value. No bit of it has one then.

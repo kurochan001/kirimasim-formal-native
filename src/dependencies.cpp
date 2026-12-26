@@ -736,7 +736,8 @@ bool Model::writtenOnce(const std::string &state, std::optional<BitLevel> level)
         ExprId guard;
         // The value that this assignment gives to the bit, if it is constant.
         std::optional<bool> value;
-        std::set<std::pair<ExprId, bool>> conditions;
+        std::size_t clock;
+        std::set<std::pair<ExprId, bool>> conditions = {};
     };
     std::vector<Write> writes;
     for (const auto &update : updates) {
@@ -746,7 +747,7 @@ bool Model::writtenOnce(const std::string &state, std::optional<BitLevel> level)
         if (level && !update.index &&
             (level->bit < update.offset || level->bit >= update.offset + width))
             continue;
-        auto &write = writes.emplace_back(update.guard);
+        auto &write = writes.emplace_back(update.guard, std::nullopt, update.clock);
         if (level)
             if (auto bits = constantBits(update.rhs)) {
                 const auto bit = update.index ? 0 : level->bit - update.offset;
@@ -772,6 +773,8 @@ bool Model::writtenOnce(const std::string &state, std::optional<BitLevel> level)
     for (std::size_t j = 0; j < writes.size(); ++j)
         for (std::size_t i = 0; i < j; ++i) {
             const auto &before = writes[i], &after = writes[j];
+            // The two edges of a clock are never at the same sample.
+            if (!clocks.empty() && clocks[before.clock].other == after.clock) continue;
             if (std::ranges::any_of(before.conditions, [&](const auto &condition) {
                     return after.conditions.contains({condition.first, !condition.second});
                 }))

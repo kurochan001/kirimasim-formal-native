@@ -320,8 +320,10 @@ def second_clock(exe, design, source, tmp, wanted, counts):
                                   ("i", ("--find-invariant", label, "m"))):
                 one, _ = report_of(exe, design.source(), tmp, f"{name}1_{label}", *options)
                 two, _ = report_of(exe, source, tmp, f"{name}2_{label}", *options)
-                # The base of k-induction ends at another sample, and its step sees other states.
-                check(one == two or name == "k" and "STEP_SAT" in (one, two),
+                # The base of k-induction ends at another sample, so only one of them may reach the
+                # end of all paths after a failure. The step sees other states.
+                check(one == two or name == "k" and (
+                    "STEP_SAT" in (one, two) or {one, two} == {"INCONSISTENT", "BASE_FAILED"}),
                       f"{source}{label} {options} {one} {two}")
     counts["with a second clock"] += 1
 

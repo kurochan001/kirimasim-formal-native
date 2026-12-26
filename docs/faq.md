@@ -152,7 +152,8 @@ First check the exit code and standard error. Common causes are the following.
 | `expected a module with the name …` | Check that the file has this module and that the argument matches its name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
 | `only @(posedge clk) is supported` | The event has `iff`, or it uses the edge of a gated clock that its gate does not pass on. The message names the edges that work. |
-| `expected one edge of a clock for each process` | The process has both edges of one clock in its event. Write a process for each edge. See [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). |
+| `expected one edge of a clock for the process that assigns the clock …` | The process makes a clock and has both edges of its own clock in its event. Write a process for each edge, or use an input as the clock. See [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). |
+| `expected one clock for each process` | The event has edges of two different clocks. Both edges of one clock are possible, but not two clocks. |
 | `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
 | `expected an input of the top module as a clock: …` | This clock comes from logic that is no gate, or from a register that is assigned with `=`. If an input selects the clock and never changes, name it with `--stable`. See [Q43](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects). Otherwise use the clock itself and the condition as an enable for the check, or make this clock an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks). |
 | `two assignments at one edge could pulse the clock …`, `the first value could make an edge at the start: …`, `a reset makes an edge between two samples …` | A register is this clock, and it could have an edge that no edge of its own clock makes. Assign it once in each branch, start it with the level before the edge, or give the same reset to all processes at this edge. See [Q42](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes). |
@@ -614,14 +615,15 @@ The assertion holds, because `n` takes the value of `p` half a cycle after `p` h
 |---|---|---|
 | Depth 20 | 20 cycles | 10 cycles |
 | `K` with `--k-induct` | Cycles | Half cycles |
-| `\|=>`, `##1`, `$past` | The next or previous sample | The next or previous edge of the same kind, two samples away |
+| `\|=>`, `##1`, `$past` | The next or previous sample | The next or previous edge of the same kind, two samples away. In a property at both edges, the next or previous sample |
 | Clock in `trace` | Left out | `posedge clk` and `negedge clk`. Each is 1 at the samples with this edge |
 
-- Each process and each property uses one edge. `always_ff @(posedge clk or negedge clk)` is rejected, and so is a property that changes from one edge to the other.
+- One process can also use both edges, with `@(posedge clk or negedge clk)` or `@(edge clk)`, and with an asynchronous reset as well. It runs at every sample. Only such a process can read its own clock, so `if (clk)` tells the edges apart.
+- A property at both edges, such as `@(edge clk) 1 |=> q == $past(d)`, looks at every sample. A property that changes from one kind of event to another is rejected.
 - A property reads the registers of the other edge as they are at its own edge. In the example, `@(posedge clk)` sees the `n` of half a cycle before.
 - In an invariant of `--find-invariant`, `clk` is the level just before the sample. It is 0 at a rising edge and 1 at a falling one, like the sampled value of `clk` in SystemVerilog.
 - The same limits apply as with [several clocks](#q36-how-does-the-checker-treat-several-clocks). For example, `--induct` and `--antecedents` do not work, and `$past` works only in concurrent properties.
-- kirimasim 0.7.1 has no concurrent properties at a falling edge. To replay a design with some, leave them out of a copy of the source. Those at the rising edge can be replayed.
+- kirimasim 0.7.1 has no concurrent properties at a falling edge or at both edges. To replay a design with some, leave them out of a copy of the source. Those at the rising edge can be replayed, also if processes use both edges.
 
 ### Q39. How does the checker treat delays such as `q <= #1 d`?
 
