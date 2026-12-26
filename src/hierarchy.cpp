@@ -113,8 +113,12 @@ std::optional<std::size_t> Hierarchy::clockOf(const Bit &bit) const {
 }
 
 std::optional<std::size_t> Hierarchy::clockOf(const Expression &expr) const {
-    const auto bit = widthOf(*expr.type) == 1 ? bitOf(expr, 0, *root) : std::nullopt;
+    const auto bit = bitOf(expr);
     return bit ? clockOf(*bit) : std::nullopt;
+}
+
+std::optional<Bit> Hierarchy::bitOf(const Expression &expr) const {
+    return widthOf(*expr.type) == 1 ? frontend::bitOf(expr, 0, *root) : std::nullopt;
 }
 
 std::optional<std::size_t> Hierarchy::edgeOf(std::size_t clock, bool rising) const {
@@ -403,13 +407,13 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         return frontend::widthOf(symbol.as<ValueSymbol>().getType());
     }
     void add(const SignalEventControl &event, Control &control) {
-        if (event.edge != EdgeKind::PosEdge && event.edge != EdgeKind::NegEdge) return;
+        if (event.edge == EdgeKind::None) return;
         const auto bit = frontend::widthOf(*event.expr.type) == 1 ? bitOf(event.expr, 0, top)
                                                                   : std::nullopt;
-        if (bit)
-            control.events.push_back({*bit, event.edge == EdgeKind::PosEdge});
-        else
-            control.other = event.expr.sourceRange;
+        if (!bit) control.other = event.expr.sourceRange;
+        for (const bool rising : {true, false})
+            if (bit && event.edge != (rising ? EdgeKind::NegEdge : EdgeKind::PosEdge))
+                control.events.push_back({*bit, rising});
     }
     // A net with another type or strength can have another value than its driver.
     static bool isPlain(const Symbol &symbol) {
@@ -757,13 +761,24 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         return std::ranges::any_of(control.read, same);
     }
 
+    // Whether a process or a property starts at both edges of a signal. A reset has only one.
+    bool hasBothEdges(const Control &control, const Bit &signal) const {
+        auto starts = [&](bool rising) {
+            return std::ranges::any_of(control.events, [&](const Event &event) {
+                return event.rising == rising && outermost(event.signal) == outermost(signal);
+            });
+        };
+        return starts(true) && starts(false);
+    }
+
     // The clock of a process or a property. A process reads the value of its reset, but not
-    // that of its clock. Nothing if this does not decide it.
+    // that of its clock unless it has to tell the edges apart. Nothing if this does not decide it.
     std::optional<Bit> clockOf(const Control &control) const {
         const bool several = control.events.size() > 1 || control.other;
         std::set<Bit> result;
         for (const auto &event : control.events)
-            if (!several || !isRead(control, event.signal))
+            if (!several || hasBothEdges(control, event.signal) ||
+                !isRead(control, event.signal))
                 result.insert(outermost(event.signal));
         return result.size() == 1 ? std::optional(*result.begin()) : std::nullopt;
     }
@@ -977,6 +992,8 @@ struct ClockTree {
         const auto clock = events.clockOf(control);
         require(clock.has_value(), "expected a clock and one asynchronous reset");
         require(open.insert(bit).second, "a clock cannot depend on itself: " + name);
+        require(!events.hasBothEdges(control, *clock),
+                "expected one edge of a clock for the process that assigns the clock " + name);
         const auto event = std::ranges::find_if(control.events, [&](const auto &one) {
             return events.outermost(one.signal) == *clock;
         });

@@ -370,8 +370,8 @@ struct Clock {
         ExprId enable;
     };
     std::optional<Gate> gate = std::nullopt;
-    // Or the entries of which it has all edges, one for each source that inputs can select. No
-    // two of them have edges in the same run.
+    // Or the entries of which it has all edges: both edges of a clock, or one entry for each
+    // source that inputs can select. No two of them have an edge at the same sample.
     std::vector<std::size_t> sources = {};
     bool isInput() const { return !gate && sources.empty(); }
     // The input of which it is one bit, counted from the right.

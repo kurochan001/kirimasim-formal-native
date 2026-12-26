@@ -450,7 +450,7 @@ The tests of several and of gated clocks now also put their clocks into vectors,
 - Every edge is a sample, so a depth of 20 covers ten cycles. The two kinds of edges take turns, and either one can come first. As with several clocks, nothing else is assumed.
 - The clock has two entries in `clocks`, and `trace` tells the edges apart with `posedge clk` and `negedge clk`.
 - `--k-induct` and `--find-invariant` know the level of the clock before each sample. An invariant can refer to it by the name of the clock.
-- One process with both edges in its event is still rejected. A gated clock has only the edge that its gate passes on, and a latch can be read only at the edge that closes it.
+- One process with both edges in its event was still rejected at first and is [accepted since 2026-12-26](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). A gated clock has only the edge that its gate passes on, and a latch can be read only at the edge that closes it.
 
 A simulator already sees an edge at time 0, when the clock gets its first value. It belongs to no sample, but it can change registers that use this edge. The testbench of the [replay tool](../tools/replay.py) keeps the first values of the registers and restores them before sample 0.
 
@@ -646,6 +646,19 @@ The test now also has random `disable iff` conditions, and for each witness it c
 In the same four runs, 1,200 designs had 2,096 random `disable iff` conditions. All 5,515 failures came at the sample of the reference, and the other 1,685 goals held in both. The simulator confirmed 309 witnesses in 100 more designs.
 
 For a survey, public modules with their own assertions ran once more in both modes. Bounded checks accept 94 of them, before and after this change. Proofs rejected 37 of these because of an X and now accept all of them. In 81 modules that could run without an added property, all 977 goals kept their verdict and sample, and 18 failures now have `unknown_reads`. No module has a reset that is rejected now. `--find-invariant` proved all 10 assertions of the form `!$isunknown(x)` that were tried in five of the 37 modules.
+
+**Both edges of a clock in one event, 2026-12-26.** A register at a DDR interface takes data at both edges of its clock, with `always_ff @(posedge clk or negedge clk)` or `@(edge clk)`. The checker used to reject such a process. Now processes and properties can have both edges in one event. [FAQ Q38](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock) explains what this means for depths and for `|=>`.
+
+- Every edge was already a sample, so such a process runs at every sample. The checker reads it once for each edge. In each of the two copies the level of the clock is known, and `if (clk)` can tell the edges apart.
+- Only such a process can read its own clock. With one edge the value would be a constant in simulation and a race in hardware.
+- It also works with an asynchronous reset, with clocks from registers and with clocks that an input selects.
+- A process with both edges cannot assign a clock. A gated clock still has one edge, and `@(clk)` without an edge is not a clock.
+
+kirimasim 0.7.1 runs such processes, but it has no concurrent property at both edges. The witnesses of these properties cannot be replayed.
+
+The [test](../tests/both_edges.py) uses the event simulator of several clocks, in which a process or a check can now start at both edges and read the level. About half of the random designs use this. All verdicts and samples agreed on 468 designs in bounded checks and on 468 in proofs (seeds 8700 to 8706 and 8801 to 8806). The designs of other tests also run with both edges in every event, which may not change anything, and 1,380 such runs gave the same results. The tests for [clocks from registers](../tests/register_clocks.py) and for [clocks that an input selects](../tests/clock_muxes.py) use both edges as well. 23 of 26 deliberate errors were detected. The other three change nothing, because another place already rejects the same designs or the condition never decides.
+
+No module in the survey of public designs has both edges in one event, so none is gained. All 2,218 modules gave the same result as before, and 1,025 of them are accepted.
 
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
@@ -886,7 +899,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
-| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks, clocks from registers and clocks that an input selects are implemented, also as bits of a vector and with both edges |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks, clocks from registers and clocks that an input selects are implemented, also as bits of a vector and with both edges, even in one event |
 
 ## 8. Risks and mitigations
 

@@ -127,7 +127,10 @@ class Muxed:
 
     def edge(self):
         clock = self.rng.choice(list(self.clocks))
-        return f"@({self.rng.choice(['posedge', 'negedge'] if self.clocks[clock] else ['posedge'])} {clock})"
+        edge = self.rng.choice(["posedge", "negedge", "edge"] if self.clocks[clock] else ["posedge"])
+        if edge == "edge" and self.rng.random() < .5:
+            return f"@(posedge {clock} or negedge {clock})"
+        return f"@({edge} {clock})"
 
     def term(self, names):
         rng = self.rng
@@ -264,9 +267,11 @@ def bounded(exe, rng, sim):
             check((goal["status"], goal["sample"]) in
                   [(one["status"], one.get("sample")) for one in same["properties"]
                    if one["id"] == goal["id"]], (source, goal))
-            # The simulator has no property at a falling edge and no result for a cover here.
+            # The simulator has no property at a falling edge or at both edges, and no result for
+            # a cover here.
             line, = [one for one in source.splitlines() if f"{goal['id']}: " in one]
-            can = "negedge" not in line.split("property")[-1] and "cover (" not in line
+            can = not re.search(r"negedge|\bedge ", line.split("property")[-1]) and \
+                "cover (" not in line
             replay(sim if can else None, source, report, goal["id"])
             counts["replayed" if sim and can else "exported"] += 1
     return counts
@@ -459,6 +464,21 @@ endmodule\n"""
           [0, 1, 0, 1], report)
     found = results(exe, source, 5, 1)[0]
     check(found["keep"] == ("FAILED", 1) and found["swap"] == ("COVERED", 1), found)
+    # Properties at one edge and at both edges of a selected clock. Each has its own samples.
+    source = PORTS + """wire g = s ? a : b; logic up = 0, t = 0;
+      always_ff @(edge g) begin t <= !t; if (g) up <= 1; else up <= 0; end
+      two: assert property (@(edge g) 1 |=> t != $past(t));
+      same: assert property (@(posedge g) 1 |=> t == $past(t));
+      rise: assert property (@(posedge g) 1 |=> !up);
+      fall: assert property (@(negedge g) 1 |=> up);
+      runs: cover property (@(posedge g or negedge g) up ##1 !up ##1 up); endmodule"""
+    report = run(exe, source, ["--stable", "s", "--details", "m", "6"], 0)[1]
+    found = {p["id"]: (p["status"], p.get("sample")) for p in report["properties"]}
+    check(found == {"two": ("BOUNDED_SAFE", None), "same": ("BOUNDED_SAFE", None),
+                    "rise": ("BOUNDED_SAFE", None), "fall": ("BOUNDED_SAFE", None),
+                    "runs": ("COVERED", 3)}, found)
+    for goal in ("two", "same", "rise", "fall"):
+        run(exe, source, ["--stable", "s", "--find-invariant", goal, "m"], 0)
     # A divided clock that a test mode replaces, with a counter in the domain of the result.
     source = """module m(input logic clk, test, output logic [1:0] n = 0);
       logic half = 0; always_ff @(posedge clk) half <= !half;

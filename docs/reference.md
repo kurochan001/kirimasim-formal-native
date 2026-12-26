@@ -180,7 +180,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 |---|---|
 | `name`, `width`, `signed` | A name that the design does not use, made from the label, and the type |
 | `label` | The assumption or assertion that needs the register |
-| `clock` | With several clocks or a gated one, the clock at whose edges the register changes. If both edges of `clk` are in use, it is `posedge clk` or `negedge clk` |
+| `clock` | With several clocks or a gated one, the clock at whose edges the register changes. If both edges of `clk` are in use, it is `posedge clk` or `negedge clk`, and `clk` for a register that changes at both |
 | `next` | The value after each edge of this clock as a SystemVerilog expression. It is missing if the expression would be very long, reads an X literal or outside a declared range, depends on the order of two processes, or needs the new value of a register |
 | `reset` | A condition that clears the register at once, also between two edges |
 

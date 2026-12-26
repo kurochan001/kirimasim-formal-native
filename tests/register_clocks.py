@@ -80,6 +80,8 @@ class Run:
         if "gate" in clock:
             return self.view("gate", step, clock["gate"])
         before, after = self.registers[0][clock["bit"]], self.registers[step][clock["bit"]]
+        if clock["edge"] == "edge":
+            return before != after
         return (before, after) == ((False, True) if clock["edge"] == "posedge" else (True, False))
 
     def start(self, process, i, step, now):
@@ -145,6 +147,8 @@ class Run:
 
 class Divided:
     """A random design. A clock is an input, a bit of a register or a gate behind one."""
+    # How often processes and checks can use both edges of the first divider.
+    either = 0.4
 
     def step(self, clock):
         return self.clocks[clock]["step"] if clock in self.clocks else 0
@@ -235,6 +239,24 @@ class Divided:
             if not plain:
                 event = "negedge" if level else "posedge"
         self.events[name] = f"{event} {signal}"
+
+    def both(self, name, source):
+        """Both edges of a register as one clock. Return whether the design can have it."""
+        clock = self.clocks[source]
+        if any(process["name"] == source and process["reset"] for process in self.processes):
+            # A reset would make one of the edges.
+            return False
+        signal = self.events[source].split()[1]
+        if signal != clock["bit"]:
+            # The first value of a wire is always one of the two edges.
+            if self.known_values:
+                return False
+            vector = clock["bit"].partition("[")[0]
+            self.first |= {bit: None for bit in self.first if bit.partition("[")[0] == vector}
+        self.clocks[name] = clock | {"edge": "edge"}
+        self.events[name] = self.rng.choice([f"edge {signal}", f"posedge {signal} or "
+                                             f"negedge {signal}"])
+        return True
 
     def latch(self, name, source):
         """A latch that closes at the edges of a register."""
@@ -327,12 +349,15 @@ class Divided:
             self.processes.append({"clock": rng.choice(self.names), "reset": {}, "checks": [],
                                    "body": [(rng.choice([None, self.expression(1)]), ("v", name),
                                              self.expression(1))], "name": name})
+        # A process that assigns a clock cannot use both edges. The latch h is open at one of them.
+        if rng.random() < self.either and self.both("dd", "d"):
+            late += ["dd"] * 2
         for name in ("q", "r")[:1 if small else rng.randint(1, 2)]:
             self.register(name)
             clock = rng.choice(late)
             atoms = self.atoms[:]
             for latch in "lh":
-                if latch in self.wires:
+                if latch in self.wires and (latch, clock) != ("h", "dd"):
                     atoms += [("v", latch)] * 2
             if pair:
                 atoms += [("at", "v", self.expression(0))] * 2
@@ -491,12 +516,15 @@ class Divided:
         """The simulator has no property at a falling edge, and no count for an immediate cover.
 
         The testbench cannot give a register its first value without an edge from X."""
-        if p["kind"] == "cover" if not clock else self.events[clock].startswith("negedge"):
+        if p["kind"] == "cover" if not clock else not re.fullmatch(r"posedge \S+",
+                                                                   self.events[clock]):
             return True
         row = self.row(p["trace"][0])
         # A property at a bit of a vector gets a wire for the replay, which starts at X as well.
         for name, one in self.clocks.items():
             first, level = self.first.get(one.get("bit")), one["edge"] == "posedge"
+            if one["edge"] == "edge" and first is None:
+                return True
             if "bit" in one and (row[one["bit"]] == level if first is None else
                                  "[" in one["bit"] and name == clock and first == level):
                 return True
@@ -582,6 +610,8 @@ def bounded(exe, rng, sim):
 def simulated(rng, sim, samples=60):
     """The simulator chooses one order of its own. The reference must know it."""
     design = Divided(rng)
+    while "dd" in design.clocks and design.first[design.clocks["dd"]["bit"]] is None:
+        design = Divided(rng)
     design.known = {}
     for clock in design.clocks.values():
         # A first value may not start anything.
@@ -944,6 +974,10 @@ def rejected(exe):
     fails(cleared + "logic q = 0; always_ff @(posedge d) q <= x; "
           "j: cover property (@(negedge d) q); " + goal,
           "a reset makes an edge between two samples: negedge d, in property j (design.sv:2:")
+    for edge in ("edge d", "posedge d or negedge d"):
+        fails(cleared + "logic q = 0; always_ff @(posedge d) q <= x; "
+              f"j: cover property (@({edge}) q); " + goal,
+              "a reset makes an edge between two samples: negedge d, in property j")
     start = "the first value could make an edge at the start: "
     fails(divide.replace("d = 0", "d = 1") + "wire w = d; logic q = 0; always_ff @(posedge w) "
           "q <= x; " + goal, start + "posedge d (design.sv:2:7)")
@@ -983,6 +1017,9 @@ def rejected(exe):
     fails(divide + "logic l; always_latch if (!d) l = x; wire g = d & l; logic p = 0, q = 0; "
           "always_ff @(posedge g) p <= x; always_ff @(posedge clk) q <= l; " + goal,
           "expected reads of a latch only at the edges of its clock: l")
+    # The latch is open at one of the edges.
+    fails(divide + "logic l; always_latch if (!d) l = x; logic q = 0; always_ff @(edge d) "
+          "q <= l; " + goal, "expected reads of a latch only at the edges of its clock: l")
     for latch in ("logic l; always_latch if (!clk) l = x;", "wire l = x;"):
         fails(divide + latch + " wire g = d & l; logic q = 0; always_ff @(posedge g) q <= x; "
               + goal, "expected a latch that holds the enable of the gated clock g")

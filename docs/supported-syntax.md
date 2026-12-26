@@ -93,10 +93,11 @@ The checker uses the values after all signals have settled. A simulator can fail
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | Each process has one clock and one edge of it |
+| `always_ff @(posedge clk)`, `always @(posedge clk)` | Yes | Each process has one clock |
 | Two processes that assign the same register or memory | Yes | [In either order](faq.md#q40-how-does-the-checker-treat-two-processes-that-assign-the-same-register-or-memory). Both with `always`, without an asynchronous reset and without a delay. Not three |
 | `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | A clock is an input of the top. The checker finds the clocks there, so no option is needed |
 | `@(posedge clk)` and `@(negedge clk)` in one design | Yes | [Every edge is a sample](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock), so a cycle has two |
+| `@(posedge clk or negedge clk)`, `@(edge clk)`, in processes and properties | Yes | Also with an asynchronous reset. Such a process runs at every sample, and `if (clk)` tells it which edge it is. It cannot assign a clock. A gated clock has only one edge |
 | `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
 | Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks) |
 | `always_latch if (!clk) held = en;` with `assign gclk = clk & held;` | Yes | A [gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock), also as a cell in a module of its own, with several enables or behind another gate. For the falling edge, `clk \| held` with a latch that is open while `clk` is 1 |
@@ -104,7 +105,7 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `wire n = ~clk;` with `@(posedge n)` | Yes | The same as `@(negedge clk)` |
 | `always_ff @(posedge clk) half <= !half;` with `@(posedge half)` | Yes | A [clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes), also one bit of a counter, behind a gate or as the clock of the next such register. Only one process may assign it, once in each branch. What changes together with this clock is read both as before and as after the edge |
 | `assign g = test ? clk : half;` with `@(posedge g)` | With `--stable test` | [The input that selects a clock](faq.md#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) must keep one value for the whole run. The check covers all of its values. A constant that selects needs no option. Also with `&` and `\|`, with an index or as a cell |
-| Both edges of a clock in one process, a gate without a latch, such as `clk && en`, a clock that a register selects | No | |
+| A gate without a latch, such as `clk && en`, a clock that a register selects | No | |
 | `q <= d;`, `q[3:1] <= …;`, `q[i +: 4] <= …;`, `{q, r} <= …;` | Yes | Nonblocking only. The right-hand side reads the old values and the last enabled assignment wins. A concatenation may not assign one bit twice, whatever its indices are |
 | `q <= #1 d;`, `q <= #(DELAY) d;` | Yes | The delay must be constant and [only moves the change](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d). `#1 q <= d;`, which waits before the assignment, is rejected |
 | A driver for every bit | Required | A register with a driver for some bits only is rejected. A register or a word of a memory without any driver is rejected if something reads it. Separate processes must drive different bits |
