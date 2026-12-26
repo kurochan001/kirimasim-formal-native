@@ -194,6 +194,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 |---|---|
 | A one-bit value | The number `0` or `1` |
 | A wider value | A binary string of exactly that width, starting with the leftmost declared bit |
+| `$isunknown(q)` | Only in the `frames` of a step. With `1` the register `q` [can still be X](unbounded-proofs.md#comparisons-with-x) at this sample, and `q` itself then holds one possible value |
 | `reset_pulses[].input`, `.before_sample` | An asynchronous reset, or an input of the `disable iff` of an assumption over several samples, that changed for a moment between samples, and the sample after it |
 | `may_be_canceled` | Only if `true`. The `disable iff` of the target needs several signals at once, and some order of their changes could cancel this check for a moment. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) |
 | `reset_pulses[].bit` | Only if the input is a vector. The bit that changed, counted from 0 at the right whatever the declared range is |
@@ -202,7 +203,7 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | `unknown_reads[].literal`, `.sample` | A literal or a constant with X bits whose value the evidence needs. `literal` holds the file, line and column at which the design reads it, as in `arbiter.sv:12:20` |
 | `unknown_reads[].last_writer`, `.sample` | Two processes assign the same bits after this sample, and the evidence needs this one to run last. The file, line and column of the process, followed by ` in port[0]` if several instances or passes of a loop have the same place. |
 | `unknown_reads[].before_start`, `.sample` | A function such as `$past` reads a value from before the first sample, and [no declaration gives it](supported-syntax.md#assertions). The file, line and column of the function |
-| `unknown_reads[].comparison`, `.sample` | A value that `===`, `!==` or `$isunknown` compares can still be X at this sample, and the evidence needs [a certain result](faq.md#q35-what-does-the-checker-do-with-1bx). The file, line and column of the comparison |
+| `unknown_reads[].comparison`, `.sample` | A value that `===`, `!==` or `$isunknown` compares can still be X at this sample, or for a `disable iff` right before it or after its edge, and the evidence needs [a certain result](faq.md#q35-what-does-the-checker-do-with-1bx). The file, line and column of the comparison |
 | `unknown_reads[].read_before_change`, `.sample` | A process at [a clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) reads this wire or latch after the sample, and the evidence needs the value from before the edge |
 | `unknown_reads[].read_after_change`, `.sample` | The same, but the evidence needs the value from after the edge. An entry has `sample` and only one of these kinds, from `memory` to this one |
 | `balanced_clocks` | Only if `true`. The design has a clock from a register, and the evidence needs hardware in which its edge comes together with that of the source. A simulator does not show such a path |

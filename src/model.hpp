@@ -148,6 +148,13 @@ template <typename E, typename F> void eachOperand(E &expr, F visit) {
     }
 }
 
+// The result of === or !== or $isunknown, which can tell an X from 0 and 1. The place is that in
+// the source.
+struct Comparison {
+    ExprId result, left, right;
+    std::string place;
+};
+
 struct Model;
 // Tells which values can be X in simulation although every input has a value.
 class Uncertain {
@@ -161,19 +168,14 @@ class Uncertain {
     const std::string *cause(std::size_t read);
 
   public:
-    explicit Uncertain(const Model &model);
+    // With comparisons it takes into account that their results are always 0 or 1.
+    explicit Uncertain(const Model &model, const std::vector<Comparison> &comparisons = {});
     const std::string *reason(ExprId id);
-};
-// The result of === or !== or $isunknown, which can tell an X from 0 and 1. The place is that in
-// the source.
-struct Comparison {
-    ExprId result, left, right;
-    std::string place;
 };
 // Make each result open as long as an X can reach an operand. This adds a register for everything
 // that can be X. False if the design has something that this cannot follow, and the model is then
 // of no use.
-bool followX(Model &model, Uncertain &uncertain, const std::vector<Comparison> &comparisons);
+bool followX(Model &model, const std::vector<Comparison> &comparisons);
 
 struct Update {
     std::string state;
@@ -239,6 +241,8 @@ struct BitOf {
 struct AsyncReset {
     std::vector<BitLevel> sources;
     std::vector<Update> updates;
+    // The signal of the event. The sources come from it.
+    ExprId signal = 0;
     // Not empty if the reset needs several levels at once, such as a multiplexer for a scan
     // mode. It is active while one of these is true, and the sources are the levels that it
     // reads. No product has two levels of registers.
@@ -464,6 +468,8 @@ struct Model {
     std::string onlyNeededBy(ExprId id) const;
     // The same as needed() for some of the properties, with or without the rest of the design.
     std::vector<bool> needed(std::span<const Property> checks, bool design) const;
+    // Everything that the value of these expressions depends on at one sample.
+    std::vector<bool> readBy(std::vector<ExprId> roots) const;
     // The value at sample 0 if the initial values alone determine it, up to 64 bits.
     std::optional<std::uint64_t> valueAtStart(ExprId id) const;
     // The bits of a constant, lowest first. Nothing for unusual constant expressions.
@@ -511,8 +517,12 @@ struct Model {
     }
     // Registers with the level of each clock of which both edges count, just before the sample.
     std::set<std::string> levelsOfClocks;
-    // Registers that tell whether another one can be X. See followX.
+    // Registers that tell whether another one can be X. See followX. A helper with the value of
+    // such a flag at an earlier sample belongs here as well. More behavior is possible while one
+    // is true, and never less.
     std::set<std::string> flagsOfX;
+    // Expressions of these flags with the same property.
+    std::set<ExprId> testsOfX;
     // A register that never changes. It is true if a clock from a register has its edges at the
     // same time as its source, so that its processes read all other registers as they were
     // before. Empty if no process reads anything for which this matters. See LateReads.
@@ -581,6 +591,8 @@ struct UnknownRead {
     std::size_t read;
     int sample;
     std::string digits;
+    // See Encoder::otherMoments. Empty for the sample itself.
+    std::string moment = {};
 };
 struct Witness {
     Trace trace;
@@ -618,9 +630,11 @@ struct Choices {
     // Inputs that keep one value for the whole run.
     std::vector<std::string> stable;
 };
-// A proof needs a register for each word of a memory.
+// A proof needs a register for each word of a memory. The check of a candidate knows only the
+// registers of the design, so there no comparison may depend on an X.
+enum class Use { Bounded, Proof, Candidate };
 Model readDesign(const std::string &top, const std::string &source, const Choices &choices,
-                 bool proof = false);
+                 Use use = Use::Bounded);
 enum class SearchMode { Properties, Antecedents };
 Result search(const Model &model, int depth, const Budget &budget,
               SearchMode mode = SearchMode::Properties);

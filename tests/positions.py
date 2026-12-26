@@ -14,7 +14,7 @@ from random_diff import check
 
 MARK = "/*^*/"
 HEAD = "module m(input logic clk, input logic a, b, input logic [1:0] x);\n"
-PROOF = ("--k-induct", "p", "m", "2", "m.sv", "out")
+CANDIDATE = ("--induct", "p", "m", "m.sv", "out")
 TAIL = "\n  p: assert property (@(posedge clk) a == a);\nendmodule\n"
 
 
@@ -63,7 +63,7 @@ def main():
             # What a register can hold is known only once everything has been read.
             (vector + "  wire w = a & (b\n    ^ (/*^*/q[1:0] === x) != 0);\n  always_ff @(posedge "
              "clk) q <= {q[1:0], x};\n  c: cover property (@(posedge clk) w);",
-             "the result of === depends on an X: q has no first value", *PROOF),
+             "the result of === depends on an X: q has no first value", *CANDIDATE),
             ("  wire [1:0] w = x / (/*^*/x + x);", "expected a constant divisor other than 0"),
             ("  wire w = /*^*/$countbits(x, 1'b1);", "unsupported call of $countbits"),
             ("  wire w = a\n    && /*^*/$rose(b);",

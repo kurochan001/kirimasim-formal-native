@@ -40,6 +40,8 @@ class Search {
     z3::context ctx;
     Encoder encoder;
     std::vector<std::pair<std::string, unsigned>> bits;
+    // The literals for registers that cannot be X.
+    std::set<unsigned> surely;
     // One Boolean for each register bit at two consecutive samples.
     z3::expr_vector now, next;
     // The step also depends on inputs, pulses and values from outside a memory.
@@ -203,6 +205,9 @@ class Search {
             throw std::logic_error("the inputs do not determine the next state");
         auto result = core(backward, ids);
         backward.pop();
+        // Whatever leads to the goal without an X in some register does so with one, too. No
+        // clause may need an X, because an assertion cannot say that.
+        std::erase_if(result, [&](unsigned lit) { return surely.contains(lit); });
         return result;
     }
 
@@ -355,6 +360,7 @@ class Search {
             for (unsigned bit = 0; bit < type.width; ++bit) {
                 const auto i = static_cast<unsigned>(bits.size());
                 bits.emplace_back(state, bit);
+                if (model.flagsOfX.contains(state)) surely.insert(2 * i);
                 now.push_back(name("now", i));
                 next.push_back(name("next", i));
             }

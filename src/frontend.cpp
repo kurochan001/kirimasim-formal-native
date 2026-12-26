@@ -497,8 +497,7 @@ struct Reader {
     // How many updates of words follow from the recorded writes to a memory.
     std::map<string, std::size_t> followed;
     std::set<string> wireArrays;
-    // Whether the design is for a proof, which needs a register for each word.
-    bool proof = false;
+    Use use = Use::Bounded;
     // The bits of each signal that one assignment or one block drives.
     using Drives = std::map<string, std::vector<bool>>;
     Drives drives;
@@ -1338,7 +1337,7 @@ struct Reader {
         }
         const auto type = typeOf(*element);
         const auto base = hierarchy.name(v), path = hierarchy.path(v);
-        if (!input && count > maxWords) return !proof && declareLarge(v, *element, ranges);
+        if (!input && count > maxWords) return use == Use::Bounded && declareLarge(v, *element, ranges);
         slang::ConstantValue start;
         if (auto init = hierarchy.firstValueOf(v)) {
             start = constant(*init);
@@ -4439,6 +4438,7 @@ struct Reader {
             return model.valueAtStart(update.guard) == 0;
         });
         auto &reset = model.resets.emplace_back(std::move(*sources), std::move(updates));
+        reset.signal = signal;
         if (function) reset.products = function->possible();
     }
 
@@ -5413,8 +5413,12 @@ struct Reader {
             const auto label = model.onlyNeededBy(id);
             return label.empty() ? label : ", needed by property " + label;
         };
+        std::vector<ExprId> signals;
+        for (const auto &reset : model.resets)
+            signals.push_back(reset.signal);
+        const auto inReset = model.readBy(signals);
         std::vector<Comparison> open;
-        const Compared *first = nullptr;
+        const Compared *first = nullptr, *resetting = nullptr;
         for (auto &one : comparisons) {
             if (!needed.at(one.result)) continue;
             Place place(one.range);
@@ -5422,8 +5426,11 @@ struct Reader {
             one.place = position(one.range.start());
             open.push_back(one);
             if (!first) first = &one;
+            // The levels that make a reset active were found as if === were ==.
+            if (inReset.at(one.result)) resetting = &one;
         }
-        if (first && (proof || !followX(model, uncertain(), open))) {
+        if (resetting) first = resetting;
+        if (first && (resetting || use == Use::Candidate || !followX(model, open))) {
             Place place(first->range);
             const auto why = uncertain().reason(first->left);
             throw std::invalid_argument(
@@ -5473,12 +5480,12 @@ struct Reader {
 } // namespace
 
 Model readDesign(const std::string &top, const std::string &source, const Choices &choices,
-                 bool proof) {
+                 Use use) {
     Reader reader;
     reader.unwanted.insert(choices.skipped.begin(), choices.skipped.end());
     reader.wanted.insert(choices.free.begin(), choices.free.end());
     reader.hierarchy.held.insert(choices.stable.begin(), choices.stable.end());
-    reader.proof = proof;
+    reader.use = use;
     reader.model.top = ident(top);
     auto tree = slang::syntax::SyntaxTree::fromFile(source);
     require(bool(tree), "cannot read source");

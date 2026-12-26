@@ -174,6 +174,37 @@ print(*report["invariant"], sep="\n")' "$work/hold/invariant.json"
 - サンプルごとのレジスタには費用がかかります。仮定の `##[1:200]` は 200 個を加えますが、`##[1:$]` や `until` なら数個です。
 - 最初の有界検査と、報告する違反は、レジスタを加えない設計で調べます。クロックが複数のとき、1 つのクロックの両方のエッジを使うとき、クロックがゲートされているときは、レジスタを加えた設計を使います。その場合は、シミュレーターでの[再生](../README.ja.md#反例と到達例を波形で確認する)で違反を独立に確かめられます。
 
+## X との比較
+
+`===`、`!==`、`$isunknown` は、X を 0 や 1 と区別します。そこで検査器は、初期値のないレジスタについて、[まだ X かもしれないかどうか](faq.ja.md#q35-1bx-はどう扱われますか)を追います。その可能性がある間は、比較の結果をどちらの値とも考えます。
+
+```bash
+cat > "$work/full.sv" <<'SV'
+module full(input logic clk, rst);
+  logic [2:0] n;
+  always_ff @(posedge clk or posedge rst)
+    if (rst) n <= 0;
+    else if (n !== 7) n <= n + 1;
+  logic started = 0;
+  always_ff @(posedge clk) started <= 1;
+  first: assume property (@(posedge clk) started || rst);
+  stays: assert property (@(posedge clk) disable iff (rst) started && n == 7 |=> n == 7);
+  known: assert property (@(posedge clk) started |-> !$isunknown(n));
+endmodule
+SV
+"$exe" --k-induct stays full 1 "$work/full.sv" "$work/alone" || true
+"$exe" --k-induct stays --k-induct known full 1 "$work/full.sv" "$work/pair"
+"$exe" --find-invariant stays full "$work/full.sv" "$work/full"
+```
+
+最初のコマンドは `STEP_SAT` になります。`first` によって最初にリセットがかかるのに、帰納段階は、`n` がまだ X かもしれない状態からも始まるからです。`frames` では `"$isunknown(n)": 1` と出ます。設計はこの状態に到達しません。それを書いたのがアサーション `known` で、一緒に調べると K = 1 で `ALL_UNSAT` になります。
+
+`--find-invariant` は、このような事実を自分で見つけます。この例では `!$isunknown(n) || !started` を報告します。ほかの節と同じく、そのままアサーションとして読めます。
+
+- 支えのアサーションは、たいてい `!$isunknown(q)` です。最初のリセットの後から成り立つ設計が多いので、`started` のようなレジスタを条件に付けてください。
+- リセットも、決まった値の代入もないレジスタは、X のまま残ることがあります。その場合、`known` は基底の有界検査で失敗します。
+- `--induct` は、どのレジスタが X になり得るかを追わないので、このような比較を今も拒否します。
+
 ## 5. 結果を別のソルバーで確かめる
 
 `--find-invariant` は、3 つの検査の問い合わせを SMT-LIB 2 のファイルに書き出します。[Yices](https://yices.csl.sri.com/) などの別のソルバーで `unsat` になれば、Z3 の誤りではないと確かめられます。
@@ -200,6 +231,7 @@ initiation.smt2 unsat
 | `--find-invariant` が `INCONCLUSIVE`、理由が `total_timeout` | 広いレジスタや大きいメモリーに、別の事実が必要 | パラメーターで幅と深さを小さくする。単純な事実をアサーションにし、オプションを繰り返して一緒に調べる |
 | `INCONCLUSIVE`、`legal_paths` の理由が `bound_exhausted` | 仮定が、終わりのない経路を許すか決まらない | [Q30](faq.ja.md#q30-不変条件があるのに-inconclusive-になるのはなぜですか) |
 | `STEP_SAT` が続く | 到達しない状態から始まっている | `frames` の最初の状態を除くアサーションを加える |
+| `STEP_SAT`、`frames` の最初の状態に `"$isunknown(q)": 1` がある | `q` がまだ X かもしれない状態から始まっている | `!$isunknown(q)` を[アサーションとして加える](#x-との比較)。または `q` に初期値を付ける |
 | `INCONSISTENT` | 仮定が、どこかのサンプルで設計と矛盾する | `first_illegal` のサンプルで、どの仮定が破れるかを調べる |
 | `invalid or unsupported: induction requires same-cycle assumptions` | `--induct` で、仮定に `\|=>` や `##N` がある | `--find-invariant` か `--k-induct` を使う。または、前のサンプルの値を自分でレジスタに保存する |
 | `invalid or unsupported: a proof cannot follow the inputs of this disable iff between samples` | 複数サンプルにわたる仮定か、上限のないアサーションに、特殊な `disable iff` がある | `rst` や `!ready` のように、入力を定数と比べる形にする |

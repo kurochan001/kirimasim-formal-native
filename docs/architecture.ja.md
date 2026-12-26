@@ -78,7 +78,7 @@
 | [range.cpp](../src/range.cpp) | 添字がとりうる値と、選択が触れうるビットを求める |
 | [bits.cpp](../src/bits.cpp) | 組合せ論理の代入を読む間、信号の値を 1 ビットずつ保持する |
 | [place.cpp](../src/place.cpp) | 読んでいるソースの位置を覚え、拒否のメッセージに付ける |
-| [dependencies.cpp](../src/dependencies.cpp) | 組合せループ、定数、リセットの元になる信号を調べる |
+| [dependencies.cpp](../src/dependencies.cpp)、[xvalues.cpp](../src/xvalues.cpp) | 組合せループ、定数、リセットの元になる信号を調べ、どのレジスタがまだ X かもしれないかを追う |
 | [reset.cpp](../src/reset.cpp) | 複数の信号がそろって有効になるリセットを調べ、信号の値の積の和に変える |
 | [late.cpp](../src/late.cpp) | レジスタが作るクロックのプロセスが読む値を、シミュレーションの場合と、クロックの遅延をそろえた回路の場合とで求める |
 | [model.hpp](../src/model.hpp) | `Model` の型。式、代入、リセット、プロパティ、結果 |

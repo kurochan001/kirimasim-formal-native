@@ -626,6 +626,27 @@ In the survey of 3,080 modules of public designs an input selects the clock in f
 
 **This change also corrects an error in every version since [#62](https://github.com/kurochan001/kirimasim-formal-native/pull/62).** For a register that gets its first value at an output port, such as `output logic q = 0`, functions such as `$changed(q)` ignored this value at the first sample and compared with X. So `$changed(q)` was always true there. An assertion could fail or hold wrongly at this sample. Registers that are declared inside the module were right. The test of these functions now puts registers at ports as well. A reset that reads a variable which nothing assigns ended with an internal error. It is now a normal rejection.
 
+**Comparisons with X in proofs, 2026-12-26.** `--k-induct` and `--find-invariant` now accept `===`, `!==` and `$isunknown` also where an X can reach them. The bits that tell whether a register can still be X are part of the state, so the same rules hold as in [bounded checks](#p3-arrays-reset-sva-counterexample-replay).
+
+- A step of k-induction can start with any value of these bits. `frames` shows them as `$isunknown(q)`. The user excludes such a state with an assertion `!$isunknown(q)`, as with [any other state](unbounded-proofs.md#comparisons-with-x) that the design never reaches.
+- An assertion that holds on every legal path holds for each result of an open comparison, as long as the path stays legal with it. A step uses this. Otherwise it could always pick the result that makes its assumptions true, and `!$isunknown(q)` would not support anything. If a condition compares more than three results with each other, the step does not try every combination. It can then fail to prove something, but it never proves too much.
+- `--find-invariant` finds these facts on its own. A clause can say that a register is not X, but never that it is one, because only the first can be read as an assertion.
+- `--induct` still rejects such a comparison.
+
+The [test](../tests/comparisons.py) searches all states of random machines with assumptions, resets and assertions over one or two samples. It knows which goals hold forever, the sample of each failure and the result of each step without the rule about repeated states. For 300 machines (seeds 8501 to 8504) all 288 failures, 288 invariants and 653 steps agreed. The clauses of each invariant are read back as assertions, and one step proves them together with the goals. The tests detected 36 of 39 deliberate errors. The other three only make the clauses less general.
+
+**This change also corrects three errors in every version since [#66](https://github.com/kurochan001/kirimasim-formal-native/pull/66).** All of them need a comparison that an X can reach.
+
+- An asynchronous reset that reads such a comparison was taken apart as if its result were exact. While `q` is X, `rst && (q === 1'b0 || q === 1'b1)` never resets anything in simulation, but it did in the checker. So `BOUNDED_SAFE` could be wrong. These resets are now rejected.
+- A `disable iff` looks again after the edge, and the checker used the result from the sample there as well. An assertion could therefore count as canceled although simulation finds a failure, and again `BOUNDED_SAFE` could be wrong. Now each of these moments has a result of its own.
+- If the evidence needed a certain result in a `disable iff`, `unknown_reads` did not say so. On the other hand it named comparisons that change nothing but the added bits.
+
+The test now also has random `disable iff` conditions, and for each witness it checks that `unknown_reads` is there exactly if another result would change the path or the goal.
+
+In the same four runs, 1,200 designs had 2,096 random `disable iff` conditions. All 5,515 failures came at the sample of the reference, and the other 1,685 goals held in both. The simulator confirmed 309 witnesses in 100 more designs.
+
+For a survey, public modules with their own assertions ran once more in both modes. Bounded checks accept 94 of them, before and after this change. Proofs rejected 37 of these because of an X and now accept all of them. In 81 modules that could run without an added property, all 977 goals kept their verdict and sample, and 18 failures now have `unknown_reads`. No module has a reset that is rejected now. `--find-invariant` proved all 10 assertions of the form `!$isunknown(x)` that were tried in five of the 37 modules.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -861,7 +882,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D3 | Inputs and outputs of the induction check: the result file and status names, how auxiliary invariants are passed | Results in a file separate from the bounded check. The first version uses only the negation of the goal | Before P4a, together with kirimasim-unr's U2a |
 | D4 | Representation of multi-bit values in `trace` | Width 1 as a number, width 2 and above as a binary string. The signal table declares the width | Before P2 M1, with the shared tests side |
 | D5 | Whether the native checker reads the immediate-assertion style of the teaching material, or a version rewritten as concurrent properties goes into the shared tests | Put the rewritten version in the shared tests. The constructs the native checker reads are widened in P3 | Before P3 |
-| D6 | Handling of `===` and X literals in the two-valued model | X literals: decided on 2026-12-24, any value for each X bit at each sample, and implemented. Comparisons with X, such as `=== 1'bx`: accepted in bounded checks since 2026-12-25. As long as an operand can be X the result is open, and the report names the place. Proofs accept them only where no X can reach them | Before P3 |
+| D6 | Handling of `===` and X literals in the two-valued model | X literals: decided on 2026-12-24, any value for each X bit at each sample, and implemented. Comparisons with X, such as `=== 1'bx`: accepted in bounded checks since 2026-12-25. As long as an operand can be X the result is open, and the report names the place. `--k-induct` and `--find-invariant` follow since 2026-12-26, `--induct` accepts them only where no X can reach them | Before P3 |
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |

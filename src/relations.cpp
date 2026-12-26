@@ -573,7 +573,9 @@ std::vector<std::vector<Relation>> findRelations(Model &model, const std::vector
     }
     std::vector<Column> columns;
     for (const auto &[name, type] : model.states)
-        if (type.width <= 64 && all.signals.contains(name)) columns.push_back({name, type, {}});
+        // Nothing that holds only while a value can be X helps a proof.
+        if (type.width <= 64 && all.signals.contains(name) && !model.flagsOfX.contains(name))
+            columns.push_back({name, type, {}});
     if (columns.empty()) return found;
     Budget share = budget;
     share.started = Budget::Clock::now();

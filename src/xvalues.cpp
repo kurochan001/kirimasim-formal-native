@@ -10,9 +10,7 @@ class Spread {
     // Something that this does not follow.
     struct Unsupported {};
     Model &model;
-    Uncertain &uncertain;
-    // The results of the comparisons are 0 or 1 in simulation.
-    const std::set<ExprId> results;
+    Uncertain uncertain;
     std::map<ExprId, ExprId> known;
     std::set<std::string> followed;
     std::vector<std::string> open;
@@ -37,7 +35,7 @@ class Spread {
     }
 
     ExprId compute(ExprId id) {
-        if (results.contains(id) || !uncertain.reason(id)) return never;
+        if (!uncertain.reason(id)) return never;
         const auto expr = model.expressions.at(id);
         if (auto name = std::get_if<std::string>(&expr.value)) {
             if (auto it = model.definitions.find(*name); it != model.definitions.end())
@@ -122,18 +120,14 @@ class Spread {
     }
 
   public:
-    Spread(Model &model, Uncertain &uncertain, const std::vector<Comparison> &comparisons)
-        : model(model), uncertain(uncertain), results([&] {
-              std::set<ExprId> result;
-              for (const auto &one : comparisons)
-                  result.insert(one.result);
-              return result;
-          }()) {}
+    Spread(Model &model, const std::vector<Comparison> &comparisons)
+        : model(model), uncertain(model, comparisons) {}
 
     ExprId of(ExprId id) {
         if (auto it = known.find(id); it != known.end()) return it->second;
         const auto result = compute(id);
         known.emplace(id, result);
+        if (result != never) model.testsOfX.insert(result);
         return result;
     }
 
@@ -144,6 +138,7 @@ class Spread {
                 flags.push_back(either(of(one.left), of(one.right)));
             addFlags();
             for (std::size_t i = 0; i < flags.size(); ++i) {
+                if (flags[i] == never) continue;
                 // Everything that reads the result now reads this instead.
                 const auto exact = model.expressions.at(comparisons[i].result);
                 const auto same = model.add(exact.type, exact.value);
@@ -165,7 +160,7 @@ class Spread {
 };
 } // namespace
 
-bool followX(Model &model, Uncertain &uncertain, const std::vector<Comparison> &comparisons) {
-    return Spread(model, uncertain, comparisons).apply(comparisons);
+bool followX(Model &model, const std::vector<Comparison> &comparisons) {
+    return Spread(model, comparisons).apply(comparisons);
 }
 } // namespace native

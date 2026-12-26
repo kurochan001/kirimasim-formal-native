@@ -91,6 +91,17 @@ class Writer {
         }
     }
 
+    // The value without an X compares the same operands. $isunknown is a comparison with itself.
+    Text comparison(const Binary &b) const {
+        const bool other = b.op == Binary::NotEqual;
+        const auto left = write(b.left);
+        if (b.left == b.right) {
+            const auto text = "$isunknown(" + left + ")";
+            return other ? Text{text} : negation(text);
+        }
+        return {"(" + left + (other ? " !== " : " === ") + write(b.right) + ")"};
+    }
+
     Text select(const Select &s, unsigned width) const {
         const auto &from = model.expressions.at(s.operand);
         const auto text = write(s.operand);
@@ -119,6 +130,7 @@ class Writer {
         if (auto n = std::get_if<Literal>(&value))
             return {std::to_string(type.width) + "'d" + n->decimal};
         if (auto name = std::get_if<std::string>(&value)) {
+            if (model.flagsOfX.contains(*name)) return {model.bitName(*name, 0)};
             if (!name->contains('!')) return {*name, type.isSigned};
             const auto definition = model.definitions.at(*name);
             return {write(definition), model.expressions.at(definition).type.isSigned};
@@ -126,11 +138,15 @@ class Writer {
         if (auto u = std::get_if<Unary>(&value)) return unary(*u, type.width);
         if (auto b = std::get_if<Binary>(&value)) return binary(*b, type.width);
         if (auto s = std::get_if<Select>(&value)) return select(*s, type.width);
-        if (auto m = std::get_if<Mux>(&value))
+        if (auto m = std::get_if<Mux>(&value)) {
+            if (auto open = std::get_if<Unknown>(&model.expressions.at(m->yes).value);
+                open && !model.outsideReads.at(open->read).comparison.empty())
+                return comparison(std::get<Binary>(model.expressions.at(m->no).value));
             return sized(type.width,
                          write(m->condition) + " ? " + write(m->yes) + " : " + write(m->no),
                          model.expressions.at(m->yes).type.isSigned &&
                              model.expressions.at(m->no).type.isSigned);
+        }
         if (auto c = std::get_if<Concat>(&value)) {
             std::string parts;
             for (auto part : c->parts)

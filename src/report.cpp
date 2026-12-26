@@ -70,7 +70,8 @@ void writeTrace(std::ostream &out, const Model &model, const Trace &trace, bool 
         bool first = true;
         for (const auto &[name, digits] : joined(model, frame)) {
             if (!helpers && model.isHidden(name)) continue;
-            out << (first ? "" : ",") << '"' << name << "\":";
+            const bool flag = model.flagsOfX.contains(name);
+            out << (first ? "" : ",") << '"' << (flag ? model.bitName(name, 0) : name) << "\":";
             if (digits.size() == 1)
                 out << digits;
             else
@@ -104,7 +105,7 @@ void writeUnknownReads(std::ostream &out, const Model &model,
     if (unknown.empty()) return;
     // One literal can stand for several values, as in a loop or a function.
     std::set<std::tuple<int, std::string_view, std::string>> reads;
-    for (const auto &[read, sample, digits] : unknown) {
+    for (const auto &[read, sample, digits, moment] : unknown) {
         const auto &one = model.outsideReads.at(read);
         if (!one.processes.empty())
             reads.emplace(sample, "last_writer", one.processes.at(digits == "1"));

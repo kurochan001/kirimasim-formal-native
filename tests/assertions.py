@@ -441,8 +441,8 @@ def origins(exe, rng, sim, counts):
             text, more = f"  g: assert property (@(posedge clk) !$isunknown({left}));", []
         given = design.source([text.replace("OP", operator)])
         if design.unsure & set(used + more):
-            # A proof has no way to follow the X.
-            test(exe, given.replace("cover property", "assert property"), REJECTED, prove="g",
+            # The check of a candidate does not follow the X.
+            test(exe, given.replace("cover property", "assert property"), REJECTED, candidate="g",
                  message=f"the result of {'$isunknown' if test_it else operator} depends on an X: ")
             counts["with an X"] += 1
             continue
@@ -560,7 +560,7 @@ def directed(exe, sim):
              "$past(w) |-> q); endmodule")
     check(test(exe, pulse, 1)["properties"][0]["sample"] == 1, "pulse")
     test(exe, body("logic [1:0] t [3] = '{default: 0}; always_ff @(posedge clk) if (d < 3) t[d] <= d; "
-                   "p: assert property (@(posedge clk) t[d] === t[d]);"), REJECTED, prove="p",
+                   "p: assert property (@(posedge clk) t[d] === t[d]);"), REJECTED, candidate="p",
          message="the result of === depends on an X: an index can lie outside t")
     # Procedures and the design cannot use the value before the first edge.
     test(exe, body("always_ff @(posedge clk) p: assert ($rose(a) == a);"), REJECTED,
@@ -627,7 +627,7 @@ def directed(exe, sim):
     test(exe, body('always @(posedge clk) if (q) $error("x");' + GOAL), REJECTED,
          message="unsupported call of $error")
     # The value of $past can be an X itself.
-    test(exe, body("p: assert property (@(posedge clk) $past(a) !== 1'b1);"), REJECTED, prove="p",
+    test(exe, body("p: assert property (@(posedge clk) $past(a) !== 1'b1);"), REJECTED, candidate="p",
          message="the result of !== depends on an X: there is an X at ")
     check(statuses(exe, "p: assert property (@(posedge clk) $past(q) === 1'b0 || q == q);")
           == [("BOUNDED_SAFE", None)], "past")

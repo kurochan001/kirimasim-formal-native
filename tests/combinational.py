@@ -12,12 +12,13 @@ from pathlib import Path
 from random_diff import check
 
 
-def test(exe, source, code=0, options=(), message="", depth=3, prove=None):
-    """Check the design, or prove one assertion of it."""
+def test(exe, source, code=0, options=(), message="", depth=3, prove=None, candidate=None):
+    """Check the design, or prove one assertion of it, in one step for a candidate."""
     with tempfile.TemporaryDirectory() as tmp:
         sv, out = Path(tmp) / "design.sv", Path(tmp) / "out"
         sv.write_text(source)
-        mode = ["--k-induct", prove, "m", "2"] if prove else ["m", str(depth)]
+        mode = ["--k-induct", prove, "m", "2"] if prove else \
+            ["--induct", candidate, "m"] if candidate else ["m", str(depth)]
         p = subprocess.run([exe, *mode, sv, out, *options], capture_output=True, text=True,
                            timeout=60)
         check(p.returncode in ((0, 1, 4) if code is None else (code,)), (source, p))

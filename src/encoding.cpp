@@ -114,6 +114,8 @@ Encoder::Encoder(const Model &model, z3::context &ctx, const Cone *cone, bool fo
         std::erase_if(registers, outside);
     }
     findLargeMemories();
+    for (std::size_t i = 0; i < model.outsideReads.size(); ++i)
+        if (!model.outsideReads[i].comparison.empty()) comparisons.push_back(i);
     for (const auto &name : model.pulsingInputs())
         if (inputs.contains(name)) pulsing.insert(name);
     if (follow) findMemories();
@@ -238,8 +240,9 @@ z3::expr Encoder::value(const std::string &name, int t) const {
     return width == 1 ? ctx.bool_const(symbol.c_str()) : ctx.bv_const(symbol.c_str(), width);
 }
 
-z3::expr Encoder::unknown(std::size_t read, int t) const {
-    const auto symbol = "unknown!" + std::to_string(read) + "@" + std::to_string(t);
+z3::expr Encoder::unknown(std::size_t read, int t, const std::string &moment) const {
+    const auto symbol = "unknown!" + std::to_string(read) + (moment.empty() ? "" : "!") + moment +
+                        "@" + std::to_string(t);
     auto width = model.expressions.at(model.outsideReads.at(read).value).type.width;
     return width == 1 ? ctx.bool_const(symbol.c_str()) : ctx.bv_const(symbol.c_str(), width);
 }
@@ -620,12 +623,37 @@ Encoder::Edge Encoder::edge(int t, bool helpers) const {
     return result;
 }
 
-z3::expr Encoder::with(const States &states, const z3::expr &term, int t) const {
+std::vector<std::string> Encoder::otherMoments(int t) const {
+    std::vector<std::string> result{"settled"};
+    if (edgeAt(t).assigned) result.push_back("assigned");
+    if (hasFunctions) {
+        for (int moment = 0; moment < moments; ++moment)
+            result.push_back("moment" + std::to_string(moment));
+    } else {
+        for (const auto &name : resetInputs()) {
+            result.push_back("before!" + name);
+            result.push_back("after!" + name);
+        }
+    }
+    return result;
+}
+
+void Encoder::atMoment(const std::string &moment, int t, z3::expr_vector &from,
+                       z3::expr_vector &to) const {
+    for (auto read : comparisons) {
+        from.push_back(unknown(read, t));
+        to.push_back(unknown(read, t, moment));
+    }
+}
+
+z3::expr Encoder::with(const States &states, const z3::expr &term, int t,
+                       const std::string &moment) const {
     z3::expr_vector from(ctx), to(ctx);
     for (const auto &[name, state] : states) {
         from.push_back(value(name, t));
         to.push_back(state);
     }
+    atMoment(moment, t, from, to);
     auto result = term;
     return result.substitute(from, to);
 }
@@ -698,13 +726,38 @@ const Encoder::Edge &Encoder::edgeAt(int t) const {
     return known->second;
 }
 
+z3::expr Encoder::throughout(const Calm &calm, int t, const z3::expr &term) const {
+    auto result = term;
+    if (calm.readsState) {
+        const auto &[assigned, settled] = edgeAt(t);
+        result = result && with(settled, term, t, "settled");
+        if (assigned) result = result && with(*assigned, term, t, "assigned");
+    }
+    // With several changing inputs this rules out every pulse, which is more than necessary.
+    const bool alone = !hasFunctions && mixedTerms(calm.condition).empty();
+    for (const auto &name : resetInputs()) {
+        z3::expr_vector from(ctx), to(ctx);
+        from.push_back(value(name, t));
+        to.push_back(!value(name, t));
+        auto during = term;
+        during = during.substitute(from, to);
+        if (z3::eq(during, term)) continue;
+        atMoment("after!" + name, t, from, to);
+        during = term;
+        during = during.substitute(from, to);
+        result = result && (alone ? !pulse(name, t) || during : !pulse(name, t));
+    }
+    return result;
+}
+
 void Encoder::addCalm(z3::expr &result, const Calm &calm, int t) const {
     auto condition = truth(eval(calm.condition, t));
     if (!calm.start || !calm.readsState) result = result && !condition;
     if (calm.readsState) {
         const auto &[assigned, settled] = edgeAt(t);
-        result = result && !with(settled, condition, t);
-        if (!calm.start && assigned) result = result && !with(*assigned, condition, t);
+        result = result && !with(settled, condition, t, "settled");
+        if (!calm.start && assigned)
+            result = result && !with(*assigned, condition, t, "assigned");
     }
     if (calm.start) return;
     if (!mixedTerms(calm.condition).empty()) {
@@ -718,7 +771,11 @@ void Encoder::addCalm(z3::expr &result, const Calm &calm, int t) const {
         to.push_back(!value(name, t));
         auto during = condition;
         during = during.substitute(from, to);
-        if (!z3::eq(during, condition)) result = result && !(pulse(name, t) && during);
+        if (z3::eq(during, condition)) continue;
+        atMoment("after!" + name, t, from, to);
+        during = condition;
+        during = during.substitute(from, to);
+        result = result && !(pulse(name, t) && during);
     }
 }
 
@@ -958,20 +1015,31 @@ std::vector<Pulse> Encoder::pulses(const z3::model &solution, int end) const {
 
 std::vector<UnknownRead> Encoder::unknownReads(const z3::model &solution, int end) const {
     std::vector<UnknownRead> result;
+    if (model.outsideReads.empty()) return result;
+    std::vector<ExprId> conditions;
+    for (const auto &p : model.properties)
+        for (auto attempt : p.attempts())
+            if (attempt->disable) conditions.push_back(*attempt->disable);
+    const auto inDisable = model.readBy(std::move(conditions));
     for (int t = 0; t <= end; ++t)
         for (std::size_t i = 0; i < model.outsideReads.size(); ++i) {
             const auto &read = model.outsideReads[i];
-            if (t < read.firstSample ||
-                !solution.eval(truth(eval(read.condition, t)), true).is_true())
-                continue;
+            if (t < read.firstSample) continue;
             auto width = model.expressions.at(read.value).type.width;
-            result.push_back({i, t, digits(solution.eval(unknown(i, t), true), width)});
+            auto add = [&](const std::string &moment) {
+                const auto chosen = solution.eval(unknown(i, t, moment), true);
+                result.push_back({i, t, digits(chosen, width), moment});
+            };
+            if (solution.eval(truth(eval(read.condition, t)), true).is_true()) add({});
+            // Whether an X can reach these is not worth a question.
+            if (!read.comparison.empty() && inDisable[read.value])
+                std::ranges::for_each(otherMoments(t), add);
         }
     return result;
 }
 
 z3::expr Encoder::matches(const UnknownRead &read) const {
-    return equals(unknown(read.read, read.sample), read.digits);
+    return equals(unknown(read.read, read.sample, read.moment), read.digits);
 }
 
 z3::expr Encoder::matches(const Frame &frame, int t, bool inputs, bool states) const {
