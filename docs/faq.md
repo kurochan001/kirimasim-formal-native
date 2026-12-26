@@ -540,7 +540,7 @@ The assertion fails at sample 2, and `slow` is 0 in the whole trace:
          {"fast":1,"go":0,"slow":0,"got":0,"p":0}]
 ```
 
-If the clocks have a known ratio, state it as an assumption. A counter for each clock is enough. Here `slow` has an edge at least once in four edges of `fast`:
+If the periods of the clocks are known, [give them with `--period`](#q44-how-do-i-give-the-checker-the-periods-of-the-clocks). Any other relation can be an assumption. A counter for each clock is enough. Here `slow` has an edge at least once in four edges of `fast`:
 
 ```systemverilog
 logic [2:0] now = 0, last = 0;
@@ -824,3 +824,38 @@ The option does not choose the value. The checker follows both runs, so `ap_test
 - The option also helps without such a clock, for example for a configuration input. All checks can use it. The input then belongs to the state, so an invariant can read it, and a reset that never changes has no pulses.
 - Up to 8 bits of the inputs may select clocks, and they may lead to up to 16 different sets of clocks.
 - A circuit that switches between two clocks while it runs selects them with registers. For the check, make the clock behind it an input. See [Q36](#q36-how-does-the-checker-treat-several-clocks).
+
+### Q44. How do I give the checker the periods of the clocks?
+
+With the option `--period`. Without it [every order of the edges is possible](#q36-how-does-the-checker-treat-several-clocks), so a counterexample can have an order that never happens in the real design. With it the checker leaves out these orders.
+
+![Waveforms on a time axis for --period fast=10 --period slow=7 with always_ff @(posedge fast) p <= go; and always_ff @(posedge slow) if (p) got <= 1;. fast rises at the times 0, 10, 20 and 30, and slow at 4, 11, 18, 25 and 32. These nine times are samples 0 to 8. p is 1 from just after 10 to just after 20. slow rises at 11 while p is 1, so got is 1 from then on. slow could also start at any other time, but it rises at least once in each cycle of fast.](diagrams/clock-periods.svg)
+
+```systemverilog
+module pulse(input logic fast, slow, go);
+  logic p = 0, got = 0;
+  always_ff @(posedge fast) p <= go;
+  always_ff @(posedge slow) if (p) got <= 1;
+  ap_got: assert property (@(posedge fast) p |=> got);
+endmodule
+```
+
+```bash
+build/kirimasim-formal-native --period fast=10 --period slow=7 pulse 20 pulse.sv out
+```
+
+Without the option `ap_got` fails at sample 2, because `slow` may have no edge at all. With these periods the result is `BOUNDED_SAFE`, and `--find-invariant ap_got` proves the assertion for runs of any length. With `slow=12` it fails at sample 3, where a pulse of `p` lies between two edges of `slow`.
+
+| Option | Meaning |
+|---|---|
+| `--period fast=10 --period slow=7` | The rising edges of `fast` are 10 apart and those of `slow` 7. The distance between the two clocks is open |
+| `--period fast=10@0 --period slow=5@2` | The distance is known as well. `fast` rises at the time 0 and `slow` at 2, so `slow` also rises at 7, 12 and so on |
+| No period for a clock | It can have an edge at any time, as without the option |
+
+- **The ratio is exact.** Clocks from one source have such a ratio. Two oscillators do not, even if both should have the same frequency. Leave out the period of such a clock, because the verdict says nothing about a design with another ratio. The report lists the periods in `periods`.
+- Only the ratio counts, so take any unit in which all periods are whole numbers up to 1,000,000. For 6.4 ns and 8 ns write 64 and 80.
+- Without a phase the checker tries every distance between two clocks, also edges at the same time and distances that are no whole numbers.
+- The run can start at any place in the order of the edges. A phase only tells how the clocks lie to each other, not which edge comes first in the run.
+- A phase is the time of a rising edge. A falling edge is in the middle between two rising ones. This matters only if the design uses falling edges.
+- At least two clocks need a period, and they must be inputs of the top. Write their names as in `clocks` of the report, such as `ck[1]` or `bus.clk`. Gated clocks and clocks from registers follow from them.
+- The depth still counts samples. With the periods 100 and 1, one cycle of the slow clock takes at least 100 of them.

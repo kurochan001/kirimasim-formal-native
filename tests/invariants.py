@@ -26,6 +26,12 @@ CODES = {"INVARIANT_FOUND": 0, "FAILED": 1, "INCONSISTENT": 2, "INCONCLUSIVE": 4
 LITERAL = re.compile(r"(!?)([A-Za-z_][\w.]*(?:\[-?\d+\])*)")
 
 
+# The operators on vectors of SMT-LIB 2.
+OPERATORS = {f"bv{name}" for name in (
+    "not and or neg add mul udiv urem shl lshr ult nand nor xor xnor comp sub sdiv srem smod ashr "
+    "ule ugt uge slt sle sgt sge").split()}
+
+
 def run(args, text, labels, *extra, replay=True):
     """Return the report. Repeat its queries and replay its failures if asked."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -51,6 +57,10 @@ def run(args, text, labels, *extra, replay=True):
               r["search"]["status"] == "INVARIANT" and
               len(checks) == 2 + len(labels) + ("formula" in paths) and
               all(c["status"] == "UNSAT" for c in checks if c is not paths), r)
+        for name in files:
+            # Any solver has to know the operators.
+            used = {*re.findall(r"\((bv\w+)", (out / name).read_text())}
+            check(used <= OPERATORS, (name, used - OPERATORS, text))
         for name in files if args.smt else ():
             answer = subprocess.run([args.smt, out / name], capture_output=True, text=True,
                                     timeout=60)
@@ -387,6 +397,16 @@ def directed(args):
                 values = [int(f["n"], 2) for f in frames]
                 check(all(b == (a + f["en"]) % 64 for a, b, f in zip(values, values[1:], frames))
                       and values[0] == 0, r)
+
+    # Z3 writes a division by a constant with a name of its own.
+    divided = """module m(input logic clk, input logic [3:0] x, input logic signed [3:0] s);
+      logic [3:0] q = 0, r = 0; logic signed [3:0] t = 0, u = 0;
+      always_ff @(posedge clk) begin q <= x / 3; r <= x % 3; t <= s / 3; u <= s % 3; end
+      p: assert property (@(posedge clk) q <= 5 && r < 3 && t <= 2 && t >= -2 && u < 3 && u > -3);
+      e: assume property (@(posedge clk) x % 5 != 4 || q / 3 == 1);
+    endmodule"""
+    r = run(args, divided, ["p"])
+    check(r["status"] == "INVARIANT_FOUND", r)
 
     # No path is longer than three samples, so a proof would say nothing.
     dead = """module m(input logic clk, x);

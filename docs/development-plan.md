@@ -660,6 +660,22 @@ The [test](../tests/both_edges.py) uses the event simulator of several clocks, i
 
 No module in the survey of public designs has both edges in one event, so none is gained. All 2,218 modules gave the same result as before, and 1,025 of them are accepted.
 
+**Periods of clocks, 2026-12-26.** Without further information the checker tries every order of the edges of several clocks. If their frequencies are known, many counterexamples cannot happen in the real design. The new option `--period` gives the period of a clock and, if it is known, its phase. This is the option that D10 asks for. [FAQ Q44](faq.md#q44-how-do-i-give-the-checker-the-periods-of-the-clocks) shows an example.
+
+- For each clock a register that the report hides has the time to its next edge. The clocks with the shortest time have the edge at a sample, and the others then wait for the rest of theirs. There is no table of the whole common cycle, so periods such as 1000 and 999 are no problem.
+- Without a phase every distance between two clocks counts. Only the order of the edges matters, so it is enough to divide a unit into as many parts as there are clocks whose distance is open. Distances that are no whole numbers are then covered as well.
+- The first values of these registers are open. All values that belong to some run are possible at the start, and no others are possible in a step of a proof. With phases these are the ones for which each pair of clocks has a common moment.
+- A clock without a period can have its edges at any time between the others.
+- At least two clocks need a period, because the period of a single one changes nothing.
+
+The ratio is exact. Clocks with jitter or from different oscillators need another model, for example a least and a greatest distance between two edges. Until then such a clock stays without a period.
+
+The [new test](../tests/clock_periods.py) follows two or three clocks along a time axis and tries every distance between them in small steps. It asks the checker for every short sequence of edges, one cover for each. For 244 combinations of periods and phases the checker reached exactly the 2,694 possible ones of 27,251 sequences, each at its first sample. The event simulator of several clocks then runs random designs with periods, also with gates and with both edges. All verdicts and samples agreed on 244 designs in bounded checks and on 244 in proofs (seeds 9100 to 9106 and 9123 to 9125), and the simulator confirmed all 52 witnesses that it was given. Designs of other tests got a second clock with the same period and phase, which may not change anything, and 1,353 such runs gave the same results. 21 of 23 deliberate errors were detected. The other two change no result, because the remaining assumptions are enough.
+
+All 2,218 modules in the survey of public designs gave the same result as before, and 1,026 of them are accepted.
+
+**This change also corrects the formula files of proofs in every version since [#28](https://github.com/kurochan001/kirimasim-formal-native/pull/28).** `--find-invariant` writes its queries as `.smt2` files, so that another solver can repeat them. If the design divides by a constant, Z3 wrote names of its own there, such as `bvudiv_i`, and other solvers stopped with an error. The files now have the names of the standard. The verdicts were right. The test of invariants now checks every operator in these files.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -899,7 +915,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
-| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks, clocks from registers and clocks that an input selects are implemented, also as bits of a vector and with both edges, even in one event |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks, clocks from registers and clocks that an input selects are implemented, also as bits of a vector and with both edges, even in one event. So is the option for the periods, with exact ratios |
 
 ## 8. Risks and mitigations
 

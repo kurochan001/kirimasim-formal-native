@@ -35,6 +35,7 @@ Put these arguments after `kirimasim-formal-native`.
 | `--skip` | Label | None | All | Leaves out the `assert` or `cover` with this label, for example one that the checker does not support. Repeat the option for several of them. The report lists them in `skipped`, and the verdict does not cover them. Assumptions, checks in `initial` blocks and assertions that can change the design, such as `assert (a) else q <= 0;`, cannot be left out. The source stays as it is, so a replay still runs them |
 | `--free` | Signal | None | All | Gives this signal any value at every sample, like an input. For signals that have no driver on purpose. Without the option such a signal is an error. Give the name as the message `undriven signal: u.pick` does, and an array as a whole. Repeat the option for several signals. The report lists them in `free`. See [FAQ Q41](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value) |
 | `--stable` | Input of the top | None | All | Lets this input keep one value for the whole run. The check covers all of its values. Such an input can select a clock. Give a port of an interface as `bus.sel`. An unpacked array or a clock cannot be named. Repeat the option for several inputs. The report lists them in `stable`. See [FAQ Q43](faq.md#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) |
+| `--period` | `CLOCK=N` or `CLOCK=N@M` | None | All except Candidate | Gives the period N of a clock, from 1 to 1000000 in any unit, and with M the time of a rising edge, below N. Repeat the option for at least two clocks. Without M every distance between the clocks is checked. The report lists the periods in `periods`. See [FAQ Q44](faq.md#q44-how-do-i-give-the-checker-the-periods-of-the-clocks) |
 | `--antecedents` | None | Off | Bounded | Also checks whether the antecedent of each assertion can hold. Turns on `--details`. One clock only, and no property at a gated one |
 | `--query-timeout-ms` | 1 to 2147483647 | 3000 | All | Limit for one solver query in milliseconds |
 | `--total-timeout-s` | 1 to 2147483647 | None | All | Limit from startup in seconds |
@@ -47,7 +48,7 @@ Put these arguments after `kirimasim-formal-native`.
 - Options can stand anywhere. Both `--total-timeout-s 60` and `--total-timeout-s=60` work.
 - After `--`, words that start with `-` are positional arguments too.
 - In a bounded check each limit also turns on `--details`. The JSON files of the other checks always hold the details.
-- An option can be repeated only to give another label to `--k-induct`, `--find-invariant` or `--skip`, or another signal to `--free` or `--stable`.
+- An option can be repeated only to give another label to `--k-induct`, `--find-invariant` or `--skip`, another signal to `--free` or `--stable`, or the period of another clock to `--period`.
 
 ## Exit codes
 
@@ -91,6 +92,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `skipped` | With `--skip` | Labels of the assertions and covers that were left out. No verdict in the file covers them |
 | `free` | With `--free` | Signals without a driver that can have any value. If one of them only lacks its driver by mistake, the verdict is about another design |
 | `stable` | With `--stable` | Inputs that keep one value for the whole run. The verdict covers each value, but no run in which one of them changes |
+| `periods` | With `--period` | Objects with `clock`, `period` and, if it was given, `phase`. The verdict covers only runs in which the clocks keep exactly this ratio |
 | `properties` | Always | One result per goal, see the next table |
 | `status` | Always | Overall verdict |
 | `first_illegal` | With `INCONSISTENT` | First sample without a legal path |
@@ -123,7 +125,7 @@ The overall `status` is the first row that applies.
 
 ## induction.json
 
-The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `skipped`, `free`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
+The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `skipped`, `free`, `stable`, `periods`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
 
 | Entry | Meaning |
 |---|---|
@@ -183,6 +185,14 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | `clock` | With several clocks or a gated one, the clock at whose edges the register changes. If both edges of `clk` are in use, it is `posedge clk` or `negedge clk`, and `clk` for a register that changes at both |
 | `next` | The value after each edge of this clock as a SystemVerilog expression. It is missing if the expression would be very long, reads an X literal or outside a declared range, depends on the order of two processes, or needs the new value of a register |
 | `reset` | A condition that clears the register at once, also between two edges |
+
+With `--period` the same files have `waits`. It lists registers with the time to the next edge of a clock. They start with any value that the periods allow. `invariant` and the `frames` of a step can contain them.
+
+| Entry | Meaning |
+|---|---|
+| `name`, `width` | A name that the design does not use, made from the name of the clock, and the number of bits |
+| `clock` | The clock, as in `trace`. If both edges of `clk` are in use, each of them has a register |
+| `period` | The period of the clock in the unit of these registers. It can be a multiple or a fraction of the one that was given |
 
 ## Shared entries
 

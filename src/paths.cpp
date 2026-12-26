@@ -59,7 +59,7 @@ std::string continuation(const Model &model, const std::vector<const Property *>
     for (int i = 0; i <= maxChoices; ++i) {
         auto answer = stuck.check();
         if (!answer) return {};
-        if (*answer == z3::unsat) return "(set-logic QF_BV)\n" + stuck.solver.to_smt2();
+        if (*answer == z3::unsat) return stuck.text();
         auto sample = stuck.solver.get_model();
         successor.solver.push();
         for (const auto &term : before)

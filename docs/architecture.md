@@ -87,7 +87,7 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 | [search.cpp](../src/search.cpp) | The bounded check with a solver for each group, and its shortcut for depths of 32 or more |
 | [induction.cpp](../src/induction.cpp) | The three checks of an invariant, and the parser for `--invariant` |
 | [k_induction.cpp](../src/k_induction.cpp) | The step of k-induction. The base uses `search` |
-| [helper.cpp](../src/helper.cpp), [text.cpp](../src/text.cpp) | Add registers for what an attempt has to remember in a proof, and write their next values as SystemVerilog. With several clocks, both edges of one or properties at gated clocks or at clocks from registers, turn the design into one in which every register and property follows the samples |
+| [helper.cpp](../src/helper.cpp), [text.cpp](../src/text.cpp) | Add registers for what an attempt has to remember in a proof, and write their next values as SystemVerilog. With several clocks, both edges of one or properties at gated clocks or at clocks from registers, turn the design into one in which every register and property follows the samples. Add the time to the next edge for clocks with a period |
 | [invariant.cpp](../src/invariant.cpp) | The overall flow of the search for an invariant |
 | [relations.cpp](../src/relations.cpp) | Guesses relations between registers from random paths |
 | [pdr.cpp](../src/pdr.cpp) | Searches for clauses over single bits (PDR) |

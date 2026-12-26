@@ -1,12 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "helper.hpp"
 #include <algorithm>
+#include <bit>
 #include <cctype>
+#include <cstdint>
+#include <numeric>
 #include <ranges>
 
 namespace native {
 namespace {
 constexpr BitType bit{1, false};
+
+// An identifier that starts like the text and is no signal of the model.
+std::string newName(const Model &model, std::string_view text, std::string_view ending) {
+    std::string base;
+    for (unsigned char c : text)
+        base += std::isalnum(c) || c == '_' ? static_cast<char>(c) : '_';
+    for (int i = 1;; ++i) {
+        auto name = base + std::string(ending) + std::to_string(i);
+        if (!model.inputs.contains(name) && !model.states.contains(name) &&
+            !model.definitions.contains(name) && !model.storage.contains(name))
+            return name;
+    }
+}
 
 class Builder {
     Model &model;
@@ -57,18 +73,6 @@ class Builder {
     }
     ExprId negated(ExprId id) { return add(Unary{Unary::Not, id}); }
 
-    std::string newName() const {
-        std::string base;
-        for (unsigned char c : owner->id)
-            base += std::isalnum(c) || c == '_' ? static_cast<char>(c) : '_';
-        for (int i = 1;; ++i) {
-            auto name = base + "_past" + std::to_string(i);
-            if (!model.inputs.contains(name) && !model.states.contains(name) &&
-                !model.definitions.contains(name) && !model.storage.contains(name))
-                return name;
-        }
-    }
-
     Shared &shared() { return clocks.at(clock); }
 
     // True if the disable condition has not become true since the sample before. At the first
@@ -86,7 +90,7 @@ class Builder {
     ExprId remember(ExprId value, bool attempt) {
         auto type = model.expressions.at(value).type;
         type = {type.width, type.isSigned, static_cast<int>(type.width) - 1, 0};
-        const auto name = newName();
+        const auto name = newName(model, owner->id, "_past");
         const auto zero = type.width == 1 ? add(false) : model.add(type, Literal{"0"});
         const auto self = model.add(type, name);
         model.states.emplace(name, type);
@@ -307,6 +311,103 @@ class Builder {
         if (!model.helpers.empty()) model.sharesTerms = true;
     }
 };
+
+// The clocks with a period run by themselves. For each of their edges a register has the time to
+// the next one. The run can start at any moment, and all values that a register can have are
+// possible at the start. So a proof can begin at any sample as well. Returns the registers by the
+// position of the clock.
+std::map<std::size_t, ExprId> addWaits(Model &model, const std::vector<ExprId> &ticks) {
+    struct Edge {
+        std::size_t clock;
+        std::int64_t period, place;
+        std::size_t group;
+    };
+    std::vector<Edge> edges;
+    // Nobody knows the distance between two groups. Clocks with a phase are in the same one.
+    std::map<std::string, std::size_t> groups;
+    std::map<std::size_t, std::int64_t> origins;
+    std::int64_t unit = 0;
+    for (std::size_t i = 0; i < ticks.size() && model.clocks[i].isInput(); ++i) {
+        const auto &clock = model.clocks[i];
+        const auto given = model.periods.find(clock.name);
+        if (given == model.periods.end()) continue;
+        // In halves, because a falling edge can be between two units.
+        const auto [length, phase] = given->second;
+        const auto group =
+            groups.try_emplace(phase ? std::string() : clock.name, groups.size()).first->second;
+        const auto place = 2 * std::int64_t{phase.value_or(0)} + (clock.rising ? 0 : length);
+        const auto distance = place - origins.try_emplace(group, place).first->second;
+        edges.push_back({i, 2 * std::int64_t{length}, distance, group});
+        unit = std::gcd(unit, std::gcd(edges.back().period, distance));
+    }
+    if (edges.empty()) return {};
+    // Only the order of the edges matters. It depends on the whole units between two groups and
+    // on the order of their fractions, for which as many fractions as groups are enough.
+    const auto fractions = std::ssize(groups);
+    std::int64_t longest = 0;
+    for (auto &edge : edges) {
+        edge.period = edge.period / unit * fractions;
+        edge.place = edge.place / unit * fractions;
+        longest = std::max(longest, edge.period);
+    }
+    auto bitsOf = [](std::int64_t value) {
+        return static_cast<unsigned>(std::bit_width(static_cast<std::uint64_t>(value)));
+    };
+    const BitType time{bitsOf(longest) + 1, false};
+    auto number = [&](std::int64_t value) {
+        return model.add(time, Literal{std::to_string(value)});
+    };
+    auto pair = [&](Binary::Op op, ExprId a, ExprId b) { return model.add(bit, Binary{op, a, b}); };
+    auto assume = [&](ExprId test) {
+        model.properties.push_back({Property::Assume, "", {}, {{0, test}}});
+    };
+    std::map<std::size_t, ExprId> waits;
+    std::vector<std::string> names;
+    std::vector<ExprId> now, after;
+    std::optional<ExprId> starts, runs, shortest;
+    for (const auto &edge : edges) {
+        const auto &name = names.emplace_back(
+            newName(model, model.clocks[edge.clock].name, "_wait"));
+        const auto width = std::max(bitsOf(edge.period - 1), 1u);
+        const BitType type{width, false, static_cast<int>(width) - 1, 0};
+        model.states.emplace(name, type);
+        model.waits.emplace(name, Wait{edge.clock, static_cast<std::uint64_t>(edge.period)});
+        const auto wait = model.add(time, Unary{Unary::Convert, model.add(type, name)});
+        waits.emplace(edge.clock, wait);
+        now.push_back(pair(Binary::Equal, wait, number(0)));
+        after.push_back(model.add(time, Mux{now.back(), number(edge.period), wait}));
+        const auto tick = ticks[edge.clock];
+        starts = starts ? pair(Binary::Or, *starts, now.back()) : now.back();
+        runs = runs ? pair(Binary::Or, *runs, tick) : tick;
+        shortest = !shortest ? after.back()
+                             : model.add(time, Mux{pair(Binary::Less, *shortest, after.back()),
+                                                   *shortest, after.back()});
+        assume(pair(Binary::Less, wait, number(edge.period)));
+    }
+    assume(*starts);
+    // Clocks without a period can have edges in between.
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        const auto [clock, period, place, group] = edges[i];
+        assume(pair(Binary::Equal, ticks[clock], pair(Binary::And, *runs, now[i])));
+        const auto type = model.states.at(names[i]);
+        const auto left = model.add(time, Binary{Binary::Subtract, after[i], *shortest});
+        model.updates.push_back({names[i], *runs, model.add(type, Unary{Unary::Convert, left}), 0});
+        for (std::size_t j = 0; j < i; ++j) {
+            // The moments that both edges allow. If each pair of a group has one, all have.
+            const auto common = std::gcd(period, edges[j].period);
+            if (group != edges[j].group || common == 1) continue;
+            const auto ahead = ((edges[j].place - place) % common + common) % common;
+            auto rest = [&](ExprId value) {
+                return model.add(time, Binary{Binary::Remainder, value, number(common)});
+            };
+            const auto moved =
+                model.add(time, Binary{Binary::Add, waits.at(clock), number(ahead)});
+            assume(pair(Binary::Equal, rest(moved), rest(waits.at(edges[j].clock))));
+        }
+    }
+    model.sharesTerms = true;
+    return waits;
+}
 } // namespace
 
 void addHelpers(Model &model) { Builder(model, {}).build(); }
@@ -350,9 +451,11 @@ void separateClocks(Model &model) {
     for (std::size_t i = 1; i < ticks.size(); ++i)
         if (model.clocks[i].isInput()) some = model.add(bit, Binary{Binary::Or, some, ticks[i]});
     model.properties.push_back({Property::Assume, "", {}, {{0, some}}});
+    const auto waits = addWaits(model, ticks);
     // The two edges of a clock follow each other in turn. Its level at the start is open.
     for (std::size_t i = 0; i + 1 < ticks.size() && model.clocks[i + 1].isInput(); ++i) {
-        if (model.clocks[i].other != i + 1) continue;
+        // With periods the times already tell which edge is next.
+        if (model.clocks[i].other != i + 1 || waits.contains(i)) continue;
         const auto &name = model.clocks[i].name;
         const auto rises = ticks[i], falls = ticks[i + 1];
         model.states.emplace(name, bit);

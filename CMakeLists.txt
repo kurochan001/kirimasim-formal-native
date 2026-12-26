@@ -173,6 +173,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/clock_muxes.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-both-edges COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/both_edges.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-clock-periods COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/clock_periods.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-interfaces COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/interfaces.py"
     "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-top-interfaces COMMAND "${Python3_EXECUTABLE}" -B
