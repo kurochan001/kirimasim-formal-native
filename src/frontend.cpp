@@ -5376,7 +5376,7 @@ struct Reader {
             for (const auto &[process, edges] : clocked) {
                 std::vector<std::size_t> all;
                 for (auto edge : edges.clocks)
-                    all.append_range(hierarchy.variantsOf(edge));
+                    std::ranges::copy(hierarchy.variantsOf(edge), std::back_inserter(all));
                 for (auto clock : all) {
                     if (hierarchy.stepsOf(clock) != step || hierarchy.isNever(clock)) continue;
                     const auto modes = hierarchy.modesOf(clock);
