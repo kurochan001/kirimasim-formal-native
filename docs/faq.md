@@ -730,7 +730,8 @@ This prints `BOUNDED_SAFE`. The report has `"free":["checks.pick"]`, so a reader
 
 - Without `same` the signal can have another value at every sample, like an input. `read` then fails, because `last` would belong to another entry.
 - Name each signal, exactly as the message does. An option for all of them at once would also hide the ones that you forgot to connect.
-- A signal with a driver, an input or a register is rejected with `--free expects a signal without a driver, not q`. This includes a signal with an initial value, such as `logic f = 0;`. An array can have up to 256 words and is named as a whole. A clock has to be an input of the top.
+- If only some bits of a signal have no driver, the message names these, for example `w[7:5]`, the member `s.a` or the element `t[1]`. Give the same name to `--free`, in quotes because of the shell: `--free 'w[7:5]'`. The other bits keep their driver.
+- A signal with a driver, an input or a register is rejected with `--free expects a signal without a driver, not q`. This includes a signal with an initial value, such as `logic f = 0;`. An array without any driver is named as a whole and can have up to 256 words. A clock has to be an input of the top.
 - The option works in all checks. Here `--find-invariant checks.read` proves the assertion for any number of samples.
 - The [replay tool](../tools/replay.py) drives these signals from the testbench. In a plain simulation they are X or Z.
 

@@ -302,6 +302,17 @@ endmodule
                     "c": ("COVERED", 2)}, found)
     replay(sim, reset, report, "c")
 
+    # A register without a first value can be a reset that is on from the start.
+    start = """module m(input logic clk, x); logic a, d = 0, e = 0;
+  always_ff @(posedge clk) a <= x; always_ff @(negedge clk) e <= 1;
+  always_ff @(posedge clk or posedge a) if (a) d <= 1; else d <= 0;
+  c: cover property (@(posedge clk) a && d && !e ##1 !a && d ##1 !a && !d);
+endmodule
+"""
+    found, report = results(exe, start, 7, 0)
+    check(found == {"c": ("COVERED", 4)}, found)
+    replay(sim, start, report, "c", ["a"])
+
 
 def rejected(exe):
     head = "module m(input logic a, b, rst, x, output logic q, p);\n"

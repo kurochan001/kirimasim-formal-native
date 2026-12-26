@@ -632,7 +632,7 @@ def rejected(exe):
     fails("logic [3:0] a; always @* if (en) y = a; always @* if (!en) a = y;\n" + safe,
           "combinational cycle")
     fails("always @* if (en) y[1:0] = d[1:0];\np: assert property (@(posedge clk) y[2]);",
-          "read of undriven bits of y")
+          "undriven signal: y[3:2], needed by property p")
     # These look at the design between two samples as well.
     fails(latch + "p: assert property (@(posedge clk) disable iff (y[0]) en |=> 1);",
           "disable iff cannot read with an index that may lie outside the declared range, or "

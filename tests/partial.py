@@ -520,13 +520,14 @@ def rejected(exe):
 
     vector = "logic [3:0] q; "
     every = "must drive every bit or none of q"
-    unread = "read of undriven bits of q"
+    open = "undriven signal: q[3"
+    seen = " c: cover property (@(posedge clk) r);"
     several = "multiple combinational drivers for q"
     early = "read before blocking assignment: q"
     incomplete = "incomplete combinational assignment to q"
-    fails(vector + "assign q[0] = a; wire r = q[1];", unread)
-    fails("wire [3:0] q; assign q[3:1] = 3'd0; wire r = ^q;", unread)
-    fails(vector + "always_comb q[2:0] = 3'd0; wire r = q[x];", unread)
+    fails(vector + "assign q[0] = a; wire r = q[1];" + seen, open + ":1], needed by property c")
+    fails("wire [3:0] q; assign q[3:1] = 3'd0; wire r = ^q;" + seen, "undriven signal: q[0]")
+    fails(vector + "always_comb q[2:0] = 3'd0; wire r = q[x];" + seen, open + "]")
     fails(vector + "assign q[2:0] = 3'd0; assign q[3] = q[3];", "combinational cycle")
     fails(vector + "assign q[0] = a; always_ff @(posedge clk) q[3:1] <= 3'd0;", every)
     fails("logic [3:0] q = 4'd0; assign q[3:1] = 3'd0; assign q[0] = a;", "uninitialized")
@@ -560,16 +561,17 @@ def rejected(exe):
           "a concatenation cannot assign what an index in it reads")
     fails(vector + "logic c; assign {c, q[x]} = 2'd0;",
           "slang rejected source")
-    fails(vector + "logic c; assign {c, q[2:0]} = 4'd0; wire r = q[3];", unread)
+    fails(vector + "logic c; assign {c, q[2:0]} = 4'd0; wire r = q[3];" + seen, open + "]")
     fails(vector + "logic c; assign {c, q} = 5'd0; assign q[1] = a;", several)
-    fails(vector + "logic c; always_comb {c, q[2:0]} = {q, a};",
+    fails(vector + "logic c; always_comb {c, q[2:0]} = {q, a};", early)
+    fails(vector + "logic c; assign q[3] = a; always_comb begin q[2:0] = x; c = ^q; end",
           "read of bits inside and outside this block: q")
     fails("logic q, c; always_comb {c, q} = {q, a};", early)
     fails("logic q; assign {a, q} = 2'd0;", "invalid combinational assignment target")
     fails("logic q; assign {clk, q} = 2'd0;", "expected one driver of the clock clk")
     fails("wire q, c; assign {c, q} = {q, c};", "combinational cycle")
-    fails("logic [1:0] w [0:1]; always_comb w[0] = x; wire r = w[a][0];",
-          "read of undriven bits of w")
+    fails("logic [1:0] w [0:1]; always_comb w[0] = x; wire r = w[a][0];" + seen,
+          "undriven signal: w[1], needed by property c")
     fails("logic [6:4] q; always_comb begin q = 3'd0; q[x] = a; end",
           "selection outside declared range")
     # A block can give its bits values in between, so they must not cancel or reset anything.

@@ -643,7 +643,8 @@ def rejected(exe):
                   not (Path(tmp) / "out").exists(), (design, message, r))
 
     one = "logic [1:0] w [2]; "
-    fails(one + "assign w[0] = x; wire r = ^w[i[0]];", "read of undriven bits of w")
+    fails(one + "assign w[0] = x; wire r = ^w[i[0]]; c: cover property (@(posedge clk) r);",
+          "undriven signal: w[1], needed by property c")
     fails(one + "always_comb w[0] = x; always_ff @(posedge clk) w[1] <= x;",
           "combinational logic must drive every bit or none of w")
     fails(one + "assign w = '{x, x}; always_ff @(posedge clk) w[1] <= x;",

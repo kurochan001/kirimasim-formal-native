@@ -578,8 +578,15 @@ struct Reader {
     // Signals without a single driver for all of their bits. Each part has its own
     // definition, so that y[1] can depend on y[0].
     std::map<string, frontend::Bits> parts;
-    // The types of those with bits that nothing drives. The model does not have these signals.
-    std::map<string, BitType> floating;
+    // Those with bits that nothing drives. The model does not have these signals, but only the
+    // groups of such bits that something reads.
+    struct Floating {
+        BitType type;
+        std::vector<bool> open;
+    };
+    std::map<string, Floating> floating;
+    // Where each signal is declared. An output of a child stands for the signal in the parent.
+    std::map<string, const ValueSymbol *> origins;
     std::map<string, std::vector<const Statement *>> driver;
     // The clocked processes with their places, and the registers of which several assign some
     // bit. A word of a memory counts as a register.
@@ -679,8 +686,8 @@ struct Reader {
     static string shown(const string &name) { return name.substr(0, name.find('#')); }
 
     BitType typeOfValue(const string &name) const {
-        for (auto types : {&variableTypes, &floating})
-            if (auto it = types->find(name); it != types->end()) return it->second;
+        if (auto it = variableTypes.find(name); it != variableTypes.end()) return it->second;
+        if (auto it = floating.find(name); it != floating.end()) return it->second.type;
         return model.signal(name);
     }
 
@@ -836,8 +843,7 @@ struct Reader {
         return {type.getFixedRange(), array ? typeOf(*type.getArrayElementType()).width : 1};
     }
 
-    // Record how to write one bit of a signal with several dimensions.
-    void shape(const string &name, const Type &type) {
+    static std::vector<Model::Dimension> dimensionsOf(const Type &type) {
         std::vector<Model::Dimension> dimensions;
         for (auto next = &type; next->getBitWidth() > 1 || next->isPackedArray();) {
             const auto [range, width] = elementsOf(*next);
@@ -845,7 +851,89 @@ struct Reader {
             if (!next->isPackedArray()) break;
             next = next->getArrayElementType();
         }
+        return dimensions;
+    }
+
+    // Record how to write one bit of a signal with several dimensions.
+    void shape(const string &name, std::vector<Model::Dimension> dimensions) {
         if (dimensions.size() > 1) model.shapes.emplace(name, std::move(dimensions));
+    }
+
+    // The bits of a signal from the first one up to the last one, which is not included.
+    struct Span {
+        unsigned first, last;
+        bool overlaps(Span other) const { return first < other.last && other.first < last; }
+    };
+
+    // Bits with a name in the source, such as w[3:2], s.a or v[1].
+    struct Named {
+        string name;
+        unsigned offset;
+        BitType type;
+        std::vector<Model::Dimension> dimensions;
+    };
+
+    // Divide some bits of a signal into groups that have a name, as large as possible. Call the
+    // function for each group that has one of the bits "near", until it returns false. What an
+    // index selects from a packed array has only the sign of a type with a name.
+    template <typename Body>
+    static bool eachName(const Type &type, const string &name, unsigned base, Span bits, Span near,
+                         const Body &body, bool hasSign = true) {
+        auto whole = typeOf(type);
+        whole.isSigned = whole.isSigned && hasSign;
+        const Span own{base, base + whole.width};
+        if (!own.overlaps(bits) || !own.overlaps(near)) return true;
+        // No testbench could assign several elements of an unpacked array as one vector.
+        const bool array = type.isUnpackedArray();
+        if (!array && bits.first <= own.first && own.last <= bits.last)
+            return body(Named{name, base, whole, dimensionsOf(type)});
+        const auto &canonical = type.getCanonicalType();
+        if (canonical.isStruct()) {
+            for (auto &field : canonical.as<Scope>().membersOfType<FieldSymbol>())
+                if (!eachName(field.getType(), name + "." + string(field.name),
+                              base + static_cast<unsigned>(field.bitOffset), bits, near, body))
+                    return false;
+            return true;
+        }
+        const auto [range, width] = elementsOf(type);
+        const auto element = array || type.isPackedArray() ? type.getArrayElementType() : nullptr;
+        auto index = [&](unsigned place) {
+            const auto distance = static_cast<int>(place);
+            return range.left < range.right ? range.right - distance : range.right + distance;
+        };
+        // The elements of an unpacked array never form a group.
+        const auto first = std::max({bits.first, base, array ? near.first : 0}) - base;
+        const auto last = std::min({bits.last, own.last, array ? near.last : own.last}) - base;
+        for (auto at = first / width, next = at; at * width < last; at = next) {
+            next = at + 1;
+            if (!array && at * width >= first)
+                while ((next + 1) * width <= last)
+                    ++next;
+            const auto offset = base + at * width;
+            const auto high = index(next - 1), low = index(at);
+            if (next == at + 1 && element) {
+                if (!eachName(*element, frontend::Words::name(name, low), offset, bits, near, body,
+                              array || element->isAlias()))
+                    return false;
+                continue;
+            }
+            const auto size = (next - at) * width;
+            if (!Span{offset, offset + size}.overlaps(near)) continue;
+            if (next == at + 1) {
+                if (!body(Named{frontend::Words::name(name, low), offset, {1, false}, {}}))
+                    return false;
+                continue;
+            }
+            Named slice{name + "[" + std::to_string(high) + ":" + std::to_string(low) + "]",
+                        offset, {size, false, high, low}, {{high, low, width}}};
+            if (width > 1) {
+                slice.type = {size, false, static_cast<int>(size) - 1, 0};
+                const auto inner = dimensionsOf(*element);
+                slice.dimensions.insert(slice.dimensions.end(), inner.begin(), inner.end());
+            }
+            if (!body(slice)) return false;
+        }
+        return true;
     }
 
     // A literal in the design, or the value of a constant that it reads. Each X bit has any
@@ -1411,15 +1499,18 @@ struct Reader {
         auto declare = [&](auto &self, const string &name, const string &stored,
                            const slang::ConstantValue &value, std::size_t dimension) -> void {
             if (dimension == ranges.size()) {
-                auto &signals = input ? model.inputs : model.states;
+                // The user can name single words if others have a driver.
+                const bool isOpen = isFree || (!input && wanted.contains(name));
+                auto &signals = input || isOpen ? model.inputs : model.states;
                 require(signals.emplace(name, type).second, "duplicate memory word: " + name);
-                shape(name, *element);
+                shape(name, dimensionsOf(*element));
                 declared.emplace(name, v.location);
-                if (isFree) {
-                    model.free.emplace(name, base);
+                if (isOpen) {
+                    require(!start, onlyUndriven + name);
+                    model.free.emplace(name, isFree ? base : name);
                     if (path != base) model.storage.emplace(name, stored);
                 }
-                if (input) return;
+                if (input || isOpen) return;
                 driver[name].resize(type.width);
                 if (path != base) model.storage.emplace(name, stored);
                 if (!start) return;
@@ -1549,12 +1640,14 @@ struct Reader {
             return;
         }
         const auto words = wordsOf(name);
-        const auto width = model.states.at(words.front()).width;
+        const auto width = model.signal(words.front()).width;
         const auto location = declared.at(words.front());
         for (const auto &word : words) {
             require(!model.initial.contains(word),
                     "combinational logic assigns an array with an initial value: " + name);
             model.states.erase(word);
+            model.inputs.erase(word);
+            model.free.erase(word);
             model.storage.erase(word);
             model.shapes.erase(word);
             declared.erase(word);
@@ -2305,16 +2398,72 @@ struct Reader {
                 own = static_cast<unsigned>(std::count(first, first + type.width, true));
             }
             if (own) {
-                require(own == type.width, "read of bits inside and outside this block: " + name);
-                require(local->second.known(offset, type.width),
-                        "read before blocking assignment: " + shown(name));
-                return local->second.read(model, type, offset);
+                const auto &mine = local->second;
+                const string early = "read before blocking assignment: " + shown(name);
+                if (own == type.width) {
+                    require(mine.known(offset, type.width), early);
+                    return mine.read(model, type, offset);
+                }
+                // The other bits must be ones that never start the block again.
+                frontend::Bits all(type.width);
+                runs(drives.at(name), [&](unsigned first, unsigned width) {
+                    const auto from = std::max(first, offset);
+                    const auto end = std::min(first + width, offset + type.width);
+                    if (from >= end) return;
+                    require(mine.known(from, end - from), early);
+                    const BitType part{end - from, false, static_cast<int>(end - from) - 1, 0};
+                    all.assign(from - offset, part.width, mine.read(model, part, from));
+                });
+                const auto open = floating.find(name);
+                for (unsigned i = 0; i < type.width; ++i) {
+                    if (all.known(i, 1)) continue;
+                    require(open != floating.end() && open->second.open[offset + i],
+                            "read of bits inside and outside this block: " + name);
+                    openBits(name, {offset + i, offset + i + 1});
+                    all.assign(i, 1, parts.at(name).read(model, {1, false}, offset + i));
+                }
+                return all.read(model, type, 0);
             }
         }
         auto it = parts.find(name);
         if (it == parts.end()) return std::nullopt;
-        require(it->second.known(offset, type.width), "read of undriven bits of " + name);
+        if (!it->second.known(offset, type.width)) openBits(name, {offset, offset + type.width});
         return it->second.read(model, type, offset);
+    }
+
+    // The model has a signal for each group of bits without a driver that something reads. At the
+    // end no register, clock or property may depend on it, unless the user wants it.
+    void openBits(const string &name, Span near) {
+        eachOpen(name, near, [&](const Named &one) {
+            if (!parts.at(name).known(one.offset, one.type.width)) open(one, name);
+        });
+    }
+
+    // The groups that have one of the bits "near".
+    template <typename Body> void eachOpen(const string &name, Span near, Body body) const {
+        runs(floating.at(name).open, [&](unsigned offset, unsigned width) {
+            eachName(origins.at(name)->getType(), name, 0, {offset, offset + width}, near,
+                     [&](const Named &one) {
+                         body(one);
+                         return true;
+                     });
+        });
+    }
+    template <typename Body> void eachOpen(const string &name, Body body) const {
+        eachOpen(name, {0, floating.at(name).type.width}, body);
+    }
+
+    void open(const Named &one, const string &signal) {
+        const bool isFree = wanted.contains(one.name);
+        auto &signals = isFree ? model.inputs : model.states;
+        require(signals.emplace(one.name, one.type).second, "duplicate signal: " + one.name);
+        if (isFree) model.free.emplace(one.name, one.name);
+        else undriven.insert(one.name);
+        shape(one.name, one.dimensions);
+        declared.emplace(one.name, declared.at(signal));
+        if (const auto path = hierarchy.path(*origins.at(signal)); path != signal)
+            model.storage.emplace(one.name, path + one.name.substr(signal.size()));
+        parts.at(signal).assign(one.offset, one.type.width, model.add(one.type, one.name));
     }
 
     // Propagation extends using the context sign. A separate assignment conversion or
@@ -2549,8 +2698,21 @@ struct Reader {
         }
     }
 
-    static string partName(const string &name, unsigned offset, unsigned width) {
-        return name + "[" + std::to_string(offset + width - 1) + ":" + std::to_string(offset) + "]";
+    // The bits that one driver assigns, with their name in the source if they have one.
+    Named partOf(const string &name, unsigned offset, unsigned width) const {
+        const Span bits{offset, offset + width};
+        std::optional<Named> result;
+        eachName(origins.at(name)->getType(), name, 0, bits, bits, [&](const Named &one) {
+            if (one.offset == offset && one.type.width == width) result = one;
+            return false;
+        });
+        if (result) return *result;
+        const auto high = static_cast<int>(width) - 1;
+        return {name + "!" + std::to_string(offset + width - 1) + ":" + std::to_string(offset),
+                offset, {width, false, high, 0}, {}};
+    }
+    string partName(const string &name, unsigned offset, unsigned width) const {
+        return partOf(name, offset, width).name;
     }
 
     struct Driver {
@@ -2579,20 +2741,54 @@ struct Reader {
                         require(!driven[i], "multiple combinational drivers for " + name);
                         driven[i] = true;
                     }
-                    auto part = partName(name, offset, width);
-                    BitType partType{width, false, static_cast<int>(width) - 1, 0};
-                    model.states.emplace(part, partType);
-                    declared.emplace(part, one->location);
-                    value.assign(offset, width, model.add(partType, part));
+                    const auto part = partOf(name, offset, width);
+                    model.states.emplace(part.name, part.type);
+                    declared.emplace(part.name, one->location);
+                    value.assign(offset, width, model.add(part.type, part.name));
                 });
             }
-            // Nothing may read the other bits, which float in simulation.
-            if (std::ranges::all_of(driven, isSet))
-                define(name, value.read(model, type, 0));
-            else
-                floating.insert(model.states.extract(name));
+            driven.flip();
+            // Bits that nothing assigns keep the value from the declaration.
+            if (const auto start = model.initial.find(name);
+                start != model.initial.end() && std::ranges::any_of(driven, isSet)) {
+                runs(driven, [&](unsigned offset, unsigned width) {
+                    value.assign(offset, width, part(start->second, offset, width));
+                });
+                driven.assign(type.width, false);
+                model.initial.erase(start);
+            }
+            const bool isWhole = std::ranges::none_of(driven, isSet);
+            if (isWhole) define(name, value.read(model, type, 0));
             parts.emplace(name, std::move(value));
+            if (isWhole) continue;
+            model.states.erase(name);
+            floating.emplace(name, Floating{type, std::move(driven)});
+            // The user can also name bits that nothing reads.
+            if (std::ranges::any_of(wanted, [&](const string &one) { return isIn(one, name); }))
+                eachOpen(name, [&](const Named &one) {
+                    if (wanted.contains(one.name)) open(one, name);
+                });
         }
+    }
+
+    // Whether a name can stand for bits of a signal.
+    static bool isIn(const string &name, const string &signal) {
+        return name.size() > signal.size() && name.starts_with(signal) &&
+               (name[signal.size()] == '[' || name[signal.size()] == '.');
+    }
+
+    // For a message that rejects a name for --free.
+    string openIn(const string &name) const {
+        std::vector<string> names;
+        for (const auto &[signal, _] : floating)
+            if (isIn(name, signal))
+                eachOpen(signal, [&](const Named &one) {
+                    if (names.size() < 4) names.push_back(one.name);
+                });
+        string result;
+        for (std::size_t i = 0; i < names.size(); ++i)
+            result += (i ? " or " : "; expected ") + (i == 3 ? "others" : names[i]);
+        return result;
     }
 
     void defineBits(const string &name, const std::vector<bool> &bits,
@@ -3347,6 +3543,8 @@ struct Reader {
                 }
             } else
                 name = nameOf(dest.base, true);
+            if (auto it = model.free.find(name); it != model.free.end())
+                throw std::invalid_argument(onlyUndriven + it->second);
             require((isMemory(dest.base) ? frame.initial : frame.path.locals.contains(name)) &&
                         !loopVariables.contains(name) &&
                         (word || !bindings ||
@@ -4430,6 +4628,9 @@ struct Reader {
             if (auto owner = owners.find(word); owner != owners.end())
                 model.memories.erase(owner->second);
         };
+        // A word without a driver can change at every sample.
+        for (const auto &[word, name] : model.free)
+            drop(word);
         for (const auto &update : model.updates)
             if (auto owner = owners.find(update.state); owner != owners.end())
                 --followed.at(owner->second);
@@ -5589,6 +5790,7 @@ struct Reader {
                             "input initializer");
                     continue;
                 }
+                if (!hierarchy.childOutputs.contains(&s)) origins.emplace(hierarchy.name(s), &v);
                 auto array = v.getType().getCanonicalType().as_if<FixedSizeUnpackedArrayType>();
                 // An output of a child has the name of the signal that it is connected to.
                 const bool isFree = wanted.contains(hierarchy.name(s)) &&
@@ -5620,7 +5822,7 @@ struct Reader {
                 auto type = typeOf(v.getType());
                 auto n = hierarchy.name(s);
                 declared.emplace(n, s.location);
-                shape(n, v.getType());
+                shape(n, dimensionsOf(v.getType()));
                 if (hierarchy.childOutputs.contains(&s)) {
                     auto net = s.as_if<NetSymbol>();
                     require(!hierarchy.firstValueOf(v) &&
@@ -5891,10 +6093,8 @@ struct Reader {
         for (auto check : late)
             lateCheck(*check);
         for (const auto &name : wanted) {
-            require(!memories.contains(storeOf(name)) || memories.contains(name),
-                    "--free takes an array only as a whole, not " + name);
             require(std::ranges::contains(model.free | std::views::values, name),
-                    onlyUndriven + name);
+                    onlyUndriven + name + openIn(name));
         }
         for (const auto &label : unwanted)
             require(model.skipped.contains(label),
@@ -5956,7 +6156,8 @@ struct Reader {
                 "no assertions or cover goals");
         for (auto &[name, id] : model.definitions) {
             model.states.erase(name);
-            model.storage.erase(name);
+            // The report has a vector whose bits are inputs under its own name.
+            if (!model.splitInputs.contains(name)) model.storage.erase(name);
         }
         checkLatches();
         for (const auto &p : model.properties)

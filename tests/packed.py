@@ -55,12 +55,12 @@ class Array:
         self.range = bounds(rng, self.count)
 
     def declare(self, names, lines):
-        element = self.element.declare(names, lines)
+        element, self.beside = self.element.declare(names, lines), False
         own = f"[{self.range[0]}:{self.range[1]}]"
         # Write dimensions side by side or name the type of the element.
         if isinstance(self.element, Array) or isinstance(self.element, Scalar):
             if self.element.range and names.rng.random() < 0.6 and "[" in element:
-                at = element.index("[")
+                at, self.beside = element.index("["), True
                 return f"{element[:at]}{own}{element[at:]}"
         return f"{names.add(element, lines)} {own}"
 
@@ -481,7 +481,7 @@ def rejected(exe):
     fails("struct packed { logic x, y; } q; always_comb q.x = a; always_ff @(posedge clk) "
           "q.x <= a;", "q")
     fails("struct packed { logic [1:0] x; logic y; } q; always_comb q.x[0] = a; "
-          "logic r; always_ff @(posedge clk) r <= q.y;", "read of undriven bits of q")
+          "logic r; always_ff @(posedge clk) r <= q.y;", "undriven signal: q.y (")
     fails("logic [8192:0][7:0] q; always_ff @(posedge clk) q <= '0;", "1..65536")
 
 

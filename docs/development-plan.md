@@ -701,6 +701,19 @@ The [new test](../tests/selected_clocks.py) follows the level of each input and 
 
 In the survey of public designs all 2,218 modules gave the same result as before.
 
+**Bits without a driver, 2026-12-26.** A signal can have a driver for some of its bits only, as in `wire [7:0] w; assign w[4:0] = a;`. The checker rejected every read of the other bits, even a read of the whole vector in logic that does not matter. They now follow the same rule as [whole signals without a driver](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value). If no register, clock or property depends on them, the design is accepted. Otherwise the message names them as the source does, for example `w[7:5]`, `s.a` or `t[1]`, and `--free` accepts exactly this name.
+
+- The report shows the bits under this name, with the kind `free`. A witness has a value for them at each sample, and the replay tool drives them inside the design.
+- A block may read bits without a driver in a signal that it partly assigns itself. Bits that another process drives are still rejected there, because they could start the block again.
+- If the declaration has a first value, the other bits keep it. They are constants then and not open.
+- Registers of which only some bits have a driver are still rejected, and so is a vector with both registers and combinational logic.
+
+Three errors of earlier versions are corrected. In every version since #42 the reports of proofs described the [added registers](reference.md#registers-that-a-proof-adds) with wrong names if a vector has several drivers and its range does not end at 0. For `logic [5:2] w` the text had `w[3:2]` instead of `w[5:4]`. No verdict was wrong, only the text. In every version since #67 the report lacked the place of a whole vector for `--free` if it is an output of a child and one of its bits is an asynchronous reset. The replay of its witnesses then failed. Since #74 the replay tool could also refuse a right witness for a design that uses both edges of a clock. This happened if a register without a first value is a reset that is on from the start, because the tool then lost the effect of the reset.
+
+The [new test](../tests/undriven_bits.py) builds random structures and arrays, gives drivers to some parts and finds the names of the others from the declarations alone. On 2,200 random signals (seeds 9800 to 9809) with 4,907 groups of open bits the messages asked for exactly these names, and with `--free` every signal had the values that the drivers and any values of the other bits give. The simulator confirmed all 314 witnesses that it was given. The [test of free signals](../tests/free.py) now also takes bits from signals whose other bits have a driver. In 439 designs with 805 such signals or bits (seeds 9800 to 9804) no result changed. Of 33 kinds of deliberate errors the tests detected 32. The other one changes no result.
+
+In the survey of public designs three of 2,218 modules were rejected for such a read. Two of them are copies of one FIFO, whose register stores the open bits. With the name from the message in `--free` both are now checked. The third one gets past this place and is rejected for an incomplete assignment in another block. All other modules gave the same result as before.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

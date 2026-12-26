@@ -33,7 +33,7 @@ Put these arguments after `kirimasim-formal-native`.
 |---|---|---|---|---|
 | `--details` | None | Off | Bounded | Adds reasons, limits, the signal table and versions to `report.json` |
 | `--skip` | Label | None | All | Leaves out the `assert` or `cover` with this label, for example one that the checker does not support. Repeat the option for several of them. The report lists them in `skipped`, and the verdict does not cover them. Assumptions, checks in `initial` blocks and assertions that can change the design, such as `assert (a) else q <= 0;`, cannot be left out. The source stays as it is, so a replay still runs them |
-| `--free` | Signal | None | All | Gives this signal any value at every sample, like an input. For signals that have no driver on purpose. Without the option such a signal is an error. Give the name as the message `undriven signal: u.pick` does, and an array as a whole. Repeat the option for several signals. The report lists them in `free`. See [FAQ Q41](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value) |
+| `--free` | Signal | None | All | Gives this signal any value at every sample, like an input. For signals that have no driver on purpose. Without the option such a signal is an error. Give the name as the message `undriven signal: u.pick` does. It can also stand for single bits, such as `w[7:5]`, or for one element of an array. Repeat the option for several signals. The report lists them in `free`. See [FAQ Q41](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value) |
 | `--stable` | Input of the top | None | All | Lets this input keep one value for the whole run. The check covers all of its values. Such an input can select a clock. Give a port of an interface as `bus.sel`. An unpacked array or a clock cannot be named. Repeat the option for several inputs. The report lists them in `stable`. See [FAQ Q43](faq.md#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) |
 | `--period` | `CLOCK=N` or `CLOCK=N@M` | None | All except Candidate | Gives the period N of a clock, from 1 to 1000000 in any unit, and with M the time of a rising edge, below N. Repeat the option for at least two clocks. Without M every distance between the clocks is checked. The report lists the periods in `periods`. See [FAQ Q44](faq.md#q44-how-do-i-give-the-checker-the-periods-of-the-clocks) |
 | `--antecedents` | None | Off | Bounded | Also checks whether the antecedent of each assertion can hold. Turns on `--details`. One clock only, and no property at a gated one |
@@ -90,7 +90,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `top`, `depth` | Always | Values of the arguments |
 | `assumptions` | Always | Names of the `assume`s in use |
 | `skipped` | With `--skip` | Labels of the assertions and covers that were left out. No verdict in the file covers them |
-| `free` | With `--free` | Signals without a driver that can have any value. If one of them only lacks its driver by mistake, the verdict is about another design |
+| `free` | With `--free` | Signals or bits without a driver that can have any value. If one of them only lacks its driver by mistake, the verdict is about another design |
 | `stable` | With `--stable` | Inputs that keep one value for the whole run. The verdict covers each value, but no run in which one of them changes |
 | `periods` | With `--period` | Objects with `clock`, `period` and, if it was given, `phase`. The verdict covers only runs in which the clocks keep exactly this ratio |
 | `properties` | Always | One result per goal, see the next table |
@@ -209,7 +209,7 @@ With `--period` the same files have `waits`. It lists registers with the time to
 | `$isunknown(q)` | Only in the `frames` of a step. With `1` the register `q` [can still be X](unbounded-proofs.md#comparisons-with-x) at this sample, and `q` itself then holds one possible value |
 | `reset_pulses[].input`, `.before_sample` | An asynchronous reset, or an input of the `disable iff` of an assumption over several samples, that changed for a moment between samples, and the sample after it |
 | `may_be_canceled` | Only if `true`. The `disable iff` of the target needs several signals at once, and some order of their changes could cancel this check for a moment. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) |
-| `reset_pulses[].bit` | Only if the input is a vector. The bit that changed, counted from 0 at the right whatever the declared range is |
+| `reset_pulses[].bit` | Only if the input is a vector. The bit that changed, counted from 0 at the right whatever the declared range is. For bits of `--free` such as `w[7:5]`, from the right one of these |
 | `reset_pulses[].moment` | Only if a reset of the design needs several signals at once. The number of the moment, from 0 in each gap. The moments follow each other. In each of them the inputs without an entry have the values of the sample after it, also in a moment without any entry |
 | `unknown_reads[].memory`, `.sample` | A read outside the declared range of a memory or a vector that the evidence needs. `memory` holds the name of either |
 | `unknown_reads[].literal`, `.sample` | A literal or a constant with X bits whose value the evidence needs. `literal` holds the file, line and column at which the design reads it, as in `arbiter.sv:12:20` |
@@ -263,7 +263,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | `large_memories.<name>` | Declared bounds of a memory with more than 16,384 words, in the same form as in `arrays`. `signals` and `trace` have only those of its words that the evidence uses. Missing without such a memory |
 | `signals.<name>.kind` | `input` or `state`, `free` for a signal of `--free`, or `clock` if `clocks` is there. In `trace` such a clock is 1 at each sample at which it has an edge. If the design uses both edges of `clk`, the names are `posedge clk` and `negedge clk`. A clock in `clock` and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
-| `signals.<name>.storage` | Hierarchical name of a child's register, or of its signal without a driver, that is recorded under the parent's signal (details) |
+| `signals.<name>.storage` | Hierarchical name of a child's register, or of its signal or bits without a driver, that is recorded under the parent's signal (details) |
 | `budget.query_timeout_ms`, `.total_timeout_s` | Limits in use, `null` for none |
 | `budget.memory_limit_mb` | Memory limit, only if set |
 | `versions.native`, `.slang`, `.slang_revision`, `.z3` | Versions of the checker and its dependencies |
