@@ -351,11 +351,13 @@ struct Property {
     }
 };
 
-// A signal depends on itself without a register in between.
+// A bit of a signal depends on itself without a register in between, or it cannot be followed.
 struct CombinationalCycle : std::invalid_argument {
     std::string signal;
-    explicit CombinationalCycle(std::string signal)
-        : std::invalid_argument("combinational cycle"), signal(std::move(signal)) {}
+    std::optional<unsigned> offset;
+    explicit CombinationalCycle(std::string signal, std::optional<unsigned> offset = {},
+                                const std::string &reason = "combinational cycle")
+        : std::invalid_argument(reason), signal(std::move(signal)), offset(offset) {}
 };
 
 // One edge of an input of the top module, or of a clock that a gate makes from another one. A
@@ -472,7 +474,6 @@ struct Model {
     std::map<std::string, std::string> storage;
     // Derived signals have no free initial value and never appear in state traces.
     std::map<std::string, ExprId> definitions;
-    void checkDependencies() const;
     // How many samples $past reaches back.
     int history(ExprId id) const;
     bool readsState(ExprId id) const;
@@ -524,6 +525,10 @@ struct Model {
     // stands for others.
     std::map<std::string, std::size_t, std::less<>> blocks;
     std::vector<std::set<std::string>> triggers;
+    // The blocks whose results can start this one, directly or through wires.
+    std::set<std::size_t> blocksBefore(std::size_t block) const;
+    // What can start the blocks behind an expression, also through other blocks.
+    std::set<std::string> startsOf(ExprId id) const;
     // At a clock edge the bit cannot reach the level and leave it again because of
     // two assignments. Without a level, only one assignment may change the register.
     bool writtenOnce(const std::string &state, std::optional<BitLevel> level) const;

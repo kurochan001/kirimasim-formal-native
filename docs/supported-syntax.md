@@ -87,7 +87,8 @@ Widths and signs follow the types and conversions that slang determines.
 | `always_latch if (en) q <= d;` | Depends | The same, if no clock comes from a register |
 | `always_latch if (!clk) q = d;` | Depends | A latch that is open until the edge of a clock, also as `always @*` or `always @(clk or d)`. Only [what runs at the edges of this clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) can read `q`. Any other latch that depends on a clock is ignored if nothing reads it, and otherwise rejected |
 | Reading an output of a block before assigning it there | No | |
-| Combinational loops | No | `y[1]` may depend on `y[0]` if separate `assign` statements drive them, or within one block. A path that leaves a block and returns to another bit of the same vector counts as a loop |
+| `assign y = {y[2:0] & b, a};` | Yes | A signal can depend on itself through [different bits](faq.md#q47-when-does-the-checker-report-a-combinational-cycle), also through several blocks, instances and members of structures |
+| Combinational loops | No | No bit may depend on itself. Each bit of a sum, a comparison or a selection with a variable index depends on all bits of the operands |
 
 The checker uses the values after all signals have settled. A simulator can fail to settle where two blocks read each other's outputs and first assign a default. Each run then wakes the other block, although the values stay the same in the end.
 
@@ -301,7 +302,7 @@ The message ends with the place in the source as file, line and column.
 invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 ```
 
-- A problem with a whole signal, such as a missing driver or a combinational cycle, names its declaration. With two drivers it names the second one.
+- A problem with a whole signal, such as a missing driver or a combinational cycle, names its declaration. For a cycle it also names one of the bits. With two drivers it names the second one.
 - Text from a macro counts as the place that uses the macro. In a module with several instances the place is in the module and does not say which instance is meant.
 - If a property is the problem, its full label stands before the place, as in `…, in property u_fifo.p_live (fifo.sv:24:17)`. `needed by property` means that the problem is in a signal that only properties need. If the property is an assertion or a cover, [`--skip u_fifo.p_live`](reference.md#options) leaves it out. If the message names no property, the problem is usually outside the properties.
 - `no assertions or cover goals` names the module. A wrong label, depth or `--invariant` has no place in the source.

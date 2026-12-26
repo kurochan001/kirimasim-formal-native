@@ -160,6 +160,7 @@ First check the exit code and standard error. Common causes are the following.
 | `expected one driver of the clock …` | Two assignments or outputs drive the wire of this clock, or something drives an input of the top. With different values the clock would be unknown. |
 | `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, take the enable from a register at the other edge of the clock, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
 | `incomplete combinational assignment to …` | On some path the `always_comb` gives this signal no value. Assign a default at the beginning. If the design needs a latch, write `always_latch`. See [Q45](#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). |
+| `combinational cycle through …` | This bit depends on itself without a register in between. Look for a sum, a comparison or a variable index on the way, because these read whole vectors. See [Q47](#q47-when-does-the-checker-report-a-combinational-cycle). |
 | `expected sources with one clock each for the clock …` | Logic joins this clock from several ones, and a gate stands between two places where clocks come together. Move the gate in front of the first place or behind the last one. See [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
 | `the clock of a latch has several sources, one of them behind a register: …` | This latch, for example in a gating cell, stands behind a circuit that switches between clocks, and one of these comes from a register. Gate each clock in front of the switch instead. See [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
 | `expected a latch that is open until the edge of a clock` | A clock opens this latch, but after the edge instead of before it, or other conditions play a part as well. For the rising edge write `if (!clk)`. |
@@ -960,3 +961,34 @@ If one clock ends a pulse exactly when the other one begins its own, `g` may hav
 - An asynchronous reset that turns an enable on makes an edge if its clock is high at this moment. Every process at `g` then needs the same reset, and every property at `g` needs it in its `disable iff`. Such a property cannot read a sample from before the start of an attempt. `$past(d)` or `$rose(d)` in its first term do this, but `a |=> q == $past(d)` does not.
 - The [replay tool](../tools/replay.py) confirms evidence without `glitch` and `no_glitch`. The two entries depend on the order inside a simulator.
 - [The checker does not model metastability](#q36-how-does-the-checker-treat-several-clocks). Registers that take `sel` and the other enable to a new clock need synchronizers in a real circuit.
+
+### Q47. When does the checker report a combinational cycle?
+
+When a bit depends on itself without a register in between. It is fine if a signal depends on itself only through different bits.
+
+```systemverilog
+module top(input logic clk, en, d);
+  wire [3:0] y;
+  assign y = {y[2:0] & {3{en}}, d};
+  ap_chain: assert property (@(posedge clk) y == {{3{d && en}}, d});
+endmodule
+```
+
+`y` reads itself here, but each bit needs only the bit to its right. The assertion holds. Real designs have such paths too, for example when two modules exchange a structure in each direction, and the `ready` of one depends on the `valid` of the other.
+
+The operators decide which bits count.
+
+| Expression | What each bit of the result depends on |
+|---|---|
+| `~a`, `a & b`, `a \| b`, `a ^ b` | The bits at the same place |
+| `{a, b}`, `a[3:1]`, `a << 2`, a change of the width | The bit that comes to this place |
+| `c ? a : b`, assignments under `if` and `case` | The bits at the same place and all bits of the condition. If the condition is constant, only the branch that it takes |
+| `a + b`, `a == b`, `\|a`, `a[i]`, `a << i`, reading a memory | All bits of all operands |
+
+- **Why a sum depends on all bits.** At the start of a simulation every signal is X, and one X in an operand makes the whole sum X. So `assign y = {y[2:0], a} + 4'd1;` stays X forever, although an adder of gates would settle. The checker reports `combinational cycle through y[2]`.
+- **Paths that are never active together count too.** With `assign v = c ? w : a;` and `assign w = c ? b : v;` no value of `c` closes the loop. But as long as `c` is X, both signals stay X. Compute each result from `a` and `b` instead.
+- **How to resolve a cycle.** The message names one bit on it. Follow what this bit reads. If a sum, a comparison or a variable index on the way reads a whole vector although only some of its bits matter, name just these bits there.
+- A simulator can fail to settle although the checker accepts the design. That happens where [two blocks read each other's outputs](supported-syntax.md#combinational-logic) and first assign a default.
+- A path of this kind may pass 2,048 signals in a row. Otherwise the message is `more than 2048 signals in a row on a path`.
+- A latch that is open until the edge of a clock may not be on such a path, not even through different bits.
+- Two blocks on such a path can run several times while a register changes. So a process at [a clock from a register](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) cannot read a signal of the path that changes together with this clock. The message is `a process at a clock from a register reads a signal on a combinational cycle`.

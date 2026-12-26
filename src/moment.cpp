@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 #include "encoding.hpp"
+#include <algorithm>
+#include <utility>
 
 namespace native {
 namespace {
@@ -21,15 +23,71 @@ bool Encoder::canFlicker(const Property &property) const {
     return property.disable && property.isDelayed() && !mixedTerms(*property.disable).empty();
 }
 
-// The signal has one value while the inputs change before the sample, or at the edge after it.
-z3::expr Encoder::keepsSignal(const std::string &name, int t, bool atEdge) const {
-    if (auto block = model.blocks.find(name); block != model.blocks.end()) {
-        // A block can write other values on its way each time it runs.
+// The blocks that can start this one after it has started them, with the block itself. Nothing if
+// it never starts itself again.
+const std::set<std::size_t> &Encoder::circleOf(std::size_t block) const {
+    if (auto it = circles.find(block); it != circles.end()) return it->second;
+    // All blocks that can lead to this one, and which blocks each of them starts at once.
+    std::map<std::size_t, std::set<std::size_t>> starts;
+    std::set<std::size_t> found{block};
+    for (std::vector<std::size_t> todo{block}; !todo.empty();) {
+        const auto one = todo.back();
+        todo.pop_back();
+        for (auto before : model.blocksBefore(one)) {
+            starts[before].insert(one);
+            if (found.insert(before).second) todo.push_back(before);
+        }
+    }
+    std::set<std::size_t> circle;
+    for (std::vector<std::size_t> todo{block}; !todo.empty();) {
+        const auto one = todo.back();
+        todo.pop_back();
+        for (auto next : starts[one])
+            if (circle.insert(next).second) todo.push_back(next);
+    }
+    for (auto one : circle)
+        circles.insert_or_assign(one, circle);
+    return circles.try_emplace(block).first->second;
+}
+
+// Nothing starts the block at that moment. Each time it runs it can write other values on its way.
+z3::expr Encoder::keepsBlock(std::size_t block, int t, bool atEdge) const {
+    if (auto it = assumed.find(block); it != assumed.end()) return it->second;
+    const std::tuple key{block, t, atEdge};
+    if (auto it = keptBlocks.find(key); it != keptBlocks.end()) return it->second;
+    auto compute = [&](std::size_t one) {
         auto result = ctx.bool_val(true);
-        for (const auto &read : model.triggers.at(block->second))
+        for (const auto &read : model.triggers.at(one))
             result = result && keepsSignal(read, t, atEdge);
         return result;
+    };
+    const auto &circle = circleOf(block);
+    if (circle.empty()) return keptBlocks.emplace(key, compute(block)).first->second;
+    // Blocks can start each other, but only something else can start the first of them. So begin
+    // as if none ran. In each round at least one more block gets its result, if any changes.
+    const auto outer = std::exchange(assumed, {});
+    const auto outerPreliminary = std::exchange(preliminary, {});
+    for (auto one : circle)
+        assumed.emplace(one, ctx.bool_val(true));
+    for (std::size_t round = 0; round < circle.size(); ++round) {
+        std::map<std::size_t, z3::expr> next;
+        for (auto one : circle)
+            next.emplace(one, compute(one));
+        for (const auto &one : std::exchange(preliminary, {}))
+            kept.erase(one);
+        assumed = std::move(next);
     }
+    for (const auto &[one, result] : assumed)
+        keptBlocks.emplace(std::tuple{one, t, atEdge}, result);
+    assumed = outer;
+    preliminary = outerPreliminary;
+    return keptBlocks.at(key);
+}
+
+// The signal has one value while the inputs change before the sample, or at the edge after it.
+z3::expr Encoder::keepsSignal(const std::string &name, int t, bool atEdge) const {
+    if (auto block = model.blocks.find(name); block != model.blocks.end())
+        return keepsBlock(block->second, t, atEdge);
     if (auto wire = model.definitions.find(name); wire != model.definitions.end())
         return keeps(wire->second, t, atEdge);
     if (!model.inputs.contains(name) && !registers.contains(name)) return ctx.bool_val(false);
@@ -75,6 +133,7 @@ z3::expr Encoder::keeps(ExprId id, int t, bool atEdge) const {
         });
     }
     kept.emplace(std::tuple{id, t, atEdge}, result);
+    if (!assumed.empty()) preliminary.emplace_back(id, t, atEdge);
     return result;
 }
 

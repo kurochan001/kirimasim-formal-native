@@ -239,16 +239,17 @@ def memory(exe):
               reasons(report) == {"memory_limit"} and
               report["budget"]["memory_limit_mb"] == limit, (name, code, report))
 
-    # A larger limit keeps the first witness and lets the search get further.
+    # A larger limit keeps the first witness and lets the search get further. The bound is so large
+    # that the search cannot end before a busy machine notices the limit.
     reached = []
     for limit in ("60", "200"):
         code, report = Run(exe, WORDS, ["--memory-limit-mb", limit, "--query-timeout-ms", "60000",
-                                        "m", "12"]).finish("report.json")
+                                        "m", "30"]).finish("report.json")
         hit, slow = report["properties"]
         check(code == 4 and report["stop_reason"] == slow["reason"] == "memory_limit" and
               (hit["status"], hit["sample"]) == ("COVERED", 1), (code, report))
         reached.append(slow["checked_samples"])
-    check(2 <= reached[0] < reached[1] < 12, reached)
+    check(2 <= reached[0] < reached[1] < 30, reached)
     code, report = Run(exe, WORDS, ["--memory-limit-mb", "110", "--query-timeout-ms", "60000",
                                     "--find-invariant", "slow", "m"]).finish("invariant.json")
     check(code == 4 and reasons(report) == {"memory_limit"} and "search" not in report,
@@ -256,7 +257,7 @@ def memory(exe):
     # The limit ends the run, although the antecedents alone would fit into it.
     source = WORDS.replace("(posedge clk) q == p", "(posedge clk) q |-> p")
     antecedents = []
-    for options in (["12", "--memory-limit-mb", "130"], ["2"]):
+    for options in (["30", "--memory-limit-mb", "130"], ["2"]):
         code, report = Run(exe, source, ["--antecedents", "--query-timeout-ms", "60000", "m",
                                          *options]).finish("report.json")
         antecedents.append(report["properties"][1]["antecedent"])

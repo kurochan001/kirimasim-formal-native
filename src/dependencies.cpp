@@ -13,24 +13,21 @@ struct Uses {
     std::set<std::string> inputs, states, wires;
 };
 
-Uses walk(const Model &model, std::optional<ExprId> root) {
+Uses walk(const Model &model, ExprId root) {
     const auto &definitions = model.definitions;
     const auto &expressions = model.expressions;
     Uses uses;
-    enum Mark { Unseen, Active, Done };
-    std::vector<Mark> marks(expressions.size());
+    std::vector<bool> seen(expressions.size());
     // The value at an earlier sample can depend on itself.
     std::vector<ExprId> earlier;
     auto visit = [&](auto &self, ExprId id) -> void {
-        auto &mark = marks.at(id);
-        if (mark == Done) return;
-        mark = Active;
+        // While the design is read, wires can still depend on themselves.
+        if (seen.at(id)) return;
+        seen[id] = true;
         const auto &value = expressions.at(id).value;
         if (auto name = std::get_if<std::string>(&value)) {
             ++uses.reads;
             if (auto it = definitions.find(*name); it != definitions.end()) {
-                // Expressions form a tree without names, so only a name can close a cycle.
-                if (marks.at(it->second) == Active) throw CombinationalCycle(*name);
                 uses.wires.insert(*name);
                 self(self, it->second);
             } else if (model.inputs.contains(*name))
@@ -53,13 +50,8 @@ Uses walk(const Model &model, std::optional<ExprId> root) {
             earlier.push_back(since->operand);
         else
             eachOperand(expressions.at(id), [&](ExprId operand) { self(self, operand); });
-        mark = Done;
     };
-    if (root)
-        visit(visit, *root);
-    else
-        for (const auto &[name, id] : definitions)
-            visit(visit, id);
+    visit(visit, root);
     while (!earlier.empty()) {
         const auto id = earlier.back();
         earlier.pop_back();
@@ -266,15 +258,12 @@ const std::string *Uncertain::reason(ExprId id) {
     return result;
 }
 
-void Model::checkDependencies() const {
-    if (!definitions.empty()) walk(*this, std::nullopt);
-}
-
 int Model::history(ExprId root) const {
-    walk(*this, root); // A cycle would never end below.
     std::map<ExprId, int> known;
     auto visit = [&](auto &self, ExprId id) -> int {
-        if (auto it = known.find(id); it != known.end()) return it->second;
+        // Only a property has $past, so a cycle of wires adds nothing. Cycles looks at them later.
+        const auto [entry, isNew] = known.try_emplace(id);
+        if (!isNew) return entry->second;
         const auto &value = expressions.at(id).value;
         int result = 0;
         if (auto name = std::get_if<std::string>(&value))
@@ -284,7 +273,7 @@ int Model::history(ExprId root) const {
                     [&](ExprId operand) { result = std::max(result, self(self, operand)); });
         if (auto u = std::get_if<Unary>(&value)) result += u->op == Unary::Past;
         if (auto early = std::get_if<Early>(&value)) result = std::max(0, result - early->first);
-        known.emplace(id, result);
+        entry->second = result;
         return result;
     };
     return visit(visit, root);
@@ -820,6 +809,45 @@ template <typename Leaf> bool eachTerm(const Model &model, ExprId id, Leaf leaf)
     return visit(visit, Term{{id, 0}, true});
 }
 } // namespace
+
+std::set<std::size_t> Model::blocksBefore(std::size_t block) const {
+    std::set<std::size_t> result;
+    std::vector<ExprId> open;
+    std::set<ExprId> seen;
+    auto read = [&](const std::string &name) {
+        if (auto one = blocks.find(name); one != blocks.end())
+            result.insert(one->second);
+        else if (auto wire = definitions.find(name); wire != definitions.end())
+            open.push_back(wire->second);
+    };
+    std::ranges::for_each(triggers.at(block), read);
+    while (!open.empty()) {
+        const auto id = open.back();
+        open.pop_back();
+        if (!seen.insert(id).second) continue;
+        if (auto name = std::get_if<std::string>(&expressions.at(id).value)) read(*name);
+        eachOperand(expressions.at(id), [&](ExprId operand) { open.push_back(operand); });
+    }
+    return result;
+}
+
+std::set<std::string> Model::startsOf(ExprId id) const {
+    std::set<std::string> result;
+    std::set<std::size_t> found;
+    std::vector<std::size_t> todo;
+    auto add = [&](std::size_t block) {
+        if (found.insert(block).second) todo.push_back(block);
+    };
+    for (const auto &name : walk(*this, id).wires)
+        if (auto it = blocks.find(name); it != blocks.end()) add(it->second);
+    while (!todo.empty()) {
+        const auto block = todo.back();
+        todo.pop_back();
+        result.insert(triggers.at(block).begin(), triggers.at(block).end());
+        std::ranges::for_each(blocksBefore(block), add);
+    }
+    return result;
+}
 
 std::vector<ExprId> Model::mixedTerms(ExprId id) const {
     std::vector<ExprId> result;

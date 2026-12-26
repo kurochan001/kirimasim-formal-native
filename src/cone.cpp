@@ -128,6 +128,15 @@ class Dependencies {
                 for (const auto &step : *sequence)
                     visit(visit, step.test);
         if (p.disable) visit(visit, *p.disable);
+        // Whether the condition can be true for a moment also depends on whatever starts the
+        // blocks behind it, even if the value does not.
+        if (p.disable && p.isDelayed())
+            for (const auto &name : model.startsOf(*p.disable)) {
+                if (auto wire = model.definitions.find(name); wire != model.definitions.end())
+                    visit(visit, wire->second);
+                else if (auto number = numbers.find(name); number != numbers.end())
+                    find(number->second);
+            }
         while (!open.empty()) {
             const auto signal = open.back();
             open.pop_back();
