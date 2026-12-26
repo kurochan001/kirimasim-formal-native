@@ -217,7 +217,8 @@ struct XSources {
     // Whether the source has any X at all.
     bool any = false;
 
-    explicit XSources(const slang::syntax::SyntaxNode &root) {
+    // Leaves out the parts of the source in "unused".
+    XSources(const slang::syntax::SyntaxNode &root, const SyntaxNodes &unused) : unused(unused) {
         Uses reads, calls;
         findConstants(root, reads, nullptr);
         spread(constants, reads);
@@ -235,6 +236,7 @@ struct XSources {
     }
 
   private:
+    const SyntaxNodes &unused;
     // What each function or constant uses.
     using Uses = std::map<string, std::set<string>>;
 
@@ -263,6 +265,7 @@ struct XSources {
     // The value of a constant does not depend on the X and Z bits of a pattern in it.
     void findConstants(const slang::syntax::SyntaxNode &node, Uses &uses, const string *constant,
                        Wildcards wildcards = Wildcards::None) {
+        if (unused.contains(&node)) return;
         string name;
         if (auto declared = constantWith(node)) {
             name = string(declared->name.valueText());
@@ -279,6 +282,7 @@ struct XSources {
     void collect(const slang::syntax::SyntaxNode &node, Uses &uses, const string *function,
                  Wildcards wildcards = Wildcards::None) {
         using namespace slang::syntax;
+        if (unused.contains(&node)) return;
         string name;
         if (node.kind == SyntaxKind::FunctionDeclaration) {
             const auto &prototype = *node.as<FunctionDeclarationSyntax>().prototype;
@@ -301,10 +305,34 @@ struct XSources {
     }
 };
 
+// The modules, interfaces and branches of generate statements in the source of which the design
+// has no instance.
+SyntaxNodes withoutInstance(const Compilation &design, const InstanceSymbol &top) {
+    SyntaxNodes used, unused;
+    auto visitor = makeVisitor(
+        [&](auto &self, const InstanceSymbol &one) {
+            used.insert(one.getDefinition().getSyntax());
+            self.visitDefault(one);
+        },
+        [&](auto &self, const GenerateBlockSymbol &block) {
+            (block.isUninstantiated ? unused : used).insert(block.getSyntax());
+            if (!block.isUninstantiated) self.visitDefault(block);
+        });
+    top.visit(visitor);
+    // slang puts the interfaces at the ports of the top beside it.
+    for (const auto &port : top.body.membersOfType<InterfacePortSymbol>())
+        if (auto connected = port.getConnection().first) connected->visit(visitor);
+    for (auto one : design.getDefinitions()) unused.insert(one->getSyntax());
+    SyntaxNodes result;
+    std::ranges::set_difference(unused, used, std::inserter(result, result.end()));
+    return result;
+}
+
 // Constant folding and casts to two-state types can erase X/Z bits before
 // elaboration exposes a parameter value, range bound or selection index.
-// Skip only patterns, operands that no instance or loop iteration evaluates, and X bits that
-// the reader sees because the design evaluates them while it runs.
+// Skip only patterns, parts of the source without an instance, operands that no instance or loop
+// iteration evaluates, and X bits that the reader sees because the design evaluates them while it
+// runs.
 void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unused,
                    const XSources &sources, Wildcards wildcards = Wildcards::None,
                    Evaluation evaluation = Evaluation::Elaboration) {
@@ -6217,12 +6245,14 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
                                     " (" + reader.position(location) + ")");
     };
     Place::rejected.reset();
-    reader.sourcesOfX.emplace((*tree)->root());
+    auto unused = withoutInstance(design, *root.topInstances.front());
+    reader.sourcesOfX.emplace((*tree)->root(), unused);
     try {
         // Problems of the design as a whole are reported at the name of the module.
         Place place(root.topInstances.front()->body.getDefinition().location);
         reader.read(root.topInstances.front()->body);
-        checkLiterals((*tree)->root(), reader.unusedOperands(), *reader.sourcesOfX);
+        unused.merge(reader.unusedOperands());
+        checkLiterals((*tree)->root(), unused, *reader.sourcesOfX);
     } catch (const CombinationalCycle &e) {
         // A memory address can also reveal a cycle while an expression is read.
         reject(e, reader.declared.at(e.signal));

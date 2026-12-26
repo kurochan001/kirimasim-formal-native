@@ -61,7 +61,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `$countbits` | No | |
 | `1'bx`, `'x`, `4'b1xx0`, `{4{1'bx}}` | Depends | Each X bit has any value at each sample ([Q35](faq.md#q35-what-does-the-checker-do-with-1bx)). In everything that the design evaluates while it runs, such as assignments, conditions, port connections and function bodies. Not in properties, ranges, generate conditions, headers of loops and values of an asynchronous reset |
 | `localparam logic [1:0] P = 'x;`, `enum logic [1:0] {A, NONE = 'x}`, `parameter OP = 7'b1??0011` | Depends | Such a constant can be read where a literal with X can stand, and used as a pattern, for example in an item of `casez`. X and Z have the same meaning there as in a literal. The value can consist of literals, other constants, concatenations and assignment patterns, but not of other operators. A two-state type such as `bit` cannot hold an X |
-| `1'bz`, `'z` | No | Except in patterns, as above, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
+| `1'bz`, `'z` | No | Except in patterns, as above, in modules and generate branches of which the design has no instance, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
 | `f(a)` with a `function` | Yes | See [functions and tasks](#functions-and-tasks) |
 | Reading the clock as a value | No | An assignment such as `assign unused = ^{clk, en};` is allowed if nothing reads `unused` |
 

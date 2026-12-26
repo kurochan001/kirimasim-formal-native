@@ -449,10 +449,13 @@ SV
 | Goal | How to write it |
 |---|---|
 | Add files | List more `` `include `` lines. Modules and packages can come in any order. Paths are relative to the file that contains the line. |
+| Read all files of a project | List them all, with the test benches. Only what the module on the command line uses has to be [supported](supported-syntax.md), but every file has to be free of syntax errors. |
 | Define a macro | There is no option like `-D`. Write `` `define FORMAL `` or similar before the `` `include ``. |
 | Reduce widths and depths | Override parameters, as in `#(.W(4))`. The result then applies only to a design of that size. |
 | Check an internal signal | Write its path in the assertion, such as `u.state`, or put the assertion into a module of its own and attach it with `bind`. |
 | Use only some of the outputs | Connect every output to a signal of the same width. Declare a signal for unused outputs too. |
+
+If slang reports `design element does not have a time scale defined but others in the design do`, write a `` `timescale 1ns/1ps `` before the first `` `include ``.
 
 A file with only the top module stops with `slang rejected source`, because the child modules are missing.
 

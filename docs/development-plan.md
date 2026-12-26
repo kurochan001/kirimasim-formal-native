@@ -714,6 +714,25 @@ The [new test](../tests/undriven_bits.py) builds random structures and arrays, g
 
 In the survey of public designs three of 2,218 modules were rejected for such a read. Two of them are copies of one FIFO, whose register stores the open bits. With the name from the message in `--free` both are now checked. The third one gets past this place and is rejected for an incomplete assignment in another block. All other modules gave the same result as before.
 
+**Files with modules outside the design, and a wider survey, 2026-12-26.** The checker takes one file, which often includes every file of a project. According to the [list of supported syntax](supported-syntax.md#modules-and-types) it ignores what the top does not use. This did not hold for literals. A `1'bz` in any module of the file rejected the design, even if the design had no instance of that module. The same happened with an X where slang would evaluate it, and with such literals in a branch of a generate statement that no instance takes. The checker now looks only at modules, interfaces and generate branches of which the design has an instance. With the whole list of files 549 modules of two public projects were rejected for this reason alone. All of them are now accepted.
+
+The [test of X literals](../tests/x_literals.py) puts such parts around each random design. The report has to stay the same in every entry. Directed cases have constants and functions with the same names as in the design. The test detected all nine errors that were put into the change on purpose.
+
+The survey of public designs now uses the lists of files and the macros of ten projects. Until now 414 of 2,218 modules stopped in slang because files or macros were missing. With the lists 2,493 modules have a clock, and only 31 of them still stop there. These need a module or a signal from outside the lists, or other parameters. The checker accepts 2,268 modules (91 %) and rejects 194. The reasons decide what comes next.
+
+| Modules | Reason |
+|---:|---|
+| 46 | Clocks. In 20 modules the latch of a clock gate has another form, with `if (clk == 1'b0)` or with `<=` in a second block after it |
+| 25 | C functions, `import "DPI-C"`, all in one project |
+| 21 | Combinational cycles. A prototype that follows single bits finds none in 18 of them, among them two processor cores |
+| 20 | `inout` ports |
+| 18 | Checks in the RTL without a label or with `$error`, and `$finish` |
+| 11 | Signals without a driver, such as a ROM that is loaded from a file |
+| 10 | Several drivers of a signal, in most cases with the same constant |
+| 43 | Others, each in at most six modules |
+
+The survey also tests the model itself. In 363 accepted modules the checker reached random changes of the outputs, with 1,053 witnesses. The simulator confirmed 1,049 of them. The other four need a certain value of an X literal, and the replay tool does not take these. Nine witnesses needed a copy of the source with `always` instead of `always_ff` for a memory or with names for generate blocks, because the testbench cannot set a state there otherwise. In three others the simulator never got past one point in time. Two blocks of the design read each other's outputs and first give them a default, as in `go = 0; if (s) go = 1;`. The values are unique, but each short change starts the other block again. The language allows this. Icarus Verilog hangs on a small example too, while Verilator does not. In a copy without these short changes all three were confirmed.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

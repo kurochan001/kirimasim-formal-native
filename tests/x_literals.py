@@ -276,11 +276,52 @@ def run(exe, source, tmp, name):
     return json.loads((out / "report.json").read_text())
 
 
-def generated(exe, rng, sim, count):
+# Parts of a source of which the design has no instance. What they declare has the names of the
+# constants and functions in the random designs.
+ABSENT = ("  wire z = a ? 1'bz : 1'b0;", "  wire [1:0] z = 'z;",
+          "  localparam bit B = 1'bx === 1'bz;",
+          "  localparam logic [1:0] K0 = 2'bz1, K1 = 2'd3 + 2'bx0;", "  if (1'bx) wire z = a;",
+          "  function automatic logic f(logic v); return v ? 1'bz : 1'bx; endfunction\n"
+          "  localparam logic L = f(1'b0);",
+          "  assert property (@(posedge clk) a != 1'bx);", "  wire [bit'(1'bx):0] z = a;",
+          "  logic z; always_comb case (a) 1'bz: z = 1; default: z = 0; endcase")
+
+
+def surrounded(rng, source):
+    """The same design with modules, interfaces and generate blocks that it does not use. All
+    lines keep their numbers."""
+    def some():
+        # Each part has a scope of its own.
+        return " ".join(f"if (1) begin {part.strip()} end".replace("\n", " ")
+                        for part in rng.sample(ABSENT, rng.randint(1, 4)))
+
+    package, start, rest = source.partition("module m(")
+    header, line, rest = rest.partition("\n")
+    rest = rest.removesuffix("endmodule\n")
+    dead = rng.choice(["if (0) begin {} end", "if (1) begin end else begin {} end",
+                       "for (genvar i = 0; i < 0; i++) begin {} end",
+                       "case (2) 1: begin {} end default: ; endcase",
+                       "if (0) begin foreign u(clk, a); end else if (0) begin {} end"])
+    kind = rng.choice(["module", "interface"])
+    return (f"{package}{start}{header}{line}{rest}  {dead.format(some())}\nendmodule\n"
+            f"module foreign(input logic clk, a); {some()} endmodule\n"
+            f"{kind} other(input logic clk, a); {some()} end{kind}\n")
+
+
+def generated(exe, rng, sim, count, around=False):
     design = Design(rng)
     source = design.source(False)
     with tempfile.TemporaryDirectory() as tmp:
         report = run(exe, source, tmp, "x")
+        # Not for the tests that borrow these designs, because they would also change the parts
+        # around them.
+        if around:
+            # The file has the same name, because the report names it.
+            (Path(tmp) / "more").mkdir()
+            more = surrounded(rng, source)
+            text = json.dumps(run(exe, more, Path(tmp) / "more", "x"))
+            text = text.replace(str(Path(tmp) / "more/x.sv"), str(Path(tmp) / "x.sv"))
+            check(json.loads(text) == report, more)
         twin = run(exe, design.source(True), tmp, "twin")
         found = [[(p["id"], p["status"], p.get("sample")) for p in r["properties"]]
                  for r in (report, twin)]
@@ -320,6 +361,54 @@ HEAD = "module m(input logic clk, input logic a, input logic [1:0] s, input logi
 def goals(exe, body, code=0, options=()):
     report = test(exe, HEAD + body + "\nendmodule\n", code, options)
     return {p["id"]: p for p in report["properties"]}
+
+
+def absent(exe):
+    """Only what the design has an instance of counts, for each part on its own."""
+    def fine(source):
+        report = test(exe, source)
+        check([p["status"] for p in report["properties"]] == ["COVERED"], source)
+
+    goal = "c: cover property (@(posedge clk) y);"
+    for part in ABSENT:
+        module = f"module foreign(input logic clk, a);\n{part}\nendmodule\n"
+        plain = f"{HEAD}wire y = a; {goal}\n"
+        fine(f"{module}{plain}endmodule\n")
+        fine(f"{plain}endmodule\n{module}")
+        # A name that is there only in a branch that nobody takes, or only with another parameter.
+        fine(f"{module}{plain}if (0) foreign u(.*);\nendmodule\n")
+        child = ("module child #(parameter K = 0)(input logic clk, a, output logic y);\n"
+                 f"if (K == 0) assign y = a; else begin\n{part}\nassign y = 0; end\nendmodule\n")
+        fine(f"{child}{HEAD}wire y; child u(.*); {goal}\nendmodule\n")
+        # One instance among several is enough.
+        for source in (f"{module}{plain}foreign u(.*);\nendmodule\n",
+                       f"{module}{plain}if (1) begin foreign u(.*); end\nendmodule\n",
+                       f"{plain}for (genvar i = 0; i < 3; i++) if (i == 1) begin\n{part}\nend\n"
+                       "endmodule\n",
+                       f"{child}{HEAD}wire y, v; child u(.*); child #(1) w(.y(v), .*); {goal}\n"
+                       "endmodule\n",
+                       f"module more(input logic clk, a);\n{part}\nendmodule\n"
+                       f"{plain}endmodule\nbind m more u(.*);\n"):
+            test(exe, source, 2)
+    # A name without an X in the design can have one elsewhere.
+    plain = (f"{HEAD}localparam int N = 2; wire [N:0] v = {{N + 1{{a}}}}; wire [g(1):0] w = v;\n"
+             "function automatic int g(int i); return i + 1; endfunction\n"
+             f"wire y = v[N] && w[g(1)]; {goal}\n")
+    fine(f"{plain}endmodule\n")
+    for part in ("localparam logic [1:0] N = 2'b1x; wire [1:0] z = N;",
+                 "function automatic logic g(logic i); return i ? 1'bx : 1'b0; endfunction",
+                 "localparam logic M = 1'bx, N = M; function automatic logic h(); return N; "
+                 "endfunction\nfunction automatic logic g(logic i); return h(); endfunction"):
+        for kind in ("module", "interface"):
+            fine(f"{kind} foreign(input logic clk, a);\n{part}\nend{kind}\n{plain}endmodule\n")
+        fine(f"{plain}if (0) begin\n{part}\nend\nendmodule\n")
+    # The interface at a port of the top is not below the top.
+    bus = "interface bus; logic x; wire v = x ? 1'bz : 1'b0; modport p(input x); endinterface\n"
+    test(exe, bus + "module m(input logic clk, bus.p b); c: cover property (@(posedge clk) b.x); "
+         "endmodule\n", 2, message="X/Z bits in a constant")
+    test(exe, bus.replace("wire v = x ? 1'bz : 1'b0", "localparam bit K = 1'bx === 1'bz") +
+         "module m(input logic clk, bus.p b); c: cover property (@(posedge clk) b.x); endmodule\n",
+         2, message="explicit X/Z literal")
 
 
 def directed(exe):
@@ -599,8 +688,9 @@ def main():
     directed(exe)
     constants(exe)
     rejected(exe)
+    absent(exe)
     for _ in range(args.count):
-        generated(exe, rng, args.sim, count)
+        generated(exe, rng, args.sim, count, around=True)
     check(args.count < 40 or min(count["needs an X"], count["any X"], count["BOUNDED_SAFE"]) > 5,
           count)
     print(f"{args.count} designs with X literals compared with free inputs: "
