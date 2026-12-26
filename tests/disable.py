@@ -342,7 +342,7 @@ def directed(exe):
             ("p: assert property (@(posedge clk) disable iff ($rose(rst)) x);", ""),
             ("p: assert property (@(posedge clk) disable iff (clk) x);", ""),
             ("wire k = rst ? 1'b1 : 1'bx; p: assert property (@(posedge clk) disable iff (k) x);",
-             "outside the declared range, or an X literal"),
+             "outside the declared range, or an X literal, or a value that a latch holds"),
             ("p: assert property (@(posedge clk) disable iff (rst) disable iff (x) x);", ""),
             ("a: assume property (@(posedge clk) disable iff (rst && x) x |=> x);", one_each),
             ("wire k = rst & x; default disable iff (k); "

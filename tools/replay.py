@@ -241,7 +241,7 @@ def read_witness(path, target, deposits):
     require(isinstance(unknown, list) and all(
         isinstance(read, dict) and read.keys() - {"sample"} in (
             {"memory"}, {"literal"}, {"last_writer"}, {"before_start"}, {"comparison"},
-            {"read_before_change"}, {"read_after_change"}) and "sample" in read
+            {"read_before_change"}, {"read_after_change"}, {"held"}) and "sample" in read
         and all(isinstance(read[key], str) and read[key] for key in read if key != "sample")
         and re.fullmatch(PATH, read.get("memory", "m"))
         and type(read["sample"]) is int and 0 <= read["sample"] < len(rows)
@@ -254,7 +254,8 @@ def read_witness(path, target, deposits):
                                ("before_start", "a value from before the first sample"),
                                ("comparison", "a certain result of a comparison with X"),
                                ("read_before_change", "a late change of a wire"),
-                               ("read_after_change", "an early change of a wire"))
+                               ("read_after_change", "an early change of a wire"),
+                               ("held", "a certain value that a latch holds"))
              if any(key in read for read in unknown)]
     require(not unknown, "the witness needs " + " and ".join(needs))
     require(goal.get("balanced_clocks") is not True,

@@ -494,9 +494,8 @@ def rejected(exe):
     fails(good.replace("!a", "a") + one + use, late)
     fails(good.replace("always_latch if (!a)", "always @* if (a)") + one + use, late)
     fails(good.replace("l = en;", "l = en; else l = x;") + one + use, late)
-    fails(good.replace("!a", "x") + one + use, late)
-    fails(good.replace("always_latch if (!a)", "always @* if (x)") + one + use,
-          "incomplete combinational assignment to l (design.sv:2:")
+    fails(good.replace("!a", "x") + one + use, latch)
+    fails(good.replace("always_latch if (!a)", "always @* if (x)") + one + use, latch)
     fails(good.replace("l = en", "if (x) l = en") + one + use,
           "incomplete combinational assignment to l")
     fails(good.replace("always_latch if (!a)", "always @(en) if (!a)") + one + use,
@@ -506,13 +505,26 @@ def rejected(exe):
           one + use, "expected blocking assignments in a latch that reads its own result")
     fails(good.replace("l = en;", "begin l <= en; o = x; end").replace("logic l", "logic l, o") +
           one + use, "expected one kind of assignment in a latch")
-    # One that nothing reads can stay, but only if it does nothing else.
-    other = "logic o; always_latch if (x) begin o = en; {} end "
+    # One that nothing reads can stay, but only if it does nothing else. A clock opens this one.
+    other = "logic o; always_latch if (a) begin o = en; {} end "
     report = run(exe, head + other.format("") + good + one + use, ["m", "4"], 0)[1]
     check(report["status"] == "COVERED", report)
+    # One that reads it has no value either, also if it comes first.
+    chain = ("logic n, o; always_latch if (x) n = o; " + other.format("")[len("logic o; "):] +
+             good + one)
+    report = run(exe, head + chain + use, ["m", "4"], 0)[1]
+    check(report["status"] == "COVERED", report)
+    fails(chain + "always_ff @(posedge a) p <= n; k: cover property (@(posedge a) p); endmodule",
+          late)
     for more in ("c: assert (en);", "f(o);", "o++;"):
         fails("function void f(input logic v); c: assert (v); endfunction " + other.format(more) +
               good + one + use, late)
+    # Data opens this one, so it is like other logic.
+    other = other.replace("(a)", "(x)")
+    for more in ("", "o++;", "o = o ^ x;"):
+        report = run(exe, head + other.format(more) + good + one + use, ["m", "4"], 0)[1]
+        check(report["status"] == "COVERED", report)
+    fails(other.format("c: assert (en);") + good + one + use, "unsupported combinational statement")
     # Other logic with clocks.
     fails(one + "wire g = x ? a : b; " + use, clock.replace(" (", "; --stable can hold inputs "
           "that select it ("))

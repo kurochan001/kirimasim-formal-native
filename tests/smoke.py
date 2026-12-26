@@ -37,7 +37,7 @@ cases = [
     (block.replace("q <=", "q =") + prop, 2, None),
     (block + prop[3:], 2, None),
     ("logic [1:0] wide; p: assert property (@(posedge clk) wide == 2'd0);", 2, None),
-    ("logic q; always_latch if (x) q <= y;" + prop, 2, None),
+    ("logic q; always_latch if (x) q <= y;" + prop, 1, "FAILED"),
     ("p: assert property (@(posedge clk) $past(x));", 1, "FAILED"),
     ("logic q; always_ff @(posedge clk) q <= y; always_ff @(posedge clk) q <= x;" + prop, 2, None),
     # Either process can run last.

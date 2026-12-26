@@ -105,7 +105,7 @@ def main():
             ("  logic [2:0] v;\n  assign v = {x, a};\n"
              "  p1: cover property (@(posedge clk) a ##1 /*^*/v[x][->1]);",
              "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
-             "declared range, or an X literal"),
+             "declared range, or an X literal, or a value that a latch holds"),
             ("  logic r = 0;\n  always_ff @(posedge clk) r <= !r;\n"
              "  p1: assume property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
              "disable iff across samples requires an OR of terms that each follow one input or "

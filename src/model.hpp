@@ -267,6 +267,8 @@ struct OutsideRead {
     std::string start = {};
     // Or the place of a comparison with === whose operands can be X.
     std::string comparison = {};
+    // Or a signal that holds its value, because its block does not assign it on every path.
+    std::string holding = {};
     // Or a wire that follows a register a little later. The value tells whether a process at a
     // clock from a register reads the wire before that. See LateReads.
     std::string late = {};

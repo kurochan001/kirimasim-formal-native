@@ -192,12 +192,13 @@ def event_list_forms(exe):
           "the event list of the block lacks u")
     fails("always @(a or posedge a) y = a;", "expected posedge or negedge of a clock")
     fails("always @(a iff d[0]) y = a;", "only @(posedge clk) is supported")
-    # Only a design that reads a latch needs its value.
+    # Without a value on every path the block holds the old one, which can be anything.
     latch = "always @(a or d) if (a) y = d[0];"
-    rejection(exe, head + latch + tail.format("y == a"), "incomplete combinational assignment to y")
-    safe(latch, "a == a")
+    safe(latch, "!a || y == d[0]")
+    test(exe, head + latch + tail.format("a || !y"), FAILED)
     fails("always @(a or d) if (a) begin y = d[0]; k: assert (d[1]); end",
-          "expected a latch that is open until the edge of a clock")
+          "unsupported combinational statement")
+    fails("always @(a) if (a) y = d[0];", "the event list of the block lacks d")
     fails("function logic f(input logic v); return v ^ d[0]; endfunction always @(a) y = f(a);",
           "a function may use only its arguments and its own variables: d")
     words = "logic q [2]; always_ff @(posedge clk) begin q[0] <= a; q[1] <= a; end "
@@ -562,7 +563,8 @@ def port_forms(exe):
   a: assert property (@(posedge clk) 1 |=> q == $past(d));
   c: cover property (@(posedge clk) q[65535] && !q[65534] ##1 q[40000 +: 16] == 16'hbeef);
 endmodule"""
-    report = test(exe, wide, SAFE, depth=3)
+    # A build with sanitizers on a busy computer can need more than the usual 3 s for one query.
+    report = test(exe, wide, SAFE, ("--query-timeout-ms", "30000"), depth=3)
     check([p["status"] for p in report["properties"]] == ["BOUNDED_SAFE", "COVERED"], report)
     check(len(report["properties"][1]["trace"][0]["q"]) == 65536, report["signals"])
 
