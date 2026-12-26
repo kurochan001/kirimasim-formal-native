@@ -181,8 +181,8 @@ def main():
             ("  logic [1:0] q;\n  assign q[1] = a;\n"
              "  always_ff @(posedge clk) /*^*/q[0] <= a;",
              "combinational logic must drive every bit or none of q"),
-            ("  logic [1:0] q;\n  assign q[1] = a;\n  wire w = /*^*/q[0];",
-             "read of undriven bits of q"),
+            ("  logic [1:0] /*^*/q;\n  assign q[1] = a;\n  wire w = q[0];\n"
+             "  c: cover property (@(posedge clk) w);", "undriven signal: q[0]"),
             ("  logic [1:0] q;\n  assign q = x;\n  assign /*^*/q[0] = a;",
              "multiple combinational drivers for q"),
             ("  logic q;\n  always_ff @(posedge clk) q <= a;\n"

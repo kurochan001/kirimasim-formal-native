@@ -324,6 +324,12 @@ def undriven(exe, rng, count):
             kind = rng.choice(["vector", "array", "struct"])
             if kind == "vector":
                 lines = [f"  logic [{width - 1}:0] w;"]
+                # Neighbors without a driver have one name.
+                low = high = missing
+                while high + 1 < width and high + 1 not in driven:
+                    high += 1
+                while low and low - 1 not in driven:
+                    low -= 1
             elif kind == "array":
                 lines = [f"  logic w [{width}];"]
             else:
@@ -333,7 +339,8 @@ def undriven(exe, rng, count):
             lines += [rng.choice(["  assign {0} = {1};", "  always_comb {0} = {1};"]).format(
                 at(n), f"x[{n % 2}]") for n in sorted(driven)]
             claims = [f"{at(n)} == x[{n % 2}]" for n in sorted(driven)]
-            message = "read of undriven bits of w"
+            message = "undriven signal: " + (
+                f"w[{high}:{low}]" if kind == "vector" and high > low else at(missing))
         design = "\n".join(["module m(input logic clk, input logic [1:0] x);", *lines, *(
             f"  p{n}: assert property (@(posedge clk) {claim});"
             for n, claim in enumerate(claims))])
@@ -341,6 +348,8 @@ def undriven(exe, rng, count):
         shown = {f"w[{n}]" for n in driven} if clocked else set()
         check(set(report["signals"]) == {"x"} | shown, (design, report["signals"]))
         bit = f"w.b{missing}" if name == "w.b" else f"w[{missing}]"
+        # A wire that nothing reads may have such a bit.
+        check(test(exe, f"{design}\n  wire r = {bit};\nendmodule", SAFE) == report, design)
         for read in (f"  wire r = {bit}; c: cover property (@(posedge clk) r);",
                      f"  c: cover property (@(posedge clk) {bit});"):
             rejection(exe, f"{design}\n{read}\nendmodule", message)

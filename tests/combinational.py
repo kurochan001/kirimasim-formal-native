@@ -110,7 +110,7 @@ def main():
         "logic a = 1'b1; assign a = x;",
         "wire a; assign (strong0, weak1) a = x;",
         "wire a = x; assign a = !x;",
-        "wire [1:0] a; assign a[0] = x; wire b = a[1];",
+        "wire [1:0] a; assign a[0] = x; c: cover property (@(posedge clk) a[1]);",
     ]:
         test(exe, f"module m(input logic clk,x); {snippet} "
                   "p: assert property (@(posedge clk) x); endmodule", 2)

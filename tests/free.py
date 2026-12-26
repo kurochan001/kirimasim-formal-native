@@ -2,8 +2,9 @@
 """Signals without a driver that --free gives any value.
 
 Designs of other tests lose some of their input ports. The same names are then signals without a
-driver, in the top or in instances, as variables, nets, elements of arrays or outputs of children.
-The checker rejects such a design and names the signal. With --free for each signal that it names
+driver, in the top or in instances, as variables, nets, elements of arrays or outputs of children,
+or bits of a signal whose other bits have a driver. The checker rejects such a design and names
+the signal or the bits. With --free for each signal that it names
 every result must be the same as with the ports. With --sim the simulator replays the witnesses,
 for which the testbench has to drive signals inside the design.
 """
@@ -34,6 +35,7 @@ class Open:
         if not ports:
             return
         kept, body, modules, self.names, self.inside = [], [], [], {}, {}
+        self.arrays = set()
         for i, (direction, kind, name, array) in enumerate(ports):
             if direction == "output" or array or name == "clk" or rng.random() < 0.4:
                 kept.append(" ".join((direction, kind, name, array)).strip())
@@ -41,7 +43,10 @@ class Open:
             kind = " ".join(re.sub(r"\b(wire|reg|logic)\b", "", kind).split())
             two = kind.startswith("bit")
             kind = kind if two else f"logic {kind}".strip()
-            form = rng.randrange(6)
+            form = rng.randrange(12)
+            if form >= 6 and self.partly(rng, i, kind, name, body, modules, source):
+                continue
+            form %= 6
             if form == 0 or form == 1 and two:
                 body.append(f"  {kind} {name};")
                 self.names[name] = name
@@ -51,6 +56,7 @@ class Open:
             elif form == 2:
                 body.append(f"  {kind} kf_{i} [1:3]; wire {kind} {name} = kf_{i}[2];")
                 self.names[f"kf_{i}"] = name
+                self.arrays.add(f"kf_{i}")
             elif form == 3:
                 # The output has the name of the signal that it is connected to.
                 modules.append(f"module kf_{i}(output {kind} x); endmodule")
@@ -67,6 +73,59 @@ class Open:
             return
         self.text = "\n".join([*modules, source[:head.start()]]) + \
             f"module m({', '.join(kept)});\n" + "\n".join(body) + source[head.end():]
+
+    def partly(self, rng, i, kind, name, body, modules, source):
+        """Take the bits from a signal that has a driver for the bits beside them."""
+        plain = re.fullmatch(r"(?:logic|bit)( signed)?(?: \[(-?\d+):(-?\d+)\])?", kind)
+        if not plain:
+            return False
+        width = abs(int(plain[2]) - int(plain[3])) + 1 if plain[2] else 1
+        signal, assign = f"kf_{i}", rng.choice(["assign {};", "always_comb {};"])
+        value = f"{rng.getrandbits(8)}"
+        form = rng.choice(["vector", "output", "member", "element", "row", "word"])
+        if form in ("vector", "output"):
+            low, high = rng.randint(0, 2), rng.randint(0, 2)
+            low += not low + high
+            size, end = low + width + high, rng.choice([0, 0, 1, rng.randint(-3, 5)])
+            up = rng.random() < 0.3
+            place = (lambda n: end + size - 1 - n) if up else (lambda n: end + n)
+            some = lambda first, count: f"[{place(first + count - 1)}:{place(first)}]" \
+                if count > 1 else f"[{place(first)}]"
+            bits = f"logic [{place(size - 1)}:{place(0)}]"
+            drive = " ".join(assign.format(f"{signal}{some(first, count)} = {count}'({value})")
+                             for first, count in ((0, low), (low + width, high)) if count)
+            free = signal + some(low, width)
+            if form == "output":
+                modules.append(f"module kf_m{i}(output {bits} x); {drive.replace(signal, 'x')} "
+                               "endmodule")
+                body.append(f"  wire {bits} {signal}; kf_m{i} kf_u{i}(.x({signal}));")
+                self.inside[free] = f"kf_u{i}.x" + some(low, width)
+            else:
+                body.append(f"  {bits} {signal}; {drive}")
+        elif form == "member":
+            free = signal + ".x"
+            body.append(f"  struct packed {{ logic a; {kind} x; logic [2:1] b; }} {signal}; " +
+                        assign.format(f"{signal}.a = 1'({value})") + " " +
+                        assign.format(f"{signal}.b[2] = 1'({value})"))
+        elif form == "row":
+            free = signal + "[1]"
+            body.append(f"  logic [0:2][{width - 1}:0] {signal}; " +
+                        assign.format(f"{signal}[0] = {width}'({value})") + " " +
+                        assign.format(f"{signal}[2] = {width}'({value})"))
+        elif form == "element":
+            free = signal + "[1]"
+            body.append(f"  {kind} {signal} [1:2]; " +
+                        assign.format(f"{signal}[2] = {width}'({value})"))
+        else:
+            # A word of a memory. The added register may not change when samples are taken.
+            if "@(posedge clk" not in source or re.search(r"(?:negedge|edge) clk|clk[_2-9]", source):
+                return False
+            free = signal + "[1]"
+            body.append(f"  {kind} {signal} [1:2]; always_ff @(posedge clk) "
+                        f"{signal}[2] <= {width}'({value});")
+        body.append(f"  wire {kind} {name} = {free};")
+        self.names[free] = name
+        return True
 
 
 def follow(exe, text, names, options):
@@ -106,7 +165,7 @@ def compared(args, rng):
         counts["signals"] += len(given)
         if "signals" not in report:
             continue
-        kinds = {re.sub(r"\[[1-3]\]$", "", name) if re.match(r"kf_\d+\[", name) else name:
+        kinds = {array if (array := name.partition("[")[0]) in design.arrays else name:
                  meta["kind"] for name, meta in report["signals"].items()}
         check({name for name, kind in kinds.items() if kind == "free"} == set(given) and
               not any(name.startswith("kf_") for name in report.get("arrays", {})),
@@ -119,10 +178,27 @@ def compared(args, rng):
     return counts
 
 
+def meets(design):
+    """Whether a reset reads several of the signals.
+
+    Some pass through a port and arrive later, so the reset can get a pulse for no time. The
+    witness shows the order of the changes that gives none."""
+    wires = dict(re.findall(r"(?:wire|assign) (?:logic )?(\w+) = ([^;]*);", design.text))
+    for event in re.findall(r"@\(posedge clk or (.*)", design.text):
+        found, left = set(), [event]
+        while left:
+            for name in set(re.findall(r"\w+", left.pop())) - found:
+                found.add(name)
+                left.append(wires.get(name, ""))
+        if len(found & set(design.names.values())) > 1:
+            return True
+    return False
+
+
 def simulated(sim, rng, design, report):
     """Replay one of the witnesses, if the simulator can."""
     goals = [p for p in report.get("properties", []) if "trace" in p and not p.get("unknown_reads")]
-    if not goals or re.search(r"\$past|within|##0|\[i\]", design.text):
+    if not goals or re.search(r"\$past|within|##0|\[i\]", design.text) or meets(design):
         return False
     states = [name for name, meta in report["signals"].items() if meta["kind"] == "state"]
     if any(name.endswith("]") for name in states):
@@ -257,11 +333,24 @@ def rejections(exe):
         at = 1 if ".o(x))" in body else 2 if "= clk;" in body else lines.get(name, 3)
         wanted = f"invalid or unsupported: {ONLY}{name} (design.sv:{at}:"
         check(not report and line.startswith(wanted), (name, body, line))
-    whole = "--free takes an array only as a whole, not "
-    for body, reason in (("logic [1:0] x;", ONLY), ("logic x [2];", whole),
-                         ("logic x [2]; assign x[1] = a;", ONLY),
-                         ("logic x [2]; always_ff @(posedge clk) x[1] <= a;", whole)):
-        rejected(exe, ["--free", "x[0]", "m", "3"], head + "  " + body + tail, reason + "x[0] (")
+    # A message lists the names that the bits without a driver have.
+    for body, name, names in (
+            ("logic [1:0] x;", "x[0]", ""), ("logic [1:0] x; assign x[0] = a;", "x[0]", "x[1]"),
+            ("logic [4:1] x; assign x[2] = a;", "x[3]", "x[1] or x[4:3]"),
+            ("logic [0:3] x; assign x[2] = a;", "x[3:3]", "x[3] or x[0:1]"),
+            ("logic [0:3] x; assign x[2] = a;", "x[1:0]", "x[3] or x[0:1]"),
+            ("logic [9:0] x; assign {x[0], x[2], x[4], x[6], x[8]} = {5{a}};", "x[9:1]",
+             "x[1] or x[3] or x[5] or others"),
+            ("struct packed { logic a; logic [1:0] b; } x; assign x.b = v;", "x.b", "x.a"),
+            ("logic x [2]; assign x[1] = a;", "x[1]", "x[0]"),
+            ("logic x [2]; assign x[1] = a;", "x[0:1]", "x[0]"),
+            ("logic x [2]; always_ff @(posedge clk) x[1] <= a;", "x[1]", ""),
+            ("logic x [2]; always_ff @(posedge clk) x[v] <= a;", "x[0]", ""),
+            ("logic x [2] = '{0, 1}; always_ff @(posedge clk) x[1] <= a;", "x[0]", ""),
+            ("logic x [2]; assign x = arr;", "x[0]", ""),
+            ("logic x [2]; initial x[0] = 0;", "x[0]", "")):
+        rejected(exe, ["--free", name, "m", "3"], head + "  " + body + tail,
+                 f"{ONLY}{name}{'; expected ' * bool(names)}{names} (")
     rejected(exe, ["--free", "x", "m", "3"], head + "  logic x [257];" + tail,
              "--free allows at most 256 words in an array: x")
     # A clock has to be an input.

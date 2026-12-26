@@ -711,6 +711,9 @@ std::string Model::bitName(const std::string &signal, unsigned offset) const {
     auto dimensions = shape != shapes.end() ? shape->second
                                             : std::vector{Dimension{type.left, type.right, 1}};
     std::string text = signal;
+    // Bits without a driver can have a name such as w[3:2].
+    if (const auto open = text.rfind('['); text.ends_with(']') && text.find(':', open) < text.size())
+        text.resize(open);
     for (const auto &[left, right, width] : dimensions) {
         const auto place = static_cast<int>(offset / width);
         offset %= width;

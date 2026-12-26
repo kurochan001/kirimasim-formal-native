@@ -78,7 +78,7 @@
 | `unique`、`unique0`、`priority` | 可 | 付いていないものとして扱う。違反は検査しない。値の決まらない経路は、付いていてもラッチとみなす |
 | `y += a;`、`y <<= 1;`、`y++;` | 可 | 独立した文として使う。それより前に `y` の値が決まっていること |
 | ブロック内の `logic t;`、`automatic logic t = a;` | 可 | どの経路でも、`t` を読む前に代入すること。`trace` には出ない |
-| `y[0] = a;`、`y[3:1] = b;`、`assign y[0] = a;` | 可 | 1 つのビットを駆動できるのは 1 か所だけ。別々のビットなら、別々の `assign` やブロックで駆動できる。1 つのベクトルに、レジスタのビットと組合せ論理のビットは混ぜられない。どこからも読まないビットには、駆動元がなくてもよい。全体に駆動元のない信号は、`--free` で名前を挙げれば[任意の値](faq.ja.md#q41-どの項目でもどの値でも成り立つことはどう検査しますか)になる |
+| `y[0] = a;`、`y[3:1] = b;`、`assign y[0] = a;` | 可 | 1 つのビットを駆動できるのは 1 か所だけ。別々のビットなら、別々の `assign` やブロックで駆動できる。1 つのベクトルに、レジスタのビットと組合せ論理のビットは混ぜられない。レジスタ、クロック、プロパティのどれにも影響しないビットには、駆動元がなくてもよい。駆動元のない信号やビットは、`--free` で名前を挙げれば[任意の値](faq.ja.md#q41-どの項目でもどの値でも成り立つことはどう検査しますか)になる |
 | 変数 `i` を使う `y[i] = a;`、`y[i +: 4] = b;` | 可 | `always_comb` の中に限る。範囲外のビットへの代入は無視する。`i` がループ変数の場合も含めて、ほかの場所で `y` を駆動しないこと。`s.data[i]` のような一部への代入なら、この制限は `s.data` だけにかかる |
 | `logic [7:0] w [4];`、`w [2][3]` など | 可 | 組合せ論理だけが駆動する配列。何次元でもよく、`trace` には出ない。全体、一部の範囲、要素ごとのどれでも代入できる |
 | 代入先の連接 `{c, s} = …;`、`assign {c, q[1:0]} = …;` | 可 | 右辺を先に読む。同じビットは 1 回だけ書ける。`always_comb` では `{c, q[i]}` のように変数の添字も使えるが、連接の中のほかの部分が `i` を変えてはいけない |
@@ -311,10 +311,12 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 
 | 拒否される書き方 | 表示 | 書き換え方 |
 |---|---|---|
+| `logic [7:0] q;` のうち `q[3:0]` にだけ、クロックで動く論理が代入する | `undriven state bit: q` | `logic [7:0] q = 0;` のように初期値を付ける（残りのビットはその値のまま変わらない）。または、ベクトルを短くする |
 | `assign y[0] = a;` と `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` と `assign y = {r, a};` |
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` か `always_comb` |
 | `logic q = 0;` と `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
 | 駆動元のない `wire w;` に、レジスタ、クロック、プロパティのどれかが左右される | `undriven signal: w` | `assign w = …;`。どの値もあり得るなら、トップの入力にするか、[`--free w`](reference.ja.md#オプション) を付ける |
+| `wire [7:0] w; assign w[4:0] = a;` のように、一部のビットだけが同じ状態 | `undriven signal: w[7:5]` | `assign w[7:5] = …;` か `--free 'w[7:5]'` |
 | `{i, q[i]} = …;` | `a concatenation cannot assign what an index in it reads` | `t = …;`、`q[i] = t[0];`、`i = t[1];` を、意図した順に書く |
 | 入力の `.en()` | `unconnected input: en` | `.en(1'b1)` |
 | `module sink(bus b);` をトップにする | `expected a modport for the interface at the top: b` | `module sink(bus.sink b);` とする。または `module top(input logic clk, valid);` に `bus b(.clk);`、`assign b.valid = valid;`、`sink s(b);` を書く |

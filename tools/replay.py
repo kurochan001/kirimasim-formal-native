@@ -16,6 +16,8 @@ from native_wave import (Clock, Levels, check_wave, clocks_in, edges_at, has_bot
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 # An array of instances can have several dimensions.
 INDICES = r"(?:\[-?[0-9]+\])"
+# Several bits without a driver, such as w[3:2], can be free while others have one.
+SLICE = r"(?:\[-?[0-9]+:-?[0-9]+\])"
 PATH = rf"(?:{IDENT}{INDICES}*\.)*{IDENT}"
 
 
@@ -66,7 +68,8 @@ class Places:
 
     def owns(self, name):
         path, dot, rest = name.partition(".")
-        return bool(dot) and path in self.paths and bool(re.fullmatch(PATH + INDICES + "*", rest))
+        return bool(dot) and path in self.paths and bool(
+            re.fullmatch(PATH + INDICES + "*" + SLICE + "?", rest))
 
     def __call__(self, name):
         return ("port_" if self.owns(name) else "dut.") + name
@@ -186,14 +189,15 @@ def read_witness(path, target, deposits):
     register = PATH + INDICES + "*"
     for name, meta in signals.items():
         kind = meta["kind"]
-        pattern = IDENT + INDICES + "*" if kind == "input" else register
+        pattern = (IDENT + INDICES + "*" if kind == "input" else
+                   register + (SLICE + "?") * (kind == "free"))
         # The value of a clock tells whether it has an edge at the sample.
         require(kind in ("input", "free", "state") and name not in names
                 and (re.fullmatch(pattern, name) or places.owns(name))
                 or kind == "clock" and len(names) > 1 and name in names and meta["width"] == 1,
                 f"invalid signal {name}")
         if "storage" in meta:
-            require(kind in ("free", "state") and re.fullmatch(register, meta["storage"]),
+            require(kind in ("free", "state") and re.fullmatch(pattern, meta["storage"]),
                     f"invalid register path for {name}")
         width, left, right = meta["width"], meta["left"], meta["right"]
         require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))
@@ -217,6 +221,7 @@ def read_witness(path, target, deposits):
     # The name of a memory stands for all of its words.
     deposits = [name for given in deposits for name in ([given] if given in signals else [
         word for word in signals if re.fullmatch(re.escape(given) + INDICES + "+", word)
+        and signals[word]["kind"] != "free"
     ] or [given] * (given not in large))]
     require(len(set(deposits)) == len(deposits) and
             all(name in signals and signals[name]["kind"] == "state" for name in deposits),
@@ -300,9 +305,10 @@ def undo_time_0(signals, unit, places, row=None, given=()):
     of the registers and return to them. All of them stay fixed until this has settled, because
     it can be an edge of a reset. The inputs are X until then, so no memory is written.
 
-    An input that never changes has its value already, so a reset can act at time 0 as well. With
-    the first sample in row, a register that has its value there keeps it. Those in "given" have
-    no first value. They get theirs here, because it can let a clock through that is high.
+    Those in "given" have no first value. They get theirs first, because it can let a clock
+    through that is high. An input that never changes has its value already. Both can be a reset
+    that acts at time 0. With the first sample in row, a register that has its value there keeps
+    it.
     """
     registers = {meta.get("storage", name): meta["width"] for name, meta in signals.items()
                  if meta["kind"] == "state"}
@@ -312,7 +318,8 @@ def undo_time_0(signals, unit, places, row=None, given=()):
     return ([f"  logic [{width - 1}:0] {first};" for first, (_, width) in registers.items()],
             ["    $assertoff(0, dut);", "    #0;",
              *(f"    {first} = {places(name)};" for first, (name, _) in registers.items()),
-             *(f"    if ({first} === 'x) {first} = {width}'b{given[name]};"
+             *(f"    if ({first} === 'x) begin {first} = {width}'b{given[name]}; "
+               f"force {{{places(name)}}} = {first}; end"
                for first, (name, width) in registers.items() if name in given),
              pause(unit / 2),
              *(f"    if ({places(name)} === {width}'b{kept[name]}) {first} = {width}'b{kept[name]};"
@@ -378,7 +385,7 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
         lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = {places(name)};")
     early = undo or any(has_both(one, clocks) for one in clocks)
     given = {signals[name].get("storage", name): rows[0][name] for name in deposits or ()}
-    declared, first = undo_time_0(signals, unit, places, stable and rows[0],
+    declared, first = undo_time_0(signals, unit, places, (stable or given) and rows[0],
                                   given) if early else ([], [])
     lines += [*declared, "  initial begin", *first]
     for t, row in enumerate(rows):

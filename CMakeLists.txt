@@ -223,6 +223,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/skip.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-free COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/free.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-undriven-bits COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/undriven_bits.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-unread COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unread.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-x-literals COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/x_literals.py"

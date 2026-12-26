@@ -311,7 +311,7 @@ def rejections(exe):
             ("wire w = rst;", "rst", "w", "w"), ("wire w = rst, v = rst;", "w", "v", "v"),
             ("logic w; always_comb w = rst;", "rst", "w", "w"),
             ("wire w = !rst; wire v = !w;", "w == 0", "v", "v"),
-            ("wire [1:0] w; assign w[0] = rst; assign w[1] = w[0];", "w[0]", "w[1]", "w[1:1]"),
+            ("wire [1:0] w; assign w[0] = rst; assign w[1] = w[0];", "w[0]", "w[1]", "w[1]"),
             ("logic w; always_ff @(posedge clk) w <= d; wire v = w;", "w", "v", "v"),
             ("late u(.clk, .rst, .d);", "rst", "rst", "u.w"),
             ("wire w = rst;", "w", "rst", None), ("wire w = rst; wire v = w;", "v", "w", None),

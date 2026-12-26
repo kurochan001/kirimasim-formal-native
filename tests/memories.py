@@ -320,7 +320,7 @@ def directed(exe):
         "logic q [0:1]; always @(posedge clk) q[x] <= q[1'bz];",
         "logic q [2:3]; always_ff @(posedge clk) q[x] <= 1; always @(posedge clk) q[2] <= 1;",
         "logic q [2:3]; always @(posedge clk) begin q[3] <= 1; q[2] <= q[x]; end",
-        "wire q [0:1]; assign q[1] = x; wire r = q[x];",
+        "wire q [0:1]; assign q[1] = x; c: cover property (@(posedge clk) q[x]);",
         "logic q [2:3]; always @(posedge clk) begin q[2] <= 1; q[3] <= 1; q[x] <= 1; end",
     ]:
         test(exe, "module m(input logic clk, x, input logic [1:0] a); " + body +

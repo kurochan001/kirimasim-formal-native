@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 """Check designs with logic that no register, no output of a check and no clock depends on.
 
-The model cannot say what an undriven signal is, and "===" can tell an X from other values. Both
-are fine in wires that nothing reads, since no result can show their values. Random designs have
+The model cannot say what an undriven signal or bit is, and "===" can tell an X from other values.
+Both are fine in wires that nothing reads, since no result can show their values. Random designs have
 such expressions at random places. The test follows the names itself. The checker must reject a
 design exactly if one of them can matter, and otherwise give the same report as for the design
 without the logic that nothing reads.
@@ -40,7 +40,11 @@ def term(rng, names):
         text = f"({text} {rng.choice(['&', '|', '^'])} {n})"
     kind = rng.random()
     if kind < 0.07:
-        return f"({text} ^ gap)", some, (GAP, UNKNOWN)
+        # Only two of the bits of "gaps" have a driver. An index can select any bit.
+        gap = rng.choice(["gap", "gaps[2]", "gaps[b]", "(^gaps[2:1])"])
+        return f"({text} ^ {gap})", some, (GAP, UNKNOWN)
+    if kind < 0.09:
+        return f"({text} ^ {rng.choice(['gaps[1]', '(^gaps[1:0])'])})", some, ()
     if kind < 0.14:
         # The register s has no first value.
         return rng.choice(["(s === {})", "({} !== s)", "known(s, {})"]).format(some[0]), \
@@ -101,6 +105,7 @@ HEAD = """module child(input logic x, output logic y, z);
 endmodule
 module m(input logic clk, a, b, output logic out);
   logic q = 0, r = 1, s, gap;
+  logic [3:0] gaps; assign gaps[1:0] = {a, b};
   function automatic logic known(logic v, w); known = v === w; endfunction
 """
 

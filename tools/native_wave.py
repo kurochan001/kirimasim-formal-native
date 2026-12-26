@@ -131,9 +131,10 @@ def witness_vcd(top, signals, rows, clock=Clock()):
 
 def probes(signals):
     # Unpacked arrays are absent from the kirimasim DUT dump. The bench
-    # connects each constant-index word to a dedicated observable wire.
+    # connects each constant-index word to a dedicated observable wire. A free
+    # signal can also be some bits of a vector or a member of a structure.
     return {f"word_{i}": name for i, (name, meta) in enumerate(signals.items())
-            if name.endswith("]") and meta["kind"] != "clock"}
+            if name.endswith("]") and meta["kind"] != "clock" or meta["kind"] == "free"}
 
 
 def declarations(header, root, signals, clocks):
@@ -158,6 +159,8 @@ def declarations(header, root, signals, clocks):
                 name = aliases[fields[4]]
             elif scope[:len(root)] == root:
                 name = ".".join([*scope[len(root):], fields[4]])
+                if name in aliases.values():
+                    continue
             elif root == ["kf_tb", "dut"] and len(scope) > 1 and scope[1].startswith("port_"):
                 name = ".".join([scope[1].removeprefix("port_"), *scope[2:], fields[4]])
             else:
