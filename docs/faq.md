@@ -159,7 +159,8 @@ First check the exit code and standard error. Common causes are the following.
 | `two assignments at one edge could pulse the clock …`, `the first value could make an edge at the start: …`, `a reset makes an edge between two samples …` | A register is this clock, and it could have an edge that no edge of its own clock makes. Assign it once in each branch, start it with the level before the edge, or give the same reset to all processes at this edge. See [Q42](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes). |
 | `expected one driver of the clock …` | Two assignments or outputs drive the wire of this clock, or something drives an input of the top. With different values the clock would be unknown. |
 | `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
-| `expected a latch that is open until the edge of a clock` | The condition of this latch is no clock, or the latch is open after the edge instead of before it. For the rising edge write `if (!clk)`. |
+| `incomplete combinational assignment to …` | On some path the `always_comb` gives this signal no value. Assign a default at the beginning. If the design needs a latch, write `always_latch`. See [Q45](#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). |
+| `expected a latch that is open until the edge of a clock` | A clock opens this latch, but after the edge instead of before it, or other conditions play a part as well. For the rising edge write `if (!clk)`. |
 | `expected reads of a latch only at the edges of its clock: …` | A process or property of another clock, or a `disable iff`, reads the latch while it can be closed. Read its input there, or copy the value into a register first. |
 | `with several clocks an asynchronous reset that starts active …`, also `with both edges of a clock …` | Only a declaration makes the reset active, so nothing resets this register before the first edge of its own clock. Declare it with its reset value, or leave out the first value of the register that drives the reset. |
 | `sampled functions are only supported in assertions` | The design itself uses `$past(q)` or `$rose(q)`. Use a register for the old value. |
@@ -859,3 +860,39 @@ Without the option `ap_got` fails at sample 2, because `slow` may have no edge a
 - A phase is the time of a rising edge. A falling edge is in the middle between two rising ones. This matters only if the design uses falling edges.
 - At least two clocks need a period, and they must be inputs of the top. Write their names as in `clocks` of the report, such as `ck[1]` or `bus.clk`. Gated clocks and clocks from registers follow from them.
 - The depth still counts samples. With the periods 100 and 1, one cycle of the slow clock takes at least 100 of them.
+
+### Q45. What if a block does not assign a signal on every path?
+
+Such a signal keeps its value, so the block describes a latch. This is common in older read ports of a bus:
+
+~~~systemverilog
+module read_port(input logic clk, sel, write, addr, input logic [7:0] ctrl, count,
+                 output logic [7:0] rdata);
+  always @(sel or write or addr or ctrl or count)
+    if (sel && !write)
+      case (addr)
+        1'b0: rdata = ctrl;
+        1'b1: rdata = count;
+      endcase
+  ap_read: assert property (@(posedge clk) sel && !write && !addr |-> rdata == ctrl);
+  ap_idle: assert property (@(posedge clk) !sel |-> rdata == 0);
+endmodule
+~~~
+
+While `sel` is 0, `rdata` holds something from before. It can be the value of the last access, but also one that the inputs had for a moment between two edges of the clock. The checker therefore takes **any value** while the latch is closed. `ap_read` is `BOUNDED_SAFE`. `ap_idle` is `FAILED` at sample 0, and the report names the signal:
+
+```json
+"unknown_reads":[{"held":"rdata","sample":0}]
+```
+
+| Result | Meaning |
+|---|---|
+| `BOUNDED_SAFE`, `INVARIANT_FOUND` or `ALL_UNSAT` | The property does not depend on what the latch holds. The result is right for the real latch as well |
+| A witness without `held` | The path is the same whatever the latch holds. The checker looks for such a path first |
+| A witness with `held` | At this sample the path needs a certain value in the closed latch. The real latch may not be able to have it, so check that yourself. The replay tool refuses such a witness |
+
+- This holds for `always @*`, an event list and `always_latch`, and for each bit on its own. After `y[1:0] = d` on some path only these two bits can be held.
+- An `always_comb` promises a value on every path. If one is missing, it is rejected with `incomplete combinational assignment to …`.
+- If the property needs what the latch holds, use a register instead, or assign a default first, as in `rdata = 0;` at the beginning of the block.
+- An asynchronous reset, a `disable iff` and the enable of a gated clock cannot read a held value, because they also react between two samples. If the design has a clock from a register, the latch needs `=` and not `<=`.
+- A latch that a clock opens, as in a gating cell, is no open value. [Q37](#q37-how-does-the-checker-treat-a-gated-clock) describes it.

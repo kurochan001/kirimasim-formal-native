@@ -115,6 +115,8 @@ void writeUnknownReads(std::ostream &out, const Model &model,
             reads.emplace(sample, "before_start", one.start);
         else if (!one.comparison.empty())
             reads.emplace(sample, "comparison", one.comparison);
+        else if (!one.holding.empty())
+            reads.emplace(sample, "held", one.holding);
         else if (!one.late.empty())
             reads.emplace(sample, digits == "1" ? "read_before_change" : "read_after_change",
                           one.late);

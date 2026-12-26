@@ -7,15 +7,20 @@ namespace native::frontend {
 
 unsigned Bits::runEnd(unsigned first) const {
     auto end = first + 1;
-    while (end < bits.size() && bits[end] &&
-           *bits[end] == Source{bits[first]->expr, bits[first]->bit + (end - first)})
+    if (!bits[first]) {
+        while (end < bits.size() && !bits[end])
+            ++end;
+        return end;
+    }
+    const auto [expr, bit, only] = *bits[first];
+    while (end < bits.size() && bits[end] == Source{expr, bit + (end - first), only})
         ++end;
     return end;
 }
 
 bool Bits::known(unsigned offset, unsigned width) const {
     const auto first = bits.begin() + offset;
-    return std::all_of(first, first + width, [](const auto &bit) { return bit.has_value(); });
+    return std::all_of(first, first + width, [](const auto &bit) { return bit && !bit->only; });
 }
 
 void Bits::assign(unsigned offset, unsigned width, ExprId value) {
@@ -23,15 +28,18 @@ void Bits::assign(unsigned offset, unsigned width, ExprId value) {
         bits.at(offset + i) = Source{value, i};
 }
 
-void Bits::assign(Model &model, unsigned offset, unsigned width, ExprId condition, ExprId value) {
+void Bits::assign(Model &model, unsigned offset, unsigned width, ExprId condition, ExprId value,
+                  bool holds) {
     const auto end = offset + width;
     for (auto i = offset; i < end;) {
         if (!bits.at(i)) {
+            if (holds) bits[i] = Source{value, i - offset, condition};
             ++i;
             continue;
         }
+        const auto only = bits[i]->only;
         auto last = i + 1;
-        while (last < end && bits[last])
+        while (last < end && bits[last] && bits[last]->only == only)
             ++last;
         const auto count = last - i;
         const BitType type{count, false, static_cast<int>(count) - 1, 0};
@@ -39,30 +47,72 @@ void Bits::assign(Model &model, unsigned offset, unsigned width, ExprId conditio
                              ? value
                              : model.add(type, Select{value, i - offset});
         assign(i, count, model.add(type, Mux{condition, one, read(model, type, i)}));
+        if (only) limit(i, count, model.add({1, false}, Binary{Binary::Or, *only, condition}));
         i = last;
     }
 }
 
-void Bits::merge(Model &model, BitType type, ExprId condition, const Bits &yes) {
+void Bits::limit(unsigned offset, unsigned width, ExprId condition) {
+    for (unsigned i = 0; i < width; ++i)
+        bits.at(offset + i)->only = condition;
+}
+
+void Bits::merge(Model &model, BitType type, ExprId condition, const Bits &yes, bool holds) {
+    const BitType bit{1, false};
     for (unsigned i = 0; i < bits.size();) {
-        if (!bits[i] || !yes.bits[i] || bits[i] == yes.bits[i]) {
+        const bool missing = !bits[i] || !yes.bits[i];
+        if (bits[i] == yes.bits[i] || (missing && !holds)) {
             if (!yes.bits[i]) bits[i].reset();
             ++i;
             continue;
         }
         const auto width = std::min(runEnd(i), yes.runEnd(i)) - i;
+        if (missing) {
+            // Only one path has a value.
+            auto here = condition;
+            if (bits[i])
+                here = model.add(bit, Unary{Unary::Not, condition});
+            else
+                std::copy_n(yes.bits.begin() + i, width, bits.begin() + i);
+            if (const auto only = bits[i]->only)
+                here = model.add(bit, Binary{Binary::And, here, *only});
+            limit(i, width, here);
+            i += width;
+            continue;
+        }
+        const auto no = bits[i]->only, own = yes.bits[i]->only;
         auto part = width == bits.size() ? type : BitType{width, false, int(width) - 1, 0};
         assign(i, width, model.add(part, Mux{condition, yes.read(model, part, i),
                                              read(model, part, i)}));
+        if (no || own) {
+            auto always = [&](auto only) { return only ? *only : model.add(bit, true); };
+            const auto first = always(own), second = always(no);
+            limit(i, width, model.add(bit, Mux{condition, first, second}));
+        }
         i += width;
     }
+}
+
+std::vector<Bits::Gap> Bits::gaps(unsigned offset, unsigned width) const {
+    std::vector<Gap> result;
+    for (auto i = offset; i < offset + width;) {
+        const auto only = bits.at(i) ? bits[i]->only : std::nullopt;
+        const bool missing = !bits[i];
+        auto end = i + 1;
+        while (end < offset + width && !bits[end] == missing &&
+               (missing || bits[end]->only == only))
+            ++end;
+        if (missing || only) result.push_back({i, end - i, only});
+        i = end;
+    }
+    return result;
 }
 
 ExprId Bits::read(Model &model, BitType type, unsigned offset) const {
     std::vector<ExprId> parts;
     for (auto i = offset; i < offset + type.width;) {
         const auto width = std::min(runEnd(i), offset + type.width) - i;
-        const auto [expr, bit] = bits.at(i).value();
+        const auto &[expr, bit, only] = bits.at(i).value();
         const bool whole = width == model.expressions.at(expr).type.width;
         parts.push_back(whole ? expr
                               : model.add(BitType{width, false, int(width) - 1, 0},

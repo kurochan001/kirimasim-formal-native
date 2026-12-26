@@ -159,7 +159,8 @@ endmodule
 | `two assignments at one edge could pulse the clock …`、`the first value could make an edge at the start: …`、`a reset makes an edge between two samples …` | レジスタをクロックに使っていて、そのレジスタ自身のクロックのエッジとは別の時点に、エッジができることがあります。分岐ごとに 1 回だけ代入する、エッジの前のレベルから始める、そのエッジを使うすべてのプロセスに同じリセットを付ける、のどれかで直ります。[Q42](#q42-レジスタが作るクロックはどう扱われますか) を参照してください。 |
 | `expected one driver of the clock …` | このクロックの配線を、2 つの代入か出力が駆動しています。または、トップの入力を駆動するものがあります。値が食い違うと、クロックが不明な値になります。 |
 | `expected a latch that holds the enable of the gated clock …` | クロックが 1 の間にイネーブルが変わると、余分なエッジができます。クロックゲーティングセルのようにラッチを入れるか、元のクロックを使って条件をイネーブルにします。[Q37](#q37-ゲートされたクロックはどう扱われますか) を参照してください。 |
-| `expected a latch that is open until the edge of a clock` | ラッチの条件がクロックでないか、エッジの前ではなく後に開いています。立ち上がりエッジなら `if (!clk)` と書きます。 |
+| `incomplete combinational assignment to …` | `always_comb` の中に、この信号の値が決まらない経路があります。先頭で既定値を代入します。ラッチが必要な設計なら、`always_latch` と書きます。[Q45](#q45-値が代入されない経路のある信号はどう扱われますか) を参照してください。 |
+| `expected a latch that is open until the edge of a clock` | クロックで開閉するラッチが、エッジの前ではなく後に開いているか、クロックのほかの条件も含んでいます。立ち上がりエッジなら `if (!clk)` と書きます。 |
 | `expected reads of a latch only at the edges of its clock: …` | 別のクロックのプロセスやプロパティ、または `disable iff` が、閉じているかもしれないラッチを読んでいます。ラッチの入力を読むか、値を先にレジスタに取り込みます。 |
 | `with several clocks an asynchronous reset that starts active …`、`with both edges of a clock …` | 宣言の初期値だけでリセットが有効になっています。このレジスタは、自分のクロックの最初のエッジまでリセットされません。リセット値と同じ初期値を付けるか、リセットを作るレジスタの初期値を外します。 |
 | `sampled functions are only supported in assertions` | 設計の中で `$past(q)` や `$rose(q)` を使っています。前の値はレジスタに持たせます。 |
@@ -859,3 +860,39 @@ build/kirimasim-formal-native --period fast=10 --period slow=7 pulse 20 pulse.sv
 - 位相は、立ち上がりエッジの時刻です。立ち下がりエッジは、2 つの立ち上がりの中央にあるものとします。立ち下がりエッジを使わない設計では、気にする必要はありません。
 - 周期は、2 つ以上のクロックに指定します。どちらもトップの入力であることが必要です。名前は、`ck[1]` や `bus.clk` のように、レポートの `clocks` と同じ形で書きます。ゲートされたクロックとレジスタが作るクロックの周期は、元のクロックから決まります。
 - 深さは、これまでどおりサンプルの数です。周期が 100 と 1 なら、遅いほうのクロックの 1 周期に 100 サンプル以上かかります。
+
+### Q45. 値が代入されない経路のある信号はどう扱われますか？
+
+代入されない経路では、信号は前の値を保ちます。つまり、ラッチになります。古い設計の、バスの読み出しポートによくある書き方です。
+
+~~~systemverilog
+module read_port(input logic clk, sel, write, addr, input logic [7:0] ctrl, count,
+                 output logic [7:0] rdata);
+  always @(sel or write or addr or ctrl or count)
+    if (sel && !write)
+      case (addr)
+        1'b0: rdata = ctrl;
+        1'b1: rdata = count;
+      endcase
+  ap_read: assert property (@(posedge clk) sel && !write && !addr |-> rdata == ctrl);
+  ap_idle: assert property (@(posedge clk) !sel |-> rdata == 0);
+endmodule
+~~~
+
+`sel` が 0 の間、`rdata` は前の値を保ちます。最後に読み出した値のこともあれば、クロックのエッジとエッジの間に入力が一瞬だけ取った値のこともあります。そこで検査器は、ラッチが閉じている間の値を**任意の値**として扱います。この例では、`ap_read` は `BOUNDED_SAFE` です。`ap_idle` はサンプル 0 で `FAILED` になり、レポートに信号の名前が出ます。
+
+```json
+"unknown_reads":[{"held":"rdata","sample":0}]
+```
+
+| 結果 | 意味 |
+|---|---|
+| `BOUNDED_SAFE`、`INVARIANT_FOUND`、`ALL_UNSAT` | プロパティは、ラッチが保つ値によらず成り立つ。本物のラッチでも正しい |
+| `held` のない証拠 | ラッチの値が何であっても、同じ経路になる。検査器は、まずこの経路を探す |
+| `held` のある証拠 | そのサンプルで、閉じているラッチに特定の値が必要。本物のラッチはその値にならないかもしれないので、設計を見て確かめる。再生ツールはこの証拠を受け付けない |
+
+- `always @*`、イベントリスト、`always_latch` のどれでも同じです。ビットごとに扱うので、ある経路だけで `y[1:0] = d` と代入するなら、値を保つことがあるのはこの 2 ビットだけです。
+- `always_comb` は、どの経路でも値が決まることを約束する書き方です。決まらない経路があれば、`incomplete combinational assignment to …` で拒否します。
+- ラッチが保つ値を使うプロパティを調べたいなら、レジスタに置き換えるか、ブロックの先頭で `rdata = 0;` のように既定値を代入します。
+- 非同期リセット、`disable iff`、ゲートされたクロックのイネーブルでは、ラッチが保つ値を読めません。どれもサンプルとサンプルの間の変化に反応するためです。レジスタが作るクロックのある設計では、ラッチへの代入に `<=` ではなく `=` を使います。
+- ゲーティングセルのように、クロックで開閉するラッチの値は、任意の値にはなりません。[Q37](#q37-ゲートされたクロックはどう扱われますか) で説明しています。

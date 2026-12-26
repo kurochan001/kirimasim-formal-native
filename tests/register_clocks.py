@@ -1012,8 +1012,6 @@ def rejected(exe):
           "always_ff @(posedge d) e <= !e; logic q = 0; always_ff @(posedge e or posedge r) "
           "if (r) p <= 0; else p <= y; always_ff @(posedge e) q <= p; " + goal,
           several)
-    fails(divide + "logic l; always_latch if (!d) l = x; logic q = 0; always_ff @(posedge clk) "
-          "q <= l; " + goal, "expected a latch that is open until the edge of a clock")
     fails(divide + "logic l; always_latch if (!d) l = x; wire g = d & l; logic p = 0, q = 0; "
           "always_ff @(posedge g) p <= x; always_ff @(posedge clk) q <= l; " + goal,
           "expected reads of a latch only at the edges of its clock: l")

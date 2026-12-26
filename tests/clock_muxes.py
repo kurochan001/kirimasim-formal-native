@@ -211,9 +211,15 @@ def generated(rng, exe):
         design = Muxed(rng)
         line, report = run(exe, design.source(), [*STABLE, "--details", "m", "2"])
         if report:
-            parts = [run(exe, design.source(i), ["--details", "m", "2"], None)[1]
+            found = [run(exe, design.source(i), ["--details", "m", "2"], None)
                      for i in range(len(design.values))]
-            check(all(parts), design.source())
+            parts = [part for _, part in found]
+            if not all(parts):
+                # The parts have one more register for their reset, which can meet this limit.
+                check(all(part or LIMITS[0] in line for line, part in found),
+                      (design.source(), found))
+                counts["rejected"] += 1
+                continue
             edges = sorted({edge for one in [report, *parts] for edge in edges_of(one)})
             return design, design.source(None, edges), \
                 [design.source(i, edges) for i in range(len(design.values))], counts

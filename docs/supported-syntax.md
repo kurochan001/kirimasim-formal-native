@@ -82,8 +82,10 @@ Widths and signs follow the types and conversions that slang determines.
 | `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable. For a part such as `s.data[i]` this holds for `s.data` only |
 | `logic [7:0] w [4];`, also `w [2][3]` | Yes | An array that only combinational logic drives. It may have several dimensions and is not in `trace`. Assign it as a whole, in slices or by element |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice. In `always_comb` an index can also be a variable, as in `{c, q[i]}`, if no part of the concatenation changes `i` |
-| A path that leaves a value open (a latch) | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
-| `always_latch if (!clk) q = d;` | Depends | A latch that is open until the edge of a clock, also as `always @*` or `always @(clk or d)`. Only [what runs at the edges of this clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) can read `q`. Any other latch is ignored if nothing reads it, and otherwise rejected |
+| A path of `always_comb` that leaves a value open | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
+| `always_latch if (en) q = d;`, `always @* if (en) q = d;` | Yes | A latch that data opens, also for single bits or after an event list. While it is closed it [can have any value](faq.md#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). Not in an asynchronous reset, a `disable iff` or the enable of a gated clock |
+| `always_latch if (en) q <= d;` | Depends | The same, if no clock comes from a register |
+| `always_latch if (!clk) q = d;` | Depends | A latch that is open until the edge of a clock, also as `always @*` or `always @(clk or d)`. Only [what runs at the edges of this clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) can read `q`. Any other latch that depends on a clock is ignored if nothing reads it, and otherwise rejected |
 | Reading an output of a block before assigning it there | No | |
 | Combinational loops | No | `y[1]` may depend on `y[0]` if separate `assign` statements drive them, or within one block. A path that leaves a block and returns to another bit of the same vector counts as a loop |
 

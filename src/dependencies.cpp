@@ -236,6 +236,7 @@ const std::string *Uncertain::cause(std::size_t read) {
         const auto &one = model.outsideReads.at(reads.size());
         // The order of two processes or of a process and a wire is open, but each gives a value.
         reads.push_back(!one.processes.empty() || !one.late.empty() ? ""
+                        : !one.holding.empty() ? "a latch can hold an X in " + one.holding
                         : one.memory.empty()   ? "there is an X at " + one.literal + one.start + one.comparison
                                                : "an index can lie outside " + one.memory);
     }
