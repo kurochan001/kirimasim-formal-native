@@ -5,8 +5,9 @@ from collections import namedtuple
 
 # An edge of a clock at which the design samples. The clock is a port of the top module, or one
 # bit of a port, counted from the right. The name is that in the trace. A design that uses both
-# edges has two of these.
-Clock = namedtuple("Clock", "name rising port width bit", defaults=("clk", True, None, 1, 0))
+# edges has two of these. "high" tells its level if some samples have none of its edges.
+Clock = namedtuple("Clock", "name rising port width bit high",
+                   defaults=("clk", True, None, 1, 0, False))
 
 
 def require(condition, message):
@@ -51,8 +52,9 @@ class Levels:
         # The first edge of a clock tells its level at the start.
         for one in clocks:
             first = next((two for row in rows for two in edges_at(clocks, row)
-                          if is_same(one, two)), one)
-            self.put(one, not first.rising)
+                          if is_same(one, two)), None)
+            self.put(one, not first.rising if first else
+                     one.high if has_both(one, clocks) else not one.rising)
 
     def put(self, clock, level):
         self.bits[clock.port or clock.name][-1 - clock.bit] = str(int(level))

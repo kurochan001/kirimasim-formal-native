@@ -272,6 +272,9 @@ struct OutsideRead {
     // Or a wire that follows a register a little later. The value tells whether a process at a
     // clock from a register reads the wire before that. See LateReads.
     std::string late = {};
+    // Or a clock that logic joins from several ones, one of which ends its pulse at the edge of
+    // another. The value tells whether the joined clock has an edge then.
+    std::string glitch = {};
 };
 
 struct TimedTest {
@@ -534,6 +537,9 @@ struct Model {
     }
     // Registers with the level of each clock of which both edges count, just before the sample.
     std::set<std::string> levelsOfClocks;
+    // Registers that tell whether the latches of a gate let the last edge through, with the
+    // position of the gated clock. Only logic that joins several clocks needs to know.
+    std::map<std::string, std::size_t> openGates;
     // Registers that tell whether another one can be X. See followX. A helper with the value of
     // such a flag at an earlier sample belongs here as well. More behavior is possible while one
     // is true, and never less.
@@ -546,8 +552,9 @@ struct Model {
     std::string balanced;
     // Whether no report shows the register.
     bool isHidden(const std::string &name) const {
-        return isHelper(name) || levelsOfClocks.contains(name) || waits.contains(name) ||
-               flagsOfX.contains(name) || (!name.empty() && name == balanced);
+        return isHelper(name) || levelsOfClocks.contains(name) || openGates.contains(name) ||
+               waits.contains(name) || flagsOfX.contains(name) ||
+               (!name.empty() && name == balanced);
     }
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;

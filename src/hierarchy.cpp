@@ -145,10 +145,10 @@ bool Hierarchy::isNever(std::size_t clock) const {
     return it != gates.end() && it->second.never;
 }
 
-std::optional<std::size_t> Hierarchy::inMode(std::size_t clock, std::size_t mode) const {
-    for (auto one : variantsOf(clock))
-        if (modesOf(one).contains(mode)) return one;
-    return std::nullopt;
+std::vector<std::size_t> Hierarchy::inMode(std::size_t clock, std::size_t mode) const {
+    auto result = variantsOf(clock);
+    std::erase_if(result, [&](auto one) { return !modesOf(one).contains(mode); });
+    return result;
 }
 
 bool Hierarchy::isClock(const Symbol &symbol) const {
@@ -174,9 +174,20 @@ std::size_t Hierarchy::inputOf(std::size_t clock) const {
 
 std::size_t Hierarchy::baseOf(std::size_t clock) const {
     for (auto it = gates.find(clock);
-         it != gates.end() && !it->second.state && !it->second.never; it = gates.find(clock))
+         it != gates.end() && !it->second.state && !it->second.never && !it->second.joins;
+         it = gates.find(clock))
         clock = it->second.source;
     return clock;
+}
+
+std::vector<std::size_t> Hierarchy::gatesOf(std::size_t clock) const {
+    std::vector<std::size_t> result;
+    for (auto it = gates.find(clock);
+         it != gates.end() && !it->second.state && !it->second.never; it = gates.find(clock)) {
+        result.push_back(clock);
+        clock = it->second.source;
+    }
+    return result;
 }
 
 int Hierarchy::stepsOf(std::size_t clock) const {
@@ -204,6 +215,7 @@ bool Hierarchy::hasValue(std::size_t clock) const {
 bool Hierarchy::chainHasValue(std::size_t clock) const {
     const auto it = gates.find(clock);
     return it != gates.end() && (it->second.state || (it->second.enables.empty() &&
+                                                      !it->second.joins &&
                                                       hasValue(it->second.source)));
 }
 
@@ -297,6 +309,31 @@ static bool split(const Term &whole, std::vector<Term> &terms, const Known &know
     }
     terms.push_back(whole);
     return true;
+}
+
+// Both sides of an OR, or of an AND that has to be false, or all bits of a vector if a single
+// operator joins them. One of them is enough for the value.
+static std::vector<Term> sidesOf(const Term &term) {
+    if (auto u = term.expr->as_if<UnaryExpression>()) {
+        const bool any = u->op == UnaryOperator::BitwiseOr || u->op == UnaryOperator::BitwiseNor;
+        const bool all = u->op == UnaryOperator::BitwiseAnd || u->op == UnaryOperator::BitwiseNand;
+        const bool inverts =
+            u->op == UnaryOperator::BitwiseNor || u->op == UnaryOperator::BitwiseNand;
+        if ((!any && !all) || (term.value != inverts) != any) return {};
+        std::vector<Term> bits;
+        for (std::uint64_t place = 0; place < widthOf(*u->operand().type); ++place)
+            bits.push_back({&u->operand(), place, any});
+        return bits;
+    }
+    const auto b = term.expr->as_if<BinaryExpression>();
+    if (!b) return {};
+    const bool single = isBit(b->left()) && isBit(b->right());
+    const bool both = b->op == BinaryOperator::BinaryAnd ||
+                      (b->op == BinaryOperator::LogicalAnd && single);
+    const bool any = b->op == BinaryOperator::BinaryOr ||
+                     (b->op == BinaryOperator::LogicalOr && single);
+    if (!(term.value ? any : both)) return {};
+    return {{&b->left(), term.place, term.value}, {&b->right(), term.place, term.value}};
 }
 
 std::optional<Latch> latchOf(const ProceduralBlockSymbol &block) {
@@ -876,6 +913,8 @@ struct ClockTree {
         int steps = 0;
         // The choices in which it has this source.
         std::set<std::size_t> choices = {};
+        // Whether this is one of several clocks that logic joins, or comes from such a clock.
+        bool joins = false, several = false;
         // Whether the source keeps its level, so that this clock never has an edge.
         bool never = false;
     };
@@ -887,6 +926,8 @@ struct ClockTree {
     std::set<Bit> open = {};
     Events::Choice choice = {};
     std::size_t number = 0;
+    mutable std::set<Bit> joining = {};
+    mutable std::map<std::pair<Bit, bool>, std::vector<std::pair<Bit, bool>>> chains = {};
 
     std::optional<Bit> bitOf(const Term &term) const {
         return frontend::bitOf(*term.expr, term.place, events.top);
@@ -900,9 +941,122 @@ struct ClockTree {
         if (inputs.contains(bit.symbol) || events.writerOf(bit)) return true;
         if (!seen.insert(bit).second) return false;
         const auto terms = events.termsOf(bit, term.value, choice);
-        return terms && std::ranges::any_of(*terms, [&](const Term &next) {
-            return follows(next, seen);
+        return terms && (std::ranges::any_of(*terms, [&](const Term &next) {
+                             return follows(next, seen);
+                         }) || !joined(bit, term.value).empty());
+    }
+
+    // The bits from a term to the register or the input behind it if the term is a clock, each
+    // with the level that it has after the edge.
+    std::vector<std::pair<Bit, bool>> chainOf(const Term &term) const {
+        const auto from = bitOf(term);
+        if (!from) return {};
+        const std::pair first{events.outermost(*from), term.value};
+        // Wires that form a loop find an empty chain here.
+        const auto [it, isNew] = chains.try_emplace(first);
+        if (!isNew) return it->second;
+        std::vector result{first};
+        if (!inputs.contains(first.first.symbol) && !events.writerOf(first.first))
+            if (const auto terms = events.termsOf(first.first, first.second, choice))
+                if (const auto place = clockAmong(*terms))
+                    std::ranges::copy(chainOf((*terms)[*place]), std::back_inserter(result));
+        return chains[first] = result;
+    }
+
+    // Whether the term changes only while one of these clocks is at the level before its edge,
+    // because registers at the other edge hold it. Later checks see what else it depends on.
+    bool isHeld(const Term &term, const std::vector<std::pair<Bit, bool>> &chain,
+                std::set<Bit> &seen) const {
+        std::set<Bit> path;
+        if (!follows(term, path)) return true;
+        const auto bit = events.outermost(*bitOf(term));
+        if (inputs.contains(bit.symbol) || !seen.insert(bit).second) return false;
+        if (const auto writer = events.writerOf(bit)) {
+            const auto &control = events.controls[*writer];
+            const auto clock = events.clockOf(control);
+            return clock && std::ranges::any_of(control.events, [&](const auto &event) {
+                return events.outermost(event.signal) == *clock &&
+                       std::ranges::contains(chain, std::pair{*clock, !event.rising});
+            });
+        }
+        const auto terms = events.termsOf(bit, term.value, choice);
+        return terms && std::ranges::all_of(*terms, [&](const Term &next) {
+            return isHeld(next, chain, seen);
         });
+    }
+
+    // The only one of these terms that can be the clock of a gate if the others are its enables.
+    std::optional<std::size_t> clockAmong(const std::vector<Term> &terms) const {
+        std::vector<std::size_t> able, clocks;
+        for (std::size_t i = 0; i < terms.size(); ++i)
+            if (std::set<Bit> seen; follows(terms[i], seen)) able.push_back(i);
+        if (able.size() < 2) return able.empty() ? std::nullopt : std::optional(able[0]);
+        for (auto one : able) {
+            const auto chain = chainOf(terms[one]);
+            if (std::ranges::all_of(able, [&](auto other) {
+                    std::set<Bit> seen;
+                    return other == one || isHeld(terms[other], chain, seen);
+                }))
+                clocks.push_back(one);
+        }
+        return clocks.size() == 1 ? std::optional(clocks[0]) : std::nullopt;
+    }
+
+    // The clocks that logic joins to this one, each with the terms that let it through. Empty
+    // unless there are several and each side can have a clock.
+    std::vector<std::vector<Term>> joined(const Bit &signal, bool value) const {
+        const auto &bit = events.outermost(signal);
+        // Wires that form a loop join nothing.
+        if (!joining.insert(bit).second) return {};
+        std::vector<std::vector<Term>> result;
+        std::set<Bit> seen{bit};
+        const Known known = [&](const Expression &e, std::uint64_t place) {
+            return events.valueOf(e, place, choice);
+        };
+        auto add = [&](auto &self, std::vector<Term> terms) -> bool {
+            // A side can have sides itself, also behind a wire.
+            while (terms.size() == 1) {
+                if (const auto sides = sidesOf(terms[0]); !sides.empty()) {
+                    for (const auto &side : sides)
+                        if (std::vector<Term> next;
+                            split(side, next, known) && !self(self, std::move(next)))
+                            return false;
+                    return true;
+                }
+                const auto from = bitOf(terms[0]);
+                if (!from) return false;
+                const auto &bit = events.outermost(*from);
+                // An input alone can just as well be data.
+                if (inputs.contains(bit.symbol)) return false;
+                if (events.writerOf(bit)) break;
+                if (!seen.insert(bit).second) return false;
+                auto next = events.termsOf(bit, terms[0].value, choice);
+                // The gate behind the wire is a clock of its own.
+                if (!next || next->size() != 1 ||
+                    (sidesOf(next->front()).empty() && !bitOf(next->front())))
+                    break;
+                terms = std::move(*next);
+            }
+            result.push_back(std::move(terms));
+            return std::ranges::any_of(result.back(), [&](const Term &term) {
+                std::set<Bit> path;
+                return follows(term, path);
+            });
+        };
+        auto terms = events.termsOf(bit, value, choice);
+        if (!terms || terms->size() != 1 || sidesOf(terms->front()).empty() ||
+            !add(add, std::move(*terms)) || result.size() < 2)
+            result.clear();
+        joining.erase(bit);
+        return result;
+    }
+
+    // Whether several inputs of the top can make the edge.
+    bool hasInputs(const std::vector<Term> &terms) const {
+        return std::ranges::count_if(terms, [&](const Term &term) {
+                   const auto bit = bitOf(term);
+                   return bit && inputs.contains(events.outermost(*bit).symbol);
+               }) > 1;
     }
 
     // Whether something in the expression can have the edges of an input.
@@ -915,8 +1069,9 @@ struct ClockTree {
         return result;
     }
 
-    // Nothing if the signal keeps its level for this choice.
-    std::optional<Edge> add(const Bit &signal, bool rising) {
+    // The present choice gives a clock several edges if logic joins it from several clocks, and
+    // none if the signal keeps its level.
+    std::vector<Edge> add(const Bit &signal, bool rising) {
         const auto bit = events.outermost(signal);
         const auto name = nameOf(bit, events);
         require(events.driversOf(bit) <= 1, "expected one driver of the clock " + name);
@@ -927,18 +1082,42 @@ struct ClockTree {
             auto it = std::ranges::find(found, bit, &Input::bit);
             if (it == found.end()) it = found.insert(found.end(), {bit, name});
             (rising ? it->rises : it->falls) = true;
-            return Edge{bit, rising};
+            return {Edge{bit, rising}};
         }
         if (const auto writer = events.writerOf(bit)) return addState(bit, rising, *writer);
-        if (events.valueOf(bit, choice)) return std::nullopt;
+        if (events.valueOf(bit, choice)) return {};
         auto isClock = [&](const Term &term) {
             std::set<Bit> seen{bit};
             return follows(term, seen);
         };
+        if (const auto sides = joined(bit, rising);
+            !sides.empty() && std::ranges::none_of(sides, [&](auto &side) {
+                return hasInputs(side);
+            })) {
+            std::vector<Edge> result;
+            for (auto terms : sides) {
+                Place place(terms.front().expr->sourceRange);
+                const auto at = clockAmong(terms);
+                require(at.has_value(), needsLatch(name));
+                const auto clock = terms[*at];
+                terms.erase(terms.begin() + static_cast<std::ptrdiff_t>(*at));
+                const auto sources = add(*bitOf(clock), clock.value);
+                require(sources.size() == 1 && !several(sources[0]) && !isNever(sources[0]),
+                        "expected sources with one clock each for the clock " + name);
+                Gated entry{bit, rising, sources[0], std::move(terms), clock.expr};
+                entry.joins = true;
+                const auto edge = enter(std::move(entry));
+                if (!std::ranges::contains(result, edge)) result.push_back(edge);
+                needsLevel(sources[0]);
+            }
+            return result;
+        }
         std::vector<Term> enables;
         std::vector<Term> clocks;
-        for (const auto &term : events.termsOf(bit, rising, choice).value_or(std::vector<Term>{}))
-            (isClock(term) ? clocks : enables).push_back(term);
+        const auto terms = events.termsOf(bit, rising, choice).value_or(std::vector<Term>{});
+        const auto only = clockAmong(terms);
+        for (std::size_t i = 0; i < terms.size(); ++i)
+            ((only ? i == *only : isClock(terms[i])) ? clocks : enables).push_back(terms[i]);
         // At its other edge the gate already takes the next enable.
         const auto others = events.termsOf(bit, !rising, choice);
         require(!clocks.empty() || !others || std::ranges::none_of(*others, isClock),
@@ -954,10 +1133,25 @@ struct ClockTree {
                            })->value;
         Place place(logic->sourceRange);
         require(clocks.size() == 1 || stopped, needsLatch(name));
-        const auto source = stopped ? never(*bitOf(*stopped), stopped->value)
-                                    : add(*bitOf(clocks[0]), clocks[0].value);
-        if (!source) return std::nullopt;
-        return enter({bit, rising, *source, std::move(enables), logic});
+        std::vector<Edge> result;
+        for (const auto &source : stopped
+                                      ? std::vector{never(*bitOf(*stopped), stopped->value)}
+                                      : add(*bitOf(clocks[0]), clocks[0].value))
+            result.push_back(enter({bit, rising, source, enables, logic}));
+        return result;
+    }
+
+    bool several(const Edge &edge) const { return edge.gate && gated[*edge.gate].several; }
+    bool isNever(const Edge &edge) const { return edge.gate && gated[*edge.gate].never; }
+
+    // The other clocks of a joined one count only while this one is low, so both edges of the
+    // input behind it belong to the design.
+    void needsLevel(Edge edge) {
+        while (edge.gate && !gated[*edge.gate].isState)
+            edge = Edge(gated[*edge.gate].source);
+        if (edge.gate || !edge.bit.symbol) return;
+        auto &input = *std::ranges::find(found, edge.bit, &Input::bit);
+        input.rises = input.falls = true;
     }
 
     // The input of a gate that is a clock for other choices, and for this one keeps the level at
@@ -986,7 +1180,7 @@ struct ClockTree {
     }
 
     // A register that is a clock changes at the edges of the process that assigns it.
-    std::optional<Edge> addState(const Bit &bit, bool rising, std::size_t writer) {
+    std::vector<Edge> addState(const Bit &bit, bool rising, std::size_t writer) {
         const auto &control = events.controls[writer];
         const auto name = nameOf(bit, events);
         const auto clock = events.clockOf(control);
@@ -997,23 +1191,28 @@ struct ClockTree {
         const auto event = std::ranges::find_if(control.events, [&](const auto &one) {
             return events.outermost(one.signal) == *clock;
         });
-        auto source = add(*clock, event->rising);
+        auto sources = add(*clock, event->rising);
         open.erase(bit);
         // The register keeps its value, but its first value and its reset can still make edges.
-        if (!source) source = never(*clock, event->rising);
-        return enter({bit, rising, *source, {}, nullptr, true});
+        if (sources.empty()) sources.push_back(never(*clock, event->rising));
+        std::vector<Edge> result;
+        for (const auto &source : sources)
+            result.push_back(enter({bit, rising, source, {}, nullptr, true}));
+        return result;
     }
 
     Edge enter(Gated entry) {
         if (entry.source.gate) {
             entry.steps = gated[*entry.source.gate].steps;
             entry.never = gated[*entry.source.gate].never;
+            entry.several = gated[*entry.source.gate].several;
         } else {
             entry.never = !entry.source.bit.symbol;
         }
         entry.steps += entry.isState;
+        entry.several = entry.several || entry.joins;
         auto it = std::ranges::find_if(gated, [&](const Gated &one) {
-            return one.bit == entry.bit && one.rising == entry.rising &&
+            return one.bit == entry.bit && one.rising == entry.rising && one.joins == entry.joins &&
                    one.source == entry.source && one.enables == entry.enables;
         });
         if (it == gated.end()) it = gated.insert(gated.end(), std::move(entry));
@@ -1111,13 +1310,14 @@ void Hierarchy::findClock(const Scope &top) {
     const auto choices = std::size_t{1} << selects.size();
     for (; tree.number < choices; ++tree.number) {
         tree.choice = {};
+        tree.chains.clear();
         for (std::size_t i = 0; i < selects.size(); ++i)
             tree.choice.values.emplace(selects[i], tree.number >> (selects.size() - 1 - i) & 1);
         for (std::size_t i = 0; i < wanted.size(); ++i) {
             const auto &[bit, rising, range] = wanted[i];
             Place place(range);
-            const auto edge = tree.add(bit, rising);
-            if (edge && !(edge->gate && tree.gated[*edge->gate].never)) hasEdge[i] = true;
+            for (const auto &edge : tree.add(bit, rising))
+                if (!edge.gate || !tree.gated[*edge.gate].never) hasEdge[i] = true;
         }
     }
     for (std::size_t i = 0; i < wanted.size(); ++i) {
@@ -1172,10 +1372,11 @@ void Hierarchy::findClock(const Scope &top) {
             gates.emplace(clocks.size(),
                           Gate{from, one.enables, one.logic,
                                one.isState ? std::optional(one.bit) : std::nullopt, own, false,
-                               one.never && !source.gate});
+                               one.never && !source.gate, one.joins});
             add(one.bit, {"", one.rising});
         };
-        if (one.steps)
+        // Which other clocks a joined one has depends on the mode as well.
+        if (one.steps || one.several)
             for (auto mode : here)
                 enter({mode});
         else

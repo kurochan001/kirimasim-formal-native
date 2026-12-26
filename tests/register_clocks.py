@@ -940,6 +940,20 @@ module m(input logic clk); logic d = 0, n; part u(.c(clk), .o(n)); logic q = 0, 
               o["status"] == "FAILED" and o.get("balanced_clocks") == (None if late else True) and
               ({"read_before_change": "w", "sample": 0} in o["unknown_reads"]) == late, (n, o))
 
+    # The reset makes an edge, but nothing starts there and nothing goes on after it.
+    source = """module m(input logic clk, rst_n, x); logic d = 1; logic [1:0] n = 0;
+      wire u = !d;
+      always_ff @(posedge clk or negedge rst_n) if (!rst_n) d <= 0; else d <= !d;
+      always_ff @(posedge u or negedge rst_n) if (!rst_n) n <= 0; else n <= n + 1;
+      default disable iff (!rst_n);
+      a: assert property (@(posedge u) n < 2 |=> n != 0);
+      b: assert property (@(posedge u) n != 2);
+      c: cover property (@(posedge u) n == 1 ##1 n == 2); endmodule"""
+    found, report = results(exe, source, 9, 1)
+    check([(p["status"], p.get("sample")) for p in report["properties"]] ==
+          [("BOUNDED_SAFE", None), ("FAILED", 4), ("COVERED", 4)], report)
+    replay(sim, source, report, "b")
+
 
 def rejected(exe):
     head = "module m(input logic clk, rst_n, x, y, input logic [15:0] at);\n"
@@ -977,6 +991,11 @@ def rejected(exe):
     for edge in ("edge d", "posedge d or negedge d"):
         fails(cleared + "logic q = 0; always_ff @(posedge d) q <= x; "
               f"j: cover property (@({edge}) q); " + goal,
+              "a reset makes an edge between two samples: negedge d, in property j")
+    for test in ("disable iff (x) q", "disable iff (!rst_n) $past(q)",
+                 "disable iff (!rst_n) $fell(x)"):
+        fails(cleared + "logic q = 0; always_ff @(posedge d) q <= x; "
+              f"j: cover property (@(negedge d) {test}); " + goal,
               "a reset makes an edge between two samples: negedge d, in property j")
     start = "the first value could make an edge at the start: "
     fails(divide.replace("d = 0", "d = 1") + "wire w = d; logic q = 0; always_ff @(posedge w) "

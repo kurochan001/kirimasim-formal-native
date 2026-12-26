@@ -109,18 +109,24 @@ class Hierarchy {
         bool passes = false;
         // Whether the clock keeps its level in these modes. The source is any input then.
         bool never = false;
+        // Whether logic joins several clocks here, as in (a & on_a) | (b & on_b). The clock has
+        // one entry for each of them in one mode, and it is high if any of them is.
+        bool joins = false;
     };
     std::map<std::size_t, Gate> gates;
     // All entries for the same edge of the same clock.
     std::vector<std::size_t> variantsOf(std::size_t clock) const;
-    // The one that counts in a mode. Nothing if the clock has no edge there.
-    std::optional<std::size_t> inMode(std::size_t clock, std::size_t mode) const;
+    // Those that count in a mode. There are several only behind logic that joins clocks, and none
+    // if the clock has no edge there.
+    std::vector<std::size_t> inMode(std::size_t clock, std::size_t mode) const;
     // The modes in which an entry counts.
     std::set<std::size_t> modesOf(std::size_t clock) const;
     // The input behind a clock.
     std::size_t inputOf(std::size_t clock) const;
-    // The last register or input behind a clock, or the clock itself.
+    // The last register, joined clock or input behind a clock, or the clock itself.
     std::size_t baseOf(std::size_t clock) const;
+    // The gates from a clock to the register or the input that gives it its edges.
+    std::vector<std::size_t> gatesOf(std::size_t clock) const;
     // How many registers lie between the input and a clock.
     int stepsOf(std::size_t clock) const;
     // Whether the clock keeps its level in the modes of this entry.

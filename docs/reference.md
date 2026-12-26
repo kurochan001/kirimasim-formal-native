@@ -186,6 +186,8 @@ A `formula` inside `checks` names the matching `.smt2` file.
 | `next` | The value after each edge of this clock as a SystemVerilog expression. It is missing if the expression would be very long, reads an X literal or outside a declared range, depends on the order of two processes, or needs the new value of a register |
 | `reset` | A condition that clears the register at once, also between two edges |
 
+If [a circuit switches between clocks](faq.md#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs), the same files can have `open_gates`. It lists registers that tell whether the latch of a gate has let the current pulse through, with the gated clock in `clock`. `invariant` and the `frames` of a step can contain them.
+
 With `--period` the same files have `waits`. It lists registers with the time to the next edge of a clock. They start with any value that the periods allow. `invariant` and the `frames` of a step can contain them.
 
 | Entry | Meaning |
@@ -217,6 +219,8 @@ With `--period` the same files have `waits`. It lists registers with the time to
 | `unknown_reads[].held`, `.sample` | The evidence needs a certain value of this signal while [no path assigns it](faq.md#q45-what-if-a-block-does-not-assign-a-signal-on-every-path), as in a closed latch |
 | `unknown_reads[].read_before_change`, `.sample` | A process at [a clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) reads this wire or latch after the sample, and the evidence needs the value from before the edge |
 | `unknown_reads[].read_after_change`, `.sample` | The same, but the evidence needs the value from after the edge. An entry has `sample` and only one of these kinds, from `memory` to this one |
+| `unknown_reads[].glitch`, `.no_glitch`, `.sample` | At this sample one source of a clock ends its pulse while another one begins its own. The evidence needs [an edge of this clock](faq.md#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) between them, or none |
+| `high_clocks` | Only if a clock that is switched to others has no edge in `trace` and is 1 all the time. The names of these inputs |
 | `balanced_clocks` | Only if `true`. The design has a clock from a register, and the evidence needs hardware in which its edge comes together with that of the source. A simulator does not show such a path |
 
 ### Reasons

@@ -688,6 +688,19 @@ The [new test](../tests/held_values.py) compares random blocks with the same blo
 
 In the survey of public designs three of 2,218 modules were rejected for this reason. Two of them are now accepted, which makes 1,028. The third one lacks a signal in its event list, and the message now says so. All other modules gave the same result as before.
 
+**Circuits that switch between clocks, 2026-12-26.** Some designs change from one clock to another while they run. A multiplexer alone could make a short pulse then, so such a circuit has an enable for each clock, as in `(c0 & e0) | (c1 & e1)`. The checker now accepts this for any number of clocks, also with dividers and gates around it. [FAQ Q46](faq.md#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) shows an example. This is one more step of D10.
+
+- The joined clock has an edge if one source begins a pulse while no other source is in one. The checker therefore needs the level of every source, and both edges of each input among them.
+- An enable may change only while its clock is at the level before the edge. A latch guarantees this, and so does a register at the other edge. The checker looks at every process and every reset that writes such a register. A single gate such as `clk & e` works with a register as well now.
+- One source can end its pulse at the moment at which another one begins. The joined clock then has an edge or none. The checker follows both cases, prefers evidence that is the same in both, and otherwise marks the sample with `glitch` or `no_glitch`.
+- A latch in front of the first edge can hold any value, because its clock may be high from the start. The report marks this with `held`.
+- A reset that turns an enable on makes an edge that no sample has. All processes at this clock then need the same reset. A property needs it in its `disable iff` and may not read a sample from before the start of an attempt. This rule now also applies to clocks from registers, where every property at such an edge was rejected before.
+- Enables that change at the same edge are still rejected, because the clock really can have a short pulse. So are `@(negedge g)` for a joined clock whose pulses are high, a gate between two places where clocks come together, and the same logic in `always_comb`.
+
+The [new test](../tests/selected_clocks.py) follows the level of each input and what each latch holds, and tries both cases where two pulses meet. On 1,231 random designs in bounded checks (seeds 31 to 36, 41 and 42) and 380 in proofs (seeds 51 and 52) all results agreed. Each of the 2,762 witnesses is a path of the model, and those without a mark hold in both cases. The simulator confirmed all 254 that it was given. It also ran 320 designs with random inputs for 60 samples each, and every step was one that the model allows. Designs of other tests behind such a circuit gave the same results in all 272 runs. Of 35 kinds of deliberate errors the test detected 32. The other three change no result.
+
+In the survey of public designs all 2,218 modules gave the same result as before.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
@@ -927,7 +940,7 @@ Asynchronous reset and `disable iff` are not used by the circuits in the table. 
 | D7 | Whether hierarchy and `generate` go at the end of P2 or move to P3 | At the end of P2 (M7). P2 of the shared specification includes hierarchical labels | After P2 M6 |
 | D8 | CI configuration | Start with one Linux configuration. macOS in P6 | P1.2 |
 | D9 | How to find invariants, and what makes one acceptable | Our own PDR on Z3. Accept an invariant only after the three P4a checks in a new context, and write their formulas for a second solver. Results go to a separate file without the name `PROVEN`. Add Spacer later if equalities between wide registers matter in practice | Decided on 2026-12-23 as recommended |
-| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks, clocks from registers and clocks that an input selects are implemented, also as bits of a vector and with both edges, even in one event. So is the option for the periods, with exact ratios |
+| D10 | What to assume about several clocks | Nothing. Every order, ratio and phase is possible, and edges can coincide. Start with clocks that are inputs. Then add gated clocks and an option for the periods | Decided on 2026-12-24 as recommended. Clocks that are inputs, gated clocks, clocks from registers, clocks that an input selects and circuits that switch between clocks while they run are implemented, also as bits of a vector and with both edges, even in one event. So is the option for the periods, with exact ratios |
 
 ## 8. Risks and mitigations
 
