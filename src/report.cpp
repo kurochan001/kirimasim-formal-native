@@ -198,6 +198,16 @@ void writeAssumptions(std::ostream &out, const Model &model) {
         free.insert(name);
     if (!free.empty()) list("free", free);
     if (!model.stable.empty()) list("stable", model.stable);
+    if (!model.periods.empty()) {
+        out << R"(,"periods":[)";
+        for (std::string_view next; const auto &[clock, period] : model.periods) {
+            out << std::exchange(next, ",") << R"({"clock":")" << clock << R"(","period":)"
+                << period.length;
+            if (period.phase) out << R"(,"phase":)" << *period.phase;
+            out << '}';
+        }
+        out << ']';
+    }
 }
 
 // The verdict depends on this assumption, so every report has it.
@@ -482,6 +492,14 @@ static void writeLegalPaths(std::ostream &out, const Model &model, const LegalPa
 // Registers that the checker added. The invariant and the frames of a step can contain them.
 static void writeHelpers(std::ostream &out, const KPlan &plan) {
     const auto &model = plan.proof;
+    if (!model.waits.empty()) {
+        out << R"(,"waits":[)";
+        for (std::string_view next; const auto &[name, wait] : model.waits)
+            out << std::exchange(next, ",") << R"({"name":")" << name << R"(","clock":")"
+                << model.clocks[wait.clock].tick() << R"(","width":)" << model.states.at(name).width
+                << R"(,"period":)" << wait.period << '}';
+        out << ']';
+    }
     if (model.helpers.empty()) return;
     out << R"(,"helpers":[)";
     for (std::size_t i = 0; i < model.helpers.size(); ++i) {

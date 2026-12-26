@@ -130,6 +130,9 @@ def simulated(sim, rng, design, report):
     # The simulator rejects a sequence that never matches, also if nothing repeats it.
     if "[*0]" in design.text:
         return False
+    # Nor does it accept a named sequence with a clock inside a property with one.
+    if re.search(r"\bsequence \w+[^;]*; @", design.text):
+        return False
     states = [name for name, meta in report["signals"].items() if meta["kind"] == "state"]
     if any(name.endswith("]") for name in states):
         return False

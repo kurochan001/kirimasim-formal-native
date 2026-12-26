@@ -29,6 +29,9 @@ constexpr std::string_view usage =
     "                        input, and list it in the report. Repeat the option for several\n"
     "  --stable INPUT        Let an input keep one value, which can be any, for the whole run, and\n"
     "                        list it in the report. Repeat the option for several inputs\n"
+    "  --period CLOCK=N[@M]  Let a clock have the period N and, if M is given, a rising edge at\n"
+    "                        the time M, and list this in the report. Repeat the option for at\n"
+    "                        least two clocks\n"
     "  --antecedents         Also check assertion triggers within the bound\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
     "  --query-timeout-ms N  Limit each solver query (default 3000 ms)\n"
@@ -44,6 +47,30 @@ unsigned positive(std::string_view key, std::string_view text) {
         throw std::invalid_argument(std::string(key) +
                                     " requires a positive integer up to 2147483647");
     return static_cast<unsigned>(n);
+}
+
+// CLOCK=N or CLOCK=N@M.
+void addPeriod(std::map<std::string, native::Period> &periods, std::string_view text) {
+    constexpr unsigned most = 1'000'000;
+    auto number = [&](std::string_view digits, unsigned least) {
+        unsigned n = 0;
+        auto [end, err] = std::from_chars(digits.data(), digits.data() + digits.size(), n);
+        if (err != std::errc{} || end != digits.data() + digits.size() || n < least || n > most)
+            throw std::invalid_argument("--period expects CLOCK=N or CLOCK=N@M with N from 1 to "
+                                        "1000000 and M below N, not " + std::string(text));
+        return n;
+    };
+    const auto split = text.rfind('=');
+    const auto name = text.substr(0, split);
+    auto digits = split == text.npos ? std::string_view() : text.substr(split + 1);
+    native::Period period{0};
+    if (const auto at = digits.find('@'); at != digits.npos) {
+        period.phase = number(digits.substr(at + 1), 0);
+        digits = digits.substr(0, at);
+    }
+    period.length = number(digits, period.phase.value_or(0) + 1);
+    if (name.empty() || !periods.emplace(name, period).second)
+        throw std::invalid_argument("invalid or repeated clock for --period");
 }
 
 struct Command : native::Options {
@@ -80,7 +107,7 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (key != "--query-timeout-ms" && key != "--total-timeout-s" &&
             key != "--memory-limit-mb" && key != "--induct" && key != "--invariant" &&
             key != "--k-induct" && key != "--find-invariant" && key != "--skip" &&
-            key != "--free" && key != "--stable")
+            key != "--free" && key != "--stable" && key != "--period")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
             (key == "--total-timeout-s" && options.budget.totalSeconds) ||
@@ -103,6 +130,10 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
                                                                             : "label") +
                                             " for " + std::string(key));
             labels.emplace_back(value);
+            continue;
+        }
+        if (key == "--period") {
+            addPeriod(options.choices.periods, value);
             continue;
         }
         if (key == "--induct" || key == "--invariant") {

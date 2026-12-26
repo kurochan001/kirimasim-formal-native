@@ -115,6 +115,13 @@ class Several(Design):
     needs_values = True
     # How often a clock has both edges, and how often processes and checks then can use both.
     both = either = 0
+    # Where the clocks can be in their order at the start. Any order is possible here.
+    # clock_periods.py replaces this and has options for it.
+    plans, options = (0,), ()
+
+    def passes(self, plan, ticks):
+        """Where they are after a sample with these edges, or None if it cannot come next."""
+        return plan
 
     def gated(self):
         """gated_clocks.py makes more clocks. Return the names of those behind each input."""
@@ -218,19 +225,24 @@ class Several(Design):
     def explore(self, depth=None, pulsing=None):
         """Return the first sample of each event, and whether some path never ends."""
         choices = self.choices(self.pulsing if pulsing is None else pulsing)
-        first, layer = {}, {(tuple(s.items()), frozenset()) for s in self.starts()}
+        starts = {(tuple(s.items()), frozenset(), plan)
+                  for s in self.starts() for plan in self.plans}
+        first, layer = {}, starts
         seen, following, t = set(layer), {}, 0
         while layer and t != depth:
             fresh = set()
             for node in layer:
                 for inputs, some in choices:
+                    plan = self.passes(node[2], some[0])
+                    if plan is None:
+                        continue
                     move = self.machine.move(dict(node[0]), inputs, some)
                     if not self.legal(move):
                         continue
                     events, rest = observe(self.goals, self.clocks, node[1], move)
                     for key in events:
                         first.setdefault(key, t)
-                    after = tuple(sorted(move[3].items())), rest
+                    after = tuple(sorted(move[3].items())), rest, plan
                     fresh.add(after)
                     following.setdefault(node, set()).add(after)
             layer = fresh if depth else fresh - seen
@@ -241,18 +253,19 @@ class Several(Design):
         alive = set(following)
         while dead := {n for n in alive if not following[n] & alive}:
             alive -= dead
-        return first, any((tuple(s.items()), frozenset()) in alive for s in self.starts())
+        return first, bool(starts & alive)
 
     def follow(self, trace, pulses):
         """Return the events at the end of a trace, or None if it is not a legal run."""
         for state in self.starts():
-            pending, events, now = frozenset(), None, state
+            pending, events, now, plans = frozenset(), None, state, set(self.plans)
             for t, frame in enumerate(trace):
                 row = self.row(frame)
                 some = frozenset(name for name in self.names if frame.get(name, 1))
                 at = tuple(sorted(name for name, sample in pulses if sample == t))
                 move = self.machine.move(now, {n: row[n] for n in INPUTS}, (some, *at))
-                if not some or not self.legal(move) or \
+                plans = {self.passes(plan, some) for plan in plans} - {None}
+                if not some or not plans or not self.legal(move) or \
                         any(move[0][name] != row[name] for name in STATES):
                     break
                 events, pending = observe(self.goals, self.clocks, pending, move)
@@ -339,7 +352,7 @@ def bounded(exe, rng, sim, make=Several, count=None):
     quiet = design.explore(depth, [])[0] if design.pulsing else first
     failed = any(kind == "assert" and key in first for key, (kind, *_) in design.goals.items())
     code = 2 if not going else 1 if failed else 0 if "k" in first else 4
-    _, report = run(exe, design.source, ["--details", "m", str(depth)], code)
+    _, report = run(exe, design.source, [*design.options, "--details", "m", str(depth)], code)
     several = len(design.names) > 1
     used = [design.entry(name) for name in sorted(design.names, key=lambda name: (
         wire(name), design.edges[name] == "negedge"))]
@@ -377,7 +390,7 @@ def proved(exe, rng, make=Several, count=2):
     early_end = not endless and not design.explore(8)[1]
     counts = Counter()
     for key in design.goals:
-        line, report = run(exe, design.source, ["--find-invariant", key, "m"])
+        line, report = run(exe, design.source, [*design.options, "--find-invariant", key, "m"])
         wanted = ("INCONSISTENT" if early_end else "FAILED" if key in first else
                   "INVARIANT_FOUND" if endless else "INCONSISTENT")
         check(line == wanted, (design.source, key, first, endless, line, report))
@@ -388,7 +401,7 @@ def proved(exe, rng, make=Several, count=2):
             base = report["targets"][0]["checks"]["base"]
             witness(design, base, key, base["frames"], first, None)
         k = rng.randint(1, 3)
-        line, report = run(exe, design.source, ["--k-induct", key, "m", str(k)])
+        line, report = run(exe, design.source, [*design.options, "--k-induct", key, "m", str(k)])
         check(line != "ALL_UNSAT" or (key not in first and endless), (design.source, key, line))
         # If the property has an edge at every sample, k counts the attempts. Else it counts
         # samples.

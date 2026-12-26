@@ -5,6 +5,7 @@
 #include <expected>
 #include <limits>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace native {
@@ -42,6 +43,16 @@ class Queries {
                 return statistics.is_uint(i) ? statistics.uint_value(i)
                                              : std::numeric_limits<unsigned>::max();
         return 0;
+    }
+
+    // The formula for any solver. Z3 has names of its own for a division by a constant that is
+    // not 0, such as bvudiv_i.
+    std::string text() {
+        auto result = "(set-logic QF_BV)\n" + solver.to_smt2();
+        for (const std::string name : {"(bvudiv", "(bvurem", "(bvsdiv", "(bvsrem"})
+            for (std::size_t at = 0; (at = result.find(name + "_i", at)) != result.npos;)
+                result.erase(at += name.size(), 2);
+        return result;
     }
 
     // The assumptions hold for this query only.

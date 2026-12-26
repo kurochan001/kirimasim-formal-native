@@ -166,7 +166,7 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
         // strategy that does not finish on some small formulas. Skip it.
         Queries queries(budget, z3::solver(ctx, z3::solver::simple()));
         constrain(queries.solver);
-        result.formula = "(set-logic QF_BV)\n" + queries.solver.to_smt2();
+        result.formula = queries.text();
         auto answer = queries.check();
         if (!answer)
             result.stop = answer.error();

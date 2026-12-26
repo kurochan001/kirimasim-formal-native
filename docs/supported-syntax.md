@@ -99,7 +99,7 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `@(posedge clk)` and `@(negedge clk)` in one design | Yes | [Every edge is a sample](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock), so a cycle has two |
 | `@(posedge clk or negedge clk)`, `@(edge clk)`, in processes and properties | Yes | Also with an asynchronous reset. Such a process runs at every sample, and `if (clk)` tells it which edge it is. It cannot assign a clock. A gated clock has only one edge |
 | `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
-| Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks) |
+| Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks), unless [`--period`](faq.md#q44-how-do-i-give-the-checker-the-periods-of-the-clocks) gives their periods |
 | `always_latch if (!clk) held = en;` with `assign gclk = clk & held;` | Yes | A [gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock), also as a cell in a module of its own, with several enables or behind another gate. For the falling edge, `clk \| held` with a latch that is open while `clk` is 1 |
 | `@(posedge ck[1])`, `.clk(bank_clk[i])` | Yes | A clock can be one bit of a vector, a structure or an array, also one that goes through ports as a whole. Each index must be constant. An input must be packed. Nothing can read the other bits of a signal with a clock |
 | `wire n = ~clk;` with `@(posedge n)` | Yes | The same as `@(negedge clk)` |

@@ -5118,6 +5118,12 @@ struct Reader {
             model.clocks[clock].gate = {hierarchy.inputOf(clock), model.add({1, false}, true)};
         for (auto &clock : model.clocks)
             if (!clock.gate) clock.now = model.add({1, false}, true);
+        for (const auto &[name, period] : model.periods)
+            require(std::ranges::any_of(model.clocks, [&](const auto &clock) {
+                        return clock.isInput() && clock.name == name;
+                    }),
+                    "--period expects an input that is a clock of the design, not " + name);
+        require(model.periods.size() != 1, "--period needs the periods of at least two clocks");
         std::vector<const Statement *> initials;
         // Only always_comb runs again when a signal changes that a function in it reads.
         struct Combinational {
@@ -5548,6 +5554,7 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
     reader.unwanted.insert(choices.skipped.begin(), choices.skipped.end());
     reader.wanted.insert(choices.free.begin(), choices.free.end());
     reader.hierarchy.held.insert(choices.stable.begin(), choices.stable.end());
+    reader.model.periods = choices.periods;
     reader.use = use;
     reader.model.top = ident(top);
     auto tree = slang::syntax::SyntaxTree::fromFile(source);

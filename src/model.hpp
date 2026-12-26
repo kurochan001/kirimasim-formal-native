@@ -400,6 +400,18 @@ struct Helper {
     bool isDescribed = true;
 };
 
+// What the user says about a clock. Its rising edges are "period" apart, and its falling edges
+// are in the middle between them. With a phase, one of the rising edges is at that time.
+struct Period {
+    unsigned length;
+    std::optional<unsigned> phase = std::nullopt;
+};
+// A register with the time to the next edge of a clock, in units of which the clock has "period".
+struct Wait {
+    std::size_t clock;
+    std::uint64_t period;
+};
+
 struct Model {
     std::string top;
     // A single clock is no input of the model, because each sample is one of its edges. With
@@ -414,6 +426,9 @@ struct Model {
         return !hasSeveralClocks() &&
                std::ranges::none_of(properties, [&](const auto &p) { return isGated(p); });
     }
+    // The periods that the user gives, by the name of the clock. See addWaits.
+    std::map<std::string, Period> periods;
+    std::map<std::string, Wait> waits;
     std::map<std::string, BitType> inputs, states;
     // The inputs that keep one value for the whole run. Each is a register that never changes.
     std::set<std::string> stable;
@@ -529,8 +544,8 @@ struct Model {
     std::string balanced;
     // Whether no report shows the register.
     bool isHidden(const std::string &name) const {
-        return isHelper(name) || levelsOfClocks.contains(name) || flagsOfX.contains(name) ||
-               (!name.empty() && name == balanced);
+        return isHelper(name) || levelsOfClocks.contains(name) || waits.contains(name) ||
+               flagsOfX.contains(name) || (!name.empty() && name == balanced);
     }
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
@@ -629,6 +644,8 @@ struct Choices {
     std::vector<std::string> free;
     // Inputs that keep one value for the whole run.
     std::vector<std::string> stable;
+    // The periods of clocks by their names.
+    std::map<std::string, Period> periods;
 };
 // A proof needs a register for each word of a memory. The check of a candidate knows only the
 // registers of the design, so there no comparison may depend on an X.
