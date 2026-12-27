@@ -97,6 +97,7 @@
 | [budget.cpp](../src/budget.cpp)、[queries.hpp](../src/queries.hpp)、[watchdog.hpp](../src/watchdog.hpp)、[signals.cpp](../src/signals.cpp) | 時間、メモリー、シグナル |
 | [report.cpp](../src/report.cpp) | 判定を決め、JSON と `.smt2` を書く |
 | [tools/replay.py](../tools/replay.py) | 反例を波形にし、kirimasim で再生する |
+| [tools/native_calls.py](../tools/native_calls.py) | 再生のために、証拠の値を返す C の関数を書き出してコンパイルする |
 
 ## 判定が正しいことをどう確かめているか
 

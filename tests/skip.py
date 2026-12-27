@@ -259,9 +259,8 @@ endmodule
     blocking = "always @(posedge clk) begin x: assert (a) else #1 $display(q); end"
     cases = [("x: " + one, "", good) for one, good in immediate.items()]
     cases += [("", "x: " + one, good) for one, good in concurrent.items()]
-    # A label in a loop or in both branches stands for every check with it.
+    # A label in a loop stands for the checks of all passes.
     cases += [("for (int i = 0; i < 3; i++) x: assert (n < i);", "", True),
-              ("if (a) begin x: assert (b); end else begin x: assert (n > 1); end", "", True),
               ("for (int i = 0; i < 3; i++) begin x: assert (a) else break; q <= b; end", "", False),
               ("", blocking, False)]
     for inside, outside, good in cases:

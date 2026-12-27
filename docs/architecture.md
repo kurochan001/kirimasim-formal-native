@@ -97,6 +97,7 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 | [budget.cpp](../src/budget.cpp), [queries.hpp](../src/queries.hpp), [watchdog.hpp](../src/watchdog.hpp), [signals.cpp](../src/signals.cpp) | Time, memory and signals |
 | [report.cpp](../src/report.cpp) | Decides the verdict and writes JSON and `.smt2` files |
 | [tools/replay.py](../tools/replay.py) | Turns a counterexample into waveforms and replays it in kirimasim |
+| [tools/native_calls.py](../tools/native_calls.py) | Writes and compiles C functions that return the values of the evidence, for the replay |
 
 ## How the verdicts are checked
 

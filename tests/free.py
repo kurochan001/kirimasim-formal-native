@@ -200,6 +200,9 @@ def simulated(sim, rng, design, report):
     goals = [p for p in report.get("properties", []) if "trace" in p and not p.get("unknown_reads")]
     if not goals or re.search(r"\$past|within|##0|\[i\]", design.text) or meets(design):
         return False
+    # The simulator accepts no named sequence with a clock inside a property with one.
+    if re.search(r"\bsequence \w+[^;]*; @", design.text):
+        return False
     states = [name for name, meta in report["signals"].items() if meta["kind"] == "state"]
     if any(name.endswith("]") for name in states):
         return False

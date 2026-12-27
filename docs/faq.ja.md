@@ -184,7 +184,8 @@ endmodule
 | `an asynchronous reset that starts active ...` | リセットを作るレジスタが、宣言の初期値で有効になっています。表示されたレジスタの初期値をリセット値と同じにするか、初期値を外します。 |
 | `asynchronous reset values must be constant` | リセットの分岐が、変化する信号を参照しています。リテラル、パラメーター、値が定数の配線のどれかを代入します。 |
 | `disable iff cannot read a signal with a delay: q` | エッジの時点では、条件から `q` の古い値が見え、少し後に新しい値が見えます。遅延のない信号を使います。遅延についてのほかのメッセージは [Q39](#q39-q--1-d-のような遅延はどう扱われますか) で説明しています。 |
-| `slang rejected source` | 直前に表示される slang の診断で、ファイル名、行、列を確認します。構文エラーと、見つからない `` `include `` もここで止まります。 |
+| `slang rejected source` | 直前に表示される slang の診断で、ファイル名、行、列を確認します。構文エラー、見つからない `` `include ``、同じ名前の 2 回の宣言もここで止まります。 |
+| `an initial block must assign on every path or on none: q` | 宣言に初期値のある `q` に、`initial` ブロックが条件付きで別の値を与えています（`initial if (f) q = 1;` など）。宣言の初期値を消してください。`q` は任意の値から始まるので、どちらの場合も調べられます。 |
 | `disable iff across samples ...` | 複数サンプルにわたる仮定では `rst`、`!ready`、`rst \|\| flush` を使えます。`rst && en`、`always_comb` の信号、1 回のエッジで 2 度代入するレジスタは使えません。`assert` と `cover` では、どれも使えます。[Q27](#q27-disable-iff-はいつ検査を取り消しますか) を参照してください。 |
 | `Z3 5.3.3 required` | 実行時に使われる Z3 のバージョンを確認します。 |
 
@@ -1000,3 +1001,50 @@ endmodule
 - このような経路が続けて通れる信号は、2,048 個までです。超えると `more than 2048 signals in a row on a path` と表示します。
 - クロックのエッジまで開いているラッチは、別々のビットを通る場合でも、このような経路の上に置けません。
 - このような経路の上にあるブロックは、レジスタが変わる間に何度も動くことがあります。そのため、[レジスタが作るクロック](#q42-レジスタが作るクロックはどう扱われますか)のプロセスは、経路の上の信号のうち、そのクロックと同時に変わるものを読めません。メッセージは `a process at a clock from a register reads a signal on a combinational cycle` です。
+
+### Q48. C の関数を呼ぶ設計はどう扱われますか？
+
+`import "DPI-C"` を使うと、設計から C の関数を呼べます。メモリーのモデルでよく使われます。検査器は C のコードを読みません。呼び出すたびに、どんな値でも返せるものとして調べます。
+
+```systemverilog
+import "DPI-C" function int mem_read(input int addr);
+
+module fetch(input logic clk, go, input logic [7:0] addr);
+  logic valid = 0;
+  logic [31:0] data = 0;
+  always_ff @(posedge clk) begin
+    valid <= go;
+    if (go) data <= mem_read({24'd0, addr});
+  end
+  hold: assert property (@(posedge clk) valid && !go |=> $stable(data));
+  same: assert property (@(posedge clk) go && addr == 4 ##1 go && addr == 4 |=> $stable(data));
+endmodule
+```
+
+`data` が変わるのは `go` が 1 のときだけなので、`hold` は関数の中身によらず成り立ちます。`same` は失敗します。関数がメモリーを読むことを検査器は知らないため、番地 4 を 2 回読むと違う値が返ることもある、とみなします。レポートには関数の宣言が入り、証拠には必要な戻り値が付きます。
+
+```json
+"imported": {"mem_read": "int mem_read(input int addr)"}
+
+"unknown_reads": [
+  {"call": "fetch.sv:8:21", "sample": 0, "function": "mem_read",
+   "value": "00000000000000000000000000000001"},
+  {"call": "fetch.sv:8:21", "sample": 1, "function": "mem_read",
+   "value": "00000000000000000000000000000000"}]
+```
+
+アサーションが関数の返す値に左右されるときは、結果を受け取る信号についての仮定を書きます。たとえば `even: assume property (@(posedge clk) valid |-> !data[0]);` です。ほかの仮定と同じく、判定が当てはまる範囲はその分だけ狭くなります。
+
+| 関数を呼ぶ場所 | 検査器の扱い |
+|---|---|
+| クロック付きのプロセス | 呼び出すたびに別の値になりうる |
+| `assign`、`always_comb`、ラッチ | サンプルごとに別の値になりうる |
+| `initial r = f();`、`logic v = f();`、`assign v = f();` | 関数は 1 回だけ動く。`r` や `v` は、任意の値から始まるレジスタとして扱う。`signals` の `started_by` に関数の名前が入る |
+| `log_event(a);` のような戻り値のない関数 | 設計には影響しないので、呼び出しを無視する。アサーションのアクションにも書ける |
+
+- **組合せ論理からの呼び出し。** シミュレーションでは、その論理が読む信号が変わったときにだけ、関数を呼び直します。検査器はこの違いを区別しません。失敗を見逃すことはありませんが、シミュレーターが関数を呼び直さない所で、反例が新しい値を必要とすることがあります。そのとき再生ツールは `the simulator did not call mem_read for sample 3` と表示します。
+- **X。** `int` や `bit` などの型の結果には、X がありません。`logic` の型の結果には X がありうるので、`===` の結果はどちらにもなりえます。
+- **再生。** [再生ツール](../tools/replay.py)は、レポートの値を返す小さな C のファイルを書き出します。それを `cc`（変数 `CC` があればそのコンパイラー）でコンパイルし、シミュレーターに渡します。同じ 2 つのエッジの間に、1 つの関数の 2 回の呼び出しが違う値を必要とする証拠は再生できず、その旨を表示します。`logic v = f();` のように宣言で関数を呼ぶ信号をプロパティが読むと、kirimasim 0.7.1 では設計が動きません。`initial v = f();` なら動きます。
+- **拒否するもの。** タスク、`context` の付いた関数（設計の信号を変えられるため）、`pure` の付いた関数です。並行アサーションのプロパティ、`disable iff`、非同期リセットの条件とリセット値の中の呼び出しも拒否します。プロパティで使うときは、結果を先に信号へ入れてください。
+- **初期値。** 関数の結果が、レジスタのすべてのビットを決める必要があります。結果の同じビットを 2 か所で使うこともできません。メッセージは `a C function has to give the whole first value of r` です。
+- **レジスタが作るクロック。** [このクロック](#q42-レジスタが作るクロックはどう扱われますか)のプロセスは、直前のエッジで関数が呼び直されうる結果を読めません。メッセージは `a process at a clock from a register reads a result after another call of the C function` です。

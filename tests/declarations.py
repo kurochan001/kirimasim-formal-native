@@ -347,6 +347,13 @@ def rejected(exe):
           "an initial block can only assign constants: t")
     fails("logic [3:0] t; initial t[1:0] = 0;" + tail,
           "an initial block must assign every bit of t")
+    # On the other paths t keeps the value of its declaration, or gets that of another block.
+    for body in ("logic [3:0] t = 0; initial if (d[0]) t = 1;",
+                 "logic [3:0] t; initial case (d) 1: t = 1; endcase initial t = 0;",
+                 "logic [3:0] t = 0; initial if (d[0]) t[1] = 1;",
+                 "logic [3:0] t = 0; initial for (int i = 0; i < 4; i++) begin "
+                 "if (i == d) break; t = 2; end"):
+        fails(body + tail, "an initial block must assign on every path or on none: t")
     fails("logic [3:0] t; initial t = 0; initial t = 1;" + tail, "several initial blocks assign t")
     fails("logic [3:0] t [2]; initial t[d[0]] = 0; always @(posedge clk) t[a] <= d;" + goal,
           "expected a constant index in an initial block")

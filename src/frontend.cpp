@@ -18,7 +18,9 @@
 #include <slang/ast/types/Type.h>
 #include <slang/ast/types/NetType.h>
 #include <slang/diagnostics/CompilationDiags.h>
+#include <slang/diagnostics/DeclarationsDiags.h>
 #include <slang/diagnostics/DiagnosticEngine.h>
+#include <slang/diagnostics/LookupDiags.h>
 #include <slang/diagnostics/TextDiagnosticClient.h>
 #include <slang/ast/expressions/AssertionExpr.h>
 #include <slang/ast/expressions/AssignmentExpressions.h>
@@ -561,6 +563,8 @@ struct Reader {
         // The clocked process, or null in always_comb and in functions.
         const Statement *process = nullptr;
         const SubroutineSymbol *function = nullptr;
+        // Whether a clocked process calls the function.
+        bool clocked = false;
         // The body of a task or of a function without a value stands in place of its call, so
         // it can assign what the caller can.
         bool task = false;
@@ -570,8 +574,10 @@ struct Reader {
         bool follows = false;
         // $past(t) would need the value that a variable t had one edge earlier.
         bool sampling = false;
-        // An initial block, which gives registers their first values.
+        // An initial block, which gives registers their first values, and those that some path
+        // of it assigns.
         bool initial = false;
+        std::set<string> starts;
         // A block of combinational logic whose signals keep their values on a path that does
         // not assign them.
         bool holds = false;
@@ -589,6 +595,10 @@ struct Reader {
     std::map<string, ExprId> tables;
     // The values from declarations that an initial block replaces.
     std::map<string, ExprId> replaced;
+    // The signals with the result of a C function in their declaration, and the calls that have
+    // an entry in outsideReads.
+    std::set<string> startOfC;
+    std::vector<std::pair<std::size_t, slang::SourceRange>> callsOfC;
     // The comparisons that can tell an X from 0 and 1, with the operator or function.
     struct Compared : Comparison {
         slang::SourceRange range;
@@ -606,6 +616,8 @@ struct Reader {
     std::map<const Symbol *, std::set<const Symbol *>> assigned;
     // Registers with a value from an initial block, and the bodies of always_ff.
     std::map<string, slang::SourceRange> initialized;
+    // Registers and large memories that an initial block does not assign on every path.
+    std::map<string, slang::SourceRange> uncertainStarts;
     // Registers that can hold an X. Others would start with 0 instead.
     std::set<string> fourState;
     std::set<const Statement *> exclusive;
@@ -2161,7 +2173,7 @@ struct Reader {
     static const SubroutineSymbol &bodyOf(const CallExpression &e) {
         const auto &f = *std::get<const SubroutineSymbol *>(e.subroutine);
         const bool task = f.subroutineKind == SubroutineKind::Task;
-        require(!e.thisClass() && !f.flags,
+        require(!e.thisClass() && (!f.flags || isImported(f)),
                 (task ? "unsupported task: " : "unsupported function: ") + string(f.name));
         return f;
     }
@@ -2217,9 +2229,15 @@ struct Reader {
     ExprId function(const CallExpression &e, int past) {
         const auto &f = bodyOf(e);
         const auto name = string(f.name);
-        require(f.subroutineKind == SubroutineKind::Function && f.returnValVar &&
+        const bool imported = isImported(f);
+        require(f.subroutineKind == SubroutineKind::Function && (imported || f.returnValVar) &&
                     !f.hasOutputArgs(),
                 "unsupported function: " + name);
+        if (imported) {
+            for (auto argument : e.arguments())
+                passArgument(*argument);
+            return resultOf(e, f.getReturnType());
+        }
         std::vector<ExprId> values;
         for (auto argument : e.arguments())
             values.push_back(expression(*argument, past));
@@ -2228,6 +2246,7 @@ struct Reader {
         Place place(f.location);
         auto caller = std::exchange(frame, {});
         frame.function = &f;
+        frame.clocked = caller.process || caller.clocked;
         // In $past the signals would need their earlier values.
         frame.follows = caller.follows && !caller.sampling;
         if (!caller.sampling) frame.path.locals = caller.path.locals;
@@ -2245,10 +2264,10 @@ struct Reader {
         return value;
     }
 
-    // Execute the body of a task or of a function without a value in place of the call. The
-    // caller gets the outputs at the end.
+    // Execute the body of a task or of a function without a value in place of the call.
     void call(const CallExpression &e) {
         const auto &f = bodyOf(e);
+        const bool imported = isImported(f);
         const auto name = string(f.name);
         const auto formals = f.getArguments();
         std::vector<std::optional<ExprId>> values;
@@ -2259,7 +2278,10 @@ struct Reader {
             Place place(argument.sourceRange);
             require(direction != ArgumentDirection::Ref, "unsupported ref argument: " + name);
             if (direction == ArgumentDirection::In) {
-                values.push_back(expression(argument));
+                if (imported)
+                    passArgument(argument);
+                else
+                    values.push_back(expression(argument));
                 continue;
             }
             const auto &actual = argument.as<AssignmentExpression>().left();
@@ -2270,7 +2292,7 @@ struct Reader {
                 require(dest.fixed, "expected a constant index at an output of " + name);
                 once(written, nameOf(dest.base, true), dest, "the outputs of " + name);
             }
-            if (direction == ArgumentDirection::Out) {
+            if (direction == ArgumentDirection::Out || imported) {
                 values.push_back(std::nullopt);
                 continue;
             }
@@ -2278,6 +2300,25 @@ struct Reader {
             values.push_back(
                 model.add(typeOf(formals[i]->getType()), Unary{kind, expression(actual)}));
         }
+
+        // The caller gets the outputs at the end.
+        auto finish = [&](auto output) {
+            for (std::size_t i = 0; i < formals.size(); ++i) {
+                if (formals[i]->direction == ArgumentDirection::In) continue;
+                const auto &argument = e.arguments()[i]->as<AssignmentExpression>();
+                Place place(argument.sourceRange);
+                blocking(argument.left(), [&] {
+                    given = output(*formals[i]);
+                    const auto value = expression(argument.right());
+                    given.reset();
+                    return value;
+                });
+            }
+        };
+        if (imported)
+            return finish([&](const FormalArgumentSymbol &formal) {
+                return resultOf(e, formal.getType(), formal.name);
+            });
 
         const auto known = knownArguments(e, f);
         require(calls.insert(&f).second, "recursive task: " + name);
@@ -2306,21 +2347,13 @@ struct Reader {
         frame.exits[Exit::Return] = std::move(returns);
         calls.erase(&f);
 
-        for (std::size_t i = 0; i < formals.size(); ++i) {
-            if (formals[i]->direction == ArgumentDirection::In) continue;
-            const auto &argument = e.arguments()[i]->as<AssignmentExpression>();
-            Place place(argument.sourceRange);
-            const auto type = typeOf(formals[i]->getType());
-            const auto &result = frame.path.locals.at(variables.at(formals[i]));
-            require(result.known(0, type.width), "a path of the task gives no value: " +
-                                                     string(formals[i]->name));
-            blocking(argument.left(), [&] {
-                given = result.read(model, type, 0);
-                const auto value = expression(argument.right());
-                given.reset();
-                return value;
-            });
-        }
+        finish([&](const FormalArgumentSymbol &formal) {
+            const auto type = typeOf(formal.getType());
+            const auto &result = frame.path.locals.at(variables.at(&formal));
+            require(result.known(0, type.width),
+                    "a path of the task gives no value: " + string(formal.name));
+            return result.read(model, type, 0);
+        });
         std::erase_if(frame.path.locals,
                       [&](const auto &local) { return !outer.contains(local.first); });
     }
@@ -2451,6 +2484,8 @@ struct Reader {
     ExprId atDeclaration(const Symbol &symbol, const string &name, BitType type) {
         const auto variable = frontend::Hierarchy::signal(symbol).as_if<VariableSymbol>();
         if (variable && hierarchy.firstValueOf(*variable)) {
+            require(!startOfC.contains(name),
+                    "a sampled function reads a first value from a C function: " + name);
             if (auto it = replaced.find(name); it != replaced.end()) return it->second;
             if (auto it = tables.find(name); it != tables.end()) return it->second;
             if (auto it = model.initial.find(name); it != model.initial.end()) return it->second;
@@ -2683,7 +2718,9 @@ struct Reader {
             int count = index(r->count());
             require(count > 0 && static_cast<unsigned>(count) <= type.width,
                     "invalid replication count");
-            return repeated(type, count, dependsOnX(r->concat()),
+            const bool any = dependsOnX(r->concat());
+            require(!any || !callsC(r->concat()), "unsupported C function beside an X literal");
+            return repeated(type, count, any,
                             [&] { return expression(r->concat(), past); });
         }
         if (auto array = memoryOf(e))
@@ -2720,6 +2757,8 @@ struct Reader {
         const bool any = std::ranges::any_of(elements, [&](auto e) { return dependsOnX(*e); });
         const BitType part{type.width / static_cast<unsigned>(count), false,
                            static_cast<int>(type.width) / count - 1, 0};
+        require(count == 1 || std::ranges::none_of(elements, [](auto e) { return callsC(*e); }),
+                "unsupported C function in a repeated assignment pattern");
         return repeated(type, count, any, [&] {
             Concat word;
             for (auto element : elements)
@@ -2738,8 +2777,63 @@ struct Reader {
         return model.add(type, std::move(all));
     }
 
+    // Without a signal on its right-hand side an assignment runs only once, at the start. The
+    // result of a C function then stays, so the signal is a register that never changes.
+    void defineOnce(const string &name, ExprId value) {
+        Results results;
+        require(isAny(value, results) && !parts.contains(name) && !model.initial.contains(name) &&
+                    !initialized.contains(name),
+                "a C function has to give the whole first value of " + name);
+        startWith(name, value);
+    }
+
+    // Give a net or the input of a child the value of an expression.
+    void connect(const string &name, const Expression &e) {
+        const auto known = callsOfC.size();
+        const auto value = expression(e);
+        noteStarts(known, e, {});
+        if (!readsSignals(e) && !functionIn(value).empty())
+            defineOnce(name, value);
+        else
+            define(name, value);
+    }
+
+    // Note which signals start the calls of C functions again that have come up since "first".
+    void noteStarts(std::size_t first, const auto &code, const Drives &own) {
+        if (first == callsOfC.size()) return;
+        const auto signals = triggers(code, own);
+        for (const auto &[read, range] : callsOfC | std::views::drop(first))
+            model.outsideReads.at(read).starts = signals;
+    }
+
+    // If a clock started a call again, two processes at one edge could read different results.
+    void checkCalls() {
+        for (const auto &[read, range] : callsOfC) {
+            auto &starts = model.outsideReads.at(read).starts;
+            const auto missing = std::erase_if(starts, [&](const string &name) {
+                if (name.empty() || model.inputs.contains(name) || model.states.contains(name) ||
+                    model.definitions.contains(name))
+                    return false;
+                Place place(range);
+                require(parts.contains(name), "unknown signal or clock used as data: " + name);
+                return true;
+            });
+            // Some bits of this signal have no driver.
+            if (missing) starts.emplace();
+        }
+    }
+
+    static bool readsSignals(const Expression &e) {
+        bool result = false;
+        e.visit(makeVisitor([&](auto &, const ValueExpressionBase &value) {
+            result = result || (value.symbol.kind != SymbolKind::Parameter &&
+                                value.symbol.kind != SymbolKind::EnumValue);
+        }));
+        return result;
+    }
+
     void define(const string &name, ExprId value) {
-        require(model.states.contains(name) && !model.initial.contains(name),
+        require(model.states.contains(name) && !hasFirstValue(name),
                 "expected an uninitialized combinational destination: " + name);
         require(model.states.at(name).width == model.expressions.at(value).type.width,
                 "combinational assignment width mismatch");
@@ -2781,7 +2875,9 @@ struct Reader {
         if (one.output)
             given = valueOf(hierarchy.name(*one.output),
                             typeOf(one.output->as<ValueSymbol>().getType()));
+        const auto known = callsOfC.size();
         auto rhs = expression(a.right());
+        noteStarts(known, a.right(), driven);
         given.reset();
         for (std::size_t i = 0; i < parts.size(); ++i) {
             auto value = valueFor(parts[i], rhs, parts.size() > 1);
@@ -2790,8 +2886,12 @@ struct Reader {
             values.at(nameOf(places[i].base))
                 .assign(places[i].parts.front().offset, places[i].width, value);
         }
+        const bool once = !readsSignals(a.right()) && !functionIn(rhs).empty();
         for (const auto &[name, bits] : driven)
-            defineBits(name, bits, values.at(name));
+            if (once)
+                defineOnce(name, values.at(name).read(model, model.states.at(name), 0));
+            else
+                defineBits(name, bits, values.at(name));
     }
 
     // Record the bits that a combinational assignment can write. A selection that is not
@@ -2894,6 +2994,8 @@ struct Reader {
                 it != firstValues.end() && it->second.known(one.offset, one.type.width))
                 model.initial.emplace(one.name,
                                       literalOf(it->second.read(model, one.type, one.offset)));
+            if (auto it = model.started.find(name); it != model.started.end())
+                model.started.emplace(one.name, it->second);
             value.assign(one.offset, one.type.width, model.add(one.type, one.name));
             registerParts[name].emplace_back(one.name, own);
             return true;
@@ -2964,6 +3066,7 @@ struct Reader {
                 });
                 driven.assign(type.width, false);
                 if (auto old = model.initial.extract(name)) replaced.insert(std::move(old));
+                model.started.erase(name);
             }
             // Bits that nothing assigns keep the value from the declaration.
             if (const auto start = model.initial.find(name);
@@ -3331,7 +3434,7 @@ struct Reader {
                 frame.path.locals.insert_or_assign(name,
                                                    frontend::Bits(variableTypes.at(name).width));
             } else {
-                require(model.states.contains(name) && !model.initial.contains(name),
+                require(model.states.contains(name) && !hasFirstValue(name),
                         "expected an uninitialized loop variable: " + name);
                 loopVariables.insert(name);
             }
@@ -3427,7 +3530,7 @@ struct Reader {
     }
 
     // Call the function with everything that a block reads, as a signal with its selections.
-    static void eachRead(const Statement &block, auto use) {
+    static void eachRead(const auto &block, auto use) {
         // The indices of a selection are read, also those of an assigned one.
         auto inside = [&](auto &visitor, const Expression &e, bool assigned) {
             if (!assigned) use(e);
@@ -3462,20 +3565,18 @@ struct Reader {
     }
 
     // The signals that start a block again when they change, also those that a function reads.
-    std::set<string> triggers(const Statement &block, const Drives &own) {
+    std::set<string> triggers(const auto &block, const Drives &own) {
         std::set<string> result;
-        std::vector<const Statement *> bodies{&block};
+        std::vector<const Statement *> bodies;
         std::set<const SubroutineSymbol *> known;
         auto calls = makeVisitor([&](auto &self, const CallExpression &c) {
             if (auto called = std::get_if<const SubroutineSymbol *>(&c.subroutine))
                 if (known.insert(*called).second) bodies.push_back(&(*called)->getBody());
             self.visitDefault(c);
         });
-        while (!bodies.empty()) {
-            const auto body = bodies.back();
-            bodies.pop_back();
-            body->visit(calls);
-            eachRead(*body, [&](const Expression &e) {
+        auto look = [&](const auto &body) {
+            body.visit(calls);
+            eachRead(body, [&](const Expression &e) {
                 const auto &root = rootOf(e);
                 const auto array = memoryOf(root);
                 if ((array && isMemory(*array)) || isMemory(root)) {
@@ -3490,6 +3591,12 @@ struct Reader {
                         result.emplace();
                 }
             });
+        };
+        look(block);
+        while (!bodies.empty()) {
+            const auto body = bodies.back();
+            bodies.pop_back();
+            look(*body);
         }
         return result;
     }
@@ -3573,11 +3680,11 @@ struct Reader {
             changes = changes || hierarchy.inputs.contains(&symbol) ||
                       hierarchy.isClock(symbol) || hierarchy.childOutputs.contains(&symbol) ||
                       model.definitions.contains(name) || parts.contains(name);
-            known = known || model.initial.contains(name) ||
+            known = known || hasFirstValue(name) ||
                     (isLarge(name) ? model.large.at(name).initial.has_value()
                                    : memories.contains(name) &&
                                          std::ranges::any_of(wordsOf(name), [&](const auto &word) {
-                                             return model.initial.contains(word);
+                                             return hasFirstValue(word);
                                          }));
         };
         if (tc.kind == TimingControlKind::ImplicitEvent)
@@ -3759,9 +3866,119 @@ struct Reader {
     static bool prints(const Expression &e, const std::set<std::string_view> &tasks = {
                                                 "$display", "$write", "$strobe", "$monitor"}) {
         auto call = e.as_if<CallExpression>();
-        if (!call || !call->isSystemCall() || !tasks.contains(call->getSubroutineName()))
-            return false;
-        return changesNothing(e);
+        if (!call) return false;
+        if (call->isSystemCall())
+            return tasks.contains(call->getSubroutineName()) && changesNothing(e);
+        // A C function changes nothing in the design either, except through its outputs.
+        return isImported(*std::get<const SubroutineSymbol *>(call->subroutine)) &&
+               std::ranges::all_of(call->arguments(), [](auto a) { return changesNothing(*a); });
+    }
+
+    // Whether the body is a C function, which the checker cannot read. One with "context" could
+    // change signals of the design. Of a pure one the results for equal arguments are equal.
+    static bool isImported(const SubroutineSymbol &f) {
+        if (!f.flags.has(MethodFlags::DPIImport)) return false;
+        const auto name = string(f.name);
+        require(f.subroutineKind == SubroutineKind::Function, "unsupported task: " + name);
+        require(!f.flags.has(MethodFlags::DPIContext),
+                "unsupported C function with context: " + name);
+        require(!f.flags.has(MethodFlags::Pure), "unsupported pure C function: " + name);
+        return true;
+    }
+
+    // The result of a call of a C function, which can be anything each time.
+    ExprId resultOf(const CallExpression &e, const Type &returned, std::string_view argument = {}) {
+        const auto &f = *std::get<const SubroutineSymbol *>(e.subroutine);
+        const auto name = string(nameInC(f));
+        const bool clocked = frame.process || frame.clocked;
+        require(!frame.sampling,
+                "a sampled function cannot read the result of a C function: " + name);
+        // Several attempts would call it at the same sample.
+        require(clocked || current.empty(), "unsupported C function in a property: " + name);
+        noteImported(f);
+        const auto type = typeOf(returned);
+        callsOfC.emplace_back(model.outsideReads.size(), e.sourceRange);
+        const auto any = model.add(type, Unknown{model.outsideReads.size()});
+        model.outsideReads.push_back({.memory = {},
+                                      .literal = {},
+                                      .processes = {},
+                                      .value = any,
+                                      .condition = model.add({1, false}, true),
+                                      .firstSample = 0,
+                                      .call = position(e.sourceRange.start()),
+                                      .function = name,
+                                      .argument = string(argument),
+                                      .canBeX = returned.isFourState(),
+                                      .combinational = !clocked});
+        return any;
+    }
+
+    // A type of an argument in the way that C sees it. A packed structure is a vector there, and
+    // an enumeration is its base type.
+    static string typeInC(const Type &type) {
+        const auto &real = type.getCanonicalType();
+        if (auto choice = real.as_if<EnumType>()) return typeInC(choice->baseType);
+        if (real.isIntegral() && !real.isPredefinedInteger() && !real.isScalar())
+            return string(real.isFourState() ? "logic[" : "bit[") +
+                   std::to_string(real.getBitWidth() - 1) + ":0]";
+        return real.toString();
+    }
+
+    static std::string_view nameInC(const SubroutineSymbol &f) {
+        const auto &syntax = f.getSyntax()->as<slang::syntax::DPIImportSyntax>();
+        return syntax.c_identifier ? syntax.c_identifier.valueText() : f.name;
+    }
+
+    // The declaration without names of types.
+    static string declarationInC(const SubroutineSymbol &f) {
+        auto text = typeInC(f.getReturnType()) + " " + string(nameInC(f)) + "(";
+        for (std::string_view next; auto formal : f.getArguments())
+            text += string(std::exchange(next, ", ")) +
+                    (formal->direction == ArgumentDirection::In    ? "input "
+                     : formal->direction == ArgumentDirection::Out ? "output "
+                                                                   : "inout ") +
+                    typeInC(formal->getType()) + " " + string(formal->name);
+        return text + ")";
+    }
+
+    void noteImported(const SubroutineSymbol &f) {
+        model.imported.emplace(string(nameInC(f)), declarationInC(f));
+    }
+
+    // Simulation also calls functions in what the checker leaves out, such as the action of an
+    // assertion, so whoever runs the design has to have them.
+    void noteCalls(const InstanceBodySymbol &design) {
+        design.visit(makeVisitor(
+            [&](auto &self, const CallExpression &c) {
+                auto called = std::get_if<const SubroutineSymbol *>(&c.subroutine);
+                if (called && (*called)->flags.has(MethodFlags::DPIImport) &&
+                    (*called)->subroutineKind == SubroutineKind::Function)
+                    noteImported(**called);
+                self.visitDefault(c);
+            },
+            [&](auto &self, const GenerateBlockSymbol &block) {
+                if (!block.isUninstantiated) self.visitDefault(block);
+            }));
+    }
+
+    // Its arguments do not matter as long as they change nothing.
+    void passArgument(const Expression &argument) {
+        if (!changesNothing(argument)) expression(argument);
+    }
+
+    static bool callsC(const auto &e) {
+        bool result = false;
+        e.visit(makeVisitor([&](auto &self, const CallExpression &c) {
+            auto called = std::get_if<const SubroutineSymbol *>(&c.subroutine);
+            result = result || (called && isImported(**called));
+            self.visitDefault(c);
+        }));
+        return result;
+    }
+
+    // Whether something gives the register a value at the start.
+    bool hasFirstValue(const string &name) const {
+        return model.initial.contains(name) || model.started.contains(name);
     }
 
     static bool hasCalls(const Expression &e) {
@@ -3884,11 +4101,13 @@ struct Reader {
             if (isMemory(dest.base)) {
                 eachWord(name, dest, [&](const string &word, const Part &place) {
                     require(!place.condition, "expected a constant index in an initial block");
+                    frame.starts.insert(word);
                     frame.path.locals.at(word).assign(
                         place.offset, place.width, this->part(part, place.from, place.width));
                 });
                 continue;
             }
+            if (frame.initial) frame.starts.insert(name);
             auto &bits = frame.path.locals.at(name);
             if (dest.fixed) {
                 if (&dest.base == &parts[i].expr)
@@ -4076,7 +4295,10 @@ struct Reader {
             unsigned known = 0;
             for (unsigned i = 0; i < memory.type.width; ++i)
                 known += value.known(i, 1);
-            if (!known) continue;
+            if (!known) {
+                if (frame.starts.contains(word)) uncertainStarts.emplace(name, body.sourceRange);
+                continue;
+            }
             const auto bits = known == memory.type.width
                                   ? model.constantBits(value.read(model, memory.type, 0))
                                   : std::nullopt;
@@ -4105,6 +4327,7 @@ struct Reader {
                     frame.path.locals.emplace(word, bits);
         }
         execute(body);
+        Results results;
         for (const auto &name : large)
             startLarge(name, body);
         for (const auto &[name, value] : frame.path.locals) {
@@ -4113,18 +4336,25 @@ struct Reader {
             unsigned known = 0;
             for (unsigned i = 0; i < type.width; ++i)
                 known += value.known(i, 1);
-            if (known == 0) continue;
+            if (known == 0) {
+                if (frame.starts.contains(name)) uncertainStarts.emplace(name, body.sourceRange);
+                continue;
+            }
             require(known == type.width, "an initial block must assign every bit of " + name);
             const auto start = value.read(model, type, 0);
             const auto bits = model.constantBits(start);
-            const bool any = isAny(start) && fourState.contains(name);
-            require(bits || any, "an initial block can only assign constants: " + name);
+            const bool any = isAny(start, results) && (!canBeX(start) || fourState.contains(name));
+            require(bits || any, functionIn(start).empty()
+                                     ? "an initial block can only assign constants: " + name
+                                     : "a C function has to give the whole first value of " + name);
             require(initialized.emplace(name, body.sourceRange).second,
                     "several initial blocks assign " + name);
             if (auto old = model.initial.find(name); old != model.initial.end())
                 replaced.insert(*old);
+            model.started.erase(name);
             if (any) {
                 model.initial.erase(name);
+                startWith(name, start);
                 continue;
             }
             model.initial.insert_or_assign(name, literal(type, wordOf(*bits)));
@@ -4132,15 +4362,72 @@ struct Reader {
         frame = {};
     }
 
-    // True if all bits are X. A register that starts so is like one without a first value.
-    bool isAny(ExprId id) const {
+    // The bits of the results of C functions that a first value has used.
+    using Results = std::map<std::size_t, std::vector<bool>>;
+
+    // True if all bits are X or come from C functions. A register that starts so is like one
+    // without a first value. No two bits may come from the same one of a result, because they
+    // would always be equal.
+    bool isAny(ExprId id, Results &results) const {
+        return isAny(id, 0, model.expressions.at(id).type.width, results);
+    }
+    bool isAny(ExprId id, unsigned offset, unsigned width, Results &results) const {
         const auto &[type, value] = model.expressions.at(id);
-        if (auto c = std::get_if<Concat>(&value))
-            return std::ranges::all_of(c->parts, [&](auto part) { return isAny(part); });
-        auto u = std::get_if<Unary>(&value);
-        return std::holds_alternative<Unknown>(value) ||
-               (u && u->op == Unary::Convert &&
-                model.expressions.at(u->operand).type.width == type.width && isAny(u->operand));
+        if (offset + width > type.width) return false;
+        if (auto unknown = std::get_if<Unknown>(&value)) {
+            const auto &read = model.outsideReads.at(unknown->read);
+            if (read.call.empty()) return true;
+            auto &used = results.try_emplace(unknown->read, type.width).first->second;
+            const auto first = used.begin() + offset;
+            if (std::find(first, first + width, true) != first + width) return false;
+            std::fill(first, first + width, true);
+            return true;
+        }
+        if (auto s = std::get_if<Select>(&value); s && !s->index)
+            return isAny(s->operand, s->offset + offset, width, results);
+        if (auto u = std::get_if<Unary>(&value);
+            u && (u->op == Unary::Convert || u->op == Unary::SignExtend))
+            return isAny(u->operand, offset, width, results);
+        auto c = std::get_if<Concat>(&value);
+        if (!c) return false;
+        unsigned at = 0;
+        for (unsigned copy = 0; copy < c->repeat; ++copy)
+            for (auto part : c->parts | std::views::reverse) {
+                const auto size = model.expressions.at(part).type.width;
+                const auto first = std::max(at, offset), end = std::min(at + size, offset + width);
+                if (first < end && !isAny(part, first - at, end - first, results)) return false;
+                at += size;
+            }
+        return true;
+    }
+
+    // Whether some bit of such a value can be X.
+    bool canBeX(ExprId id) const {
+        const auto &expr = model.expressions.at(id);
+        if (auto unknown = std::get_if<Unknown>(&expr.value)) {
+            const auto &read = model.outsideReads.at(unknown->read);
+            return read.call.empty() || read.canBeX;
+        }
+        bool result = false;
+        eachOperand(expr, [&](ExprId operand) { result = result || canBeX(operand); });
+        return result;
+    }
+
+    // The name of a C function on which the value depends, if there is one.
+    string functionIn(ExprId id) const {
+        const auto &expr = model.expressions.at(id);
+        auto unknown = std::get_if<Unknown>(&expr.value);
+        auto result = unknown ? model.outsideReads.at(unknown->read).function : string();
+        eachOperand(expr, [&](ExprId operand) {
+            if (result.empty()) result = functionIn(operand);
+        });
+        return result;
+    }
+
+    // Note where the first value of a register comes from.
+    void startWith(const string &name, ExprId start) {
+        if (auto function = functionIn(start); !function.empty())
+            model.started.insert_or_assign(name, Model::Start{std::move(function), canBeX(start)});
     }
 
     static slang::SVInt wordOf(const std::vector<bool> &bits) {
@@ -4789,6 +5076,8 @@ struct Reader {
                         return delays.contains(one);
                     }), "with a clock from a register all assignments to registers need the same "
                         "delay, and wires none");
+            require(!model.started.contains(name),
+                    "the first value could make an edge at the start: " + edge);
             // A variable has its first value before any process waits for an edge, a wire not.
             const auto first = model.initial.find(name);
             const bool starts = first == model.initial.end()
@@ -5590,6 +5879,9 @@ struct Reader {
                 require(!once.insert(source).second || model.writtenOnce(source.signal, source),
                         "two assignments at one edge could pulse the asynchronous reset from " +
                             source.signal);
+                require(!model.started.contains(source.signal),
+                        "the first value of a signal of an asynchronous reset cannot come from a "
+                        "C function: " + source.signal);
                 auto initial = model.initial.find(source.signal);
                 if (reset.products.empty() && initial != model.initial.end() &&
                     model.constantBits(initial->second).value().at(source.bit) == source.level)
@@ -5876,7 +6168,8 @@ struct Reader {
         Place place(term.expression->sourceRange);
         require(!term.counted || !model.readsUnknown(id),
                 "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
-                "declared range, or an X literal, or a value that a latch holds");
+                "declared range, or an X literal, or a value that a latch holds, or a result "
+                "of a C function");
         if (!term.item) return id;
         return model.add({1, false}, Binary{Binary::Equal, id, read(*term.item)});
     }
@@ -5977,7 +6270,7 @@ struct Reader {
         // has one unknown value per read and sample.
         require(!model.readsUnknown(id),
                 "disable iff cannot read with an index that may lie outside the declared range, "
-                "or an X literal, or a value that a latch holds");
+                "or an X literal, or a value that a latch holds, or a result of a C function");
         // Inputs reach the design one at a time. With rst && x a step from
         // (0, 1) to (1, 0) may pass through (1, 1) and cancel, depending on the
         // order. An OR of single-input terms that is false before and after the
@@ -6447,9 +6740,19 @@ struct Reader {
                 if (auto path = hierarchy.path(s); path != n) model.storage.emplace(n, path);
                 if (v.getType().isFourState()) fourState.insert(n);
                 if (auto init = hierarchy.firstValueOf(v)) {
-                    if (fourState.contains(n) && dependsOnX(*init) && isAny(expression(*init)))
+                    Results results;
+                    if (fourState.contains(n) && dependsOnX(*init) &&
+                        isAny(expression(*init), results))
                         continue;
                     const string reason = "constant initializer required";
+                    if (callsC(*init)) {
+                        const auto start = expression(*init);
+                        require(isAny(start, results) && (!canBeX(start) || fourState.contains(n)),
+                                "a C function has to give the whole first value of " + n);
+                        startOfC.insert(n);
+                        startWith(n, start);
+                        continue;
+                    }
                     if (!constant(*init).isInteger() && !dependsOnX(*init) && !hasCalls(*init)) {
                         // Nobody knows the value, but that matters only if something reads it.
                         held.emplace(n, Held{init->sourceRange, reason});
@@ -6514,6 +6817,12 @@ struct Reader {
             late.insert(late.end(), checks.begin(), checks.end());
             if (checks.empty()) initialize(*body);
         }
+        // On some paths such a register has another first value. Without one it can be anything.
+        for (const auto &[name, range] : uncertainStarts) {
+            Place place(range);
+            require(isLarge(name) ? !model.large.at(name).initial : !hasFirstValue(name),
+                    "an initial block must assign on every path or on none: " + name);
+        }
 
         // Resolve every expression after collecting declarations, even on unreachable paths.
         std::vector<Driver> driven;
@@ -6539,13 +6848,14 @@ struct Reader {
                                   declared.at(name)});
         split(driven);
         for (auto &[symbol, rhs] : hierarchy.childInputs)
-            define(hierarchy.name(*symbol), expression(*rhs));
+            connect(hierarchy.name(*symbol), *rhs);
         for (auto &[name, init] : nets)
-            if (init) define(name, expression(*init));
+            if (init) connect(name, *init);
         for (std::size_t i = 0; i < assigns.size(); ++i)
             continuous(assigns[i], driven[i].drives);
         for (std::size_t i = 0; i < comb.size(); ++i) {
             const auto &own = driven[assigns.size() + i].drives;
+            const auto known = callsOfC.size();
             if (comb[i].latch)
                 lowerLatch(*comb[i].latch, comb[i].follows, own);
             else
@@ -6559,19 +6869,28 @@ struct Reader {
                 else
                     model.blocks.emplace(name, i);
             model.triggers.push_back(triggers(*comb[i].body, own));
+            // The clock of a latch only starts it for the calls while the latch is open.
+            noteStarts(known, comb[i].latch ? *comb[i].latch->body : *comb[i].body, own);
+            Place place(comb[i].body->sourceRange);
+            require(!model.triggers.back().empty() || !callsC(*comb[i].body),
+                    "a block that reads no signal runs only once, so call the C function in an "
+                    "initial block");
         }
         for (std::size_t i = 0; i < comb.size(); ++i)
             if (comb[i].events)
                 starts(*comb[i].events, *comb[i].body, driven[assigns.size() + i].drives);
         for (auto &[name, init] : nets) {
             Place place(declared.at(name));
-            if (!model.definitions.contains(name) && !parts.contains(name)) undriven.insert(name);
+            if (!model.definitions.contains(name) && !parts.contains(name) &&
+                !model.started.contains(name))
+                undriven.insert(name);
         }
         for (auto &[name, id] : model.definitions)
             driver.erase(name);
         for (auto &[name, bits] : parts)
             driver.erase(name);
         splitCycles();
+        checkCalls();
         findLatchReads();
         for (const auto &[name, latch] : latches)
             checkLatch(model.definitions.at(name), hierarchy.variantsOf(latch.clock));
@@ -6661,7 +6980,7 @@ struct Reader {
             if (std::ranges::none_of(drivers, [](auto owner) { return owner; })) {
                 // Without another assignment the first value stays, as in a table.
                 const auto large = model.large.find(name);
-                if (isIdle) continue;
+                if (isIdle || model.started.contains(name)) continue;
                 if (auto first = model.initial.find(name); first != model.initial.end()) {
                     // The resets already have this variable as a register.
                     for (const auto &reset : model.resets)
@@ -6676,7 +6995,7 @@ struct Reader {
             }
             // A bit that nothing assigns keeps its first value.
             for (auto owner : drivers)
-                require(owner || isIdle || model.initial.contains(name),
+                require(owner || isIdle || hasFirstValue(name),
                         "undriven state bit: " + name);
             auto start = initialized.find(name);
             if (start == initialized.end()) continue;
@@ -6772,6 +7091,7 @@ struct Reader {
                                 "a disable condition cannot read a memory with more than 16384 "
                                 "words: " + state);
         keepAccesses();
+        noteCalls(body);
         model.ignoresDelays = !delayed.empty();
     }
 };
@@ -6799,6 +7119,11 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
     slang::DiagnosticEngine engine(*design.getSourceManager());
     auto text = std::make_shared<slang::TextDiagnosticClient>();
     engine.addClient(text);
+    // slang has these as warnings, and its own driver makes them errors. With two declarations
+    // of one name nobody could tell which one an assignment or a report means.
+    for (auto code : {slang::diag::Redefinition, slang::diag::RedefinitionDifferentType,
+                      slang::diag::DuplicateDefinition, slang::diag::ParameterDoesNotExist})
+        engine.setSeverity(code, slang::DiagnosticSeverity::Error);
     const auto &diagnostics = design.getAllDiagnostics();
     require(std::ranges::none_of(diagnostics,
                                  [](const auto &one) {

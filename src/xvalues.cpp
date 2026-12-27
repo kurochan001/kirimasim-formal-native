@@ -106,7 +106,7 @@ class Spread {
             if (!model.states.contains(name)) throw Unsupported{};
             model.flagsOfX.insert(name + "!x");
             model.states.emplace(name + "!x", BitType{1, false});
-            model.initial.emplace(name + "!x", model.initial.contains(name) ? never : always);
+            model.initial.emplace(name + "!x", model.startsKnown(name) ? never : always);
             follow(name, model.updates);
             for (auto &reset : model.resets) {
                 if (!std::ranges::contains(reset.updates, name, &Update::state)) continue;

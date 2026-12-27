@@ -185,7 +185,7 @@ Uncertain::Uncertain(const Model &m, const std::vector<Comparison> &comparisons)
         if (registers.try_emplace(name, why).second) changed.push_back(name);
     };
     for (const auto &[name, type] : model.states)
-        if (!model.initial.contains(name) && !model.definitions.contains(name) &&
+        if (!model.startsKnown(name) && !model.definitions.contains(name) &&
             name != model.balanced && !model.stable.contains(name) &&
             !model.levelsOfClocks.contains(name) && !model.openGates.contains(name))
             lose(name, name + " has no first value");
@@ -228,8 +228,11 @@ const std::string *Uncertain::cause(std::size_t read) {
     while (reads.size() <= read) {
         const auto &one = model.outsideReads.at(reads.size());
         // The order of two processes, of a process and a wire or of two clocks is open, but each
-        // gives a value.
-        reads.push_back(!one.processes.empty() || !one.late.empty() || !one.glitch.empty() ? ""
+        // gives a value, and so does a C function.
+        const bool isKnown = !one.processes.empty() || !one.late.empty() || !one.glitch.empty() ||
+                             (!one.call.empty() && !one.canBeX);
+        reads.push_back(isKnown                ? ""
+                        : !one.call.empty()    ? one.function + " can return an X at " + one.call
                         : !one.holding.empty() ? "a latch can hold an X in " + one.holding
                         : one.memory.empty()   ? "there is an X at " + one.literal + one.start + one.comparison
                                                : "an index can lie outside " + one.memory);

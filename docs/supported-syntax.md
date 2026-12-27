@@ -23,13 +23,14 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | Declaration initializer `logic q = 0;` | Yes | A constant expression, also at a port, such as `output logic q = 0`. Without one, the register starts with any value |
 | `logic unused = a & b;` | Depends | A first value that is no constant. Only if nothing reads the signal |
 | `input logic en = 1` | Yes | The value of a child's input that is not connected. As an input of the top it can have any value |
-| `initial q = 0;`, `initial begin … end` | Yes | Constant values for registers of `always @(posedge clk)`. Every bit of a register must get a value. With `always_ff` the standard allows only a declaration initializer |
+| `initial q = 0;`, `initial begin … end` | Yes | Constant values for registers of `always @(posedge clk)`. Every bit of a register must get a value, on every path of the block or on none. With `always_ff` the standard allows only a declaration initializer |
 | `enum` | Yes | `trace` holds the bits of the base type |
 | `typedef` | Yes | In a module, before it or in a package. The type itself must be one of this table |
 | `parameter`, `localparam`, `parameter type T = …` | Yes | Children can be overridden. Expressions can use integral parameters only. Others, such as a `string`, may exist and be passed to a child |
 | Types, constants and enum values of a package or `$unit` | Yes | `p::word_t`, `p::N`, `p::RUN` |
 | `import p::*;`, `import p::RUN;` | Yes | Before a module, in its header or inside it |
 | Signals of a package or `$unit` | No | |
+| Two declarations of one name in the same scope | No | `slang rejected source`. Also a label with the name of a signal, and two modules with one name |
 | `inout` | No | |
 | Unpacked arrays as ports, `input logic [7:0] a [4]` | Yes | As an input of the top, up to 256 elements. Each one appears in `trace` under a name such as `a[2]` |
 
@@ -143,7 +144,10 @@ The checker reads the body of a function or a task anew for each call.
 | `ones(a, 3)`, `set(i, a[i]);` in a loop | Yes | An argument with a known value can decide loops, branches and indices of the body, unless the body changes it |
 | `void'(f(a));` | Yes | Does nothing |
 | Functions and tasks of a package, a child or an interface | Yes | Also through `import` in a modport |
-| `ref` arguments, recursion, delays and assertions in a body, `import "DPI-C"` | No | |
+| `import "DPI-C" function int f(input int a);` | Yes | Each call [can return any value](faq.md#q48-how-does-the-checker-treat-c-functions-that-a-design-calls). Also with outputs, with another name in C and when a function or a task of the design calls it |
+| `initial r = f();`, `logic v = f();`, `assign v = f();` with a C function | Yes | A register that starts with any value. The results must give all of its bits. If the call is in the declaration, `$past` and similar functions cannot read the signal at the first sample |
+| A C function with `context` or `pure`, a C task, a C function in a concurrent property, a `disable iff` or an asynchronous reset | No | |
+| `ref` arguments, recursion, delays and assertions in a body | No | |
 
 ## Asynchronous reset
 

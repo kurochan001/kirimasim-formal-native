@@ -275,6 +275,12 @@ struct OutsideRead {
     // Or a clock that logic joins from several ones, one of which ends its pulse at the edge of
     // another. The value tells whether the joined clock has an edge then.
     std::string glitch = {};
+    // Or the place of a call of a C function, its name and the argument that takes the result,
+    // which is X only if its type has four states. Outside a clocked process simulation calls
+    // it again whenever one of these signals changes. An empty name stands for any signal.
+    std::string call = {}, function = {}, argument = {};
+    bool canBeX = false, combinational = false;
+    std::set<std::string> starts = {};
 };
 
 struct TimedTest {
@@ -569,6 +575,19 @@ struct Model {
     std::set<std::string> skipped;
     // The place in the source of each assertion without a label, by the name that it got.
     std::map<std::string, std::string> unlabelled;
+    // The C functions that the design calls, with their declarations.
+    std::map<std::string, std::string> imported;
+    // The registers whose first value is the result of one, which can be anything.
+    struct Start {
+        std::string function;
+        bool canBeX;
+    };
+    std::map<std::string, Start> started;
+    // Whether the register does not start with an X.
+    bool startsKnown(const std::string &name) const {
+        const auto it = started.find(name);
+        return initial.contains(name) || (it != started.end() && !it->second.canBeX);
+    }
     // The inputs that are signals without a driver, with the name that the user gave. The words of
     // an array share its name.
     std::map<std::string, std::string> free;
