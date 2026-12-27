@@ -319,6 +319,22 @@ class Design:
             run(env)
         return number([bit for name in reversed(self.targets) for bit in env[name]])
 
+    def constant(self, name, bit):
+        """The value of a bit that gets a constant, or "?" if a condition could choose one."""
+        for text, run in self.processes:
+            left, _, right = text.partition(" = ")
+            if not re.fullmatch(rf"assign {name}(\[.*\])?", left):
+                continue
+            if re.search(r"\b[txy]", right):
+                if "?" in right:
+                    return "?"
+                continue
+            env = {name: [None] * self.words[name].width}
+            run(env)
+            if env[name][bit] is not None:
+                return env[name][bit]
+        return None
+
     def source(self, processes=None):
         width = sum(self.words[name].width for name in self.targets)
         x = self.words["x"].declaration()
@@ -354,15 +370,25 @@ def generated(exe, rng, sim):
     gone = rng.randrange(len(texts))
     name = rng.choice(design.targets)
     word = design.words[name]
-    extra = f"assign {name}[{word.index(rng.randrange(word.width))}] = 1'b0;"
-    for broken in (texts[:gone] + texts[gone + 1:], texts + [extra]):
-        test(exe, design.source(broken)[0] + "\n  p: assert property (@(posedge clk) all == all);"
-                                             "\nendmodule", 2)
+    bit = rng.randrange(word.width)
+    extra = f"assign {name}[{word.index(bit)}] = 1'b0;"
+    goal = "  p: assert property (@(posedge clk) all == all);"
+    test(exe, "\n".join([design.source(texts[:gone] + texts[gone + 1:])[0], goal, "endmodule"]), 2)
+    twice, same = design.source(texts + [extra])[0], design.constant(name, bit)
+    if same == 0:
+        # The same constant again changes nothing.
+        REPEATED.append(twice)
+        report = test(exe, "\n".join([twice, *checks[:-1], "endmodule"]), 0)
+        check(len(report["properties"]) == 32, (twice, report))
+    elif same != "?":
+        test(exe, "\n".join([twice, goal, "endmodule"]), 2)
     if sim:
         simulate(sim, rng, source, width, table)
     return len(design.processes)
 
 
+# Designs in which an added driver repeats a constant.
+REPEATED = []
 # Designs with a form that the simulator does not have yet.
 SKIPPED = []
 
@@ -522,7 +548,7 @@ def rejected(exe):
                   (source, message, r))
 
     vector = "logic [3:0] q; "
-    every = "must drive every bit or none of q"
+    both = "combinational and clocked logic assign the same bits of q"
     open = "undriven signal: q[3"
     seen = " c: cover property (@(posedge clk) r);"
     several = "multiple combinational drivers for q"
@@ -532,7 +558,8 @@ def rejected(exe):
     fails("wire [3:0] q; assign q[3:1] = 3'd0; wire r = ^q;" + seen, "undriven signal: q[0]")
     fails(vector + "always_comb q[2:0] = 3'd0; wire r = q[x];" + seen, open + "]")
     fails(vector + "assign q[2:0] = 3'd0; assign q[3] = q[3];", "combinational cycle through q[3]")
-    fails(vector + "assign q[0] = a; always_ff @(posedge clk) q[3:1] <= 3'd0;", every)
+    fails(vector + "assign q[1:0] = x; always_ff @(posedge clk) q[3:1] <= 3'd0;", both)
+    fails(vector + "assign q[1:0] = x; always_ff @(posedge clk) q[x] <= a;", both)
     fails("logic [3:0] q = 4'd0; assign q[3:1] = 3'd0; assign q[0] = a;", "uninitialized")
     fails("wire [3:0] q = 4'd0; assign q[0] = a;", several)
     fails("wire [3:0] q; assign q[3:1] = 3'd0; assign q[1:0] = x;", several)
@@ -601,7 +628,8 @@ def main():
     concatenations(exe)
     rejected(exe)
     processes = sum(generated(exe, rng, sim) for _ in range(args.count))
-    print(f"{args.count} designs with {processes} drivers of parts, all 32 inputs each, checked"
+    print(f"{args.count} designs with {processes} drivers of parts, all 32 inputs each, checked, "
+          f"{len(REPEATED)} with a repeated constant"
           + (" and simulated" if sim else ""))
 
 

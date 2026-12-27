@@ -59,7 +59,7 @@ def main():
     for body, message, *mode in (
             # While an expression or a statement is read, the smallest part counts.
             ("  wire w = a & (b\n    ^ (/*^*/x ** x) != 0);",
-             "unsupported binary operand widths"),
+             "expected a power of a constant such as 2 or with a constant exponent"),
             # What a register can hold is known only once everything has been read.
             (vector + "  wire w = a & (b\n    ^ (/*^*/q[1:0] === x) != 0);\n  always_ff @(posedge "
              "clk) q <= {q[1:0], x};\n  c: cover property (@(posedge clk) w);",
@@ -123,8 +123,8 @@ def main():
              "selection outside declared range"),
             (vector + "  always_comb begin\n    q = 0;\n    for (int i = /*^*/x; i < 4; i++) "
              "q[i] = a;\n  end", "expected a constant loop start"),
-            (vector + "  always_comb begin\n    q = 0;\n    /*^*/for (int i = 0; i < x; i++) "
-             "q[i] = a;\n  end", "expected a constant loop condition"),
+            (vector + "  always_comb begin\n    q = 0;\n    /*^*/for (int i = 0; i != x + 8; i++) "
+             "q[i & 3] = a;\n  end", "loops need more than 65536 iterations"),
             (vector + "  always_comb begin\n    q = 0;\n    if (a)\n      /*^*/q[0] <= b;\n  end",
              "expected one kind of assignment to q"),
             (vector + "  logic r;\n  always_comb begin\n    q <= a;\n    r = /*^*/q[1];\n  end",
@@ -155,14 +155,14 @@ def main():
              "of q"),
             # A declaration or another member of the module.
             ("  struct { logic x; } /*^*/q;", "expected a packed type"),
-            ("  /*^*/final $display(\"hello\");", "clocked RTL or labelled SVA required"),
+            ("  /*^*/final $display(\"hello\");", "clocked RTL or SVA required"),
             # Initial blocks and named properties. The place is inside the declaration.
             ("  logic q;\n  initial begin\n    /*^*/#1 q = 0;\n  end\n"
              "  always @(posedge clk) q <= a;", "unsupported statement in an initial block"),
             ("  logic q;\n  initial /*^*/q = 0;\n  always_ff @(posedge clk) q <= a;",
              "an always_ff block must be the only one that assigns q; use an initializer"),
             ("  sequence s(v);\n    v ##1 $past(/*^*/a ** b);\n  endsequence\n"
-             "  c: cover property (@(posedge clk) s(b));", "unsupported binary operation"),
+             "  c: cover property (@(posedge clk) s(b));", "expected a power of a constant such as 2 or with a constant exponent"),
             ("  default clocking cb @(posedge clk);\n    input a;\n  endclocking\n"
              "  p1: assert property (/*^*/cb.a);",
              "expected a signal in the top module or its instances: a"),
@@ -181,8 +181,8 @@ def main():
              "  wire w = q[0][1];\n  c: cover property (@(posedge clk) w);",
              "undriven signal: q[0]"),
             ("  logic [1:0] q;\n  assign q[1] = a;\n"
-             "  always_ff @(posedge clk) /*^*/q[0] <= a;",
-             "combinational logic must drive every bit or none of q"),
+             "  always @(posedge clk) begin q[0] <= a; /*^*/q[1] <= a; end",
+             "combinational and clocked logic assign the same bits of q"),
             ("  logic [1:0] /*^*/q;\n  assign q[1] = a;\n  wire w = q[0];\n"
              "  c: cover property (@(posedge clk) w);", "undriven signal: q[0]"),
             ("  logic [1:0] q;\n  assign q = x;\n  assign /*^*/q[0] = a;",
@@ -227,16 +227,17 @@ def main():
           "invalid or unsupported: no assertions or cover goals (m.sv:1:13)\n", text)
 
     # Included text, macros and `line name the place that slang names in its own messages.
-    body = "  logic q;\n  always_comb q = /*^*/a ** 2;\n"
+    body = "  logic q;\n  always_comb q = /*^*/a ** a;\n"
     line, column = place(body)
-    message = "invalid or unsupported: unsupported binary operand widths"
+    message = ("invalid or unsupported: expected a power of a constant such as 2 or with a "
+               "constant exponent")
     got = rejection(exe, {"m.sv": HEAD + '`include "part.svh"\n' + TAIL, "part.svh": body})
     check(got == f"{message} (part.svh:{line}:{column})\n", got)
-    text = "`define SET(t) t = a ** 2;\n" + HEAD + "  logic q;\n  always_comb /*^*/`SET(q)" + TAIL
+    text = "`define SET(t) t = a ** a;\n" + HEAD + "  logic q;\n  always_comb /*^*/`SET(q)" + TAIL
     line, column = place(text)
     got = rejection(exe, {"m.sv": text})
     check(got == f"{message} (m.sv:{line}:{column})\n", got)
-    text = HEAD + '`line 100 "real.sv" 0\n  logic q;\n  always_comb q = /*^*/a ** 2;' + TAIL
+    text = HEAD + '`line 100 "real.sv" 0\n  logic q;\n  always_comb q = /*^*/a ** a;' + TAIL
     got = rejection(exe, {"m.sv": text})
     check(got == f"{message} (real.sv:101:{place(text)[1]})\n", got)
     # The main file keeps the name from the command line.
@@ -253,8 +254,8 @@ def main():
     child = "module c(input logic clk, d, output logic q);\n  assign q = {body};\nendmodule\n"
     use = "module m(input logic clk, a);\n  wire w;\n  c u(.clk, .d({d}), .q({q}));" + TAIL
     for text, message in (
-            (child.format(body="/*^*/d ** 2") + use.format(d="a", q="w"),
-             "unsupported binary operand widths"),
+            (child.format(body="/*^*/d ** d") + use.format(d="a", q="w"),
+             "expected a power of a constant such as 2 or with a constant exponent"),
             (child.format(body="d") + use.format(d="a", q="{w, /*^*/a}"),
              "invalid combinational assignment target"),
             (child.format(body="d") + use.format(d="", q="w").replace("c u", "c /*^*/u"),

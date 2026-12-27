@@ -426,13 +426,12 @@ def rejections(exe):
             ("logic [1:0] w; assign w[0] = clk; assign w[1] = a;", ONLY),
             ("logic [1:0] w; assign w[1:0] = {a, clk};", ONLY),
             ("logic [2:0] w; assign w[2:1] = {a, clk};", ONLY),
-            ("logic [1:0] w; assign w[1] = a; always_ff @(posedge clk) w[0] <= a;",
-             "combinational logic must drive every bit or none of w"),
+            ("logic [1:0] w; assign w[1] = a; always_ff @(posedge clk) w[0] <= a;", ONLY),
             ("logic [1:0] w; assign w[1] = a; initial w[0] = 0;", "an initial block"),
             ("logic [1:0] w; always_comb begin w[1] = a; w[x[0]] = a; end", "")):
         for options in ([], ["--free", "w[0]"]):
             line, report = run(exe, head + body + tail, ["m", "3", *options])
-            if options or message.startswith(("comb", "an init")):
+            if options or message.startswith("an init"):
                 check(not report and message in line, (body, options, line))
 
 

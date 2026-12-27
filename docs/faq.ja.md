@@ -174,14 +174,15 @@ endmodule
 | `the result of === depends on an X: q has no first value`、`… there is an X at …`、`… an index can lie outside …` | 値が X かどうかを調べる比較で、実際に X になる可能性があります。`--induct` では X を追えません。非同期リセットと、16,384 ワードを超えるメモリーを通る X は、どの検査でも追えません。最初の原因がメッセージに出ます。[Q35](#q35-1bx-はどう扱われますか) を参照してください。 |
 | `a check in an initial block fails` | 設計が自分のパラメーターを検査していて、今の値ではそれが成り立ちません。 |
 | `sampled functions require a guard that is false at sample 0` | 即時の検査の `$past` に、サンプル 0 で到達する可能性があります。`logic past_valid = 0;` を宣言し、クロック付きプロセスで 1 にして、検査を `if (past_valid)` の中に置きます。 |
-| `expected a constant loop ...` | `for` の開始値、条件、更新で参照できるのは、定数と外側のループ変数だけです。 |
+| `expected a constant loop ...` | `for` の開始値と更新で参照できるのは、定数と外側のループ変数だけです。 |
+| `loops need more than 65536 iterations` | ループは展開して調べますが、終わりが見つかりませんでした。条件がデータに依存するときは、`i < 8 && i < n` のように定数の上限を加えます。 |
 | `asynchronous reset must combine bits of inputs and registers ...` | リセットに、`count > 2`、`^mode`、`a == b` のような計算や、信号どうしの比較が要ります。入力とレジスタのビットを `and`、`or`、`not`、`?:` で組み合わせるか、ベクトルを定数と比べます。[Q28](#q28-非同期リセットはどう扱われますか) を参照してください。 |
 | `the first branch can run before rst follows the asynchronous reset` | `wire rst = !rst_n;` があるときの `negedge rst_n` と `if (rst)` のように、イベントの信号から作ったワイヤーを `if` が読んでいます。シミュレーションでは、プロセスが先に動いて `rst` の古い値を読み、リセットされないことがあります。両方で同じ信号を使います。この例なら `posedge rst` か `if (!rst_n)` です。 |
 | `an asynchronous reset cannot need two levels of registers at once: p, q` | 同じエッジで変わる 2 つのレジスタが、リセットを一瞬だけ有効にするおそれがあります。条件を 1 つのレジスタに入れて、それをリセットに使います。 |
 | `an asynchronous reset could be active for a moment while an input changes: s` | レジスタの値によっては、ゲートのグリッチだけでリセットが有効になります。`(s \|\| q) && (!s \|\| q)` で `q` が 0 のときがその例です。式を簡単にします。この例なら `q` です。 |
 | `two assignments at one edge could pulse ...` | リセットを作るレジスタに、`clear <= 1; if (x) clear <= 0;` のように、有効な値の後で無効な値を代入しています。1 回のエッジの後で、リセットを受けるプロセスが 2 回動いてしまいます。`if` と `else` で分けるか、無効な値を先に代入します。 |
 | `an asynchronous reset that starts active ...` | リセットを作るレジスタが、宣言の初期値で有効になっています。表示されたレジスタの初期値をリセット値と同じにするか、初期値を外します。 |
-| `asynchronous reset values must be constant` | リセットの分岐が信号を参照しています。リテラルかパラメーターを代入します。 |
+| `asynchronous reset values must be constant` | リセットの分岐が、変化する信号を参照しています。リテラル、パラメーター、値が定数の配線のどれかを代入します。 |
 | `disable iff cannot read a signal with a delay: q` | エッジの時点では、条件から `q` の古い値が見え、少し後に新しい値が見えます。遅延のない信号を使います。遅延についてのほかのメッセージは [Q39](#q39-q--1-d-のような遅延はどう扱われますか) で説明しています。 |
 | `slang rejected source` | 直前に表示される slang の診断で、ファイル名、行、列を確認します。構文エラーと、見つからない `` `include `` もここで止まります。 |
 | `disable iff across samples ...` | 複数サンプルにわたる仮定では `rst`、`!ready`、`rst \|\| flush` を使えます。`rst && en`、`always_comb` の信号、1 回のエッジで 2 度代入するレジスタは使えません。`assert` と `cover` では、どれも使えます。[Q27](#q27-disable-iff-はいつ検査を取り消しますか) を参照してください。 |

@@ -89,6 +89,7 @@
 | `schema`、`backend` | いつも | 形式の名前と `native` |
 | `top`、`depth` | いつも | 引数の値 |
 | `assumptions` | いつも | 使った `assume` の名前 |
+| `unlabelled` | ラベルのないアサーションがあるとき | 付けた名前ごとの、ソースの位置。`"_assert_1": "fifo.sv:24:3"` のように書く。ほかの結果ファイルにも載る |
 | `skipped` | `--skip` を付けたとき | 外したアサーションと `cover` のラベル。このファイルの判定には含まれない |
 | `free` | `--free` を付けたとき | 任意の値を取るものとして読んだ、駆動元のない信号やビット。つなぎ忘れの信号を入れると、判定は別の設計についてのものになる |
 | `stable` | `--stable` を付けたとき | 最初から最後まで値が変わらないとした入力。判定はどの値についても当てはまるが、途中で変わる場合には当てはまらない |
@@ -264,6 +265,7 @@
 | `signals.<名前>.kind` | `input` か `state`。`--free` の信号は `free`。`clocks` が出るときは `clock` もあり、`trace` では、エッジのあるサンプルで 1 になる。`clk` の両方のエッジを使う設計では、名前が `posedge clk` と `negedge clk` になる。`clock` に出るクロックと組合せ論理の信号は入らない |
 | `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字。構造体と多次元の配列では `[幅 - 1:0]` とする |
 | `signals.<名前>.storage` | 子のレジスタや、駆動元のない信号やビットを、親の信号名で記録したときの、子の側の階層名（詳細） |
+| `signals.<名前>.part_of` | 信号のうち一部のビットだけがレジスタで、ほかを組合せ論理が駆動するときの、信号全体の名前（詳細） |
 | `budget.query_timeout_ms`、`.total_timeout_s` | 使った上限。制限なしは `null` |
 | `budget.memory_limit_mb` | メモリーの上限。指定したときだけ出る |
 | `versions.native`、`.slang`、`.slang_revision`、`.z3` | 検査器と依存の版 |

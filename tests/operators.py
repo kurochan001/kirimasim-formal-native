@@ -74,12 +74,14 @@ class Expressions:
         if depth == 0 or rng.random() < 0.1:
             return self.leaf()
         kind = rng.choice(["math", "math", "divide", "shift", "shift", "compare", "logic", "unary",
-                           "reduce", "count", "inside", "wild", "mux", "concat", "cast"])
+                           "reduce", "count", "inside", "wild", "mux", "concat", "cast", "power"])
         a = self.expr(depth - 1)
         if kind == "math":
             return self.math(a, self.expr(depth - 1))
         if kind == "divide":
             return self.divide(a)
+        if kind == "power":
+            return self.power(a)
         if kind == "shift":
             op = rng.choice(SHIFTS)
             if rng.random() < 0.4:
@@ -177,6 +179,19 @@ class Expressions:
             return quotient if op == "/" else left - quotient * right
         size, sign = self.common(a, b)
         return Node(f"({a.text} {op} {b.text})", size, sign, run, True)
+
+    def power(self, a):
+        """The width comes from the base only. A negative exponent gives 0 for a base above 1."""
+        rng = self.rng
+        if rng.random() < 0.4:
+            number = rng.choice([0, 1, 2, 2, 3, 4, 5, 7])
+            return Node(f"({a.text} ** {number})", a.width, a.signed,
+                        lambda env, w, s: a.within(env, w, s) ** number, True)
+        step = rng.randint(1, 3)
+        width, signed = step + rng.randint(2, 5), rng.random() < 0.5
+        base = f"{width}'{'s' if signed else ''}d{1 << step}"
+        return Node(f"({base} ** {a.text})", width, signed, lambda env, w, s:
+                    0 if (n := value(a.alone(env), a.width, a.signed)) < 0 else 1 << step * n, True)
 
     def pattern(self, width):
         digits = [self.rng.choice("01?zx" if self.rng.random() < 0.7 else "01")
@@ -338,7 +353,14 @@ def rejected(exe):
     fails("assign y = a % (b - b);", "expected a constant divisor other than 0")
     fails("assign y = a / 4'd0;", "expected a constant divisor other than 0")
     fails("assign y = 4'd7 / 4'd0;", "expected a constant divisor other than 0")
-    fails("assign y = a ** b;", "unsupported binary operation")
+    power = "expected a power of a constant such as 2 or with a constant exponent"
+    fails("assign y = a ** b;", power)
+    fails("assign y = 3 ** b;", power)
+    fails("assign y = 1 ** b;", power)
+    fails("assign y = 4'sb1000 ** b;", power)
+    fails("assign y = a ** -1;", "expected an exponent from 0 to 64")
+    fails("assign y = a ** 65;", "expected an exponent from 0 to 64")
+    fails("assign y = a ** 2'bx1;", power)
     fails("logic q; always_ff @(posedge clk) q <= a[0]; assign y = q === b; "
           "c: cover property (@(posedge clk) y[0]);",
           "the result of === depends on an X: q has no first value", "p")

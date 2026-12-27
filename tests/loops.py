@@ -222,7 +222,6 @@ def directed(exe):
         "logic q; integer i; always_comb for (i = 0; i < 0; i = i + 1) q = x;",
         "logic [1:0] q; always @(posedge clk) for (int i = 0; i < 2; i++) begin "
         "if (i == 1) break; q[i] <= x; end",
-        "always @(posedge clk) for (int i = 0; i < 2; i++) begin p: assert (x || i == 0); end",
         "logic [1:0] q; always @(posedge clk) q <= a[1 +: 2];",
         "logic [1:0] q; always @(posedge clk) q <= a % a;",
         "localparam P = 1 || 1'bx; logic q; always @(posedge clk) q <= P;",

@@ -21,6 +21,7 @@
 | `struct packed`、`union packed` | 可 | 入れ子、配列の要素、ポート、引数にも使える。`trace` には、全体のビットを 1 つのベクターとして入れる |
 | `packed` のない `struct` と `union`、`union tagged`、`real`、`string` | 不可 | 構造体には `packed` を付ける |
 | 宣言の初期値 `logic q = 0;` | 可 | 定数式に限る。`output logic q = 0` のようにポートにも書ける。初期値がなければ、任意の値から始まる |
+| `logic unused = a & b;` | 条件付き | 定数でない初期値。その信号をどこからも読まない場合だけ |
 | `input logic en = 1` | 可 | 子の入力を接続しないときの値。トップの入力では、どの値も取りうる |
 | `initial q = 0;`、`initial begin … end` | 可 | `always @(posedge clk)` のレジスタに定数を与える。レジスタのすべてのビットに値を与えること。`always_ff` では、規格が許す宣言の初期値を使う |
 | `enum` | 可 | `trace` には基底型のビットが入る |
@@ -45,7 +46,7 @@
 | `*` | 可 | 幅の広い積では、ソルバーの時間が長くなることがある |
 | `/`、`%` | 条件付き | 割る数は 0 以外の定数に限る |
 | `<<`、`>>`、`<<<`、`>>>` | 可 | ずらす量は定数でも信号でもよく、符号なしとして読む。`>>>` が符号を複製するのは、符号付きの値だけ |
-| `**` | 条件付き | 定数どうしに限る |
+| `**` | 条件付き | 定数どうしか、指数が 0〜64 の定数か、`2 ** n` のように底が 2 のべき乗の定数であること |
 | `a -> b`、`a <-> b` | 可 | 式の中での、2 つの条件の含意と同値 |
 | `a ==? 4'b1?0?`、`a !=? b` | 可 | 右辺の定数にある `?`、Z、X は、0 と 1 のどちらにも一致する |
 | `a inside {1, [4:7], [12:$], 4'b1??0}` | 可 | 値、範囲、`?` を含む定数を並べられる。配列は不可 |
@@ -78,7 +79,7 @@
 | `unique`、`unique0`、`priority` | 可 | 付いていないものとして扱う。違反は検査しない。値の決まらない経路は、付いていてもラッチとみなす |
 | `y += a;`、`y <<= 1;`、`y++;` | 可 | 独立した文として使う。それより前に `y` の値が決まっていること |
 | ブロック内の `logic t;`、`automatic logic t = a;` | 可 | どの経路でも、`t` を読む前に代入すること。`trace` には出ない |
-| `y[0] = a;`、`y[3:1] = b;`、`assign y[0] = a;` | 可 | 1 つのビットを駆動できるのは 1 か所だけ。別々のビットなら、別々の `assign` やブロックで駆動できる。1 つのベクトルに、レジスタのビットと組合せ論理のビットは混ぜられない。レジスタ、クロック、プロパティのどれにも影響しないビットには、駆動元がなくてもよい。駆動元のない信号やビットは、`--free` で名前を挙げれば[任意の値](faq.ja.md#q41-どの項目でもどの値でも成り立つことはどう検査しますか)になる |
+| `y[0] = a;`、`y[3:1] = b;`、`assign y[0] = a;` | 可 | 1 つのビットを駆動できるのは 1 か所だけ。ただし、同じ定数なら何度代入してもよい。別々のビットなら、別々の `assign` やブロックで駆動できる。1 つのベクトル、構造体、配列に、レジスタのビットと組合せ論理のビットが混ざっていてもよい。その場合、レポートには `y[3:1]` のように、レジスタの部分だけが載る。レジスタ、クロック、プロパティのどれにも影響しないビットには、駆動元がなくてもよい。駆動元のない信号やビットは、`--free` で名前を挙げれば[任意の値](faq.ja.md#q41-どの項目でもどの値でも成り立つことはどう検査しますか)になる |
 | 変数 `i` を使う `y[i] = a;`、`y[i +: 4] = b;` | 可 | `always_comb` の中に限る。範囲外のビットへの代入は無視する。`i` がループ変数の場合も含めて、ほかの場所で `y` を駆動しないこと。`s.data[i]` のような一部への代入なら、この制限は `s.data` だけにかかる |
 | `logic [7:0] w [4];`、`w [2][3]` など | 可 | 組合せ論理だけが駆動する配列。何次元でもよく、`trace` には出ない。全体、一部の範囲、要素ごとのどれでも代入できる |
 | 代入先の連接 `{c, s} = …;`、`assign {c, q[1:0]} = …;` | 可 | 右辺を先に読む。同じビットは 1 回だけ書ける。`always_comb` では `{c, q[i]}` のように変数の添字も使えるが、連接の中のほかの部分が `i` を変えてはいけない |
@@ -118,10 +119,10 @@
 | `initial void'($value$plusargs("n=%0d", n));` | 可 | 無視する。`n` は値を持たず、表示するだけの文でしか読めない |
 | `if`、`case`、`begin … end` | 可 | |
 | `casez`、`casex`、`case (a) inside`、`unique`、`priority` | 可 | 組合せ論理と同じ |
-| `for`、`break`、`continue` | 可 | 開始値、条件、更新が定数で決まれば展開する。合計 65,536 回まで |
+| `for`、`break`、`continue` | 可 | 開始値と更新が定数で決まれば展開する。合計 65,536 回まで。条件は、`i < 8 && !found` や `i < n` のようにデータに依存してもよい。ただし、`n` の幅か条件の中の定数で、必ず終わること |
 | `foreach (q[i])`、`foreach (w[i, j])` | 可 | 各次元を、宣言の左の添字から右の添字へ進む。`break` は、すべての次元を終える |
 | `repeat (4)` | 可 | 回数は定数に限る |
-| ループ内の `if (i == 0) … else q[i] <= q[i-1];` | 可 | `if`、`case`、`? :` の分岐がループ変数だけで決まれば、選ばれた側だけを読む |
+| ループ内の `if (i == 0) … else q[i] <= q[i-1];`、`if (WIDTH > 8) …` | 可 | `if`、`case`、`? :` の分岐が、ループ変数やパラメーターなどの定数だけで決まれば、選ばれた側だけを読む。パラメーターによって選ばれない側にある検査は、実行されないものとしてレポートに残る |
 | ブロック内の `logic t;` と `t = …;` | 可 | 組合せ論理と同じ。ブロッキング代入の代入先は、この変数だけ |
 | ループ変数 | 可 | ループの中でもモジュールでも宣言できる。ループの外では読めず、`trace` にも出ない |
 | `$display`、`$write`、`$strobe`、`$monitor` | 可 | 無視する |
@@ -151,7 +152,7 @@
 | 条件 | 内容 |
 |---|---|
 | 本体 | 1 つの `if`。最初の分岐で、有効な値を調べる |
-| リセットの値 | 定数だけ。その分岐にアサーションは置けない |
+| リセットの値 | 定数。`wire [7:0] init = 8'h5a;` のような配線を通してもよい。その分岐にアサーションは置けない |
 | リセットの元 | 入力とレジスタのビット。ベクトル、構造体、配列の中のビットも可。ポートと継続的代入は間に入れられる。`always_comb` の信号は不可。いくつかがそろって有効になる場合は 12 個まで |
 | 組合せ | `and`、`or`、`not`、`?:`、`\|rst`、`&rst` と、定数との比較。例えば `rst_n && !clear`、`scan_mode ? scan_rst_n : rst_n`、`mode == 2` |
 | 複数のレジスタ | 入力が変わらない間は、レジスタ 1 つだけで有効になること。正論理なら、入力 `a` との `a && q` は可、レジスタ 2 つの `p && q` は不可 |
@@ -215,7 +216,7 @@ interface は、モジュールの間の信号をまとめたものです。
 
 | 書き方 | 扱い | 条件と補足 |
 |---|---|---|
-| 名前付きの `assert`、`assume`、`cover property`、`cover sequence`、`restrict property` | 可 | モジュール直下に置き、`@(posedge clk)` を書くか既定のクロックを使う。1 つのプロパティが使うクロックは 1 つ。`restrict` は `assume` と同じ扱い |
+| `assert`、`assume`、`cover property`、`cover sequence`、`restrict property` | 可 | モジュール直下に置き、`@(posedge clk)` を書くか既定のクロックを使う。1 つのプロパティが使うクロックは 1 つ。`restrict` は `assume` と同じ扱い |
 | `a \|-> b`、`a \|=> b` | 可 | `assert` と `assume` だけ。`b` は、別の含意も含めてどのプロパティでもよい |
 | `##2`、`a[*3]`、`(a ##1 b)[*2]` | 可 | 前件と後件は各 256 条件まで、全体で 256 サンプルまで |
 | `##[1:3]`、`a[*0:3]` | 可 | 上限が要る。一致の仕方は、前件と後件で各 256 通りまで。0 回の反復はサンプルを使わず、それだけを `\|=>` の前には置けない |
@@ -235,9 +236,10 @@ interface は、モジュールの間の信号をまとめたものです。
 | `disable iff`、`default disable iff` | 可 | 条件は入力とレジスタを読める。細かい規則は [Q27](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) |
 | `else $error("…", a);`、条件の後の `$info("…");` | 可 | 失敗時にも成功時にも書ける。`$error`、`$warning`、`$info`、`$fatal`、`$display`、`$write`、`$strobe`、`$monitor` を、`begin … end` で複数並べることもできる。実行はしない |
 | ほかの動作をするアクション | 不可 | |
-| 即時の `assert`、`assume`、`cover` | 可 | クロックエッジで動くプロセスの中だけ。選ばれた分岐で、更新前の値を調べる。名前付きブロックの名前はラベルに含まれる |
-| `always_comb` の即時アサーション、`assert #0`、`assert final` | 不可 | |
-| 名前のないアサーション | 不可 | |
+| 即時の `assert`、`assume`、`cover` | 可 | クロックエッジで動くプロセスの中だけ。選ばれた分岐で、更新前の値を調べる。名前付きブロックの名前はラベルに含まれる。ループの中では毎回検査し、全部の回をまとめて 1 つの名前で報告する |
+| `assert #0 (a);`、`assert final (a);` | 可 | クロックエッジで動くプロセスの中だけ。調べる値は、`#0` や `final` がないときと同じ |
+| `always_comb` の即時アサーション | 不可 | |
+| ラベルのないアサーション | 可 | レポートでは `_assert_1`、`_assume_1`、`_cover_1` のような名前になる。番号は、インスタンスと生成ブロックごとに、ソースの順に付く。[ソースの位置](reference.ja.md#reportjson)は `unlabelled` に載る。この名前はどのオプションでも使えるが、前に別のアサーションを足すと番号が変わるので、ラベルを付けるほうが確実 |
 
 `$rose` と `$fell` は最下位ビットを、`$stable` と `$changed` は値全体を比べます。即時の検査で `$past` を使うときは、`if (past_valid)` のように、初期値からサンプル 0 で偽と分かる条件の中に置きます。
 
@@ -313,7 +315,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 拒否される書き方 | 表示 | 書き換え方 |
 |---|---|---|
 | `logic [7:0] q;` のうち `q[3:0]` にだけ、クロックで動く論理が代入する | `undriven state bit: q` | `logic [7:0] q = 0;` のように初期値を付ける（残りのビットはその値のまま変わらない）。または、ベクトルを短くする |
-| `assign y[0] = a;` と `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` と `assign y = {r, a};` |
+| `assign y[1:0] = a;` と `y[i] <= b;` | `combinational and clocked logic assign the same bits of y` | 重ならないビットに分ける。または、別の信号を使って `r[i] <= b;` とする |
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` か `always_comb` |
 | `logic q = 0;` と `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
 | 駆動元のない `wire w;` に、レジスタ、クロック、プロパティのどれかが左右される | `undriven signal: w` | `assign w = …;`。どの値もあり得るなら、トップの入力にするか、[`--free w`](reference.ja.md#オプション) を付ける |
@@ -343,7 +345,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
 | `req \|-> s_eventually ack`、`busy s_until ack` | `only a path without an end can break this property …` | 同上。有界検査で反証できる部分だけなら `busy until ack` |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
-| `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
+| `for (int i = 0; i != n; i++) …` | `loops need more than 65536 iterations` | `i < 8 && i < n` のように、ループを終わらせる定数を条件に入れる |
 | `assign gclk = clk && en;` と `always_ff @(posedge gclk)` | `expected a latch that holds the enable of the gated clock gclk` | `always_latch if (!clk) held = en;` と `assign gclk = clk && held;`、または `always_ff @(posedge clk) if (en) …` |
 | `assign c = sel ? a : b;` と `always_ff @(posedge c)` | `expected an input of the top module as a clock: c` | `sel` が途中で変わらない入力なら、[`--stable sel`](reference.ja.md#オプション) を付ける。それ以外なら、`c` をトップの入力にする |
 | `half <= 0; if (en) half <= 1;` と `always_ff @(posedge half)` | `two assignments at one edge could pulse the clock half` | `if (en) half <= 1; else half <= 0;` |

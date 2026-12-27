@@ -89,6 +89,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `schema`, `backend` | Always | Name of the format and `native` |
 | `top`, `depth` | Always | Values of the arguments |
 | `assumptions` | Always | Names of the `assume`s in use |
+| `unlabelled` | With assertions that have no label | Their place in the source for each name, such as `"_assert_1": "fifo.sv:24:3"`. The other result files have this entry too |
 | `skipped` | With `--skip` | Labels of the assertions and covers that were left out. No verdict in the file covers them |
 | `free` | With `--free` | Signals or bits without a driver that can have any value. If one of them only lacks its driver by mistake, the verdict is about another design |
 | `stable` | With `--stable` | Inputs that keep one value for the whole run. The verdict covers each value, but no run in which one of them changes |
@@ -264,6 +265,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | `signals.<name>.kind` | `input` or `state`, `free` for a signal of `--free`, or `clock` if `clocks` is there. In `trace` such a clock is 1 at each sample at which it has an edge. If the design uses both edges of `clk`, the names are `posedge clk` and `negedge clk`. A clock in `clock` and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
 | `signals.<name>.storage` | Hierarchical name of a child's register, or of its signal or bits without a driver, that is recorded under the parent's signal (details) |
+| `signals.<name>.part_of` | Name of the whole signal if only some of its bits are registers and combinational logic drives others (details) |
 | `budget.query_timeout_ms`, `.total_timeout_s` | Limits in use, `null` for none |
 | `budget.memory_limit_mb` | Memory limit, only if set |
 | `versions.native`, `.slang`, `.slang_revision`, `.z3` | Versions of the checker and its dependencies |
