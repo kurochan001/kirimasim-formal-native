@@ -227,6 +227,12 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/free.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-undriven-bits COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/undriven_bits.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-unlabelled COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unlabelled.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-mixed-drivers COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/mixed_drivers.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-rtl-forms COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl_forms.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-bit-cycles COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/bit_cycles.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-unread COMMAND "${Python3_EXECUTABLE}" -B

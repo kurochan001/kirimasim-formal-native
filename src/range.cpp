@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <map>
 #include <numeric>
+#include <optional>
 
 namespace native::frontend {
 namespace {
@@ -38,6 +39,38 @@ class Ranges {
         return r.high <= all.high ? r : all;
     }
 
+    // Whether a condition always holds or never does, if the ranges show it.
+    std::optional<bool> truth(ExprId id) {
+        const auto r = of(id);
+        if (r.low > 0 || r.high < 0) return true;
+        if (r.low == 0 && r.high == 0) return false;
+        return std::nullopt;
+    }
+    std::optional<bool> decision(const Binary &b) {
+        const bool both = b.op == Binary::And;
+        if (both || b.op == Binary::Or) {
+            const auto x = truth(b.left), y = truth(b.right);
+            if (x == !both || y == !both) return !both;
+            return x && y ? std::optional(both) : std::nullopt;
+        }
+        const auto x = of(b.left), y = of(b.right);
+        if (!bounded(x) || !bounded(y)) return std::nullopt;
+        // Whether "a" is always below "b", or never.
+        auto below = [](const Range &a, const Range &b) -> std::optional<bool> {
+            if (a.high < b.low) return true;
+            if (a.low >= b.high) return false;
+            return std::nullopt;
+        };
+        auto opposite = [](std::optional<bool> known) {
+            return known ? std::optional(!*known) : known;
+        };
+        if (b.op == Binary::Less) return below(x, y);
+        if (b.op == Binary::Greater) return below(y, x);
+        if (b.op == Binary::LessEqual) return opposite(below(y, x));
+        if (b.op == Binary::GreaterEqual) return opposite(below(x, y));
+        return std::nullopt;
+    }
+
     Range compute(ExprId id) {
         const auto &[type, value] = model.expressions.at(id);
         const auto all = rangeOf(type);
@@ -52,6 +85,13 @@ class Ranges {
             const auto pattern = std::stoll(n->decimal);
             const bool negative = type.width <= 62 && pattern > all.high;
             return single(negative ? pattern - (std::int64_t{1} << type.width) : pattern);
+        }
+        if (type.width == 1 && !type.isSigned) {
+            std::optional<bool> known;
+            if (auto b = std::get_if<Binary>(&value)) known = decision(*b);
+            if (auto u = std::get_if<Unary>(&value); u && u->op == Unary::Not)
+                if (const auto operand = truth(u->operand)) known = !*operand;
+            if (known) return single(*known);
         }
         if (auto u = std::get_if<Unary>(&value)) {
             if (u->op == Unary::Past) return of(u->operand);

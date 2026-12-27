@@ -645,8 +645,8 @@ def rejected(exe):
     one = "logic [1:0] w [2]; "
     fails(one + "assign w[0] = x; wire r = ^w[i[0]]; c: cover property (@(posedge clk) r);",
           "undriven signal: w[1], needed by property c")
-    fails(one + "always_comb w[0] = x; always_ff @(posedge clk) w[1] <= x;",
-          "combinational logic must drive every bit or none of w")
+    fails(one + "always_comb w[0] = x; always_ff @(posedge clk) w[i[0]] <= x;",
+          "combinational and clocked logic assign the same bits of w")
     fails(one + "assign w = '{x, x}; always_ff @(posedge clk) w[1] <= x;",
           "assignment to non-state signal")
     fails(one + "assign w = '{x, x}; assign w[1] = x;", "multiple combinational drivers for w")
@@ -658,8 +658,8 @@ def rejected(exe):
           "array with an initial value")
     fails("logic q [2][2]; always_ff @(posedge clk) q[0] <= '{x[0], 1}; "
           "always @(posedge clk) q[i][1] <= 1;", "multiple drivers for q[0][1]")
-    fails("logic q [2][2]; always_ff @(posedge clk) q[0] <= '{x[0], 1}; assign q[1] = '{0, 1};",
-          "combinational logic must drive every bit or none of q")
+    fails("logic q [2][2]; always_ff @(posedge clk) q[0] <= '{x[0], 1}; assign q[0][1] = 1;",
+          "combinational and clocked logic assign the same bits of q")
     fails("logic q [128][129]; always_ff @(posedge clk) q <= '{default: x[0]};",
           "expected accesses to single words of a memory with more than 16384 words: q")
     fails("logic q [2][2]; always_ff @(posedge clk) q[x][2] <= 1;", "selection outside memory: q")

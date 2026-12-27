@@ -176,10 +176,29 @@ def select_goal(report, target):
     return goal
 
 
+def places_in_source(report):
+    """The line and the column of each assertion without a label."""
+    unlabelled, result = report.get("unlabelled", {}), {}
+    require(isinstance(unlabelled, dict), "invalid places of assertions")
+    for name, place in unlabelled.items():
+        match = re.fullmatch(r".*:([1-9][0-9]*):([1-9][0-9]*)", place, re.S)
+        require(match, f"invalid place of {name}")
+        result[name] = int(match[1]), int(match[2])
+    return result
+
+
 def read_witness(path, target, deposits):
     report = json.loads(path.read_text(), object_pairs_hook=unique)
     goal = select_goal(report, target)
     places = goal["places"] = Places(report)
+    unlabelled = places_in_source(report)
+    goal["place"] = unlabelled.get(target)
+    # The simulator prints only the line of a failure, and a macro can make several assertions.
+    path = target.rpartition(".")[0]
+    goal["shares_line"] = target in unlabelled and any(
+        name != target and place[0] == goal["place"][0] and not re.search(r"_cover_[0-9]+$", name)
+        and (not path or name.startswith(path + ".")) for name, place in unlabelled.items())
+    goal["unlabelled_lines"] = {line for line, _ in unlabelled.values()}
     clocks = goal["clocks"] = clocks_of(report, places)
     names = {clock.name for clock in clocks}
     top = report["top"]
@@ -190,7 +209,7 @@ def read_witness(path, target, deposits):
     for name, meta in signals.items():
         kind = meta["kind"]
         pattern = (IDENT + INDICES + "*" if kind == "input" else
-                   register + (SLICE + "?") * (kind == "free"))
+                   register + SLICE + "?")
         # The value of a clock tells whether it has an edge at the sample.
         require(kind in ("input", "free", "state") and name not in names
                 and (re.fullmatch(pattern, name) or places.owns(name))
@@ -199,6 +218,9 @@ def read_witness(path, target, deposits):
         if "storage" in meta:
             require(kind in ("free", "state") and re.fullmatch(pattern, meta["storage"]),
                     f"invalid register path for {name}")
+        if "part_of" in meta:
+            require(kind == "state" and re.fullmatch(register, meta["part_of"])
+                    and name.startswith(meta["part_of"]), f"invalid part {name}")
         width, left, right = meta["width"], meta["left"], meta["right"]
         require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))
                 and 1 <= width <= 65536 and width == abs(left - right) + 1
@@ -420,8 +442,8 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
                 # accepts no plain vector. A concatenation as the target accepts one.
                 state = f"{{{places(reg)}}}"
                 lines.append(f"    if ({places(reg)} === 'x) begin")
-                if reg.endswith("]"):
-                    # force/release cannot target a single unpacked word.
+                if reg.endswith("]") or "part_of" in signals[name]:
+                    # force/release cannot target an unpacked word or a part of a variable.
                     # This requires a DUT that permits another procedural writer.
                     lines.append(f"      {state} = {value};")
                 else:
@@ -444,6 +466,9 @@ def simulate(sim, folder, target):
     cmd = [sim, "--timescale=1ns/1ps", "--state=4", "--top=kf_tb", "--fail-on-error",
            "-Wno-unconnected-output-port", "--wave=replay.vcd", "--coverage=coverage.json",
            "--result=result.json", "design.sv", "stimulus.sv"]
+    if re.search(r"\bgenblk[0-9]", (folder / "stimulus.sv").read_text()):
+        # The testbench reads registers in a generate block without a name.
+        cmd.insert(1, "--compat=all")
     run = subprocess.run(cmd, cwd=folder, text=True, capture_output=True, timeout=60)
     (folder / "sim.log").write_text(run.stdout + run.stderr)
     require(run.returncode in (0, 1), f"simulation failed, see {folder}/sim.log")
@@ -451,7 +476,7 @@ def simulate(sim, folder, target):
     reports = result["reports"]
     design = (folder / "design.sv").read_text()
     # An assertion with "else $error(...)" prints only that message. $fatal ends the simulation.
-    actions = action_reports(run.stderr, design)
+    actions = action_reports(run.stderr, design, target["unlabelled_lines"])
     errors = reports["error"] + reports["fatal"]
     require(result["end"]["reason"] == ("fatal" if reports["fatal"] else "finish")
             and errors == reports["assertion_failures"] + len(actions)
@@ -460,14 +485,22 @@ def simulate(sim, folder, target):
         check_failure(run.stderr, design, target, actions)
     else:
         coverage = json.loads((folder / "coverage.json").read_text())
-        matches = [p for p in coverage["directives"] if p["kind"] == "cover-property"
-                   and p["name"] == "kf_tb.dut." + target["id"]]
+        name = "kf_tb.dut." + target["id"]
+        if target["place"]:
+            # The simulator has names of its own for these.
+            matches = [p for p in coverage["directives"] if p["kind"] == "cover-property"
+                       and p["name"].rpartition(".")[0] == name.rpartition(".")[0]
+                       and tuple(p["source"][1:]) == target["place"]
+                       and coverage["sources"][p["source"][0]] == "design.sv"]
+        else:
+            matches = [p for p in coverage["directives"] if p["kind"] == "cover-property"
+                       and p["name"] == name]
         require(len(matches) == 1, "missing or ambiguous cover directive")
         return matches[0]["successes"]
 
 
-def action_reports(stderr, design):
-    """The label, scope and time of each error that the action of an assertion prints."""
+def action_reports(stderr, design, known=()):
+    """The label or line, scope and time of each error that the action of an assertion prints."""
     source, result = design.splitlines(), []
     # The message can have several lines. The scope and the time come after it.
     for match in re.finditer(r"^(?:.*/)?design\.sv:(\d+):(?:\d+:)? (?:error|fatal): (.*?) ?"
@@ -475,14 +508,18 @@ def action_reports(stderr, design):
         line = int(match[1])
         if match[2] == "Assertion failed" or not 1 <= line <= len(source):
             continue
+        if line in known:
+            # Also if a macro makes the assertion.
+            result.append((line, match[3], int(match[4])))
+            continue
         # The action can start on a later line than its assertion.
         for start in range(line - 1, -1, -1):
             if re.search(r"\bassert\b", source[start]):
                 break
         statement = "\n".join(source[start:line])
         label = re.match(r"\s*(\w+)\s*:\s*assert\b", statement)
-        if label and len(re.findall(r"\bassert\b", statement)) == 1:
-            result.append((label[1], match[3], int(match[4])))
+        if len(re.findall(r"\bassert\b", statement)) == 1:
+            result.append((label[1] if label else start + 1, match[3], int(match[4])))
     return result
 
 
@@ -492,19 +529,32 @@ def check_failure(stderr, design, target, actions):
     path, _, label = target["id"].rpartition(".")
     instance = "kf_tb.dut" + ("." + path if path else "")
     source = design.splitlines()
-    times = [time for name, scope, time in actions
-             if name == label and scope in (instance, f"{instance}.{label}")]
+    line_of = target["place"] and target["place"][0]
+    require(not line_of or not target["shares_line"] and 1 <= line_of <= len(source)
+            and len(re.findall(r"\bassert\b", source[line_of - 1])) <= 1,
+            "several assertions on one line, use labels to replay them")
+
+    def is_here(scope):
+        # A check without a label can stand in blocks with a name.
+        return scope == instance or scope.startswith(instance + ".") if line_of else \
+            scope in (instance, f"{instance}.{label}")
+    times = [time for name, scope, time in actions if name == (line_of or label) and is_here(scope)]
     for line in stderr.splitlines():
         match = re.fullmatch(r"(?:.*/)?design\.sv:(\d+):(?:\d+:)? error: Assertion failed "
                              r"\[(\S+) @ (\d+)ps\]", line)
         if not match or not 1 <= int(match[1]) <= len(source):
             continue
         statement = source[int(match[1]) - 1]
+        if line_of:
+            if int(match[1]) == line_of and is_here(match[2]):
+                times.append(int(match[3]))
+            continue
         if len(re.findall(r"\bassert\b", statement)) != 1:
             continue
         head = rf"\s*{label}\s*:\s*assert"
         concurrent = match[2] == instance and re.match(head + r"\s+property\b", statement)
-        immediate = match[2] == f"{instance}.{label}" and re.match(head + r"\s*\(", statement)
+        immediate = match[2] == f"{instance}.{label}" and re.match(
+            head + r"(?:\s*#0|\s+final)?\s*\(", statement)
         if concurrent or immediate:
             times.append(int(match[3]))
     # Overlapping attempts of one sequence can fail together at this edge.

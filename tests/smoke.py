@@ -35,7 +35,7 @@ cases = [
     (block.replace("posedge clk", "negedge clk") + prop, 1, "FAILED"),
     (block.replace("posedge clk", "posedge y") + prop, 1, "FAILED"),
     (block.replace("q <=", "q =") + prop, 2, None),
-    (block + prop[3:], 2, None),
+    (block + prop[3:], 0, "BOUNDED_SAFE"),
     ("logic [1:0] wide; p: assert property (@(posedge clk) wide == 2'd0);", 2, None),
     ("logic q; always_latch if (x) q <= y;" + prop, 1, "FAILED"),
     ("p: assert property (@(posedge clk) $past(x));", 1, "FAILED"),

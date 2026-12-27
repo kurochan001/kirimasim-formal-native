@@ -216,6 +216,13 @@ void writeAssumptions(std::ostream &out, const Model &model) {
     for (const auto &p : model.properties)
         if (p.kind == Property::Assume && !p.id.empty()) assumed.push_back(p.id);
     list("assumptions", assumed);
+    if (!model.unlabelled.empty()) {
+        out << R"(,"unlabelled":{)";
+        for (bool first = true; const auto &[name, place] : model.unlabelled)
+            out << (std::exchange(first, false) ? "\"" : ",\"") << name << R"(":")"
+                << escaped(place) << '"';
+        out << '}';
+    }
     if (!model.skipped.empty()) list("skipped", model.skipped);
     std::set<std::string> free;
     for (const auto &[signal, name] : model.free)
@@ -342,6 +349,8 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
                 << R"(,"right":)" << type.right;
             if (auto it = storage.find(name); it != storage.end())
                 out << R"(,"storage":")" << it->second << '"';
+            if (auto it = model.partOf.find(name); details && it != model.partOf.end())
+                out << R"(,"part_of":")" << it->second << '"';
             out << '}';
         }
     }

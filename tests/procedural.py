@@ -307,7 +307,7 @@ class Program:
         return (f"{name} = {node.text};", self.store(name, node)), False
 
     def loop(self, depth):
-        rng, name = self.rng, f"i{self.nesting}"
+        rng, name, goes = self.rng, f"i{self.nesting}", None
         start = set(self.ready)
         first, count, step = rng.randrange(3), rng.randint(1, 4), rng.choice([1, 1, 2])
         kind = rng.choice(["for", "for", "repeat", "foreach"])
@@ -320,8 +320,14 @@ class Program:
             first, count, step = self.widths[signal][0] - 1, self.widths[signal][0], -1
             head = f"foreach ({signal}[{name}])"
         else:
-            head = (f"for (int {name} = {first}; {name} < {first + count * step}; "
-                    f"{name} += {step})")
+            more = f"{name} < {first + count * step}"
+            if rng.random() < 0.4:
+                # What earlier passes left behind can end the loop as well.
+                goes = self.expr()
+                sides = [more, f"({goes.text})"]
+                rng.shuffle(sides)
+                more = " && ".join(sides)
+            head = f"for (int {name} = {first}; {more}; {name} += {step})"
         if kind != "repeat":
             self.widths[name] = 32, True
             self.ready.add(name)
@@ -337,6 +343,8 @@ class Program:
         def run(env):
             for i in range(first, first + count * step, step):
                 env[name] = i
+                if goes and not goes.alone(env):
+                    break
                 try:
                     body(env)
                 except Leave as leave:
@@ -521,6 +529,23 @@ def directed(exe):
               "if (!a[i]) continue; y = 3'(i); end end", first)
     safe(exe, "function logic [2:0] f(input logic [3:0] v); for (int i = 0; i < 4; i++) "
               "if (v[i]) return 3'(i); return 4; endfunction wire [2:0] y = f(a);", first)
+    # The data ends the loop, before a pass or behind a return. What follows sees every path.
+    for more in ("i < 4 && !a[i]", "!(a >> i & 1) && i < 4"):
+        safe(exe, f"logic [2:0] y; always_comb begin y = 0; for (int i = 0; {more}; i++) "
+                  "y = 3'(i + 1); end", first)
+        safe(exe, f"function logic [2:0] f(input logic [3:0] v); f = 0; for (int i = 0; "
+                  f"{more.replace('a', 'v')}; i++) if (i == 3) return 4; else f = 3'(i + 1); "
+                  "endfunction wire [2:0] y = f(a);", first)
+    # A signal is the bound, so its width decides how many passes there are at most.
+    for more, passes in (("i <= a[1:0]", "a[1:0] + 1"), ("!(a[1:0] < i)", "a[1:0] + 1"),
+                         ("i < a[1:0]", "a[1:0]"), ("a[1:0] >= i", "a[1:0] + 1"),
+                         ("!(i >= a[1:0])", "a[1:0]"), ("a[1:0] > i && en", "en ? a[1:0] : 0"),
+                         ("!(i > a[1:0] || !en)", "en ? a[1:0] + 1 : 0"),
+                         ("i <= $signed(b[1:0])", "b[1] ? 0 : b[0] + 1")):
+        safe(exe, f"logic [2:0] y; always_comb begin y = 0; for (int i = 0; {more}; i++) y++; end",
+             f"y == ({passes})")
+        safe(exe, f"logic [2:0] y; always_comb begin y = 0; for (int i = 0; {more}; i++) y++; end",
+             f"y != 3'({passes}) || !en", 1)
     # Only slang evaluates this call. The digits are still a pattern.
     safe(exe, "function logic f(input logic [1:0] v); case (v) inside 2'b1x: return 1; default: "
               "return 0; endcase endfunction localparam K = f(2) && !f(1); wire y = K;", "y == 1")
@@ -786,8 +811,12 @@ def rejected(exe):
           "expected a signal in the top module or its instances: i")
     fails("always_comb begin integer i; y = 0; for (i = 0; i < 4; i++) begin y[i] = 1; i = 4; "
           "end end", "invalid combinational assignment target")
-    fails("always_comb begin logic [2:0] n; n = 2; y = 0; for (int i = 0; i < n; i++) y[i] = 1; "
-          "end", "expected a constant loop condition")
+    # Without a bound that the checker sees, the loop never ends.
+    fails("always_comb begin int n; n = {8{a}}; y = 0; for (int i = 0; i < n; i++) y++; end",
+          "loops need more than 65536 iterations")
+    fails("always_comb begin y = 0; for (int i = 0; i < a; i++) y[i] = 1; end",
+          "selection outside declared range")
+    fails("always_comb begin y = 0; for (int i = 0; y < 3; ) y++; end", "")
     fails("always_comb begin y = 0; while (y < 3) y++; end", "unsupported combinational statement")
     # A selection outside the range is skipped only if the loop variable rules it out.
     fails("always_comb begin y = 0; for (int i = 0; i < 8; i++) if (i < 5) y[i] = 1; end",

@@ -21,7 +21,7 @@ from random_diff import check
 # With the start of the reason. The signals are those of the random designs.
 UNSUPPORTED = (
     ("assert property (@(posedge clk) a |-> s_eventually b);", "only a path without an end"),
-    ("assert property (@(posedge clk) a ** b == 1);", "unsupported binary operand widths"),
+    ("assert property (@(posedge clk) a ** b == 1);", "expected a power of a constant"),
     ("cover property (@(posedge clk) $countbits({a, b}, '1) == 1);", "unsupported call"),
     ("assert property (@(posedge clk) a |-> b) else $finish;", "the action of a property"),
     ("assert property (@(posedge clk) a |-> none);", "undriven signal: none"),

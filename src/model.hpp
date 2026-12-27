@@ -472,6 +472,8 @@ struct Model {
     std::map<std::string, ExprId> initial;
     // Output ports can expose a child's register under a different name.
     std::map<std::string, std::string> storage;
+    // Registers that are only a part of a signal, with the name of the signal.
+    std::map<std::string, std::string> partOf;
     // Derived signals have no free initial value and never appear in state traces.
     std::map<std::string, ExprId> definitions;
     // How many samples $past reaches back.
@@ -565,6 +567,8 @@ struct Model {
     std::vector<Property> properties;
     // The labels of what the user left out. Nothing else in the model refers to it.
     std::set<std::string> skipped;
+    // The place in the source of each assertion without a label, by the name that it got.
+    std::map<std::string, std::string> unlabelled;
     // The inputs that are signals without a driver, with the name that the user gave. The words of
     // an array share its name.
     std::map<std::string, std::string> free;

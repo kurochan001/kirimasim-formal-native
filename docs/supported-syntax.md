@@ -21,6 +21,7 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | `struct packed`, `union packed` | Yes | Also nested, in arrays, as ports and as arguments. `trace` holds the bits of the whole value as one vector |
 | `struct` and `union` without `packed`, `union tagged`, `real`, `string` | No | Add `packed` to a structure |
 | Declaration initializer `logic q = 0;` | Yes | A constant expression, also at a port, such as `output logic q = 0`. Without one, the register starts with any value |
+| `logic unused = a & b;` | Depends | A first value that is no constant. Only if nothing reads the signal |
 | `input logic en = 1` | Yes | The value of a child's input that is not connected. As an input of the top it can have any value |
 | `initial q = 0;`, `initial begin … end` | Yes | Constant values for registers of `always @(posedge clk)`. Every bit of a register must get a value. With `always_ff` the standard allows only a declaration initializer |
 | `enum` | Yes | `trace` holds the bits of the base type |
@@ -45,7 +46,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `*` | Yes | Wide products can take the solver a long time |
 | `/`, `%` | Depends | The divisor must be a constant other than 0 |
 | `<<`, `>>`, `<<<`, `>>>` | Yes | By a constant or a signal. The amount is unsigned, and `>>>` copies the sign only of a signed value |
-| `**` | Depends | Only between constants |
+| `**` | Depends | Between constants, with a constant exponent from 0 to 64, or with a power of two as a constant base, such as `2 ** n` |
 | `a -> b`, `a <-> b` | Yes | Implication and equivalence of two conditions within an expression |
 | `a ==? 4'b1?0?`, `a !=? b` | Yes | `?`, Z and X in a constant on the right match either value |
 | `a inside {1, [4:7], [12:$], 4'b1??0}` | Yes | Values, ranges and constants with `?`. No arrays in the set |
@@ -78,7 +79,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `unique`, `unique0`, `priority` | Yes | Treated as if the word were absent. Violations are not checked, and a path without a value is still a latch |
 | `y += a;`, `y <<= 1;`, `y++;` | Yes | As a statement of its own. `y` must have a value before it |
 | `logic t;`, `automatic logic t = a;` in a block | Yes | Every path must assign `t` before it is read. `t` does not appear in `trace` |
-| `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver. Different processes may drive different bits, but not clocked and combinational logic in one vector. Bits may stay without a driver if no register, clock or property depends on them. Signals and bits without a driver can have [any value](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value) if you name them with `--free` |
+| `y[0] = a;`, `y[3:1] = b;`, `assign y[0] = a;` | Yes | Each bit has one driver, but several assignments may give it the same constant. Different processes may drive different bits, also clocked and combinational logic in one vector, structure or array. The report then lists only the registers, such as `y[3:1]`. Bits may stay without a driver if no register, clock or property depends on them. Signals and bits without a driver can have [any value](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value) if you name them with `--free` |
 | `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable. For a part such as `s.data[i]` this holds for `s.data` only |
 | `logic [7:0] w [4];`, also `w [2][3]` | Yes | An array that only combinational logic drives. It may have several dimensions and is not in `trace`. Assign it as a whole, in slices or by element |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice. In `always_comb` an index can also be a variable, as in `{c, q[i]}`, if no part of the concatenation changes `i` |
@@ -118,10 +119,10 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `initial void'($value$plusargs("n=%0d", n));` | Yes | Ignored. `n` then has no value and may only be read by what only prints |
 | `if`, `case`, `begin … end` | Yes | |
 | `casez`, `casex`, `case (a) inside`, `unique`, `priority` | Yes | As in combinational logic |
-| `for`, `break`, `continue` | Yes | Unrolled if the start, condition and step are constant, up to 65,536 iterations in total |
+| `for`, `break`, `continue` | Yes | Unrolled if the start and the step are constant, up to 65,536 iterations in total. The condition can also depend on data, such as `i < 8 && !found` or `i < n`, if the width of `n` or a constant part of the condition ends the loop |
 | `foreach (q[i])`, `foreach (w[i, j])` | Yes | From the left bound of each dimension to the right one. A `break` ends all dimensions |
 | `repeat (4)` | Yes | The number must be constant |
-| `if (i == 0) … else q[i] <= q[i-1];` in a loop | Yes | If loop variables alone decide an `if`, a `case` or a `? :`, only the chosen branch is read |
+| `if (i == 0) … else q[i] <= q[i-1];` in a loop, `if (WIDTH > 8) …` | Yes | If loop variables, parameters and other constants alone decide an `if`, a `case` or a `? :`, only the chosen branch is read. A check in a branch that parameters exclude stays in the report and never runs |
 | `logic t;` in a block, `t = …;` | Yes | As in combinational logic. Blocking assignments may write only such variables |
 | Loop variables | Yes | Declared in the loop or in the module. They cannot be read outside and are not in `trace` |
 | `$display`, `$write`, `$strobe`, `$monitor` | Yes | Ignored |
@@ -151,7 +152,7 @@ Each process can have one, in the form `always_ff @(posedge clk or negedge rst_n
 | Item | Condition |
 |---|---|
 | Body | A single `if` whose first branch tests the active level |
-| Reset values | Constants only. No assertion inside this branch |
+| Reset values | Constants, also from a wire such as `wire [7:0] init = 8'h5a;`. No assertion inside this branch |
 | Sources | Bits of inputs and registers, also of vectors, structures and arrays, possibly through ports and continuous assignments, but not through `always_comb`. At most 12 if it needs several of them at once |
 | Combination | `and`, `or`, `not`, `?:`, `\|rst`, `&rst` and comparisons with a constant, such as `rst_n && !clear`, `scan_mode ? scan_rst_n : rst_n` or `mode == 2` |
 | Several registers | While the inputs stay the same, one register alone must be enough. For an active-high reset `a && q` with an input `a` is fine, `p && q` with two registers is not |
@@ -215,7 +216,7 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 
 | Construct | Accepted | Conditions and notes |
 |---|---|---|
-| Labelled `assert`, `assume` and `cover property`, `cover sequence`, `restrict property` | Yes | At module level, with `@(posedge clk)` or a default clock. Each property has one clock. `restrict` works like `assume` |
+| `assert`, `assume` and `cover property`, `cover sequence`, `restrict property` | Yes | At module level, with `@(posedge clk)` or a default clock. Each property has one clock. `restrict` works like `assume` |
 | `a \|-> b`, `a \|=> b` | Yes | In `assert` and `assume` only. `b` can be any property, also another implication |
 | `##2`, `a[*3]`, `(a ##1 b)[*2]` | Yes | Up to 256 conditions on each side and 256 samples in total |
 | `##[1:3]`, `a[*0:3]` | Yes | With an upper bound. Up to 256 ways to match on each side. A repetition of zero takes no sample and cannot stand alone before `\|=>` |
@@ -235,9 +236,10 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 | `disable iff`, `default disable iff` | Yes | The condition can read inputs and registers. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) for the rules |
 | `else $error("…", a);`, `$info("…");` after the condition | Yes | For failing and passing. `$error`, `$warning`, `$info`, `$fatal`, `$display`, `$write`, `$strobe` and `$monitor`, also several in `begin … end`. They are not executed |
 | An action that does anything else | No | |
-| Immediate `assert`, `assume`, `cover` | Yes | Only in a process at the clock edge. Checks the old values on the branch taken. The label includes the names of enclosing blocks |
-| Immediate assertions in `always_comb`, `assert #0`, `assert final` | No | |
-| Assertions without a label | No | |
+| Immediate `assert`, `assume`, `cover` | Yes | Only in a process at the clock edge. Checks the old values on the branch taken. The label includes the names of enclosing blocks. In a loop every pass has the check, and all of them share one name |
+| `assert #0 (a);`, `assert final (a);` | Yes | In a process at the clock edge, where they check the same values as without `#0` or `final` |
+| Immediate assertions in `always_comb` | No | |
+| Assertions without a label | Yes | The report calls them `_assert_1`, `_assume_1` and `_cover_1`, counted in the order of the source in each instance and generate block, and gives [their places](reference.md#reportjson) in `unlabelled`. The names work with all options, but a label is safer, because a new assertion before it changes the numbers |
 
 `$rose` and `$fell` compare the least significant bit, `$stable` and `$changed` the whole value. An immediate check with `$past` must be inside a condition such as `if (past_valid)` that the initial values make false at sample 0.
 
@@ -313,7 +315,7 @@ The checker accepts every form in the right column.
 | Rejected | Message | Write instead |
 |---|---|---|
 | `logic [7:0] q;` of which clocked logic assigns only `q[3:0]` | `undriven state bit: q` | A first value such as `logic [7:0] q = 0;`, which the other bits then keep, or a shorter vector |
-| `assign y[0] = a;` and `y[1] <= b;` | `combinational logic must drive every bit or none of y` | `r <= b;` and `assign y = {r, a};` |
+| `assign y[1:0] = a;` and `y[i] <= b;` | `combinational and clocked logic assign the same bits of y` | Bits that do not overlap, or `r[i] <= b;` with a signal of its own |
 | `always @(a) y = a & b;` | `the event list of the block lacks b` | `always @*` or `always_comb` |
 | `logic q = 0;` and `always @* y = ~q;` | `expected always_comb for a block that nothing starts at time 0` | `always_comb y = ~q;` |
 | `wire w;` without a driver, on which a register, a clock or a property depends | `undriven signal: w` | `assign w = …;`. If every value is possible, an input of the top or the option [`--free w`](reference.md#options) |
@@ -343,7 +345,7 @@ The checker accepts every form in the right column.
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
 | `req \|-> s_eventually ack`, `busy s_until ack` | `only a path without an end can break this property …` | The same, or `busy until ack` for the part that a bounded check can break |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
-| `assert property (…);` | `clocked RTL or labelled SVA required` | `ap_name: assert property (…);` |
+| `for (int i = 0; i != n; i++) …` | `loops need more than 65536 iterations` | `i < 8 && i < n` with a constant that ends the loop |
 | `always_ff @(posedge gclk)` with `assign gclk = clk && en;` | `expected a latch that holds the enable of the gated clock gclk` | `always_latch if (!clk) held = en;` and `assign gclk = clk && held;`, or `always_ff @(posedge clk) if (en) …` |
 | `always_ff @(posedge c)` with `assign c = sel ? a : b;` | `expected an input of the top module as a clock: c` | If `sel` is an input that never changes, the option [`--stable sel`](reference.md#options). Otherwise `c` as an input of the top |
 | `always_ff @(posedge half)` with `half <= 0; if (en) half <= 1;` | `two assignments at one edge could pulse the clock half` | `if (en) half <= 1; else half <= 0;` |

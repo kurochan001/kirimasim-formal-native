@@ -772,6 +772,45 @@ The [new test](../tests/gate_styles.py) runs random designs with these forms aga
 
 In the survey of 2,493 public modules 152 are now rejected instead of 176, and none is newly rejected. The simulator confirmed all 16 witnesses that it was given for six of the 24 new modules. Five of the 24 are very large, and at first none of them finished within 90 s. Five steps of the reader went through all processes, resets or updates again for each process or reset. Now they go through them once, and a generated design with 6,000 gates takes 7 s of CPU time instead of 24 s. Two of the five modules are now decided in about 5 s. For the other three the design is read, but the search stops at its time limits with `INCONCLUSIVE`.
 
+**Small forms of public designs, 2026-12-27.** The survey still rejected 152 of 2,493 modules. For many of them the reason was a small form in the RTL and not a missing concept, such as an assertion without a label. These forms now work:
+
+| Form | Example |
+|---|---|
+| Assertions, assumptions and covers without a label | `assert property (@(posedge clk) a);` |
+| Deferred immediate assertions | `assert #0 (a);`, `assert final (a);` |
+| Checks inside loops | `for (int i = 0; i < 4; i++) p: assert (a[i]);` |
+| Registers and combinational bits in one signal | `assign v[0] = a; always @(posedge clk) v[2:1] <= b;` |
+| Loops whose condition also depends on data | `for (int i = 0; i < 8 && !found; i++)` |
+| Branches that parameters exclude and that the checker could not read | `if (WIDTH > 8) q <= d[15:8];` |
+| Powers of two and constant exponents | `2 ** n` |
+| Reset values from wires with a constant value | `wire [7:0] init = 8'h5a;` |
+| The same constant assigned several times, for example by a generate loop | `assign w[0] = 1'b0;` |
+| A first value that is no constant, for a variable that nothing reads | `logic unused = a & b;` |
+
+- A check without a label gets the name `_assert_1`, `_assume_1` or `_cover_1`. Each instance and each generate block counts on its own, in the order of the source. The new entry [`unlabelled`](reference.md#reportjson) in the report gives the place of each. All options accept these names.
+- In a loop all passes share one check. An `assert` must hold in each pass, a `cover` in one.
+- If combinational logic drives some bits of a signal, each remaining group of bits is a register with a name such as `v[2:1]`. The replay tool can set its first value with `--deposit 'v[2:1]'`.
+- If only parameters and loop variables decide a branch, the checker reads the chosen one alone. A check in the other one stays in the report and never runs.
+- A loop needs an end that the checker can see: a constant part of the condition or the width of a signal.
+- Still rejected are immediate assertions in `always_comb`, `$fatal` and `$finish` as statements of the design, and indices that always lie outside the declared range.
+
+**A correction for the first sample.** Before the first edge a sampled function reads the value from the declaration. Since #62 the checker ignored it for a two-state signal if combinational logic drives only some of its bits. With `bit [1:0] v = 2'b01; always_comb v[0] = a;` it took 0 for `$past(v)` at sample 0, although it is 1 in simulation. An assertion about the first sample could therefore pass or fail by mistake. The same signal with the type `logic` was rejected.
+
+The replay tool finds checks without a label by their line. If several assertions stand on one line, or a macro makes them, it cannot tell them apart and says so. It can now also read registers in generate blocks without a name, for which it runs the simulator with `--compat=all`.
+
+Three new tests cover these forms, and an existing one now also has loops:
+
+| Test | What it compares | Runs with other seeds |
+|---|---|---|
+| [`unlabelled`](../tests/unlabelled.py) | Random designs with and without labels, in all modes | 174 designs in bounded checks, 166 in proofs (seeds 301 to 303) |
+| [`mixed-drivers`](../tests/mixed_drivers.py) | One signal with registers and combinational bits against a signal for each | 120 designs in bounded checks, 232 in proofs (the same seeds) |
+| [`rtl-forms`](../tests/rtl_forms.py) | Designs with and without constant reset wires, excluded branches, repeated constants and unread first values | 328 runs in all modes (the same seeds) |
+| [`immediate`](../tests/immediate.py) | Checks in random loops with `break` and `continue` against an enumeration | |
+
+All reports agreed. The simulator confirmed 815 witnesses. Only those that the report marks with `may_be_canceled` may fail there. Of 49 kinds of deliberate errors the tests detected 47. The other two change no result. At first the tests missed about ten more, for example a loop up to a signal, such as `i <= n`, that ends one pass too early. They now have cases for all of these.
+
+In the survey 111 modules are now rejected instead of 152, and none is newly rejected. In 20 of the 41 new modules an assertion of the RTL fails, because the survey lets the inputs have any value. The simulator confirmed all 43 witnesses that it was given for 15 of the 41 modules, from copies with all files in one and with names for generate blocks. In two more modules the tool could not set the first values of registers that `always_ff` assigns. The largest groups that are left call C functions through DPI (25 modules) or have `inout` ports (20). In 17 a signal has no driver, and in 8 an `always_comb` block does not assign a signal on every path.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
