@@ -22,7 +22,7 @@ namespace native {
 // select between clocks, the steps depend on the mode, and each mode has an object of its own.
 class LateReads {
     Model &model;
-    const std::set<std::string> &recomputed;
+    const std::set<std::string> &recomputed, &later;
     // The clock of each process that has been read, and its step.
     std::vector<int> steps;
     // The steps at which latches close, and whether they do so without any wire in between.
@@ -33,6 +33,9 @@ class LateReads {
     std::map<std::string, Closing> latches;
     // The steps at which a register changes, and those at which another one resets it.
     std::map<std::string, std::set<int>> writers, resets;
+    // How many updates and resets of the model are in them, and the resets that read a signal.
+    std::size_t seenUpdates = 0, seenResets = 0;
+    std::map<std::string, std::vector<std::size_t>> resetsFrom;
     std::map<std::pair<std::string, int>, ExprId> values;
     std::map<std::pair<ExprId, int>, bool> known;
     // The order in which a latch and the registers before it act, which all of its readers see.
@@ -71,11 +74,14 @@ class LateReads {
     // The expressions that were built again with other values, and what they became.
     std::vector<std::pair<ExprId, ExprId>> copies;
 
-    // Simulation can compute the last signals several times at one moment.
-    LateReads(Model &model, const std::set<std::string> &recomputed)
-        : model(model), recomputed(recomputed) {}
+    // Simulation can compute the first of these signals several times at one moment. The others
+    // are those that combinational logic assigns without blocking.
+    LateReads(Model &model, const std::set<std::string> &recomputed,
+              const std::set<std::string> &later)
+        : model(model), recomputed(recomputed), later(later) {}
 
     // Count one more process, after its updates are in the model. Without a step it never runs.
+    // Until the last process is read, updates and resets only come in at the end.
     void add(std::optional<int> step);
     void close(const std::string &latch, int step, bool atOnce) {
         latches.emplace(latch, Closing{step, atOnce});

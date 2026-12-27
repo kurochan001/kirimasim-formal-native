@@ -450,7 +450,7 @@ The tests of several and of gated clocks now also put their clocks into vectors,
 - Every edge is a sample, so a depth of 20 covers ten cycles. The two kinds of edges take turns, and either one can come first. As with several clocks, nothing else is assumed.
 - The clock has two entries in `clocks`, and `trace` tells the edges apart with `posedge clk` and `negedge clk`.
 - `--k-induct` and `--find-invariant` know the level of the clock before each sample. An invariant can refer to it by the name of the clock.
-- One process with both edges in its event was still rejected at first and is [accepted since 2026-12-26](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). A gated clock has only the edge that its gate passes on, and a latch can be read only at the edge that closes it.
+- One process with both edges in its event was still rejected at first and is [accepted since 2026-12-26](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). A gated clock had only the edge that its gate passes on, until 2026-12-27. A latch can be read only at the edge that closes it.
 
 A simulator already sees an edge at time 0, when the clock gets its first value. It belongs to no sample, but it can change registers that use this edge. The testbench of the [replay tool](../tools/replay.py) keeps the first values of the registers and restores them before sample 0.
 
@@ -652,7 +652,7 @@ For a survey, public modules with their own assertions ran once more in both mod
 - Every edge was already a sample, so such a process runs at every sample. The checker reads it once for each edge. In each of the two copies the level of the clock is known, and `if (clk)` can tell the edges apart.
 - Only such a process can read its own clock. With one edge the value would be a constant in simulation and a race in hardware.
 - It also works with an asynchronous reset, with clocks from registers and with clocks that an input selects.
-- A process with both edges cannot assign a clock. A gated clock still has one edge, and `@(clk)` without an edge is not a clock.
+- A process with both edges cannot assign a clock. A gated clock still had one edge at this point, and `@(clk)` without an edge is not a clock.
 
 kirimasim 0.7.1 runs such processes, but it has no concurrent property at both edges. The witnesses of these properties cannot be replayed.
 
@@ -746,6 +746,31 @@ Three errors of earlier versions are corrected. Two of them ended a run without 
 The [new test](../tests/bit_cycles.py) builds random vectors, structures, arrays and memory addresses that depend on each other, and keeps for each bit what it needs. In 5,600 random designs (seeds 9900 to 9911) the checker rejected a design exactly if a bit needs itself, and then named such a bit. It accepted 4,342 of them. A reference with four values, which starts with X everywhere, gave the same values for every input. In 4,846 designs of other tests the inputs were led through a vector that depends on itself, and no result changed. The simulator ran 595 of the random designs with the same results. Random blocks that start each other in 5,600 designs gave the same reports as designs with one block for each signal that reads every input that can start it. Of 38 kinds of deliberate errors the tests detected 37. The other one changes no result.
 
 In the survey of 2,493 public modules 21 were rejected for a cycle. Of these 15 are now accepted, among them the instruction decoder of one processor and the instruction fetch of two others. Four get past this place and are rejected because a signal has no driver. In the other two a request depends on the kind of the response, which depends on the request again, so the rejection is right. No other module gave another result, and the time did not change. The simulator confirmed all 52 witnesses that it was given for seven of the 15 modules. For two of these the source was copied, once with names for generate blocks and once with `always` instead of `always_ff`, for the reasons given in the entry before.
+
+**Other forms of gated clocks, 2026-12-27.** The survey still had about 46 modules that were rejected because of how they write or use a clock. Some of them have standard cells for gates, others use both edges of a gated clock. These forms now work:
+
+| Form | Example |
+|---|---|
+| A comparison as the condition of a latch | `always_latch if (clk == 1'b0) l = en;` |
+| Nonblocking assignments in combinational blocks | `always @(l) e <= l;` between the latch and the gate |
+| The edge at which a pulse of a gated clock ends, or both edges | `@(negedge g)` for `assign g = clk & l;` |
+| An empty `default` after items for every value | `case (s) 1'b0: y = a; 1'b1: y = b; default: ; endcase` |
+| Blocks in a gate whose output nothing uses | `always_comb e = l;` |
+
+- A pulse of `g` ends when `clk` goes back, if the gate has let this pulse through. So both edges of `clk` count and [each cycle takes two samples](faq.md#q37-how-does-the-checker-treat-a-gated-clock). At the start `clk` can already be 1. Then the level of `g` depends on a value that the latch holds from before, and the report names it if a witness needs it.
+- With `<=` in a combinational block the settled values stay the same, but they come one step later. This matters in three places, and there the checker still asks for `=`: in a block that reads its own result, for a process at a [clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes), and for the enable of a gate behind a clock that logic joins from several ones. The second rejection is needed. In a simulation of two such blocks in a row, the process at the second of two dividers got the old value.
+- Each signal of a combinational block needs one kind of assignment, either `=` or `<=`.
+- Not supported yet are a register that switches between a clock and the same clock divided, a clock from an `always` block, and the end of a pulse behind a circuit that [switches between clocks](faq.md#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs).
+
+Three errors of earlier versions are corrected.
+
+- **A wrong result with `===` since #62.** If all bits of a register that selects a `case` can be X, no item matches. A combinational signal then keeps its old value. The checker took this into account only if several items were left to choose from. With `always_comb case (s) 1'b0, 1'b1: y = 1; endcase` it therefore reported that `y === 1'b1` holds, although simulation shows X as long as `s` has no value. Designs without `===`, `!==` and `$isunknown` are not affected.
+- **Too many values in a report since #74.** For a witness behind a gated clock with a latch, `unknown_reads` could list a value that the latch holds at every sample. Now it lists only those that the witness needs. No verdict was wrong.
+- **Pulses that a witness does not need.** If a path without a reset pulse met an unknown value, the checker kept the pulse, even if another path needed neither of them. It now looks for such a path.
+
+The [new test](../tests/gate_styles.py) runs random designs with these forms against the event simulator of the other clock tests, in which each gated clock now has a level. On 216 designs in bounded checks and 216 in proofs (seeds 81 to 98) all verdicts and samples agreed. The simulator confirmed all 113 witnesses that it could be given. It has no concurrent properties at a falling edge, which rules out many others. In 432 groups of random blocks `<=` and `=` gave the same values, also in the simulator. In 286 random `case` statements, 216 of them with X in the selector, the checker found every result that the simulator can show. The tests detected 25 of 26 kinds of deliberate errors. The other one left out a repeated search that is only a precaution.
+
+In the survey of 2,493 public modules 152 are now rejected instead of 176, and none is newly rejected. The simulator confirmed all 16 witnesses that it was given for six of the 24 new modules. Five of the 24 are very large, and at first none of them finished within 90 s. Five steps of the reader went through all processes, resets or updates again for each process or reset. Now they go through them once, and a generated design with 6,000 gates takes 7 s of CPU time instead of 24 s. Two of the five modules are now decided in about 5 s. For the other three the design is read, but the search stops at its time limits with `INCONCLUSIVE`.
 
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).

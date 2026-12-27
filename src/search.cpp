@@ -161,7 +161,7 @@ void refine(const Model &model, const Encoder &encoder, Known &known, Queries &q
     }
     simplify(encoder, queries, finding, t);
     auto event = [&](const Encoder &replayed) { return target.event(replayed, t); };
-    finding.unknownReads = neededReads(model, finding.trace, finding.pulses,
+    finding.unknownReads = neededReads(model, Start::Initial, finding.trace, finding.pulses,
                                        std::move(finding.unknownReads), event, budget);
 }
 } // namespace
@@ -277,8 +277,12 @@ class Search {
             solver.pop();
             simplify(legality.encoder, legality.queries, *rest, t);
             witness = complete(target, group.cone, part, t);
-            if (witness && witness->unknownReads.empty())
-                static_cast<Witness &>(finding) = *witness;
+            if (!witness) return std::nullopt;
+            auto simpler = finding;
+            static_cast<Witness &>(simpler) = *witness;
+            // Another path without these pulses may do without the unknown values as well.
+            if (!simpler.unknownReads.empty()) avoidUnknown(target, simpler, t);
+            if (simpler.unknownReads.empty()) finding = std::move(simpler);
         }
         return std::nullopt;
     }

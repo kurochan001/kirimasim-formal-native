@@ -33,8 +33,13 @@ class Bits {
     void assign(Model &model, unsigned offset, unsigned width, ExprId condition, ExprId value,
                 bool holds = false);
     // Take the values of "yes" where the condition holds. A bit needs a value on both paths,
-    // unless the block can hold one.
-    void merge(Model &model, BitType type, ExprId condition, const Bits &yes, bool holds = false);
+    // unless the block can hold one. Only an X leads to a path that is "idle". What has no value
+    // there gets that of the other path, but still depends on the condition.
+    struct Idle {
+        bool yes = false, no = false;
+    };
+    void merge(Model &model, BitType type, ExprId condition, const Bits &yes, bool holds,
+               Idle idle);
     ExprId read(Model &model, BitType type, unsigned offset) const;
     // Bits that have a value only where a condition holds, or never.
     struct Gap {

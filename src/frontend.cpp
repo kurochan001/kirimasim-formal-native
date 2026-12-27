@@ -542,6 +542,8 @@ struct Reader {
         bool left = false;
         // All paths did, so nothing gets here.
         bool ended = false;
+        // Only an X gets here, because the items of a case cover all other values.
+        bool idle = false;
         // The delay of the last assignment to each register that has one.
         std::map<string, double> delays;
     };
@@ -565,8 +567,6 @@ struct Reader {
         bool sampling = false;
         // An initial block, which gives registers their first values.
         bool initial = false;
-        // A latch that is assigned without blocking.
-        bool nonblocking = false;
         // A block of combinational logic whose signals keep their values on a path that does
         // not assign them.
         bool holds = false;
@@ -612,6 +612,9 @@ struct Reader {
     // The signals that simulation can compute several times at one moment, because they depend on
     // each other through different bits.
     std::set<string> recomputed;
+    // The signals that the present block of combinational logic assigns without blocking, and all
+    // such signals. They change a little later than what a block assigns with blocking.
+    std::set<string> postponed, later;
     // Those with bits that nothing drives. The model does not have these signals, but only the
     // groups of such bits that something reads.
     struct Floating {
@@ -655,6 +658,8 @@ struct Reader {
     std::map<std::size_t, Enable> enables;
     // The conditions of the gates, for a joined clock without and with those of its other sources.
     std::map<std::size_t, ExprId> passed, pulses, finished;
+    // For each expression whether it reads a latch, directly or through wires.
+    std::vector<bool> readsLatch;
     // Whether a joined clock has an edge at the end of a pulse of another source, and the same for
     // the clocks that open latches.
     std::map<std::size_t, ExprId> glitch, glitches;
@@ -753,6 +758,9 @@ struct Reader {
                     "assignment to a connected port");
         auto name = hierarchy.name(n->symbol);
         require(!writing || !wanted.contains(name), onlyUndriven + name);
+        // The block would still find the value from before.
+        require(writing || !postponed.contains(name),
+                "expected blocking assignments in a block that reads its own result: " + name);
         return name;
     }
     // Whether the block of combinational logic that is being read assigns all of a signal.
@@ -2785,7 +2793,8 @@ struct Reader {
                         driven[i] = true;
                     }
                     const auto part = addPart(name, offset, width, one->location);
-                    if (delayed.contains(name)) delayed.insert(part.name);
+                    for (auto all : {&delayed, &later})
+                        if (all->contains(name)) all->insert(part.name);
                     value.assign(offset, width, model.add(part.type, part.name));
                 });
             }
@@ -2846,7 +2855,8 @@ struct Reader {
                 const auto part = addPart(signal, first + offset, width, declared.at(name));
                 value.assign(first + offset, width, model.add(part.type, part.name));
                 if (block != model.blocks.end()) model.blocks.emplace(part.name, block->second);
-                if (delayed.contains(name)) delayed.insert(part.name);
+                for (auto all : {&delayed, &later})
+                    if (all->contains(name)) all->insert(part.name);
             }
             if (block != model.blocks.end()) model.blocks.erase(block);
             if (name == signal) define(signal, value.read(model, type, 0));
@@ -2967,6 +2977,11 @@ struct Reader {
         }
         const auto type = typeOf(*source->type);
         if (type.width > 10) return false;
+        std::size_t count = 0;
+        for (const auto &item : s.items)
+            count += item.expressions.size();
+        if (s.condition == CaseStatementCondition::Normal && count < std::size_t{1} << type.width)
+            return false;
         std::vector<slang::SVInt> open;
         for (unsigned i = 0; i < 1u << type.width; ++i) {
             slang::SVInt value(type.width, i, type.isSigned);
@@ -3015,7 +3030,9 @@ struct Reader {
         }
         std::erase_if(no.locals, [&](const auto &one) { return !yes.locals.contains(one.first); });
         for (auto &[name, bits] : no.locals)
-            bits.merge(model, typeOfValue(name), condition, yes.locals.at(name), frame.holds);
+            bits.merge(model, typeOfValue(name), condition, yes.locals.at(name), frame.holds,
+                       {yes.idle, no.idle});
+        no.idle = no.idle && yes.idle;
         for (const auto &[name, delay] : yes.delays) {
             auto &longest = no.delays[name];
             longest = std::max(longest, delay);
@@ -3484,11 +3501,10 @@ struct Reader {
             ends.push_back(alternative(start, both(remaining, match), [&] { execute(*body); }));
             remaining = both(remaining, negated(match));
         }
-        // If the items leave no value, a missing default is no path without an assignment.
-        if (s.defaultCase || !coversAll(s))
-            ends.push_back(alternative(start, remaining, [&] {
-                if (s.defaultCase) execute(*s.defaultCase);
-            }));
+        ends.push_back(alternative(start, remaining, [&] {
+            frame.path.idle = frame.path.idle || coversAll(s);
+            if (s.defaultCase) execute(*s.defaultCase);
+        }));
         auto end = std::move(ends.back());
         for (auto i = ends.size() - 1; i-- > 0;)
             end = either(arms[i].first, std::move(ends[i]), std::move(end));
@@ -3593,7 +3609,7 @@ struct Reader {
                 return model.add(type, Binary{up ? Binary::Add : Binary::Subtract,
                                               expression(step->operand()), number(type.width, 1)});
             });
-        require(a && a->isNonBlocking() == frame.nonblocking && !a->timingControl,
+        require(a && !a->timingControl && a->isNonBlocking() == isPostponed(a->left()),
                 "expected a blocking assignment without delay");
         blocking(a->left(), [&] {
             auto outer = std::exchange(frame.modified, a->isCompound() ? &a->left() : nullptr);
@@ -3945,12 +3961,12 @@ struct Reader {
     }
 
     void lowerCombinational(const Statement &block, bool follows, const Drives &driven,
-                            bool nonblocking = false, bool holds = false) {
+                            bool holds = false) {
         Place place(block.sourceRange);
         drives = driven;
+        postponed = assignedLater(block);
         begin(nullptr, model.add({1, false}, true));
         frame.follows = follows;
-        frame.nonblocking = nonblocking;
         frame.holds = holds;
         for (const auto &[name, bits] : drives)
             frame.path.locals.emplace(name, static_cast<unsigned>(bits.size()));
@@ -3965,6 +3981,7 @@ struct Reader {
             defineBits(name, bits, value);
         }
         frame = {};
+        postponed.clear();
     }
 
     std::optional<Transparent> transparent(const frontend::Latch &latch) const {
@@ -4019,27 +4036,56 @@ struct Reader {
         driver.erase(name);
     }
 
-    // Whether a latch is assigned without blocking. The assignments then end later, and nothing
-    // in it may see the difference.
-    bool endsLater(const Statement &latch, const Drives &own) {
-        bool nonblocking = false, blocking = false;
-        latch.visit(makeVisitor([&](auto &self, const AssignmentExpression &a) {
-            (a.isNonBlocking() ? nonblocking : blocking) = true;
-            self.visitDefault(a);
-        }));
-        require(!nonblocking || !blocking, "expected one kind of assignment in a latch");
-        if (nonblocking)
-            eachRead(latch, [&](const Expression &e) {
-                Place read(e.sourceRange);
-                require(!isSignal(e) || !own.contains(nameOf(rootOf(e))),
-                        "expected blocking assignments in a latch that reads its own result");
+    // The signals that a block of combinational logic assigns without blocking, also in a task.
+    std::set<string> assignedLater(const Statement &block) const {
+        std::map<string, slang::SourceRange> result;
+        std::set<string> others;
+        std::vector<const Statement *> bodies{&block};
+        std::set<const SubroutineSymbol *> known;
+        auto visitor = makeVisitor(
+            [&](auto &self, const AssignmentExpression &a) {
+                for (const auto &target : targets(a.left())) {
+                    const auto &root = rootOf(target.expr);
+                    const auto word = memoryOf(root);
+                    auto value = (word ? *word : root).template as_if<ValueExpressionBase>();
+                    if (!value || isLocal(value->symbol)) continue;
+                    const auto name = hierarchy.name(value->symbol);
+                    if (a.isNonBlocking())
+                        result.emplace(name, a.sourceRange);
+                    else
+                        others.insert(name);
+                }
+                self.visitDefault(a);
+            },
+            [&](auto &self, const CallExpression &c) {
+                if (auto called = std::get_if<const SubroutineSymbol *>(&c.subroutine))
+                    if (known.insert(*called).second) bodies.push_back(&(*called)->getBody());
+                self.visitDefault(c);
             });
-        return nonblocking;
+        while (!bodies.empty()) {
+            const auto body = bodies.back();
+            bodies.pop_back();
+            body->visit(visitor);
+        }
+        for (const auto &[name, range] : result) {
+            Place place(range);
+            require(!others.contains(name), "expected one kind of assignment to " + name);
+        }
+        return result | std::views::keys | std::ranges::to<std::set>();
+    }
+
+    bool isPostponed(const Expression &left) const {
+        const auto parts = targets(left);
+        return !postponed.empty() && std::ranges::all_of(parts, [&](const Target &target) {
+            auto value = rootOf(target.expr).as_if<ValueExpressionBase>();
+            return value && !isLocal(value->symbol) &&
+                   postponed.contains(hierarchy.name(value->symbol));
+        });
     }
 
     void lowerLatch(const Transparent &latch, bool follows, const Drives &own) {
         Place place(latch.body->sourceRange);
-        lowerCombinational(*latch.body, follows, own, endsLater(*latch.body, own));
+        lowerCombinational(*latch.body, follows, own);
         auto enter = [&](const string &name) {
             latches.emplace(name, latch);
             if (!isJoined(latch.clock)) return;
@@ -4124,6 +4170,11 @@ struct Reader {
         return result;
     }
 
+    // Two pulses of a joined clock can follow each other at once. What is assigned without blocking
+    // in between changes only during the second one.
+    static inline const string endsInPulse =
+        "behind a clock that logic joins from several ones, expected blocking assignments to ";
+
     // The enable must not change while its clock is at the level after the edge. A latch that is
     // closed for all of this time is sure to hold it, and so is an input that never changes. A
     // register can do so as well, and checkEnables() looks at its processes once they are read.
@@ -4158,6 +4209,8 @@ struct Reader {
                 if (auto it = latches.find(*signal); it != latches.end()) {
                     latched = true;
                     own.latch = *signal;
+                    require(!later.contains(*signal) || !isJoined(gate.source), endsInPulse +
+                                                                                    *signal);
                     for (auto mode : gate.modes)
                         require(std::ranges::any_of(hierarchy.inMode(it->second.clock, mode),
                                                     [&](std::size_t closing) {
@@ -4167,8 +4220,11 @@ struct Reader {
                                 frontend::needsLatch(name));
                     return;
                 }
-                if (auto wire = model.definitions.find(*signal); wire != model.definitions.end())
+                if (auto wire = model.definitions.find(*signal); wire != model.definitions.end()) {
+                    require(!later.contains(*signal) || !isJoined(gate.source), endsInPulse +
+                                                                                    *signal);
                     return self(self, wire->second, offset);
+                }
                 require(model.states.contains(*signal) && !memories.contains(storeOf(*signal)),
                         frontend::needsLatch(name));
                 registers.emplace(*signal, offset);
@@ -4215,6 +4271,8 @@ struct Reader {
                 const auto found = late.value(reader, term.expr);
                 result = both(result, term.value ? found : negated(found));
             }
+            // Nothing has changed the level of the clock since the last sample.
+            if (gate.pulse) result = both(result, isActive(*gate.pulse));
         }
         passed.emplace(clock, result);
         return result;
@@ -4354,6 +4412,8 @@ struct Reader {
                         any = any ? either(*any, it->second) : it->second;
             model.expressions.at(happens).value = model.expressions.at(any.value()).value;
         }
+        // These expressions are older than the last search.
+        if (!glitches.empty()) findLatchReads();
     }
 
     // Tell what the latches of a gate have let through since the last edge of its source.
@@ -4371,15 +4431,23 @@ struct Reader {
     // The registers that enable a gate must change only when its source goes back, and a reset may
     // only turn the gate off. Otherwise the clock has an edge between two samples.
     void checkEnables() {
+        // A reset can also end a pulse.
+        for (const auto &[clock, gate] : hierarchy.gates) {
+            if (!gate.pulse) continue;
+            Place place(gate.logic->sourceRange);
+            for (auto begin : hierarchy.gatesOf(*gate.pulse))
+                for (const auto &reset : model.resets)
+                    if (const auto own = enables.find(begin);
+                        own != enables.end() &&
+                        std::ranges::any_of(reset.updates, [&](const Update &update) {
+                            return readsBit(own->second, update);
+                        }))
+                        clear(clock, reset);
+        }
         for (const auto &[clock, own] : enables) {
             const auto &gate = hierarchy.gates.at(clock);
             Place place(gate.logic->sourceRange);
             const auto sources = sourcesOf(clock);
-            auto readsBit = [&](const Update &update) {
-                return std::ranges::any_of(own.registers, [&](const auto &one) {
-                    return writes(update, one.first, one.second);
-                });
-            };
             auto isBack = [&](std::size_t other) {
                 return std::ranges::any_of(sources, [&](std::size_t source) {
                     const auto back = hierarchy.edgeOf(source, !hierarchy.clocks[source].rising);
@@ -4387,7 +4455,7 @@ struct Reader {
                 });
             };
             for (const auto &update : model.updates)
-                require(!readsBit(update) || isBack(processClocks.at(update.process)),
+                require(!readsBit(own, update) || isBack(processClocks.at(update.process)),
                         frontend::needsLatch(clockName(clock)));
             for (const auto &reset : model.resets) {
                 for (const auto &term : own.terms)
@@ -4396,18 +4464,29 @@ struct Reader {
                                     return model.statesOf(term.expr).contains(update.state);
                                 }),
                             frontend::needsLatch(clockName(clock)));
-                if (std::ranges::none_of(reset.updates, [&](const Update &update) {
-                        return readsBit(update) && !turnsOff(own.terms, update);
+                if (std::ranges::any_of(reset.updates, [&](const Update &update) {
+                        return readsBit(own, update) && !turnsOff(own.terms, update);
                     }))
-                    continue;
-                const string edge = (hierarchy.clocks[clock].rising ? "posedge " : "negedge ") +
-                                    clockName(clock);
-                cleared[clock].push_back({edge, reset});
-                for (std::size_t i = 0; i < processes.size(); ++i)
-                    require(!std::ranges::contains(hierarchy.gatesOf(processClocks[i]), clock) ||
-                                covers(processResets[i], reset), makesEdge(edge));
+                    clear(clock, reset);
             }
         }
+    }
+
+    // Whether an assignment can change a register that enables a gate.
+    bool readsBit(const Enable &own, const Update &update) const {
+        return std::ranges::any_of(own.registers, [&](const auto &one) {
+            return writes(update, one.first, one.second);
+        });
+    }
+
+    // A reset can make an edge of a gate. The processes there must have the same reset.
+    void clear(std::size_t clock, const AsyncReset &reset) {
+        const string edge = (hierarchy.clocks[clock].rising ? "posedge " : "negedge ") +
+                            clockName(clock);
+        cleared[clock].push_back({edge, reset});
+        for (std::size_t i = 0; i < processes.size(); ++i)
+            require(!std::ranges::contains(hierarchy.gatesOf(processClocks[i]), clock) ||
+                        covers(processResets[i], reset), makesEdge(edge));
     }
 
     // Whether a reset gives each enable that reads the register a value that closes the gate.
@@ -4537,6 +4616,42 @@ struct Reader {
                          model.valueAtStart(gate->enable).value_or(0));
     }
 
+    // Find all expressions that read a latch, also through wires. A large design has many gates,
+    // and following everything again for each read would take minutes.
+    void findLatchReads() {
+        const auto count = model.expressions.size();
+        readsLatch.assign(count, false);
+        if (latches.empty()) return;
+        std::vector<std::vector<ExprId>> readers(count);
+        std::map<string, std::vector<ExprId>> places;
+        for (ExprId id = 0; id < count; ++id) {
+            const auto &expr = model.expressions[id];
+            if (auto name = std::get_if<string>(&expr.value)) places[*name].push_back(id);
+            eachOperand(expr, [&](ExprId operand) { readers[operand].push_back(id); });
+        }
+        std::multimap<ExprId, string> wires;
+        for (const auto &[name, id] : model.definitions)
+            wires.emplace(id, name);
+        std::vector<ExprId> open;
+        auto add = [&](const std::vector<ExprId> &ids) {
+            for (auto id : ids)
+                if (!readsLatch[id]) {
+                    readsLatch[id] = true;
+                    open.push_back(id);
+                }
+        };
+        for (const auto &name : latches | std::views::keys)
+            add(places[name]);
+        while (!open.empty()) {
+            const auto id = open.back();
+            open.pop_back();
+            add(readers[id]);
+            const auto [first, last] = wires.equal_range(id);
+            for (auto it = first; it != last; ++it)
+                add(places[it->second]);
+        }
+    }
+
     // At the edges of another clock a latch can be closed and hold an earlier value.
     void checkLatch(ExprId id, const std::vector<std::size_t> &clocks) const {
         if (latches.empty()) return;
@@ -4551,18 +4666,30 @@ struct Reader {
         // The conditions of the gates have checked their own latches. That of a joined clock also
         // reads those of its other sources, but only at their edges.
         std::set<string> read;
-        std::set<ExprId> seen;
+        std::set<ExprId> seen, behind;
+        // Expressions can be new since the last search.
+        auto isOther = [&](ExprId at) { return at < readsLatch.size() && !readsLatch[at]; };
+        auto follow = [&](auto &self, ExprId at) -> void {
+            if (isOther(at) || !behind.insert(at).second) return;
+            const auto &expr = model.expressions.at(at);
+            if (auto name = std::get_if<string>(&expr.value)) {
+                if (latches.contains(*name)) read.insert(*name);
+                const auto wire = model.definitions.find(*name);
+                if (wire != model.definitions.end()) self(self, wire->second);
+            }
+            eachOperand(expr, [&](ExprId operand) { self(self, operand); });
+        };
         auto visit = [&](auto &self, ExprId at) -> void {
-            if (std::ranges::contains(finished | std::views::values, at) || !seen.insert(at).second)
+            if (isOther(at) || std::ranges::contains(finished | std::views::values, at) ||
+                !seen.insert(at).second)
                 return;
             const auto &expr = model.expressions.at(at);
-            if (std::holds_alternative<string>(expr.value)) read.merge(model.wiresOf(at));
+            if (std::holds_alternative<string>(expr.value)) follow(follow, at);
             eachOperand(expr, [&](ExprId operand) { self(self, operand); });
         };
         visit(visit, id);
         for (const auto &name : read) {
             const auto latch = latches.find(name);
-            if (latch == latches.end()) continue;
             Place place(declared.at(name));
             require(!clocks.empty() && std::ranges::all_of(clocks, [&](std::size_t clock) {
                         return agrees(latch->second, clock);
@@ -4571,7 +4698,8 @@ struct Reader {
         }
     }
 
-    void checkLatches() const {
+    void checkLatches() {
+        findLatchReads();
         // The processes at later clocks were checked before their expressions changed.
         auto update = [&](const Update &one) {
             if (model.openGates.contains(one.state)) return;
@@ -5208,11 +5336,13 @@ struct Reader {
         };
         for (const auto &reset : model.resets)
             if (std::ranges::any_of(reset.sources, isRegister)) checkDelays(reset);
+        // Many processes can have the same reset.
+        std::set<BitLevel> once;
         for (auto &reset : model.resets)
             for (const auto &source : reset.sources | std::views::filter(isRegister)) {
                 // The process would run twice after one edge, the second time without a reset.
                 Place place(declared.at(source.signal));
-                require(model.writtenOnce(source.signal, source),
+                require(!once.insert(source).second || model.writtenOnce(source.signal, source),
                         "two assignments at one edge could pulse the asynchronous reset from " +
                             source.signal);
                 auto initial = model.initial.find(source.signal);
@@ -5227,23 +5357,40 @@ struct Reader {
             if (reset.startsActive) keepsInitialValues(reset);
 
         // Each reset follows those that change its sources.
+        auto &resets = model.resets;
+        std::map<string, std::set<std::size_t>> writers;
+        for (std::size_t i = 0; i < resets.size(); ++i)
+            for (const auto &update : resets[i].updates)
+                writers[update.state].insert(i);
+        std::vector<std::size_t> waits(resets.size());
+        std::vector<std::vector<std::size_t>> followers(resets.size());
+        std::set<std::size_t> ready;
+        for (std::size_t i = 0; i < resets.size(); ++i) {
+            std::set<std::size_t> before;
+            for (const auto &source : resets[i].sources)
+                if (const auto all = writers.find(source.signal); all != writers.end())
+                    std::ranges::copy_if(all->second, std::inserter(before, before.end()),
+                                         [&](auto other) { return drives(resets[other], source); });
+            for (auto other : before)
+                followers[other].push_back(i);
+            waits[i] = before.size();
+            if (before.empty()) ready.insert(i);
+        }
         std::vector<AsyncReset> ordered;
-        while (!model.resets.empty()) {
-            auto next = std::ranges::find_if(model.resets, [&](const AsyncReset &reset) {
-                return std::ranges::none_of(model.resets, [&](const AsyncReset &other) {
-                    return std::ranges::any_of(
-                        reset.sources, [&](const auto &source) { return drives(other, source); });
-                });
-            });
-            if (next == model.resets.end()) {
-                // Each of the remaining resets has a register among its sources.
-                const auto &sources = model.resets.front().sources;
-                Place place(declared.at(std::ranges::find_if(sources, isRegister)->signal));
-                throw std::invalid_argument(
-                    "an asynchronous reset cannot depend on a register that it resets");
-            }
-            ordered.push_back(std::move(*next));
-            model.resets.erase(next);
+        while (!ready.empty()) {
+            const auto next = *ready.begin();
+            ready.erase(ready.begin());
+            ordered.push_back(std::move(resets[next]));
+            for (auto other : followers[next])
+                if (!--waits[other]) ready.insert(other);
+        }
+        if (ordered.size() < resets.size()) {
+            // Each of the remaining resets has a register among its sources.
+            const auto left = std::ranges::find_if(waits, [](auto count) { return count > 0; });
+            const auto &sources = resets[static_cast<std::size_t>(left - waits.begin())].sources;
+            Place place(declared.at(std::ranges::find_if(sources, isRegister)->signal));
+            throw std::invalid_argument(
+                "an asynchronous reset cannot depend on a register that it resets");
         }
         model.resets = std::move(ordered);
     }
@@ -5782,6 +5929,17 @@ struct Reader {
                 passesTo(one.expr, true);
             return true;
         };
+        // A block with a single assignment is the same as a continuous one here.
+        auto single = [](const Statement &body) {
+            auto inner = &body;
+            while (auto block = inner->as_if<BlockStatement>()) {
+                if (block->blockKind != StatementBlockKind::Sequential) break;
+                inner = &block->body;
+            }
+            auto statement = inner->as_if<ExpressionStatement>();
+            auto a = statement ? statement->expr.as_if<AssignmentExpression>() : nullptr;
+            return a && !a->isCompound() && !a->timingControl ? a : nullptr;
+        };
         // A copy can pass through several signals in any order.
         auto known = [&] { return copies.size() + held.size(); };
         for (auto before = known() + 1; before != known();) {
@@ -5802,7 +5960,10 @@ struct Reader {
                 return true;
             });
             std::erase_if(blocks, [&](const Combinational &one) {
-                if (!one.holding) return false;
+                if (!one.holding) {
+                    auto a = single(*one.body);
+                    return a && passes(a->left(), reads(&a->right()));
+                }
                 if (hasSteps && isLate(*one.body)) {
                     hold(*one.holding, "with a clock from a register, expected blocking "
                                        "assignments in a latch that data opens");
@@ -6023,8 +6184,10 @@ struct Reader {
             assigns.push_back({*assignment, symbol});
         for (const auto &one : assigns)
             record(one.assignment.sourceRange, [&] { claim(one.assignment.left()); });
-        for (const auto &one : comb)
+        for (const auto &one : comb) {
             record(one.body->sourceRange, [&] { outputs(*one.body); });
+            later.merge(assignedLater(*one.body));
+        }
         for (auto &[name, init] : nets)
             if (init)
                 driven.push_back({{{name, std::vector(model.states.at(name).width, true)}},
@@ -6041,9 +6204,7 @@ struct Reader {
             if (comb[i].latch)
                 lowerLatch(*comb[i].latch, comb[i].follows, own);
             else
-                lowerCombinational(*comb[i].body, comb[i].follows, own,
-                                   comb[i].holding && endsLater(*comb[i].body, own),
-                                   comb[i].holds);
+                lowerCombinational(*comb[i].body, comb[i].follows, own, comb[i].holds);
             if (comb[i].events) coversReads(*comb[i].events, *comb[i].body, own);
             for (const auto &[name, bits] : own)
                 if (parts.contains(name))
@@ -6066,11 +6227,12 @@ struct Reader {
         for (auto &[name, bits] : parts)
             driver.erase(name);
         splitCycles();
+        findLatchReads();
         for (const auto &[name, latch] : latches)
             checkLatch(model.definitions.at(name), hierarchy.variantsOf(latch.clock));
         std::vector<LateReads> reads;
         for (std::size_t mode = 0; mode < hierarchy.modeCount; ++mode) {
-            auto &late = reads.emplace_back(model, recomputed);
+            auto &late = reads.emplace_back(model, recomputed, later);
             for (const auto &[name, latch] : latches) {
                 const auto closing = hierarchy.inMode(latch.clock, mode);
                 Place place(declared.at(name));

@@ -211,7 +211,7 @@ z3::expr Known::path(const Property &property, int t, bool antecedent) {
 // Replay the inputs, first state and pulses of the path, and ask whether another
 // value changes a later state, breaks an assumption or loses the event. An
 // inconclusive query keeps the value.
-std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
+std::vector<UnknownRead> neededReads(const Model &model, Start start, const Trace &trace,
                                      const std::vector<Pulse> &pulses,
                                      std::vector<UnknownRead> reads,
                                      const std::function<z3::expr(const Encoder &)> &event,
@@ -225,8 +225,12 @@ std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
     for (int t = 0; t < static_cast<int>(trace.size()); ++t) {
         auto frame = trace[static_cast<std::size_t>(t)];
         // The first values of these are among the reads.
-        std::erase_if(frame,
-                      [&](const auto &one) { return model.openGates.contains(one.first); });
+        if (t || start == Start::Initial)
+            std::erase_if(frame,
+                          [&](const auto &one) { return model.openGates.contains(one.first); });
+        if (!t && start == Start::Initial)
+            for (const auto &[name, clock] : model.openGates)
+                solver.add(encoder.value(name, 0) == encoder.eval(model.initial.at(name), 0));
         solver.add(encoder.matches(frame, t, true, t == 0));
         if (t) {
             encoder.transition(solver, t - 1);

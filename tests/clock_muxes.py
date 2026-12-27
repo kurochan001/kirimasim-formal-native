@@ -127,7 +127,7 @@ class Muxed:
 
     def edge(self):
         clock = self.rng.choice(list(self.clocks))
-        edge = self.rng.choice(["posedge", "negedge", "edge"] if self.clocks[clock] else ["posedge"])
+        edge = self.rng.choice(["posedge", "negedge", "edge"])
         if edge == "edge" and self.rng.random() < .5:
             return f"@(posedge {clock} or negedge {clock})"
         return f"@({edge} {clock})"
@@ -183,9 +183,12 @@ class Muxed:
                               for i, edge in enumerate(edges))])
         inside = ""
         if value is not None:
-            inside = "logic never; always_latch if (!a) never = 0;\n  " \
+            inside = "logic never = 0; always_ff @(negedge a) never <= 0;\n  " \
                      f"wire s = 1'd{self.values[value]['s']}; " \
                      f"wire [1:0] m = 2'd{self.values[value]['m']};\n  "
+            # A step of a proof must not start with 1 there, or the clock would have an edge.
+            if own := [edge for edge in edges if edge.endswith(" a")]:
+                text += f"\n  still: assume property (@({' or '.join(own)}) !never);"
         names = ("s", "m") if value is None else ("s_unused", "m_unused")
         return f"""module mux(input logic a, b, s, output logic o); assign o = s ? a : b; endmodule
 module m(input logic a, b, x, y, rst_n, {names[0]}, input logic [1:0] {names[1]});
@@ -265,7 +268,7 @@ def bounded(exe, rng, sim):
     for goal in report["properties"]:
         counts["witnesses"] += "sample" in goal
         if "sample" in goal and not goal.get("balanced_clocks") and not any(
-                "read" in key for one in goal.get("unknown_reads", []) for key in one):
+                "read" in key or key == "held" for one in goal.get("unknown_reads", []) for key in one):
             held, = {(row["s"], int(row["m"], 2)) for row in goal["trace"]}
             # The design for these values has the same hit.
             same, = [part for value, part in zip(design.values, reports)

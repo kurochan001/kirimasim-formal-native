@@ -135,7 +135,7 @@ void follow(const Model &model, const Cone &legality, const Budget &budget, Lega
             auto event = [&](const Encoder &replayed) {
                 return sameSample(legality, replayed, result.loopStart, t);
             };
-            loop.unknownReads = neededReads(model, loop.trace, loop.pulses,
+            loop.unknownReads = neededReads(model, Start::Initial, loop.trace, loop.pulses,
                                             std::move(loop.unknownReads), event, budget);
             return;
         }

@@ -736,9 +736,9 @@ bool Model::writtenOnce(const std::string &state, std::optional<BitLevel> level)
     };
     std::vector<Write> writes;
     for (const auto &update : updates) {
-        const auto width = expressions.at(update.rhs).type.width;
         if (update.state != state || (isConstant(update.guard) && valueAtStart(update.guard) == 0))
             continue;
+        const auto width = expressions.at(update.rhs).type.width;
         if (level && !update.index &&
             (level->bit < update.offset || level->bit >= update.offset + width))
             continue;

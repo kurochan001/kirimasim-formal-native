@@ -167,6 +167,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/several_clocks.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-gated-clocks COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gated_clocks.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-gate-styles COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/gate_styles.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-register-clocks COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/register_clocks.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-clock-muxes COMMAND "${Python3_EXECUTABLE}" -B

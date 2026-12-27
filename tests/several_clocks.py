@@ -48,7 +48,7 @@ def runs(clock, ticks):
 def in_turn(move):
     """Whether each clock with both edges was at the level before its edge."""
     return all(move[0][wire(tick)] == tick.startswith("negedge ")
-               for tick in move[4] if " " in tick)
+               for tick in move[4] if tick.startswith(("posedge ", "negedge ")))
 
 
 def ticks_of(report):
@@ -61,9 +61,12 @@ def ticks_of(report):
 class Clocks(Machine):
     """The processes start at the edges of their own clock."""
 
+    def levels(self):
+        """The clocks with both edges after the present ones."""
+        return {wire(tick): tick.startswith("posedge ") for tick in self.ticks if " " in tick}
+
     def edge(self, frame):
-        now, seen = dict(frame), []
-        now |= {wire(tick): tick.startswith("posedge ") for tick in self.ticks if " " in tick}
+        now, seen = dict(frame) | self.levels(), []
         ready = [block for block in self.blocks if runs(block.clock, self.ticks)]
         for block in ready:
             block.level = now[wire(block.clock)] if block.levels else None
@@ -118,6 +121,9 @@ class Several(Design):
     # Where the clocks can be in their order at the start. Any order is possible here.
     # clock_periods.py replaces this and has options for it.
     plans, options = (0,), ()
+    # Whether something at the start is unknown and not in a trace. The checker prefers a
+    # witness that does not depend on it, even if that one needs a pulse.
+    hidden = False
 
     def passes(self, plan, ticks):
         """Where they are after a sample with these edges, or None if it cannot come next."""
@@ -335,8 +341,8 @@ def replay(sim, source, report, key, registers=()):
 def witness(design, entry, name, trace, first, quiet):
     pulses = {(i["input"], i["before_sample"]) for i in entry.get("reset_pulses", [])}
     check(len(trace) - 1 == first[name], (design.source, name, first, entry))
-    check(quiet is None or bool(pulses) == (quiet.get(name) != first[name]),
-          (design.source, name, quiet, entry))
+    check(quiet is None or bool(pulses) == (quiet.get(name) != first[name]) or
+          (pulses and design.hidden), (design.source, name, quiet, entry))
     found = design.follow(trace, pulses)
     check(found is not None and name in found, (design.source, name, found, entry))
     for pulse in pulses:
@@ -374,7 +380,10 @@ def bounded(exe, rng, sim, make=Several, count=None):
         counts["at one clock"] += several and any(sum(row[n] for n in design.names) == 1
                                                     for row in p["trace"])
         rising = design.edges[design.clocks[key]] == "posedge"
-        if design.unreplayable(p) or not rising:
+        if any("held" in read for read in p.get("unknown_reads", [])):
+            # The replay tool cannot give a latch the value that it holds from before the start.
+            counts["with an open latch"] += 1
+        elif design.unreplayable(p) or not rising:
             replay(None, design.source, report, key, design.free)
             counts["exported"] += 1
         else:

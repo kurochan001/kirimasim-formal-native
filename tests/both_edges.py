@@ -354,8 +354,6 @@ def rejected(exe):
           "expected one edge of a clock for the process that assigns the clock r")
     fails(both + "logic l; always_latch if (!a) l = x; logic r; always_ff @(edge a) r <= l; " +
           goal, "expected reads of a latch only at the edges of its clock: l")
-    fails("logic l; always_latch if (!a) l = x; wire g = a & l; always_ff @(edge g) q <= x; " +
-          goal, "only @(posedge g) is supported")
     fails(both + "logic r; always_ff @(negedge a iff x) r <= x; " + goal,
           "only @(posedge a) or @(negedge a) is supported")
     fails(both + "k: cover property (@(a) q); endmodule",
@@ -374,8 +372,8 @@ def rejected(exe):
     latch = "logic l; always_latch if (!a) l = x; always_ff @(posedge a) q <= l; "
     fails(latch + "always_ff @(negedge a) p <= l; " + goal,
           "expected reads of a latch only at the edges of its clock: l")
-    fails(latch + "wire g = a & l; always_ff @(negedge g) p <= x; " + goal,
-          "only @(posedge g) is supported")
+    fails(latch + "wire g = a & l; always_ff @(negedge g) p <= l; " + goal,
+          "expected reads of a latch only at the edges of its clock: l")
     fails(both + "logic l; always_latch if (a) l = x; wire g = a & l; logic r; "
           "always_ff @(posedge g) r <= x; " + goal,
           "expected a latch that holds the enable of the gated clock g")

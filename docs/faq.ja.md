@@ -151,7 +151,7 @@ endmodule
 | `depth must be 2..256 samples` | 深さは 2〜256 の整数です。 |
 | `expected a module with the name …` | そのモジュールがファイルにあるか、引数とモジュール名が一致するかを確認します。 |
 | `no assertions or cover goals` | `assume` だけでは検査できません。名前付きの `assert` か `cover` が必要です。 |
-| `only @(posedge clk) is supported` | イベントに `iff` があるか、ゲートされたクロックで、ゲートが通さないほうのエッジを使っています。メッセージには、使えるエッジが出ます。 |
+| `only @(posedge clk) is supported` | イベントに `iff` があるか、[動作中にクロックを切り替える回路](#q46-動作中にクロックを切り替える回路はどう扱われますか)の、パルスが終わるほうのエッジを使っています。メッセージには、使えるエッジが出ます。 |
 | `expected one edge of a clock for the process that assigns the clock …` | クロックを作るプロセスのイベントに、元のクロックの両方のエッジがあります。エッジごとにプロセスを分けるか、作っているクロックを入力にします。[Q38](#q38-1-つのクロックの両方のエッジを使う設計はどう扱われますか) を参照してください。 |
 | `expected one clock for each process` | イベントに、2 つの別のクロックのエッジがあります。1 つのクロックの両方のエッジは使えますが、2 つのクロックは使えません。 |
 | `expected one input as the clock of all processes and properties` | 2 つの入力がすべてのイベントに現れ、どちらがクロックか決まりません。プロセスは、リセットの値を読みますが、クロックの値は読みません。 |
@@ -163,6 +163,9 @@ endmodule
 | `combinational cycle through …` | 表示されたビットが、レジスタを通らずに自分自身に依存しています。途中に、ベクトル全体を読む加算、比較、変数の添字がないか確認します。[Q47](#q47-組合せループがあると言われるのはどんなときですか) を参照してください。 |
 | `expected sources with one clock each for the clock …` | 複数のクロックを論理でまとめたクロックで、まとめる 2 つの場所の間にゲートがあります。最初の場所の前か、最後の場所の後ろに移します。[Q46](#q46-動作中にクロックを切り替える回路はどう扱われますか) を参照してください。 |
 | `the clock of a latch has several sources, one of them behind a register: …` | クロックを切り替える回路の後ろに、ゲーティングセルなどのラッチがあり、切り替えるクロックの中にレジスタが作るものがあります。切り替え回路の前で、クロックごとにゲートします。[Q46](#q46-動作中にクロックを切り替える回路はどう扱われますか) を参照してください。 |
+| `expected blocking assignments in a block that reads its own result: …` | 組合せ論理のブロックが、`<=` で代入する信号を自分でも読んでいます。最初は古い値を読み、後でもう一度動くことになります。このブロックでは `=` を使ってください。 |
+| `expected one kind of assignment to …` | 組合せ論理のブロックが、同じ信号に `=` と `<=` の両方で代入しています。どちらかにそろえてください。 |
+| `a process at a clock from a register reads a signal that combinational logic assigns without blocking: …`、`behind a clock that logic joins from several ones, expected blocking assignments to …` | 組合せ論理のブロックで `<=` を使うと、信号はほかの論理より 1 段遅れて変わります。このようなクロックでは間に合わないことがあります。このブロックでは `=` を使ってください。 |
 | `expected a latch that is open until the edge of a clock` | クロックで開閉するラッチが、エッジの前ではなく後に開いているか、クロックのほかの条件も含んでいます。立ち上がりエッジなら `if (!clk)` と書きます。 |
 | `expected reads of a latch only at the edges of its clock: …` | 別のクロックのプロセスやプロパティ、または `disable iff` が、閉じているかもしれないラッチを読んでいます。ラッチの入力を読むか、値を先にレジスタに取り込みます。 |
 | `with several clocks an asynchronous reset that starts active …`、`with both edges of a clock …` | 宣言の初期値だけでリセットが有効になっています。このレジスタは、自分のクロックの最初のエッジまでリセットされません。リセット値と同じ初期値を付けるか、リセットを作るレジスタの初期値を外します。 |
@@ -200,7 +203,7 @@ endmodule
 
 ### Q18. 組合せ信号を更新するにはどう書きますか？
 
-`assign` か `wire` の初期化子で式を一つ書けます。`always_comb` ならブロッキング代入を使い、すべての経路で値を決めます。例えば `always_comb begin y = a; if (sel) y = b; end` とすると、`sel` が0のときにも `y` が決まります。同じブロックで代入する信号を、その代入より前に読むと拒否されます。
+`assign` か `wire` の初期化子で式を一つ書けます。`always_comb` なら、通常どおりブロッキング代入で、すべての経路の値を決めます。例えば `always_comb begin y = a; if (sel) y = b; end` とすると、`sel` が0のときにも `y` が決まります。同じブロックで代入する信号を、その代入より前に読むと拒否されます。
 
 ベクトルの一部にも代入できます。例えばレジスタブロックの読み出しでは、`rdata = 32'h0;` の後で、条件に応じて `rdata[0] = enable;` と書けます。どのビットも、すべての経路で値が決まり、駆動する場所が 1 か所だけである必要があります。くわしい条件は[対応構文の一覧](supported-syntax.ja.md#組合せ論理)にあります。
 
@@ -587,16 +590,20 @@ endmodule
 
 | 書き方 | 扱い |
 |---|---|
-| `always_latch if (!clk) held = en;`。`always @*` や `always @(clk or en)` でもよい | 可 |
+| `always_latch if (!clk) held = en;`。`always @*` や `always @(clk or en)`、`clk == 1'b0`、`<=` でもよい | 可 |
+| ラッチとゲートの間の `always @(held) on <= held;` | 可 |
 | 複数のイネーブル、ゲートの後ろのゲート、インバーター | 可 |
 | 立ち下がりエッジ用の `assign g = clk \| held;`。ラッチは `if (clk)` で開く | 可 |
 | `negedge clk` で変わるレジスタ `en` による `assign g = clk & en;` | 可 |
+| `assign g = clk & held;` に対する `@(negedge g)` や `@(edge g)` | 可。`clk` の両方のエッジを使う |
 | ラッチがなく、`en` がそれ以外の `assign g = clk & en;` | 不可 |
 | `gate u(.clk, .en(en[i]), .g(bank[i]));` と `@(posedge bank[i])`。`assign bank = {4{clk}} & held;` でもよい | 可 |
 | [レジスタが作るクロック](#q42-レジスタが作るクロックはどう扱われますか)の後ろのゲート | 可 |
 | [マルチプレクサー](#q43-マルチプレクサーが選ぶクロックはどう扱われますか)の前か後ろのゲート | 選択する入力に `--stable` を付ければ可 |
 
 - **ラッチのないゲートを拒否する理由。** `clk` が 1 の間に `en` が変わると、図の 3 段目のように、周期の途中で `g` のエッジができます。レジスタが、サンプルではない時点で変わってしまいます。設計の外でそうならないと決まっているなら、検査では `always_ff @(posedge clk) if (en)` と書きます。
+- **パルスの終わり。** `g` は `clk` と同時に下がりますが、それはゲートがそのパルスを通したときだけです。設計のどこかでこのエッジを使うと、[Q38](#q38-1-つのクロックの両方のエッジを使う設計はどう扱われますか) のように `clk` の両方のエッジがサンプルになり、1 周期が 2 サンプルになります。開始時に `clk` が 1 で、ラッチがまだ一度も開いていないこともあります。証拠がそのときのラッチの値に左右される場合は、`unknown_reads` の `held` にラッチの名前が出ます。
+- レジスタ `en` のリセットが、サンプルの間でパルスを終わらせることがあります。その場合、`negedge g` で動くプロセスには同じリセットが必要です。このエッジのプロパティでは、そのリセットを `disable iff` に書きます。
 - クロックのエッジでのラッチの値は、エッジの直前の入力の値です。同じクロックと、そこから作ったゲートされたクロックのプロセスとプロパティは、ラッチを読めます。`disable iff` や別のクロックは、閉じているラッチも読むことになるので拒否します。
 - 設計の部分ごとのクロックを、1 つのベクトルにまとめられます。1 ビットごとに別のクロックになります。ただし、そのベクトルはデータとしては読めません。`[i]` のないベクトルをイベントに書くと拒否します。
 - ゲートされたクロックのエッジで調べるプロパティには、`--antecedents` と `--induct` は使えません。`@(posedge clk)` のプロパティなら使えます。

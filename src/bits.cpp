@@ -57,10 +57,22 @@ void Bits::limit(unsigned offset, unsigned width, ExprId condition) {
         bits.at(offset + i)->only = condition;
 }
 
-void Bits::merge(Model &model, BitType type, ExprId condition, const Bits &yes, bool holds) {
+void Bits::merge(Model &model, BitType type, ExprId condition, const Bits &yes, bool holds,
+                 Idle idle) {
     const BitType bit{1, false};
     for (unsigned i = 0; i < bits.size();) {
         const bool missing = !bits[i] || !yes.bits[i];
+        if (bits[i] ? !yes.bits[i] && idle.yes : yes.bits[i] && idle.no) {
+            const auto &other = bits[i] ? *this : yes;
+            const auto width = std::min(runEnd(i), yes.runEnd(i)) - i;
+            const auto only = other.bits[i]->only;
+            const BitType part{width, false, int(width) - 1, 0};
+            const auto value = other.read(model, part, i);
+            assign(i, width, model.add(part, Mux{condition, value, value}));
+            if (only) limit(i, width, *only);
+            i += width;
+            continue;
+        }
         if (bits[i] == yes.bits[i] || (missing && !holds)) {
             if (!yes.bits[i]) bits[i].reset();
             ++i;

@@ -103,7 +103,7 @@ def main():
         "logic a; always_comb if (x) a = x;",
         "logic a; always @* a = !a;",
         "logic a, b; always_comb begin b = a; a = x; end",
-        "logic a; always_comb a <= x;",
+        "logic a; always_comb begin a = x; a <= !x; end",
         "logic a; always @(clk) a = x;",
         "logic a; always_comb a = x; always @(posedge clk) a <= x;",
         "logic a; always_comb a = x; always_comb a = !x;",
