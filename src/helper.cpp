@@ -281,33 +281,36 @@ class Builder {
           clocks(std::max<std::size_t>(ticks.size(), 1)) {}
 
     void build() {
-        for (auto &p : model.properties) {
-            const auto attempts = p.attempts();
-            // An ungated clock that is the only input has an edge at every sample.
-            if (!ticks.empty() && !model.hasSeveralClocks() && !model.isGated(p)) continue;
-            const bool whole =
-                !ticks.empty() || (p.kind == Property::Assume && p.isDelayed());
-            if (!whole && !p.readsBefore && std::ranges::none_of(attempts, &Property::open))
-                continue;
-            // The operands of $past keep their registers, but each property has its own states.
-            const auto original = p;
-            enter(original);
-            close(p);
-            for (auto &other : p.others)
-                close(other);
-            if (!whole) continue;
-            const auto always = add(true);
-            std::optional<ExprId> all;
-            for (auto attempt : p.attempts()) {
-                const bool cover = p.kind == Property::Cover;
-                clock = attempt->clock;
-                const auto one = cover ? hitNow(*attempt, always) : holdsNow(*attempt, always);
-                all = !all ? one : cover ? add(Binary{Binary::Or, *all, one}) : both(*all, one);
-            }
-            p = {original.kind, original.id, {}, {{0, *all}}, std::nullopt, false,
-                 original.position};
-        }
+        for (auto &p : model.properties)
+            build(p);
+        for (auto &ending : model.endings)
+            if (ending.reached) build(*ending.reached);
         if (!model.helpers.empty()) model.sharesTerms = true;
+    }
+
+  private:
+    void build(Property &p) {
+        const auto attempts = p.attempts();
+        // An ungated clock that is the only input has an edge at every sample.
+        if (!ticks.empty() && !model.hasSeveralClocks() && !model.isGated(p)) return;
+        const bool whole = !ticks.empty() || (p.kind == Property::Assume && p.isDelayed());
+        if (!whole && !p.readsBefore && std::ranges::none_of(attempts, &Property::open)) return;
+        // The operands of $past keep their registers, but each property has its own states.
+        const auto original = p;
+        enter(original);
+        close(p);
+        for (auto &other : p.others)
+            close(other);
+        if (!whole) return;
+        const auto always = add(true);
+        std::optional<ExprId> all;
+        for (auto attempt : p.attempts()) {
+            const bool cover = p.kind == Property::Cover;
+            clock = attempt->clock;
+            const auto one = cover ? hitNow(*attempt, always) : holdsNow(*attempt, always);
+            all = !all ? one : cover ? add(Binary{Binary::Or, *all, one}) : both(*all, one);
+        }
+        p = {original.kind, original.id, {}, {{0, *all}}, std::nullopt, false, original.position};
     }
 };
 

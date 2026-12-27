@@ -25,6 +25,8 @@ class Known {
     z3::expr stored(const std::string &helper, int t);
     // Whether an attempt over these samples is canceled does not depend on an unknown value.
     z3::expr cancels(const Property &property, int start, int end);
+    // The attempt is canceled for a known reason.
+    z3::expr isCanceled(const Property &property, int start, int end);
     // The same questions for attempts of one length.
     z3::expr assumption(const Property &property, int t);
     z3::expr attempt(const Property &property, int t, bool antecedent);
@@ -40,6 +42,8 @@ class Known {
     z3::expr assumptions(int t);
     // The goal is hit at sample t for a known reason.
     z3::expr goal(const Property &property, int t, bool antecedent);
+    // The same if it is not hit there.
+    z3::expr noGoal(const Property &property, int t);
     // All of this for the path that ends with the goal.
     z3::expr path(const Property &property, int t, bool antecedent);
 };

@@ -94,7 +94,7 @@
 | [relations.cpp](../src/relations.cpp) | 乱択した経路から、レジスタ間の関係を推測する |
 | [pdr.cpp](../src/pdr.cpp) | 1 ビットごとの節を探す（PDR） |
 | [paths.cpp](../src/paths.cpp) | 仮定をずっと満たす経路があるかを調べる |
-| [witness.cpp](../src/witness.cpp)、[unknown.cpp](../src/unknown.cpp) | 証拠から不要なリセットパルスを除き、不明な値に左右されないかを調べる |
+| [witness.cpp](../src/witness.cpp)、[unknown.cpp](../src/unknown.cpp) | 証拠から不要なリセットパルスを除き、`$finish` でシミュレーションが終わる位置を求め、不明な値に左右されないかを調べる |
 | [budget.cpp](../src/budget.cpp)、[queries.hpp](../src/queries.hpp)、[watchdog.hpp](../src/watchdog.hpp)、[signals.cpp](../src/signals.cpp) | 時間、メモリー、シグナル |
 | [report.cpp](../src/report.cpp) | 判定を決め、JSON と `.smt2` を書く |
 | [tools/replay.py](../tools/replay.py) | 反例を波形にし、kirimasim で再生する |

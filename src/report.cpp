@@ -230,6 +230,11 @@ void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
     if (witness.isBalanced(model))
         out << R"(,"balanced_clocks":true)";
     if (witness.mayBeCanceled) out << R"(,"may_be_canceled":true)";
+    if (witness.end) {
+        const auto &ending = model.endings.at(witness.end->ending);
+        out << R"(,"simulation_ends":{"call":")" << ending.call << R"(","place":")"
+            << escaped(ending.place) << R"(","sample":)" << witness.end->sample << '}';
+    }
     writeHighClocks(out, model, witness.trace);
 }
 

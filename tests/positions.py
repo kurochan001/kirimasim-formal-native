@@ -48,8 +48,8 @@ def design(exe, body, message, *args, tail=TAIL):
         r"(?:/\*\^\*/)?\b(\w+)\s*:\s*(?:assert|assume|cover)\b[^;]*;", text)}
     around = [name for name, (start, end) in properties.items() if start <= text.index(MARK) < end]
     check(found[2] is None or found[2] in properties, (text, got))
-    # --skip cannot leave out a check in an initial block, so its label would not help.
-    if around and "  initial" not in text:
+    # --skip cannot leave out a check in an initial or final block, so its label would not help.
+    if around and "  initial" not in text and "  final" not in text:
         check([found[2]] == around and found[1] == "in", (text, around, got))
 
 
@@ -114,7 +114,7 @@ def main():
             ("  logic q;\n  always_ff @(posedge /*^*/x[a]) q <= a;", "expected a signal"),
             ("  p1: assert property (@(/*^*/posedge clk iff a) a);",
              "only @(posedge clk) is supported"),
-            ("  p1: assert property (@(posedge clk) a)\n    else /*^*/$finish;",
+            ("  p1: assert property (@(posedge clk) a)\n    /*^*/$finish;",
              "the action of a property can only print messages"),
             ("  initial begin\n    /*^*/c: assert (0);\n  end",
              "a check in an initial block fails"),
@@ -156,7 +156,12 @@ def main():
              "of q"),
             # A declaration or another member of the module.
             ("  struct { logic x; } /*^*/q;", "expected a packed type"),
-            ("  /*^*/final $display(\"hello\");", "clocked RTL or SVA required"),
+            ("  final begin\n    /*^*/c: assert (a);\n  end", "unsupported check in a final block"),
+            ("  always_comb\n    if (a) /*^*/$finish;",
+             "unsupported call of $finish outside a clocked process"),
+            ("  logic q;\n  always @(posedge clk or posedge a)\n    if (a) begin\n      q <= 0;\n"
+             "      /*^*/$finish;\n    end else q <= b;",
+             "unsupported call of $finish in an asynchronous reset branch"),
             # Initial blocks and named properties. The place is inside the declaration.
             ("  logic q;\n  initial begin\n    /*^*/#1 q = 0;\n  end\n"
              "  always @(posedge clk) q <= a;", "unsupported statement in an initial block"),

@@ -137,6 +137,13 @@ z3::expr Known::cancels(const Property &p, int start, int end) {
     return result;
 }
 
+z3::expr Known::isCanceled(const Property &p, int start, int end) {
+    if (!p.disable) return ctx.bool_val(false);
+    auto result = !encoder.active(p, start, end) && cancels(p, start, end);
+    // The condition can read a register that takes an unknown value here.
+    return p.disableReadsState ? result && transition(end) : result;
+}
+
 z3::expr Known::assumptions(int t) {
     auto result = ctx.bool_val(true);
     for (const auto &p : model.properties) {
@@ -155,14 +162,7 @@ z3::expr Known::assumption(const Property &p, int t) {
         auto clause = holds(step.test, t, true);
         for (const auto &part : p.lhs)
             clause = clause || holds(part.test, trigger - p.triggerOffset() + part.offset, false);
-        if (p.disable) {
-            const int start = trigger - p.triggerOffset();
-            auto canceled = !encoder.active(p, start, t) && cancels(p, start, t);
-            // The condition can read a register that takes an unknown value here.
-            if (p.disableReadsState) canceled = canceled && transition(t);
-            clause = clause || canceled;
-        }
-        result = result && clause;
+        result = result && (clause || isCanceled(p, trigger - p.triggerOffset(), t));
     }
     return result;
 }
@@ -172,6 +172,23 @@ z3::expr Known::goal(const Property &property, int t, bool antecedent) {
     for (auto p : property.attempts())
         if (antecedent ? !p->lhs.empty() && t >= p->duration() : t >= p->firstCheck())
             result = result || attempt(*p, t, antecedent);
+    return result;
+}
+
+z3::expr Known::noGoal(const Property &property, int t) {
+    auto result = ctx.bool_val(true);
+    for (auto p : property.attempts()) {
+        if (p->kind != Property::Cover) {
+            result = result && assumption(*p, t);
+            continue;
+        }
+        const int start = t - p->duration();
+        if (t < p->firstCheck()) continue;
+        auto missed = ctx.bool_val(false);
+        for (const auto &part : p->rhs)
+            missed = missed || holds(part.test, start + part.offset, false);
+        result = result && (missed || isCanceled(*p, start, t));
+    }
     return result;
 }
 

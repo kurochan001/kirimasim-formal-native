@@ -110,7 +110,7 @@ Elements of `properties`:
 | `id`, `kind` | Always | Name, and `assert` or `cover` |
 | `status` | Always | `BOUNDED_SAFE`, `FAILED` or `INCONCLUSIVE` for an `assert`. `COVERED`, `NOT_REACHED` or `INCONCLUSIVE` for a `cover` |
 | `sample` | With evidence | Sample of the failure or hit |
-| `trace` | With evidence | Inputs and states from sample 0 to `sample`. `reset_pulses`, `unknown_reads` and `may_be_canceled` can stand beside it |
+| `trace` | With evidence | Inputs and states from sample 0 to `sample`. `reset_pulses`, `unknown_reads`, `may_be_canceled` and `simulation_ends` can stand beside it |
 | `reason` | Details | [Reason](#reasons) |
 | `checked_samples` | Details | Number of samples checked from the start. With evidence it is `sample + 1` |
 | `antecedent` | With `--antecedents`, for an implication or an immediate `assert` | Result for the antecedent. `status` is `REACHED`, `NOT_REACHED` or `INCONCLUSIVE`. `sample` is where the antecedent holds and `completion_sample` is the last sample of the consequent |
@@ -229,6 +229,7 @@ With `--period` the same files have `waits`. It lists registers with the time to
 | `unknown_reads[].argument`, `.combinational` | Only beside `call`. The name of the output argument if the value is not the one that the function returns, and `true` if the call is outside a clocked process |
 | `high_clocks` | Only if a clock that is switched to others has no edge in `trace` and is 1 all the time. The names of these inputs |
 | `balanced_clocks` | Only if `true`. The design has a clock from a register, and the evidence needs hardware in which its edge comes together with that of the source. A simulator does not show such a path |
+| `simulation_ends.call`, `.place`, `.sample` | Only if [something in the design ends a simulation](faq.md#q50-how-does-the-checker-treat-finish-in-a-design) of this path before it shows the target. `$finish` or `$fatal`, the file, line and column of the call, and the sample at which it runs first. Never beside `balanced_clocks`, because no simulation follows such a path |
 
 ### Reasons
 

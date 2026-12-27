@@ -94,7 +94,7 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 | [relations.cpp](../src/relations.cpp) | Guesses relations between registers from random paths |
 | [pdr.cpp](../src/pdr.cpp) | Searches for clauses over single bits (PDR) |
 | [paths.cpp](../src/paths.cpp) | Looks for a path that satisfies the assumptions forever |
-| [witness.cpp](../src/witness.cpp), [unknown.cpp](../src/unknown.cpp) | Remove needless reset pulses from the evidence and check whether unknown values affect it |
+| [witness.cpp](../src/witness.cpp), [unknown.cpp](../src/unknown.cpp) | Remove needless reset pulses from the evidence, tell where a `$finish` ends its simulation and check whether unknown values affect it |
 | [budget.cpp](../src/budget.cpp), [queries.hpp](../src/queries.hpp), [watchdog.hpp](../src/watchdog.hpp), [signals.cpp](../src/signals.cpp) | Time, memory and signals |
 | [report.cpp](../src/report.cpp) | Decides the verdict and writes JSON and `.smt2` files |
 | [tools/replay.py](../tools/replay.py) | Turns a counterexample into waveforms and replays it in kirimasim |

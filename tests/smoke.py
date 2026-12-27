@@ -89,7 +89,7 @@ unsupported = [
     block + "c: cover property (@(posedge clk) x |-> q);",
     block + "default clocking cb @(posedge clk iff y); endclocking p: assert property (x |=> q);",
     block + "initial q = 1'b0;" + prop,
-    block + "final $display(q);" + prop,
+    block + "final assert (q);" + prop,
     "logic q, r; always_ff @(posedge clk) begin q <= (r !== y); r <= x; end" + prop,
     "logic q, r; always_ff @(posedge clk) begin q <= (x === r); r <= x; end" + prop,
     "logic q; always_ff @(posedge clk) begin logic q; q <= x; end " + prop,

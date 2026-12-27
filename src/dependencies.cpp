@@ -62,7 +62,10 @@ Uses walk(const Model &model, ExprId root) {
 } // namespace
 
 std::vector<bool> Model::needed() const {
-    return needed(properties, true);
+    auto checks = properties;
+    for (const auto &ending : endings)
+        if (ending.reached) checks.push_back(*ending.reached);
+    return needed(checks, true);
 }
 
 std::string Model::onlyNeededBy(ExprId id) const {

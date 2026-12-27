@@ -453,7 +453,7 @@ def facts(report):
         for p in report.get("properties", [])]
 
 
-def recorded(args, rng):
+def recorded(args, rng, makers=None):
     """Run designs of other tests, which compare them with their references. Keep each run."""
     import accesses
     import async_reset
@@ -475,21 +475,21 @@ def recorded(args, rng):
     reset_functions.Functions.needs_values = reset_functions.Functions.known_sources = True
     # A clock from a register without a first value is an X, and so is all that it writes.
     imported.Calls.exact = False
-    makers = [lambda exe: accesses.compare(exe, rng, 4, {}),
-              lambda exe: async_reset.generated(exe, rng, None),
-              lambda exe: declarations.generated(exe, rng),
-              lambda exe: disable.generated(exe, rng, None, Counter()),
-              lambda exe: helpers.generated(space(native=exe, sim=None, smt=None), rng, Counter()),
-              lambda exe: imported.generated(exe, rng, None, Counter()),
-              lambda exe: long_proofs.generated(space(native=exe, sim=None, smt=None), rng,
-                                                Counter()),
-              lambda exe: properties.generated(exe, rng, None, []),
-              lambda exe: ranges.generated(exe, rng, None),
-              lambda exe: reset_functions.gaps(exe, rng),
-              lambda exe: reset_functions.bounded(exe, rng, None, reset_functions.Functions),
-              lambda exe: unbounded.generated(exe, rng, None, []),
-              lambda exe: unbounded.limited(rng, exe, None),
-              lambda exe: x_literals.generated(exe, rng, None, Counter())]
+    makers = makers or [
+        lambda exe: accesses.compare(exe, rng, 4, {}),
+        lambda exe: async_reset.generated(exe, rng, None),
+        lambda exe: declarations.generated(exe, rng),
+        lambda exe: disable.generated(exe, rng, None, Counter()),
+        lambda exe: helpers.generated(space(native=exe, sim=None, smt=None), rng, Counter()),
+        lambda exe: imported.generated(exe, rng, None, Counter()),
+        lambda exe: long_proofs.generated(space(native=exe, sim=None, smt=None), rng, Counter()),
+        lambda exe: properties.generated(exe, rng, None, []),
+        lambda exe: ranges.generated(exe, rng, None),
+        lambda exe: reset_functions.gaps(exe, rng),
+        lambda exe: reset_functions.bounded(exe, rng, None, reset_functions.Functions),
+        lambda exe: unbounded.generated(exe, rng, None, []),
+        lambda exe: unbounded.limited(rng, exe, None),
+        lambda exe: x_literals.generated(exe, rng, None, Counter())]
     with tempfile.TemporaryDirectory() as tmp:
         exe, log = Path(tmp) / "checker", Path(tmp) / "runs"
         exe.write_text(f"#!/bin/sh\nexec '{sys.executable}' -B '{Path(__file__).resolve()}' "
