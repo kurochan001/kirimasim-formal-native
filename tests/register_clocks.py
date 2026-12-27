@@ -583,12 +583,31 @@ def witness(design, p, key, trace, first):
     return bool(late), balanced
 
 
-def bounded(exe, rng, sim):
-    design, depth = Divided(rng), rng.randint(2, 5)
+class Postponed(Divided):
+    """Some of the blocks assign their signals without blocking."""
+    # The checker rejects what such a signal could reach one step too late.
+    late = ("invalid or unsupported: a process at a clock from a register reads a signal that "
+            "combinational logic assigns without blocking: ")
+
+    def logic(self, name):
+        super().logic(name)
+        own = [one for one, wire in self.wires.items() if wire.get("block") == name]
+        line = self.lines[-1]
+        if "always_comb" in line and not any(
+                re.search(rf"\b{own[0]}\b", text(self.wires[one]["is"])) for one in own):
+            for one in own:
+                line = line.replace(f" {one} = ", f" {one} <= ")
+            self.lines[-1] = line
+
+
+def bounded(exe, rng, sim, make=Divided):
+    design, depth = make(rng), rng.randint(2, 5)
     first = [design.explore(balanced, depth) for balanced in (False, True)]
     line, report = run(exe, design.source, ["m", str(depth)])
+    if make is Postponed and line.startswith(Postponed.late):
+        return Counter({"rejected": 1})
     check(report, (design.source, line))
-    counts = Counter()
+    counts = Counter({"without blocking": "<= " in design.source.split("always_ff")[0]})
     for p in report["properties"]:
         key = p["id"]
         hit = p["status"] in ("FAILED", "COVERED")
@@ -607,11 +626,13 @@ def bounded(exe, rng, sim):
     return counts
 
 
-def simulated(rng, sim, samples=60):
+def simulated(rng, sim, samples=60, exe=None):
     """The simulator chooses one order of its own. The reference must know it."""
-    design = Divided(rng)
-    while "dd" in design.clocks and design.first[design.clocks["dd"]["bit"]] is None:
-        design = Divided(rng)
+    make = Postponed if exe else Divided
+    design = make(rng)
+    while "dd" in design.clocks and design.first[design.clocks["dd"]["bit"]] is None or \
+            (exe and run(exe, design.source, ["m", "2"])[0].startswith(Postponed.late)):
+        design = make(rng)
     design.known = {}
     for clock in design.clocks.values():
         # A first value may not start anything.
@@ -1023,10 +1044,13 @@ def rejected(exe):
     for body in ("c: assert ($past(x));", "if ($past(y)) c: assert (x);"):
         fails(divide + f"logic q = 0; always_ff @(posedge d) begin q <= x; {body} end " + goal,
               LIMITS[1])
-    fails(divide + "logic r = 0, p = 0, e = 0; always_ff @(posedge clk) r <= x; "
-          "always_ff @(posedge clk or posedge r) if (r) p <= 0; else p <= y; "
-          "always_ff @(posedge d) e <= !e; logic q = 0; always_ff @(posedge e) q <= p; " + goal,
-          several)
+    source = "always_ff @(posedge clk) r <= x; "
+    target = "always_ff @(posedge clk or posedge r) if (r) p <= 0; else p <= y; "
+    # The order of the processes in the source does not matter.
+    for processes in (source + target, target + source):
+        fails(divide + "logic r = 0, p = 0, e = 0; " + processes +
+              "always_ff @(posedge d) e <= !e; logic q = 0; always_ff @(posedge e) q <= p; " +
+              goal, several)
     fails(divide + "logic r = 0, p = 0, e = 0; always_ff @(posedge clk) r <= x; "
           "always_ff @(posedge d) e <= !e; logic q = 0; always_ff @(posedge e or posedge r) "
           "if (r) p <= 0; else p <= y; always_ff @(posedge e) q <= p; " + goal,
@@ -1064,6 +1088,11 @@ def main():
     if sim:
         counts += sum((simulated(rng, sim) for _ in range(args.count)), Counter())
     print("Clocks from registers:", ", ".join(f"{n} {name}" for name, n in sorted(counts.items())))
+    counts = sum((bounded(args.native, rng, sim, Postponed) for _ in range(args.count)), Counter())
+    if sim:
+        counts += sum((simulated(rng, sim, exe=args.native) for _ in range(args.count)), Counter())
+    print("Blocks without blocking:",
+          ", ".join(f"{n} {name}" for name, n in sorted(counts.items())))
     args.count = max(args.count // 8, 1)
     counts = compared(args, rng)
     print("Same results behind a divider:",

@@ -915,7 +915,7 @@ def rejected(exe):
     fails(regs + joined + "always_latch if (!g) l = x; always_ff @(posedge c0) r <= l;", late)
     fails(regs + joined + "always_latch if (!c0) l = x; always_ff @(posedge g) r <= l;", late)
     # Data on one side.
-    fails(regs + "assign g = (c0 & e) | x;", "only @(negedge g) is supported")
+    fails(regs + "assign g = (c0 & e) | x;", "unknown signal or clock used as data: c0")
     # A gate for several clocks at once.
     fails(regs + "wire h = (c0 & e) | (c1 & f), o; gate u(h, x, o); assign g = o | (c1 & f);",
           "expected sources with one clock each for the clock g")

@@ -400,9 +400,11 @@ module m(input logic clk, input logic [0:5] en, d); logic [0:5] h, q = 0, r = 0;
         replay(sim, source + goal, report, "seen")
         # The name of the clock is that of the first signal.
         for name in (f"v{places[i]}", f"w{SHAPES[other][i]}"):
-            line, _ = run(exe, source + f" k: cover property (@(negedge {name}) q); endmodule\n",
+            line, _ = run(exe, source + f" k: cover property (@(edge {name} iff d) q); endmodule\n",
                           ["m", "3"], 2)
-            check(f"only @(posedge v{places[i]}) is supported" in line, (source, name, line))
+            clock = f"v{places[i]}"
+            check(f"only @(posedge {clock}) or @(negedge {clock}) is supported" in line,
+                  (source, name, line))
 
     # Clocks in a structure, and those of a bus in an interface.
     source = """typedef struct packed {logic io; logic [1:0] slow;} clocks_t;
@@ -502,9 +504,9 @@ def rejected(exe):
           "the event list of the block lacks a")
     fails(good.replace("l = en", "l = en ^ l") + one + use, "read before blocking assignment: l")
     fails(good.replace("l = en;", "begin l <= en; o <= l; end").replace("logic l", "logic l, o") +
-          one + use, "expected blocking assignments in a latch that reads its own result")
-    fails(good.replace("l = en;", "begin l <= en; o = x; end").replace("logic l", "logic l, o") +
-          one + use, "expected one kind of assignment in a latch")
+          one + use, "expected blocking assignments in a block that reads its own result: l")
+    fails(good.replace("l = en;", "begin l = x; l <= en; end") + one + use,
+          "expected one kind of assignment to l")
     # One that nothing reads can stay, but only if it does nothing else. A clock opens this one.
     other = "logic o; always_latch if (a) begin o = en; {} end "
     report = run(exe, head + other.format("") + good + one + use, ["m", "4"], 0)[1]
@@ -530,8 +532,7 @@ def rejected(exe):
           "that select it ("))
     fails(one + "wire g = a ^ x; " + use, clock.replace(" (", "; --stable can hold inputs that "
           "select it ("))
-    fails(one + "wire g = a | x; " + use, "only @(negedge g) is supported (design.sv:2:")
-    fails(good + "always_ff @(negedge g) q <= x; " + use, "only @(posedge g) is supported")
+    fails(one + "wire g = a | x; " + use, latch)
     fails(good + one.replace("x;", "g;") + use, "unknown signal or clock used as data: g")
     fails(good.replace("wire g = a & l", "wire g; assign g = a & l; assign g = x") + one + use,
           "expected one driver of the clock g")

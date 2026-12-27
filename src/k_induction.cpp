@@ -214,7 +214,7 @@ class Step {
         if (!cone.isWhole(model) || assumed != all) result = complete(result.trace, all);
         if (!result.trace.empty())
             result.unknownReads = neededReads(
-                model, result.trace, result.pulses, std::move(result.unknownReads),
+                model, Start::Any, result.trace, result.pulses, std::move(result.unknownReads),
                 [&](const Encoder &replayed) { return path(replayed, all); }, budget);
         return result;
     }

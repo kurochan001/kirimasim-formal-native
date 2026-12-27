@@ -657,6 +657,9 @@ def rejections(exe):
             (f"logic b; {clocked} begin b <= d; if (rst) b <= 0; end", twice),
             (f"logic b; {clocked} begin if (d) b <= rst; b <= 0; end", twice),
             (f"logic b; {clocked} begin case (two) 0: b <= 1; endcase b <= d; end", twice),
+            # Another reset before it, which has one assignment.
+            (f"logic a, b, o; {clocked} a <= d; always_ff @(posedge clk or posedge a) "
+             f"if (a) o <= 0; else o <= d; {clocked} begin b <= 1; if (d) b <= 0; end", twice),
             (f"logic b = 1; {clocked} b <= d; ", None),
             (f"logic b0, b1; wire b = b0 && b1; {clocked} begin b0 <= d; b1 <= b0; end", pair),
             (f"logic b0, b1; wire b = b0 ^ b1; {clocked} begin b0 <= d; b1 <= b0; end", form),

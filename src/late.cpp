@@ -7,15 +7,28 @@
 
 namespace native {
 void LateReads::add(std::optional<int> step) {
-    if (step)
-        for (const auto &update : model.updates)
-            if (update.process == steps.size()) writers[update.state].insert(*step);
+    // A large design has thousands of processes, so look only at what this one has added.
+    std::set<std::string> written;
+    for (; seenUpdates < model.updates.size(); ++seenUpdates) {
+        const auto &update = model.updates[seenUpdates];
+        if (step && update.process == steps.size() && writers[update.state].insert(*step).second)
+            written.insert(update.state);
+    }
     steps.push_back(step.value_or(std::numeric_limits<int>::max()));
-    for (const auto &reset : model.resets)
-        for (const auto &source : reset.sources)
-            if (const auto writer = writers.find(source.signal); writer != writers.end())
-                for (const auto &update : reset.updates)
-                    resets[update.state].insert(*writer->second.begin() + 1);
+    auto pass = [&](const AsyncReset &reset, const std::string &source) {
+        if (const auto writer = writers.find(source); writer != writers.end())
+            for (const auto &update : reset.updates)
+                resets[update.state].insert(*writer->second.begin() + 1);
+    };
+    for (; seenResets < model.resets.size(); ++seenResets)
+        for (const auto &source : model.resets[seenResets].sources) {
+            resetsFrom[source.signal].push_back(seenResets);
+            pass(model.resets[seenResets], source.signal);
+        }
+    for (const auto &name : written)
+        if (const auto found = resetsFrom.find(name); found != resetsFrom.end())
+            for (auto reset : found->second)
+                pass(model.resets[reset], name);
 }
 
 ExprId LateReads::typed(ExprId id, const BitType &type) {
@@ -158,6 +171,10 @@ ExprId LateReads::wire(Reader &reader, const std::string &name, ExprId id) {
     const bool closed = latch != latches.end() && latch->second.step <= reader.step;
     const int step = closed ? latch->second.step : reader.step;
     if (!isEarly(definition, step)) return id;
+    // This can take longer than any number of registers between two clocks.
+    if (later.contains(name) && latch == latches.end())
+        throw std::invalid_argument("a process at a clock from a register reads a signal that "
+                                    "combinational logic assigns without blocking: " + name);
     if (!closed && reader.settled) return typed(simulated(reader, definition), type);
     // Such a latch is closed before anything behind the registers can follow.
     if (closed && latch->second.atOnce) return typed(all(step - 1, definition), type);

@@ -63,7 +63,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `localparam logic [1:0] P = 'x;`, `enum logic [1:0] {A, NONE = 'x}`, `parameter OP = 7'b1??0011` | Depends | Such a constant can be read where a literal with X can stand, and used as a pattern, for example in an item of `casez`. X and Z have the same meaning there as in a literal. The value can consist of literals, other constants, concatenations and assignment patterns, but not of other operators. A two-state type such as `bit` cannot hold an X |
 | `1'bz`, `'z` | No | Except in patterns, as above, in modules and generate branches of which the design has no instance, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
 | `f(a)` with a `function` | Yes | See [functions and tasks](#functions-and-tasks) |
-| Reading the clock as a value | No | An assignment such as `assign unused = ^{clk, en};` is allowed if nothing reads `unused` |
+| Reading the clock as a value | No | An assignment such as `assign unused = ^{clk, en};` is allowed if nothing reads `unused`, also as the only one in an `always_comb` block |
 
 ## Combinational logic
 
@@ -71,7 +71,7 @@ Widths and signs follow the types and conversions that slang determines.
 |---|---|---|
 | `assign w = a;`, `.q(w)` without a declaration of `w` | Yes | `w` is a wire with one bit, as the standard says. After `` `default_nettype none `` slang rejects it |
 | `assign y = …;`, `wire y = …;` | Yes | Also [with a delay](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d), such as `assign #1 y = a;`. No strength |
-| `always_comb`, `always @*` | Yes | Blocking assignments. Every path must give each bit a value. A block with `@` that reads only registers with a first value needs `always_comb`, because nothing starts it at time 0 |
+| `always_comb`, `always @*` | Yes | Blocking assignments, or `<=` if the block does not read the signal itself. Each signal needs one kind. With a [clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) `<=` can be too late and is then rejected. Every path must give each bit a value. A block with `@` that reads only registers with a first value needs `always_comb`, because nothing starts it at time 0 |
 | `always @(a or b[3:0])`, `always @(a, b)` | Yes | The list must have every bit that the block reads, also in indices. Otherwise simulation would keep an old value. Entries are signals or parts of them with constant indices. The block cannot read a memory |
 | `if`, `case`, `for`, `foreach`, `repeat (4)` | Yes | A `case` takes the first matching item. [Loops](#clocked-logic) are unrolled |
 | `casez`, `casex`, `case (a) inside` | Yes | `?` and Z in an item match either value. X does so only with `casex` and `inside`. Items of `case` and `casez` cannot have an X |
@@ -82,10 +82,10 @@ Widths and signs follow the types and conversions that slang determines.
 | `y[i] = a;`, `y[i +: 4] = b;` with a variable `i` | Yes | In `always_comb` only. Bits outside the range are dropped. No other process may drive `y`, also if `i` is a loop variable. For a part such as `s.data[i]` this holds for `s.data` only |
 | `logic [7:0] w [4];`, also `w [2][3]` | Yes | An array that only combinational logic drives. It may have several dimensions and is not in `trace`. Assign it as a whole, in slices or by element |
 | `{c, s} = …;`, `assign {c, q[1:0]} = …;` | Yes | The right-hand side is read first. No bit may appear twice. In `always_comb` an index can also be a variable, as in `{c, q[i]}`, if no part of the concatenation changes `i` |
-| A path of `always_comb` that leaves a value open | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits |
+| A path of `always_comb` that leaves a value open | No | Assign a default first. A `case` needs no `default` if constant items cover every value of a selector of up to 10 bits, and a `default` there need not assign anything |
 | `always_latch if (en) q = d;`, `always @* if (en) q = d;` | Yes | A latch that data opens, also for single bits or after an event list. While it is closed it [can have any value](faq.md#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). Not in an asynchronous reset, a `disable iff` or the enable of a gated clock |
 | `always_latch if (en) q <= d;` | Depends | The same, if no clock comes from a register |
-| `always_latch if (!clk) q = d;` | Depends | A latch that is open until the edge of a clock, also as `always @*` or `always @(clk or d)`. Only [what runs at the edges of this clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) can read `q`. Any other latch that depends on a clock is ignored if nothing reads it, and otherwise rejected |
+| `always_latch if (!clk) q = d;` | Depends | A latch that is open until the edge of a clock, also as `always @*` or `always @(clk or d)`, with `clk == 1'b0` or with `<=`. Only [what runs at the edges of this clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) can read `q`. Any other latch that depends on a clock is ignored if nothing reads it, and otherwise rejected |
 | Reading an output of a block before assigning it there | No | |
 | `assign y = {y[2:0] & b, a};` | Yes | A signal can depend on itself through [different bits](faq.md#q47-when-does-the-checker-report-a-combinational-cycle), also through several blocks, instances and members of structures |
 | Combinational loops | No | No bit may depend on itself. Each bit of a sum, a comparison or a selection with a variable index depends on all bits of the operands |
@@ -100,10 +100,10 @@ The checker uses the values after all signals have settled. A simulator can fail
 | Two processes that assign the same register or memory | Yes | [In either order](faq.md#q40-how-does-the-checker-treat-two-processes-that-assign-the-same-register-or-memory). Both with `always`, without an asynchronous reset and without a delay. Not three |
 | `@(negedge clk)`, a clock with another name, such as `clk_i` | Yes | A clock is an input of the top. The checker finds the clocks there, so no option is needed |
 | `@(posedge clk)` and `@(negedge clk)` in one design | Yes | [Every edge is a sample](faq.md#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock), so a cycle has two |
-| `@(posedge clk or negedge clk)`, `@(edge clk)`, in processes and properties | Yes | Also with an asynchronous reset. Such a process runs at every sample, and `if (clk)` tells it which edge it is. It cannot assign a clock. A gated clock has only one edge |
+| `@(posedge clk or negedge clk)`, `@(edge clk)`, in processes and properties | Yes | Also with an asynchronous reset. Such a process runs at every sample, and `if (clk)` tells it which edge it is. It cannot assign a clock. A [gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock) has these edges only while its gate is open |
 | `assign gclk = clk;`, a child that only passes the clock on | Yes | Such a wire is the same clock |
 | Several clocks, such as `wclk` and `rclk` | Yes | The checker assumes [no relation between them](faq.md#q36-how-does-the-checker-treat-several-clocks), unless [`--period`](faq.md#q44-how-do-i-give-the-checker-the-periods-of-the-clocks) gives their periods |
-| `always_latch if (!clk) held = en;` with `assign gclk = clk & held;` | Yes | A [gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock), also as a cell in a module of its own, with several enables or behind another gate. For the falling edge, `clk \| held` with a latch that is open while `clk` is 1 |
+| `always_latch if (!clk) held = en;` with `assign gclk = clk & held;` | Yes | A [gated clock](faq.md#q37-how-does-the-checker-treat-a-gated-clock), also as a cell in a module of its own, with several enables or behind another gate. `@(negedge gclk)` works too and is the end of a pulse. For gates that pass the falling edge on, `clk \| held` with a latch that is open while `clk` is 1 |
 | `@(posedge ck[1])`, `.clk(bank_clk[i])` | Yes | A clock can be one bit of a vector, a structure or an array, also one that goes through ports as a whole. Each index must be constant. An input must be packed. Nothing can read the other bits of a signal with a clock |
 | `wire n = ~clk;` with `@(posedge n)` | Yes | The same as `@(negedge clk)` |
 | `always_ff @(posedge clk) half <= !half;` with `@(posedge half)` | Yes | A [clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes), also one bit of a counter, behind a gate or as the clock of the next such register. Only one process may assign it, once in each branch. What changes together with this clock is read both as before and as after the edge |

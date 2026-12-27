@@ -112,6 +112,9 @@ class Hierarchy {
         // Whether logic joins several clocks here, as in (a & on_a) | (b & on_b). The clock has
         // one entry for each of them in one mode, and it is high if any of them is.
         bool joins = false;
+        // The entry for the other edge if that one starts the pulses of a gate and this one ends
+        // them. The source has the edge that goes back, and there is an edge only after the other.
+        std::optional<std::size_t> pulse = std::nullopt;
     };
     std::map<std::size_t, Gate> gates;
     // All entries for the same edge of the same clock.

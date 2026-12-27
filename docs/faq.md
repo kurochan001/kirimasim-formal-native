@@ -151,7 +151,7 @@ First check the exit code and standard error. Common causes are the following.
 | `depth must be 2..256 samples` | The depth is an integer from 2 to 256. |
 | `expected a module with the name …` | Check that the file has this module and that the argument matches its name. |
 | `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
-| `only @(posedge clk) is supported` | The event has `iff`, or it uses the edge of a gated clock that its gate does not pass on. The message names the edges that work. |
+| `only @(posedge clk) is supported` | The event has `iff`, or it uses the edge at which the pulses of a [circuit that switches between clocks](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) end. The message names the edges that work. |
 | `expected one edge of a clock for the process that assigns the clock …` | The process makes a clock and has both edges of its own clock in its event. Write a process for each edge, or use an input as the clock. See [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). |
 | `expected one clock for each process` | The event has edges of two different clocks. Both edges of one clock are possible, but not two clocks. |
 | `expected one input as the clock of all processes and properties` | Two inputs are in every event, and nothing shows which one is the clock. A process reads the value of its reset, but not that of its clock. |
@@ -163,6 +163,9 @@ First check the exit code and standard error. Common causes are the following.
 | `combinational cycle through …` | This bit depends on itself without a register in between. Look for a sum, a comparison or a variable index on the way, because these read whole vectors. See [Q47](#q47-when-does-the-checker-report-a-combinational-cycle). |
 | `expected sources with one clock each for the clock …` | Logic joins this clock from several ones, and a gate stands between two places where clocks come together. Move the gate in front of the first place or behind the last one. See [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
 | `the clock of a latch has several sources, one of them behind a register: …` | This latch, for example in a gating cell, stands behind a circuit that switches between clocks, and one of these comes from a register. Gate each clock in front of the switch instead. See [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
+| `expected blocking assignments in a block that reads its own result: …` | A combinational block assigns this signal with `<=` and also reads it. It would first see the old value and then run again. Use `=` in this block. |
+| `expected one kind of assignment to …` | A combinational block assigns this signal with both `=` and `<=`. Use one of them. |
+| `a process at a clock from a register reads a signal that combinational logic assigns without blocking: …`, `behind a clock that logic joins from several ones, expected blocking assignments to …` | With `<=` in a combinational block the signal changes one step later than other logic. At such a clock this can be too late. Use `=` in this block. |
 | `expected a latch that is open until the edge of a clock` | A clock opens this latch, but after the edge instead of before it, or other conditions play a part as well. For the rising edge write `if (!clk)`. |
 | `expected reads of a latch only at the edges of its clock: …` | A process or property of another clock, or a `disable iff`, reads the latch while it can be closed. Read its input there, or copy the value into a register first. |
 | `with several clocks an asynchronous reset that starts active …`, also `with both edges of a clock …` | Only a declaration makes the reset active, so nothing resets this register before the first edge of its own clock. Declare it with its reset value, or leave out the first value of the register that drives the reset. |
@@ -200,7 +203,7 @@ The candidate failed one of three checks. For example, the `frames` for `closure
 
 ### Q18. How should I drive a combinational signal?
 
-Use `assign` or a `wire` initializer for a single expression. In `always_comb` use blocking assignments and define each output on every path. For example, `always_comb begin y = a; if (sel) y = b; end` defines `y` even when `sel` is zero. A read before the first assignment to a signal written by that same block is rejected.
+Use `assign` or a `wire` initializer for a single expression. In `always_comb` define each output on every path, with blocking assignments as usual. For example, `always_comb begin y = a; if (sel) y = b; end` defines `y` even when `sel` is zero. A read before the first assignment to a signal written by that same block is rejected.
 
 Parts of a vector work too. A register block can start with `rdata = 32'h0;` and then assign `rdata[0] = enable;` under a condition. Every bit needs a value on every path and exactly one driver. The [list of supported syntax](supported-syntax.md#combinational-logic) has the details.
 
@@ -587,16 +590,20 @@ Both assertions hold. `clk` is still the only clock of the design, so each sampl
 
 | Form | Accepted |
 |---|---|
-| `always_latch if (!clk) held = en;`, also with `always @*` or `always @(clk or en)` | Yes |
+| `always_latch if (!clk) held = en;`, also with `always @*` or `always @(clk or en)`, with `clk == 1'b0` or with `<=` | Yes |
+| `always @(held) on <= held;` between the latch and the gate | Yes |
 | Several enables, a gate behind another one, an inverter | Yes |
 | `assign g = clk \| held;` for the falling edge, with `if (clk)` in the latch | Yes |
 | `assign g = clk & en;` with a register `en` that changes at `negedge clk` | Yes |
+| `@(negedge g)` or `@(edge g)` for `assign g = clk & held;` | Yes, with both edges of `clk` |
 | `assign g = clk & en;` with any other `en` and without a latch | No |
 | `gate u(.clk, .en(en[i]), .g(bank[i]));` with `@(posedge bank[i])`, or `assign bank = {4{clk}} & held;` | Yes |
 | A gate behind [a clock from a register](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) | Yes |
 | A gate in front of [a multiplexer](#q43-how-does-the-checker-treat-a-clock-that-a-multiplexer-selects) or behind it | Yes, with `--stable` for the input that selects |
 
 - **Why a gate without a latch is rejected.** If `en` changes while `clk` is 1, `g` has an edge in the middle of the cycle, as in the third row of the figure. Registers then change at a time that is no sample. If something outside the design prevents this, write `always_ff @(posedge clk) if (en)` for the check.
+- **The end of a pulse.** `g` falls together with `clk`, but only if the gate has let this pulse through. If something in the design uses this edge, both edges of `clk` count and a cycle takes two samples, as in [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). `clk` can be 1 at the start, before the latch was ever open. A witness that needs a certain value of the latch then names it under `held` in `unknown_reads`.
+- A reset of the register `en` can end a pulse between two samples. Processes at `negedge g` then need the same reset, and properties at this edge need it in their `disable iff`.
 - At the edges of its clock, a latch has the value that its input had just before. Processes and properties of this clock and of clocks gated from it can read it. A `disable iff` or another clock would see it closed too, so there it is rejected.
 - A vector can hold a gated clock for each part of a design. Each bit is then a clock of its own, but nothing can read the vector as data. Without `[i]`, an event on a vector is rejected.
 - `--antecedents` and `--induct` do not work with a property at the edges of a gated clock. With `@(posedge clk)` they do.

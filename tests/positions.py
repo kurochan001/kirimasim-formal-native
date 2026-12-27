@@ -126,7 +126,9 @@ def main():
             (vector + "  always_comb begin\n    q = 0;\n    /*^*/for (int i = 0; i < x; i++) "
              "q[i] = a;\n  end", "expected a constant loop condition"),
             (vector + "  always_comb begin\n    q = 0;\n    if (a)\n      /*^*/q[0] <= b;\n  end",
-             "expected a blocking assignment without delay"),
+             "expected one kind of assignment to q"),
+            (vector + "  logic r;\n  always_comb begin\n    q <= a;\n    r = /*^*/q[1];\n  end",
+             "expected blocking assignments in a block that reads its own result: q"),
             (vector + "  always_comb begin\n    q = 0;\n    casez (x)\n      /*^*/2'bx0: q = 1;\n"
              "      default: q = 2;\n    endcase\n  end", "X bits in an item of casez"),
             ("  logic r = 0;\n  always_ff @(posedge clk) begin\n    r <= a;\n"
@@ -225,16 +227,16 @@ def main():
           "invalid or unsupported: no assertions or cover goals (m.sv:1:13)\n", text)
 
     # Included text, macros and `line name the place that slang names in its own messages.
-    body = "  logic q;\n  always_comb /*^*/q <= a;\n"
+    body = "  logic q;\n  always_comb q = /*^*/a ** 2;\n"
     line, column = place(body)
-    message = "invalid or unsupported: expected a blocking assignment without delay"
+    message = "invalid or unsupported: unsupported binary operand widths"
     got = rejection(exe, {"m.sv": HEAD + '`include "part.svh"\n' + TAIL, "part.svh": body})
     check(got == f"{message} (part.svh:{line}:{column})\n", got)
-    text = "`define SET(t) t <= a;\n" + HEAD + "  logic q;\n  always_comb /*^*/`SET(q)" + TAIL
+    text = "`define SET(t) t = a ** 2;\n" + HEAD + "  logic q;\n  always_comb /*^*/`SET(q)" + TAIL
     line, column = place(text)
     got = rejection(exe, {"m.sv": text})
     check(got == f"{message} (m.sv:{line}:{column})\n", got)
-    text = HEAD + '`line 100 "real.sv" 0\n  logic q;\n  always_comb /*^*/q <= a;' + TAIL
+    text = HEAD + '`line 100 "real.sv" 0\n  logic q;\n  always_comb q = /*^*/a ** 2;' + TAIL
     got = rejection(exe, {"m.sv": text})
     check(got == f"{message} (real.sv:101:{place(text)[1]})\n", got)
     # The main file keeps the name from the command line.

@@ -45,8 +45,9 @@ class Known {
 };
 
 // The reads whose value a path needs. The event is what the path shows in
-// addition to its states and the assumptions.
-std::vector<UnknownRead> neededReads(const Model &model, const Trace &trace,
+// addition to its states and the assumptions. A path of a step can start in any state.
+enum class Start { Initial, Any };
+std::vector<UnknownRead> neededReads(const Model &model, Start start, const Trace &trace,
                                      const std::vector<Pulse> &pulses,
                                      std::vector<UnknownRead> reads,
                                      const std::function<z3::expr(const Encoder &)> &event,
