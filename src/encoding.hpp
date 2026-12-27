@@ -44,6 +44,13 @@ class Encoder {
     // The terms of conditions that can be true for a moment while signals change.
     mutable std::map<ExprId, std::vector<ExprId>> mixed;
     mutable std::map<std::tuple<ExprId, int, bool>, z3::expr> kept;
+    // Those that depend on what is assumed for blocks which start each other.
+    mutable std::vector<std::tuple<ExprId, int, bool>> preliminary;
+    mutable std::map<std::size_t, z3::expr> assumed;
+    mutable std::map<std::tuple<std::size_t, int, bool>, z3::expr> keptBlocks;
+    mutable std::map<std::size_t, std::set<std::size_t>> circles;
+    const std::set<std::size_t> &circleOf(std::size_t block) const;
+    z3::expr keepsBlock(std::size_t block, int t, bool atEdge) const;
     const std::vector<ExprId> &mixedTerms(ExprId condition) const;
     z3::expr keepsSignal(const std::string &name, int t, bool atEdge) const;
     z3::expr keeps(ExprId id, int t, bool atEdge) const;

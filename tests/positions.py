@@ -189,7 +189,7 @@ def main():
              "  always_ff @(posedge clk)\n    if (b) /*^*/q <= b;", "multiple drivers for q"),
             ("  logic q;\n  always_comb /*^*/if (a) q = b;",
              "incomplete combinational assignment to q"),
-            ("  wire v = a;\n  wire /*^*/w = !w;", "combinational cycle"),
+            ("  wire v = a;\n  wire /*^*/w = !w;", "combinational cycle through w"),
             # Functions and variables of a block. The place is inside, not at the call.
             ("  function logic f(input logic v);\n    return v ^ /*^*/b;\n  endfunction\n"
              "  wire w = f(a);",
@@ -201,11 +201,12 @@ def main():
             ("  logic q;\n  always_ff @(posedge clk) begin\n    static logic /*^*/t = 0;\n"
              "    q <= t;\n  end", "expected an automatic variable with an initializer"),
             ("  wire [2:0] c;\n  assign c[0] = a;\n  assign /*^*/c[1] = c[2];\n"
-             "  assign c[2] = c[1] ^ c[0];", "combinational cycle"),
-            # The address of this memory shows the cycle while the read is still handled.
+             "  assign c[2] = c[1] ^ c[0];", "combinational cycle through c[1]"),
+            # The reader handles the address of this memory before it knows of the cycle.
             ("  logic [1:0] mem [0:2];\n  wire [1:0] /*^*/i, j, q;\n  assign i = j;\n"
              "  assign j = i;\n  assign q = mem[i];\n  always_ff @(posedge clk) begin\n"
-             "    mem[0] <= q; mem[1] <= q; mem[2] <= q;\n  end", "combinational cycle"),
+             "    mem[0] <= q; mem[1] <= q; mem[2] <= q;\n  end",
+             "combinational cycle through i[0]"),
             ("  logic /*^*/r, q;\n  wire reset = r;\n  always_ff @(posedge clk) begin r <= a; "
              "r <= b; end\n  always_ff @(posedge clk or posedge reset) if (reset) q <= 0; "
              "else q <= a;",

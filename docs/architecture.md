@@ -78,7 +78,8 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 | [range.cpp](../src/range.cpp) | Works out which values an index can take and which bits a selection can touch |
 | [bits.cpp](../src/bits.cpp) | Keeps the value of each bit of a combinational signal while its assignments are read |
 | [place.cpp](../src/place.cpp) | Remembers the place in the source that is being read, for the message of a rejection |
-| [dependencies.cpp](../src/dependencies.cpp), [xvalues.cpp](../src/xvalues.cpp) | Finds combinational loops, constants and the signals behind a reset, and follows which registers can still be X |
+| [dependencies.cpp](../src/dependencies.cpp), [xvalues.cpp](../src/xvalues.cpp) | Finds constants and the signals behind a reset, and follows which registers can still be X |
+| [cycles.cpp](../src/cycles.cpp) | Finds combinational loops. Where signals depend on each other only through different bits, it gives each group of bits a definition of its own |
 | [reset.cpp](../src/reset.cpp) | Checks a reset that needs several signals at once and turns it into products of levels |
 | [late.cpp](../src/late.cpp) | Works out what a process at a clock from a register reads, in simulation and with a balanced clock tree |
 | [model.hpp](../src/model.hpp) | Types of the `Model`: expressions, updates, resets, properties, results |

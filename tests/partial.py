@@ -446,6 +446,9 @@ def accepted(exe):
          "q == {2{b || !a}}")
     # One block reads a bit of the same vector that another process drives.
     safe("logic [1:0] q; assign q[0] = a; always_comb q[1] = q[0] ^ b;", "q == {a ^ b, a}")
+    # One block does it even for its own results, through a wire.
+    safe("logic [1:0] q; wire w = q[0]; always_comb begin q[0] = a; q[1] = w ^ b; end",
+         "q == {a ^ b, a}")
     # The parts have no sign, the vector has one.
     safe("logic signed [2:0] q; logic signed [4:0] r; assign q[2] = a; assign q[1:0] = {b, b}; "
          "assign r = q;", "(q < 0) == a && r == {{3{a}}, b, b}")
@@ -528,7 +531,7 @@ def rejected(exe):
     fails(vector + "assign q[0] = a; wire r = q[1];" + seen, open + ":1], needed by property c")
     fails("wire [3:0] q; assign q[3:1] = 3'd0; wire r = ^q;" + seen, "undriven signal: q[0]")
     fails(vector + "always_comb q[2:0] = 3'd0; wire r = q[x];" + seen, open + "]")
-    fails(vector + "assign q[2:0] = 3'd0; assign q[3] = q[3];", "combinational cycle")
+    fails(vector + "assign q[2:0] = 3'd0; assign q[3] = q[3];", "combinational cycle through q[3]")
     fails(vector + "assign q[0] = a; always_ff @(posedge clk) q[3:1] <= 3'd0;", every)
     fails("logic [3:0] q = 4'd0; assign q[3:1] = 3'd0; assign q[0] = a;", "uninitialized")
     fails("wire [3:0] q = 4'd0; assign q[0] = a;", several)
@@ -548,11 +551,9 @@ def rejected(exe):
     fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] = q[x]; end", early)
     fails(vector + "assign q[0] = a; always_comb begin q[2:1] = x; q[3] = ^q[2:0]; end",
           "read of bits inside and outside this block: q")
-    # A real loop, and a loop between the bits of one block, which counts as one signal.
-    fails("wire [1:0] q; assign q[0] = q[1]; assign q[1] = q[0];", "combinational cycle")
-    fails("logic [1:0] q; wire w = q[0]; always_comb begin q[0] = a; q[1] = w; end",
-          "combinational cycle")
-    fails("wire [1:0] q; assign q[0] = a; assign q[1] = q[a];", "combinational cycle")
+    # A variable index can select any bit.
+    fails("wire [1:0] q; assign q[0] = q[1]; assign q[1] = q[0];", "combinational cycle through q[")
+    fails("wire [1:0] q; assign q[0] = a; assign q[1] = q[a];", "combinational cycle through q[1]")
     # The parts of a concatenation have no order.
     twice = "a concatenation may assign one bit twice"
     fails(vector + "assign {q[1:0], q[2:0]} = 5'd0; assign q[3] = a;", twice)

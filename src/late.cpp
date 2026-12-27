@@ -163,6 +163,11 @@ ExprId LateReads::wire(Reader &reader, const std::string &name, ExprId id) {
     if (closed && latch->second.atOnce) return typed(all(step - 1, definition), type);
     // What changed before the last step has reached every wire since then.
     if (!dependsOn(definition, step - 1, true)) return typed(all(step, definition), type);
+    // One value from before and one from after are too few if a block runs again because of what
+    // it did before.
+    if (recomputed.contains(name))
+        throw std::invalid_argument("a process at a clock from a register reads a signal on a "
+                                    "combinational cycle: " + name);
     // The outputs of one block change together.
     const auto block = model.blocks.find(name);
     const auto key = block == model.blocks.end() ? name : "!" + std::to_string(block->second);

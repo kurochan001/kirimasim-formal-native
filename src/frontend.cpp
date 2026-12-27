@@ -2,6 +2,7 @@
 // Single-clock BMC. All unsupported AST shapes must stop before solving.
 #include "model.hpp"
 #include "bits.hpp"
+#include "cycles.hpp"
 #include "helper.hpp"
 #include "hierarchy.hpp"
 #include "late.hpp"
@@ -606,6 +607,11 @@ struct Reader {
     // Signals without a single driver for all of their bits. Each part has its own
     // definition, so that y[1] can depend on y[0].
     std::map<string, frontend::Bits> parts;
+    // The signal of each part and the first of its bits there.
+    std::map<string, std::pair<string, unsigned>> partPlaces;
+    // The signals that simulation can compute several times at one moment, because they depend on
+    // each other through different bits.
+    std::set<string> recomputed;
     // Those with bits that nothing drives. The model does not have these signals, but only the
     // groups of such bits that something reads.
     struct Floating {
@@ -2743,6 +2749,15 @@ struct Reader {
         return partOf(name, offset, width).name;
     }
 
+    Named addPart(const string &name, unsigned offset, unsigned width,
+                  slang::SourceLocation location) {
+        auto part = partOf(name, offset, width);
+        model.states.emplace(part.name, part.type);
+        declared.emplace(part.name, location);
+        partPlaces.emplace(part.name, std::pair{name, offset});
+        return part;
+    }
+
     struct Driver {
         Drives drives;
         slang::SourceLocation location;
@@ -2769,9 +2784,8 @@ struct Reader {
                         require(!driven[i], "multiple combinational drivers for " + name);
                         driven[i] = true;
                     }
-                    const auto part = partOf(name, offset, width);
-                    model.states.emplace(part.name, part.type);
-                    declared.emplace(part.name, one->location);
+                    const auto part = addPart(name, offset, width, one->location);
+                    if (delayed.contains(name)) delayed.insert(part.name);
                     value.assign(offset, width, model.add(part.type, part.name));
                 });
             }
@@ -2797,6 +2811,54 @@ struct Reader {
                     if (wanted.contains(one.name)) open(one, name);
                 });
         }
+    }
+
+    // The signal of the source to which a signal of the model belongs, and its first bit there.
+    std::pair<string, unsigned> placeIn(const string &name) const {
+        const auto it = partPlaces.find(name);
+        return it == partPlaces.end() ? std::pair{name, 0u} : it->second;
+    }
+
+    // The definitions can depend on each other through different bits only. Then each group of
+    // bits gets a definition of its own, as if it had a driver of its own.
+    void splitCycles() {
+        Cycles cycles(model);
+        if (cycles.signals().empty()) return;
+        for (const auto &[name, groups] : cycles.signals())
+            // What reads a latch looks at its name.
+            if (latches.contains(name) || (parts.contains(name) && groups.size() > 1))
+                throw CombinationalCycle(name);
+        cycles.split([&](const string &name, const Cycles::Part &part) {
+            const auto width = model.states.at(name).width;
+            const auto [signal, first] = placeIn(name);
+            const auto own =
+                part.width == width ? name : partName(signal, first + part.offset, part.width);
+            recomputed.insert(own);
+            return own;
+        });
+        for (const auto &[name, groups] : cycles.signals()) {
+            if (groups.size() == 1) continue;
+            const auto type = model.states.at(name);
+            const auto [signal, first] = placeIn(name);
+            auto &value = parts.try_emplace(signal, type.width).first->second;
+            const auto block = model.blocks.find(name);
+            for (const auto &[offset, width] : groups) {
+                const auto part = addPart(signal, first + offset, width, declared.at(name));
+                value.assign(first + offset, width, model.add(part.type, part.name));
+                if (block != model.blocks.end()) model.blocks.emplace(part.name, block->second);
+                if (delayed.contains(name)) delayed.insert(part.name);
+            }
+            if (block != model.blocks.end()) model.blocks.erase(block);
+            if (name == signal) define(signal, value.read(model, type, 0));
+            else model.states.erase(name);
+        }
+    }
+
+    // One bit in the source that depends on itself, or the whole signal if no bit is known.
+    string placeOf(const CombinationalCycle &cycle) const {
+        if (!cycle.offset) return cycle.signal;
+        const auto [signal, first] = placeIn(cycle.signal);
+        return shown(partName(signal, first + *cycle.offset, 1));
     }
 
     // Whether a name can stand for bits of a signal.
@@ -6003,12 +6065,12 @@ struct Reader {
             driver.erase(name);
         for (auto &[name, bits] : parts)
             driver.erase(name);
-        model.checkDependencies();
+        splitCycles();
         for (const auto &[name, latch] : latches)
             checkLatch(model.definitions.at(name), hierarchy.variantsOf(latch.clock));
         std::vector<LateReads> reads;
         for (std::size_t mode = 0; mode < hierarchy.modeCount; ++mode) {
-            auto &late = reads.emplace_back(model);
+            auto &late = reads.emplace_back(model, recomputed);
             for (const auto &[name, latch] : latches) {
                 const auto closing = hierarchy.inMode(latch.clock, mode);
                 Place place(declared.at(name));
@@ -6254,8 +6316,8 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
         unused.merge(reader.unusedOperands());
         checkLiterals((*tree)->root(), unused, *reader.sourcesOfX);
     } catch (const CombinationalCycle &e) {
-        // A memory address can also reveal a cycle while an expression is read.
-        reject(e, reader.declared.at(e.signal));
+        reject(std::invalid_argument(string(e.what()) + " through " + reader.placeOf(e)),
+               reader.declared.at(e.signal));
     } catch (const std::invalid_argument &e) {
         if (!Place::rejected) throw;
         reject(e, *Place::rejected);
