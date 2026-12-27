@@ -243,6 +243,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/imported.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-tristates COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/tristates.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-endings COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/endings.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-sampled COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/sampled.py"
     $<TARGET_FILE:kirimasim-formal-native> 25 11)
   add_test(NAME native-temporal COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/temporal.py"

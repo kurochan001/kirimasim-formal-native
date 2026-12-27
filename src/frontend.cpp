@@ -545,6 +545,15 @@ struct Reader {
     bool copied = false;
     // Where the checks of the process being read start in Model::properties.
     std::size_t ownChecks = 0;
+    // The checks that it has run so far, and how many of them came before each of its calls that
+    // end the simulation.
+    std::vector<string> ran;
+    std::vector<std::size_t> ranBefore;
+    // All checks in processes that count at once, and the endings that come after all of these.
+    std::set<string> direct;
+    std::vector<std::size_t> endsLate;
+    // The clocks of the entries in Model::endings, as for immediate checks.
+    std::map<std::size_t, std::size_t> endClocks;
     static constexpr auto onlyUndriven = "--free expects a signal without a driver, not ";
     // The label of the property that is being read. It stays after a rejection, for the message.
     string current;
@@ -4368,22 +4377,81 @@ struct Reader {
         });
     }
 
-    // Whether the action of a property only prints. That $fatal also ends the simulation changes
-    // nothing up to the failure.
-    static bool reports(const Statement &s) {
+    // Whether the action of a property only prints. It may also end the simulation if the report
+    // can tell when it runs, see endOf.
+    static bool reports(const Statement &s, bool ends = false) {
         if (auto block = s.as_if<BlockStatement>())
-            return block->blockKind == StatementBlockKind::Sequential && reports(block->body);
+            return block->blockKind == StatementBlockKind::Sequential &&
+                   reports(block->body, ends);
         if (auto list = s.as_if<StatementList>())
-            return std::ranges::all_of(list->list, [](auto child) { return reports(*child); });
+            return std::ranges::all_of(list->list,
+                                       [&](auto child) { return reports(*child, ends); });
         auto st = s.as_if<ExpressionStatement>();
-        return st ? prints(st->expr) || prints(st->expr, messages) : s.kind == StatementKind::Empty;
+        if (!st) return s.kind == StatementKind::Empty;
+        if (isCallOf(st->expr, "$finish") || isCallOf(st->expr, "$fatal")) return ends;
+        return prints(st->expr) || prints(st->expr, messages);
+    }
+
+    // The first call in the action of a property that ends the simulation.
+    static const CallExpression *endOf(const Statement *action) {
+        const CallExpression *result = nullptr;
+        auto visitor = makeVisitor([&](auto &, const CallExpression &c) {
+            if (!result && (isCallOf(c, "$finish") || isCallOf(c, "$fatal"))) result = &c;
+        });
+        if (action) action->visit(visitor);
+        return result;
+    }
+
+    // Note a call that ends the simulation, which goes on in the model. Without a property the
+    // condition of the present path tells when it runs.
+    void addEnding(const CallExpression &call, std::optional<Property> reached,
+                   const string &property = {}) {
+        model.endings.push_back({string(call.getSubroutineName()),
+                                 position(call.sourceRange.start()), std::move(reached),
+                                 property, {}});
+        ranBefore.push_back(ran.size());
+    }
+
+    void finish(const CallExpression &call) {
+        if (isUnreached()) return;
+        require(!frame.function || frame.task, "unsupported call of $finish in a function");
+        require(frame.process, "unsupported call of $finish outside a clocked process");
+        require(!resetBranch, "unsupported call of $finish in an asynchronous reset branch");
+        const auto guard = frame.path.guard;
+        if (sampledBranch) checkSampled(guard, call.sourceRange.start());
+        // As in a check, $past needs a sample before.
+        Property reached{Property::Cover, {}, {}, {{sampledBranch ? 1 : 0, guard}}};
+        reached.clock = blockClock;
+        reached.readsBefore = sampledBranch && model.readsBefore(guard);
+        addEnding(call, std::move(reached));
+    }
+
+    // Whether no value of 0 and 1 leads to the statement that is being read.
+    bool isUnreached() { return frame.path.idle || decided(frame.path.guard) == false; }
+
+    // A check in a process that depends on a sampled function.
+    void checkSampled(ExprId guard, slang::SourceLocation start) {
+        // The process does not tell whether its clock had an edge before.
+        require(!model.hasSeveralClocks() && !blockGated,
+                clockKind() + "only a concurrent property can use sampled functions");
+        require(!resetBlock, "sampled functions in a block with an asynchronous reset");
+        sampledGuards.emplace_back(guard, start, current);
     }
     static inline const std::set<std::string_view> messages{"$error", "$warning", "$info",
                                                             "$fatal"};
 
+    // Whether an expression only calls this task of the system.
+    static bool isCallOf(const Expression &e, std::string_view task) {
+        auto call = e.as_if<CallExpression>();
+        return call && call->isSystemCall() && call->getSubroutineName() == task &&
+               changesNothing(e);
+    }
+
     // Whether a statement only prints. Its arguments must not change anything.
-    static bool prints(const Expression &e, const std::set<std::string_view> &tasks = {
-                                                "$display", "$write", "$strobe", "$monitor"}) {
+    // After $stop the simulation can go on.
+    static bool prints(const Expression &e,
+                       const std::set<std::string_view> &tasks = {
+                           "$display", "$write", "$strobe", "$monitor", "$stop"}) {
         auto call = e.as_if<CallExpression>();
         if (!call) return false;
         if (call->isSystemCall())
@@ -4525,8 +4593,9 @@ struct Reader {
 
     void assignment(const Expression &e) {
         if (prints(e)) return;
-        // A message in a branch that the parameters exclude.
-        if (prints(e, messages) && decided(frame.path.guard) == false) return;
+        // A message in a branch that the parameters exclude, or that only an X can reach.
+        if (prints(e, messages) && isUnreached()) return;
+        if (isCallOf(e, "$finish")) return finish(e.as<CallExpression>());
         if (auto called = e.as_if<CallExpression>()) {
             require(!called->isSystemCall(),
                     "unsupported call of " + string(called->getSubroutineName()));
@@ -4724,6 +4793,27 @@ struct Reader {
         }));
     }
 
+    // A final block runs after the end of the simulation, so all that matters are its checks.
+    static void checkFinal(const Statement &body) {
+        auto refuse = [](const auto &range) {
+            Place place(range);
+            throw std::invalid_argument("unsupported check in a final block");
+        };
+        std::set<const SubroutineSymbol *> known;
+        body.visit(makeVisitor(
+            [&](auto &, const ImmediateAssertionStatement &a) { refuse(a.sourceRange); },
+            [&](auto &, const ConcurrentAssertionStatement &a) { refuse(a.sourceRange); },
+            [&](auto &self, const CallExpression &c) {
+                if (auto called = std::get_if<const SubroutineSymbol *>(&c.subroutine)) {
+                    if (known.insert(*called).second) (*called)->getBody().visit(self);
+                } else if (messages.contains(c.getSubroutineName()) &&
+                           c.getSubroutineName() != "$info") {
+                    refuse(c.sourceRange);
+                }
+                self.visitDefault(c);
+            }));
+    }
+
     // The checks of a block "#1ps; a: assert (w);", which look at the nets once they are driven.
     // Nothing if the block has other statements or no delay.
     std::vector<const ImmediateAssertionStatement *> lateChecks(const Statement &body) const {
@@ -4763,7 +4853,7 @@ struct Reader {
                                                                 : only + ", not " + name);
         require(!model.readsUnknown(id), only);
         for (auto action : {check.ifTrue, check.ifFalse})
-            require(!action || reports(*action), onlyPrints);
+            require(!action || reports(*action, action == check.ifFalse), onlyPrints);
         const auto value = model.valueAtStart(id);
         require(value.has_value(), "expected a check of constants in an initial block");
         require(*value != 0, "a check in an initial block fails");
@@ -4778,7 +4868,7 @@ struct Reader {
         require(asserts && holds && decided(frame.path.guard),
                 "expected a check of constants in an initial block");
         for (auto action : {check.ifTrue, check.ifFalse})
-            require(!action || reports(*action), onlyPrints);
+            require(!action || reports(*action, action == check.ifFalse), onlyPrints);
         require(*holds, "a check in an initial block fails");
     }
 
@@ -5743,6 +5833,9 @@ struct Reader {
                         checkLatch(term.test, sources.empty() ? std::vector{own} : sources);
                 if (attempt->disable) checkLatch(*attempt->disable, {});
             }
+        for (const auto &[position, clock] : endClocks)
+            if (const auto &reached = model.endings[position].reached)
+                checkLatch(reached->rhs.front().test, {clock});
     }
 
     // The clock of a property has the edges of all sources that the clock can have. If the
@@ -6072,6 +6165,9 @@ struct Reader {
         resetBlock = edges.reset != nullptr;
         blockClock = hierarchy.inputOf(clock);
         const auto updates = model.updates.size(), checks = model.properties.size();
+        const auto ends = model.endings.size();
+        ran.clear();
+        ranBefore.clear();
         std::map<string, std::size_t> writes;
         for (const auto &[name, memory] : model.memories)
             writes.emplace(name, memory.writes.size());
@@ -6085,7 +6181,16 @@ struct Reader {
         frame = {};
         resetBlock = false;
         processClocks.push_back(clock);
-        if (step) readLate(body, clock, late, updates, checks, writes);
+        if (step) readLate(body, clock, late, updates, checks, writes, ends);
+        for (auto i = ends; i < model.endings.size(); ++i) {
+            if (!step) endClocks.emplace(i, clock);
+            // In a loop a check can come before the call and after it.
+            const auto passed = static_cast<std::ptrdiff_t>(ranBefore[i - ends]);
+            auto &before = model.endings[i].after;
+            before.insert(ran.begin(), ran.begin() + passed);
+            for (const auto &id : ran | std::views::drop(passed))
+                before.erase(id);
+        }
         const auto known = step ? std::nullopt : std::optional(clock);
         for (auto i = checks; i < model.properties.size(); ++i) {
             if (!isCopy) {
@@ -6107,7 +6212,7 @@ struct Reader {
     // Replace what a process at a clock from a register reads by the values at its later edge.
     void readLate(const Statement &body, std::size_t clock, LateReads &late,
                   std::size_t updates, std::size_t checks,
-                  std::map<string, std::size_t> &writes) {
+                  std::map<string, std::size_t> &writes, std::size_t ends) {
         const auto gate = model.clocks[clock].gate;
         const int step = hierarchy.stepsOf(clock);
         // The enable describes the present sample, but the process runs a little later.
@@ -6141,6 +6246,12 @@ struct Reader {
                 for (auto &term : *sequence)
                     read(term.test);
             first = both(gate->enable, first);
+        }
+        for (auto &ending : model.endings | std::views::drop(ends)) {
+            if (!ending.reached) continue;
+            auto &test = ending.reached->rhs.front().test;
+            read(test);
+            test = both(gate->enable, test);
         }
     }
 
@@ -6506,10 +6617,13 @@ struct Reader {
     std::pair<Property::Kind, string> propertyInfo(const Statement &a, const BlockStatement *label,
                                                    AssertionKind kind, const Statement *pass,
                                                    const Statement *fail) {
+        const bool covers =
+            kind == AssertionKind::CoverProperty || kind == AssertionKind::CoverSequence;
+        const auto *seen = covers ? pass : fail;
         for (auto action : {pass, fail}) {
             if (!action) continue;
             Place place(action->sourceRange);
-            require(reports(*action), onlyPrints);
+            require(reports(*action, action == seen), onlyPrints);
         }
         if (label) {
             const auto name = ident(label->blockSymbol->name);
@@ -6522,6 +6636,14 @@ struct Reader {
         require(isNew || (known->second == &a && (copied || sameCheck(id))),
                 "duplicate property label");
         if (!label) model.unlabelled.emplace(id, position(a.sourceRange.start()));
+        // An assumption never fails on a legal path.
+        if (const auto call = endOf(seen);
+            call && (covers || kind == AssertionKind::Assert) &&
+            !std::ranges::contains(model.endings, id, &Model::Ending::property)) {
+            const auto check = a.as_if<ImmediateAssertionStatement>();
+            if (!check || check->isDeferred) endsLate.push_back(model.endings.size());
+            addEnding(*call, std::nullopt, id);
+        }
         switch (kind) {
             case AssertionKind::Assert:
                 return {Property::Assert, id};
@@ -6572,13 +6694,7 @@ struct Reader {
         auto calls = sampledCalls;
         auto condition = expression(a.cond, true);
         bool sampled = sampledBranch || sampledCalls != calls;
-        if (sampled) {
-            // The process does not tell whether its clock had an edge before.
-            require(!model.hasSeveralClocks() && !blockGated,
-                    clockKind() + "only a concurrent property can use sampled functions");
-            require(!resetBlock, "sampled functions in a block with an asynchronous reset");
-            sampledGuards.emplace_back(guard, start, current);
-        }
+        if (sampled) checkSampled(guard, start);
         // The guard is false at sample 0, so begin one sample earlier and let the
         // check start at sample 1, where $past has a sample to read.
         int from = sampled ? 1 : 0;
@@ -6606,6 +6722,10 @@ struct Reader {
         }
         for (auto test : {guard, condition})
             if (sampled && model.readsBefore(test)) sameCheck(id)->readsBefore = true;
+        if (!a.isDeferred) {
+            ran.push_back(id);
+            direct.insert(id);
+        }
         current = outer;
     }
 
@@ -7313,6 +7433,8 @@ struct Reader {
                 comb.emplace_back(&b, true);
             } else if (p->procedureKind == ProceduralBlockKind::Initial) {
                 initials.push_back(&b);
+            } else if (p->procedureKind == ProceduralBlockKind::Final) {
+                checkFinal(b);
             } else if (p->procedureKind == ProceduralBlockKind::AlwaysLatch) {
                 const auto latch = frontend::latchOf(*p);
                 if (auto open = latch ? transparent(*latch) : std::nullopt)
@@ -7561,6 +7683,8 @@ struct Reader {
             property(*block);
             current.clear();
         }
+        for (auto position : endsLate)
+            model.endings[position].after = direct;
         for (auto check : late)
             lateCheck(*check);
         for (const auto &name : wanted) {

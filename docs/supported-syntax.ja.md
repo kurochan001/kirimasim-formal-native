@@ -128,7 +128,10 @@
 | ループ内の `if (i == 0) … else q[i] <= q[i-1];`、`if (WIDTH > 8) …` | 可 | `if`、`case`、`? :` の分岐が、ループ変数やパラメーターなどの定数だけで決まれば、選ばれた側だけを読む。パラメーターによって選ばれない側にある検査は、実行されないものとしてレポートに残る |
 | ブロック内の `logic t;` と `t = …;` | 可 | 組合せ論理と同じ。ブロッキング代入の代入先は、この変数だけ |
 | ループ変数 | 可 | ループの中でもモジュールでも宣言できる。ループの外では読めず、`trace` にも出ない |
-| `$display`、`$write`、`$strobe`、`$monitor` | 可 | 無視する |
+| `$display`、`$write`、`$strobe`、`$monitor`、`$stop` | 可 | 無視する |
+| `if (done) $finish;` | 可 | [検査は、その先も続ける](faq.ja.md#q50-設計の中の-finish-はどう扱われますか)。証拠を示す前にシミュレーションが終わるときは、レポートで分かる。組合せ論理、`initial`、値を返す関数、非同期リセットの分岐では使えない |
+| 文として書いた `if (bad) $fatal;`、`$error`、`$warning`、`$info` | 不可 | パラメーターで除かれる分岐か、X でしか入れない分岐なら可。後者は、項目がすべての値をそろえた `case` の `default` など |
+| `final $display(…);` | 可 | 無視する。検査のある `final` ブロックは拒否する |
 | `while`、`do`、`forever`、`#1` | 不可 | |
 
 ## 関数とタスク
@@ -240,7 +243,8 @@ interface は、モジュールの間の信号をまとめたものです。
 | `sequence s(a); … endsequence`、`property p(a); … endproperty` | 可 | 引数、クロック、`disable iff` も書ける。変数と再帰は不可 |
 | `default clocking @(posedge clk); endclocking` | 可 | `cb.valid` のような、クロッキングブロックの信号は使えない |
 | `disable iff`、`default disable iff` | 可 | 条件は入力とレジスタを読める。細かい規則は [Q27](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) |
-| `else $error("…", a);`、条件の後の `$info("…");` | 可 | 失敗時にも成功時にも書ける。`$error`、`$warning`、`$info`、`$fatal`、`$display`、`$write`、`$strobe`、`$monitor` を、`begin … end` で複数並べることもできる。実行はしない |
+| `else $error("…", a);`、条件の後の `$info("…");` | 可 | 失敗時にも成功時にも書ける。`$error`、`$warning`、`$info`、`$display`、`$write`、`$strobe`、`$monitor`、`$stop` を、`begin … end` で複数並べることもできる。実行はしない |
+| `else $fatal(1, "…");`、`else $finish;`、`cover property (…) $finish;` | 可 | アサーションの失敗か `cover` の到達で、[シミュレーションを終える](faq.ja.md#q50-設計の中の-finish-はどう扱われますか)。アサーションが成り立ったときの動作には書けない |
 | ほかの動作をするアクション | 不可 | |
 | 即時の `assert`、`assume`、`cover` | 可 | クロックエッジで動くプロセスの中だけ。選ばれた分岐で、更新前の値を調べる。名前付きブロックの名前はラベルに含まれる。ループの中では毎回検査し、全部の回をまとめて 1 つの名前で報告する |
 | `assert #0 (a);`、`assert final (a);` | 可 | クロックエッジで動くプロセスの中だけ。調べる値は、`#0` や `final` がないときと同じ |
@@ -351,6 +355,8 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | 設計の中の `y <= $past(d);` | `sampled functions are only supported in assertions` | 前の値を持つレジスタ |
 | `--induct` での、`logic [1:0] state;` に対する `state === 2'b01` | `the result of === depends on an X: state has no first value` | `--find-invariant` か `--k-induct` を使う。または `logic [1:0] state = 0;` のような初期値 |
 | `assert property (…) else count = count + 1;` | `the action of a property can only print messages` | `else $error("…");` |
+| クロック付きのプロセスの `if (bad) $fatal;` | `unsupported call of $fatal` | `a: assert (!bad) else $fatal;` |
+| `always_comb if (done) $finish;` | `unsupported call of $finish outside a clocked process` | `always_ff @(posedge clk) if (done) $finish;` |
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | 許される最長の待ち時間を使った `req \|-> ##[1:16] ack` |
 | `req \|-> s_eventually ack`、`busy s_until ack` | `only a path without an end can break this property …` | 同上。有界検査で反証できる部分だけなら `busy until ack` |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |

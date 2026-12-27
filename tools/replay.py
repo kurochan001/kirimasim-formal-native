@@ -35,7 +35,8 @@ def failure_of(target, base):
                 unknown_reads=base.get("unknown_reads", []),
                 reset_pulses=base.get("reset_pulses", []),
                 balanced_clocks=base.get("balanced_clocks", False),
-                high_clocks=base.get("high_clocks", []))
+                high_clocks=base.get("high_clocks", []),
+                simulation_ends=base.get("simulation_ends"))
 
 
 def ranges_of(value, name):
@@ -311,6 +312,12 @@ def read_witness(path, target, deposits):
                                ("conflict", "a value of a net with two different drivers"))
              if any(key in read for read in unknown)]
     require(not unknown, "the witness needs " + " and ".join(needs))
+    # The model goes on after a call that ends the simulation.
+    ends = goal.setdefault("simulation_ends", None)
+    require(ends is None or isinstance(ends, dict) and ends.keys() == {"call", "place", "sample"}
+            and ends["call"] in ("$finish", "$fatal") and isinstance(ends["place"], str)
+            and type(ends["sample"]) is int and 0 <= ends["sample"] < len(rows),
+            "invalid end of the simulation")
     require(goal.get("balanced_clocks") is not True,
             "the witness needs a balanced clock tree, which no simulator has (balanced_clocks)")
     pulses = goal.setdefault("reset_pulses", [])
@@ -500,6 +507,9 @@ def simulate(sim, folder, target):
     if re.search(r"\bgenblk[0-9]", (folder / "stimulus.sv").read_text()):
         # The testbench reads registers in a generate block without a name.
         cmd.insert(1, "--compat=all")
+    if "$stop" in (folder / "design.sv").read_text():
+        # The design goes on after it, as in an interactive simulator.
+        cmd.insert(1, "--stop=ignore")
     if (folder / "imported.c").exists():
         cmd += compile_library(folder)
     run = subprocess.run(cmd, cwd=folder, text=True, capture_output=True, timeout=60)
@@ -515,7 +525,10 @@ def simulate(sim, folder, target):
             and errors == reports["assertion_failures"] + len(actions)
             and run.returncode == int(bool(errors)), "unexpected simulator errors")
     if target["kind"] == "assert":
-        check_failure(run.stderr, design, target, actions)
+        ended = finished_by(run.stderr, design, target["unlabelled_lines"])
+        check_failure(run.stderr, design, target, actions,
+                      [int(result["end"]["time"]["steps"])
+                       for _ in ended if ended[0] == (target["place"] or [target["id"]])[0]])
     else:
         coverage = json.loads((folder / "coverage.json").read_text())
         name = "kf_tb.dut." + target["id"]
@@ -556,7 +569,32 @@ def action_reports(stderr, design, known=()):
     return result
 
 
-def check_failure(stderr, design, target, actions):
+def finished_by(stderr, design, known=()):
+    """The label or line of the assertion whose action has ended the simulation with $finish.
+
+    That is a list with one entry, or an empty one. The simulator prints only the line.
+    """
+    match = re.findall(r"^(?:.*/)?design\.sv:(\d+): \$finish at ", stderr, re.M)
+    source = design.splitlines()
+    line = int(match[-1]) if match else 0
+    if not 1 <= line <= len(source):
+        return []
+    for start in range(line - 1, -1, -1):
+        if re.search(r"\bassert\b", source[start]):
+            break
+    statement = "\n".join(source[start:line])
+    # Other statements of a process can follow the assertion.
+    action = (r"\belse\s*(?:begin\b(?:\s*:\s*\w+)?(?:\s*\$\w+\s*(?:\([^;]*\))?\s*;)*\s*)?"
+              r"\$finish\b")
+    found = re.search(action, statement)
+    if len(re.findall(r"\bassert\b", statement)) != 1 or not found \
+            or "$finish" in statement[found.end():]:
+        return []
+    label = re.match(r"\s*(\w+)\s*:\s*assert\b", statement)
+    return [label[1] if label else start + 1] if label or start + 1 in known else []
+
+
+def check_failure(stderr, design, target, actions, ended=()):
     # kirimasim identifies a failing assertion by source line, scope and time.
     # Be conservative where there is no unambiguous same-line label.
     path, _, label = target["id"].rpartition(".")
@@ -572,6 +610,7 @@ def check_failure(stderr, design, target, actions):
         return scope == instance or scope.startswith(instance + ".") if line_of else \
             scope in (instance, f"{instance}.{label}")
     times = [time for name, scope, time in actions if name == (line_of or label) and is_here(scope)]
+    times += ended
     for line in stderr.splitlines():
         match = re.fullmatch(r"(?:.*/)?design\.sv:(\d+):(?:\d+:)? error: Assertion failed "
                              r"\[(\S+) @ (\d+)ps\]", line)
@@ -614,6 +653,10 @@ def main():
         if args.sim:
             sim = args.sim.resolve(strict=True)
             require(sim.is_file(), "missing simulator")
+            if ends := goal["simulation_ends"]:
+                raise ValueError(f"{ends['call']} at {ends['place']} ends the simulation at sample "
+                                 f"{ends['sample']}, before it shows the witness "
+                                 "(simulation_ends)")
             source = args.source.read_bytes()
         pulses, clocks = goal["reset_pulses"], goal["clocks"]
         wave = witness_vcd(top, signals, rows, clocks)

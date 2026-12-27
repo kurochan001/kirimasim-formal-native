@@ -595,6 +595,19 @@ struct Model {
         bool canBeX;
     };
     std::map<std::string, Start> started;
+    // The statements that end a simulation. The model goes on after them, as hardware does, so
+    // that no failure is overlooked. A witness tells whether it needs that.
+    struct Ending {
+        // The task, such as "$finish", and the place of its call.
+        std::string call, place;
+        // A cover that is hit whenever a process gets there. Otherwise the call is in the action
+        // of an assertion that fails, or of a cover that is hit, with this label.
+        std::optional<Property> reached;
+        std::string property;
+        // The labels of the checks that simulation has seen before at the same sample.
+        std::set<std::string> after;
+    };
+    std::vector<Ending> endings;
     // Whether the register does not start with an X.
     bool startsKnown(const std::string &name) const {
         const auto it = started.find(name);
@@ -667,6 +680,13 @@ struct Witness {
     std::vector<UnknownRead> unknownReads;
     // While signals change, the condition of the disable iff could be true for a moment.
     bool mayBeCanceled = false;
+    // A simulation of this path ends here, before it shows the last sample. This is the position
+    // in Model::endings.
+    struct End {
+        std::size_t ending;
+        int sample;
+    };
+    std::optional<End> end = std::nullopt;
 
     // Whether the witness needs clocks from registers without a delay. See Model::balanced.
     bool isBalanced(const Model &model) const {

@@ -128,7 +128,10 @@ The checker uses the values after all signals have settled. A simulator can fail
 | `if (i == 0) … else q[i] <= q[i-1];` in a loop, `if (WIDTH > 8) …` | Yes | If loop variables, parameters and other constants alone decide an `if`, a `case` or a `? :`, only the chosen branch is read. A check in a branch that parameters exclude stays in the report and never runs |
 | `logic t;` in a block, `t = …;` | Yes | As in combinational logic. Blocking assignments may write only such variables |
 | Loop variables | Yes | Declared in the loop or in the module. They cannot be read outside and are not in `trace` |
-| `$display`, `$write`, `$strobe`, `$monitor` | Yes | Ignored |
+| `$display`, `$write`, `$strobe`, `$monitor`, `$stop` | Yes | Ignored |
+| `if (done) $finish;` | Yes | [The check goes on after it](faq.md#q50-how-does-the-checker-treat-finish-in-a-design), and the report tells if a simulation ends before it shows the evidence. Not in combinational logic, an `initial` block, a function with a result or the branch of an asynchronous reset |
+| `if (bad) $fatal;`, `$error`, `$warning`, `$info` as a statement | No | Accepted in a branch that parameters exclude or that only an X can reach, such as the `default` of a `case` with items for every value |
+| `final $display(…);` | Yes | Ignored. A `final` block with checks is rejected |
 | `while`, `do`, `forever`, `#1` | No | |
 
 ## Functions and tasks
@@ -240,7 +243,8 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 | `sequence s(a); … endsequence`, `property p(a); … endproperty` | Yes | With arguments, a clock and `disable iff`. No variables, no recursion |
 | `default clocking @(posedge clk); endclocking` | Yes | The signals of a clocking block, such as `cb.valid`, cannot be used |
 | `disable iff`, `default disable iff` | Yes | The condition can read inputs and registers. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) for the rules |
-| `else $error("…", a);`, `$info("…");` after the condition | Yes | For failing and passing. `$error`, `$warning`, `$info`, `$fatal`, `$display`, `$write`, `$strobe` and `$monitor`, also several in `begin … end`. They are not executed |
+| `else $error("…", a);`, `$info("…");` after the condition | Yes | For failing and passing. `$error`, `$warning`, `$info`, `$display`, `$write`, `$strobe`, `$monitor` and `$stop`, also several in `begin … end`. They are not executed |
+| `else $fatal(1, "…");`, `else $finish;`, `cover property (…) $finish;` | Yes | They [end a simulation](faq.md#q50-how-does-the-checker-treat-finish-in-a-design) in which the assertion fails or the cover is hit. Not for an assertion that passes |
 | An action that does anything else | No | |
 | Immediate `assert`, `assume`, `cover` | Yes | Only in a process at the clock edge. Checks the old values on the branch taken. The label includes the names of enclosing blocks. In a loop every pass has the check, and all of them share one name |
 | `assert #0 (a);`, `assert final (a);` | Yes | In a process at the clock edge, where they check the same values as without `#0` or `final` |
@@ -351,6 +355,8 @@ The checker accepts every form in the right column.
 | `y <= $past(d);` in the design | `sampled functions are only supported in assertions` | A register for the old value |
 | `state === 2'b01` with `logic [1:0] state;` and `--induct` | `the result of === depends on an X: state has no first value` | `--find-invariant` or `--k-induct`, or a first value such as `logic [1:0] state = 0;` |
 | `assert property (…) else count = count + 1;` | `the action of a property can only print messages` | `else $error("…");` |
+| `if (bad) $fatal;` in a clocked process | `unsupported call of $fatal` | `a: assert (!bad) else $fatal;` |
+| `always_comb if (done) $finish;` | `unsupported call of $finish outside a clocked process` | `always_ff @(posedge clk) if (done) $finish;` |
 | `req \|-> ##[1:$] ack` | `no number of samples can break this property …` | `req \|-> ##[1:16] ack` with the largest wait that is allowed |
 | `req \|-> s_eventually ack`, `busy s_until ack` | `only a path without an end can break this property …` | The same, or `busy until ack` for the part that a bounded check can break |
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |

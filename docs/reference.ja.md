@@ -110,7 +110,7 @@
 | `id`、`kind` | いつも | 名前と、`assert` か `cover` |
 | `status` | いつも | `assert` は `BOUNDED_SAFE`、`FAILED`、`INCONCLUSIVE`。`cover` は `COVERED`、`NOT_REACHED`、`INCONCLUSIVE` |
 | `sample` | 証拠があるとき | 違反または到達のサンプル |
-| `trace` | 証拠があるとき | サンプル 0 から `sample` までの入力と状態。`reset_pulses`、`unknown_reads`、`may_be_canceled` が並ぶことがある |
+| `trace` | 証拠があるとき | サンプル 0 から `sample` までの入力と状態。`reset_pulses`、`unknown_reads`、`may_be_canceled`、`simulation_ends` が並ぶことがある |
 | `reason` | 詳細 | [理由](#理由) |
 | `checked_samples` | 詳細 | 先頭から検査し終えたサンプルの数。証拠があれば `sample + 1` |
 | `antecedent` | `--antecedents` で、含意か即時の `assert` のとき | 前件の結果。`status` は `REACHED`、`NOT_REACHED`、`INCONCLUSIVE`。`sample` は前件が成り立ったサンプル、`completion_sample` は後件の最後のサンプル |
@@ -229,6 +229,7 @@
 | `unknown_reads[].argument`、`.combinational` | `call` のある要素だけ。戻り値でなく出力の引数の値なら、その引数の名前。クロック付きのプロセスの外での呼び出しなら `true` |
 | `high_clocks` | ほかと切り替えるクロックのうち、`trace` の中でエッジがなく、ずっと 1 のものがあるときだけ出る。その入力の名前 |
 | `balanced_clocks` | `true` のときだけ出る。レジスタが作るクロックがあり、証拠のためには、そのエッジが元のクロックのエッジとそろう回路が必要。シミュレーターでは、この経路は起こらない |
+| `simulation_ends.call`、`.place`、`.sample` | この経路のシミュレーションが、対象を示す前に、[設計の中の呼び出しで終わる](faq.ja.md#q50-設計の中の-finish-はどう扱われますか)ときだけ出る。順に、`$finish` か `$fatal`、呼び出しのファイル、行、列、それを最初に実行するサンプル。`balanced_clocks` のある経路はシミュレーションでは起こらないので、この項目は付かない |
 
 ### 理由
 

@@ -579,7 +579,7 @@ def directed(exe, sim):
     check(statuses(exe, "c: cover property (@(posedge clk) a) $display(\"hit\");")
           == [("COVERED", 0)], "cover")
     only = "the action of a property can only print messages"
-    for action in ("else n = 1;", "n = 1;", "else begin $error; n++; end", "else $finish;",
+    for action in ("else n = 1;", "n = 1;", "else begin $error; n++; end", "$finish;",
                    'else $error("%0d", n++);', 'else if (a) $error("x");'):
         test(exe, body(f"int n; p: assert property (@(posedge clk) a) {action}"),
              REJECTED, message=only)

@@ -1102,3 +1102,44 @@ A verdict without evidence therefore holds for every value that the circuit can 
 - **Where a `1'bz` can stand.** Only where the value goes to a net as it is. The [list of supported syntax](supported-syntax.md#expressions) has the places. If a net that is Z goes through logic, as in `data & mask`, the logic sees any value.
 - **Replay.** The [replay tool](../tools/replay.py) drives each port from the testbench and lets go of the bits with a `z`. It refuses evidence with `conflict` or `floating`, because a simulator has an X or a Z there. Even without them a replay can fail if an expression reads such a net although its value does not matter, as in `data == data`. The simulator then gets an X.
 - **Rejected.** An asynchronous reset, a `disable iff` or a process at a [clock from a register](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) cannot read a net that several drivers share, because the drivers can change one after the other between two samples. Such a net cannot carry a clock either.
+
+### Q50. How does the checker treat `$finish` in a design?
+
+Some designs end their own simulation, for example when a program is done or when something takes too long:
+
+```systemverilog
+module watchdog(input logic clk, req, ack);
+  logic [2:0] waited = 0;
+  always_ff @(posedge clk) begin
+    waited <= req && !ack ? waited + 1 : 0;
+    if (waited == 3) $finish;
+  end
+  soon:  assert property (@(posedge clk) waited < 2);
+  later: assert property (@(posedge clk) waited < 5);
+endmodule
+```
+
+Hardware has no `$finish`. So the checker goes on as if the call were not there, and it misses no failure behind it. Here both assertions fail, `soon` at sample 2 and `later` at sample 5. A simulation of the second path ends before it gets there. The report shows this beside `trace`:
+
+```json
+"simulation_ends": {"call": "$finish", "place": "watchdog.sv:5:22", "sample": 3}
+```
+
+`place` holds the file, line and column of the call, and `sample` the clock edge at which it runs. For each goal the checker first looks for a path to the same sample on which nothing ends the simulation. The entry is there only if it found none. At a later sample there can still be one.
+
+If the circuit goes on at this point, such a failure is as real as any other. If nothing after it matters, say so with an assumption, here `running: assume property (@(posedge clk) waited != 3);`. `later` then holds.
+
+| Where the call stands | What the checker does |
+|---|---|
+| A clocked process, also in a loop, a task or a `void` function | Goes on after it, as above |
+| `else $finish;` or `else $fatal;` after an assertion, `cover property (…) $finish;` | The same. A failure of this assertion ends the simulation, so the evidence for another goal can have `simulation_ends` |
+| `else $fatal;` after an assumption | Nothing, because an assumption never fails |
+| A `final` block | Ignores the block if it has no checks |
+| A branch that parameters exclude or that only an X can reach | Ignores it, also a `$fatal` or `$error` there |
+| `always_comb`, `initial`, a function with a result, the reset branch of an asynchronous reset, `$finish` for an assertion that passes | Rejects the design |
+
+- **The same sample.** A simulator stops in the middle of the clock edge. Other processes may not run any more, and no concurrent assertion is evaluated. So a call at the last sample of `trace` counts as well. Only an immediate assertion that the same process checks before the call comes first, without `#0` or `final`.
+- **`$stop`** is ignored like `$display`, because a simulation can go on after it.
+- **`$fatal` and `$error` as statements of the design**, as in `if (bad) $fatal;`, are rejected. Write `a: assert (!bad) else $fatal;` instead, so that the checker looks for this case.
+- **Proofs** also cover everything after a `$finish`. If the check from the initial state fails, its evidence can have `simulation_ends` as well.
+- **Replay.** With `--sim` the [replay tool](../tools/replay.py) refuses evidence with `simulation_ends`. Without `--sim` it still writes the waveform. To see the failure in simulation, check and replay a copy of the design without the call.

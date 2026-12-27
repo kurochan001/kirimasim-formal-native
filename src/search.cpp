@@ -14,6 +14,7 @@ struct Target {
     const Property &p;
     std::size_t index;
     SearchMode mode;
+    Endings endings;
     // Only paths on which no moment between two samples can cancel the attempt.
     bool always = false;
     // Only paths with this value of Model::balanced. A simulator can show those with false.
@@ -143,24 +144,29 @@ class BoundShortcut {
 
 // Prefer a path that is the same for every value read outside a memory, as
 // simulation shows X there. Otherwise list the values that the witness needs.
+// The path has none of the endings in "avoided", and other values must not lead to one.
 void refine(const Model &model, const Encoder &encoder, Known &known, Queries &queries,
-            const Target &target, Finding &finding, int t, const Budget &budget) {
+            const Target &target, const Endings &avoided, Finding &finding, int t,
+            const Budget &budget) {
     if (!finding.unknownReads.empty()) {
         auto &solver = queries.solver;
         solver.push();
-        solver.add(known.path(target.p, t, target.mode == SearchMode::Antecedents));
+        solver.add(known.path(target.p, t, target.mode == SearchMode::Antecedents) &&
+                   avoided.isFree(known, encoder.context(), t));
         auto answer = queries.check();
         bool found = answer && *answer == z3::sat;
         if (found) {
-            record(encoder, solver.get_model(), finding, t);
-            simplify(encoder, queries, finding, t);
+            record(encoder, solver.get_model(), finding, t, &target.endings);
+            simplify(encoder, queries, finding, t, &target.endings);
             finding.unknownReads.clear();
         }
         solver.pop();
         if (found) return;
     }
-    simplify(encoder, queries, finding, t);
-    auto event = [&](const Encoder &replayed) { return target.event(replayed, t); };
+    simplify(encoder, queries, finding, t, &target.endings);
+    auto event = [&](const Encoder &replayed) {
+        return target.event(replayed, t) && avoided.isFree(replayed, t);
+    };
     finding.unknownReads = neededReads(model, Start::Initial, finding.trace, finding.pulses,
                                        std::move(finding.unknownReads), event, budget);
 }
@@ -195,6 +201,8 @@ class Search {
     std::vector<z3::expr> path;
     std::optional<Queries> whole;
     int wholeSamples = 0;
+    // Whether looking for a path on which nothing ends the simulation has been fast enough.
+    bool avoidsEndings = true;
     unsigned questions = 0;
     bool finished = false;
     Result result;
@@ -248,11 +256,14 @@ class Search {
         if (*answer != z3::sat) throw std::logic_error("witness does not fit the design");
         Witness witness;
         const auto solution = solver.get_model();
-        record(*encoder, solution, witness, t);
+        record(*encoder, solution, witness, t, &target.endings);
         // Often the path is already the same for all of these values.
         if (!witness.unknownReads.empty()) {
             if (!known) known.emplace(model, *encoder, ctx);
-            const auto same = known->path(target.p, t, mode == SearchMode::Antecedents);
+            auto same = known->path(target.p, t, mode == SearchMode::Antecedents);
+            // They must not lead to an end of the simulation that this path does not have.
+            if (!witness.end && !witness.isBalanced(model))
+                same = same && target.endings.isFree(*known, ctx, t);
             if (solution.eval(same, true).is_true()) witness.unknownReads.clear();
         }
         return witness;
@@ -266,8 +277,8 @@ class Search {
         if (!witness) return witness.error();
         auto &finding = result.findings[target.index];
         static_cast<Witness &>(finding) = *witness;
-        if (!witness->unknownReads.empty()) {
-            avoidUnknown(target, finding, t);
+        if (witness->end || !witness->unknownReads.empty()) {
+            improve(target, finding, t);
         } else if (!witness->pulses.empty()) {
             // The hit counts from here on, even if the run ends while pulses are removed.
             auto &solver = group.queries.solver;
@@ -281,15 +292,18 @@ class Search {
             auto simpler = finding;
             static_cast<Witness &>(simpler) = *witness;
             // Another path without these pulses may do without the unknown values as well.
-            if (!simpler.unknownReads.empty()) avoidUnknown(target, simpler, t);
-            if (simpler.unknownReads.empty()) finding = std::move(simpler);
+            if (simpler.end || !simpler.unknownReads.empty()) improve(target, simpler, t);
+            if (!simpler.end && simpler.unknownReads.empty()) finding = std::move(simpler);
         }
         return std::nullopt;
     }
 
-    // Only the whole design shows whether another value changes some register.
-    void avoidUnknown(const Target &target, Finding &finding, int t) {
+    // Only the whole design shows whether another value changes some register, or whether
+    // something ends the simulation. That is worse than an unknown value, because then nobody
+    // sees the goal at all.
+    void improve(const Target &target, Finding &finding, int t) {
         if (!whole) whole.emplace(first);
+        if (!known) known.emplace(model, *encoder, ctx);
         auto &solver = whole->solver;
         for (; wholeSamples <= t; ++wholeSamples)
             solver.add(path[static_cast<std::size_t>(wholeSamples)]);
@@ -298,8 +312,47 @@ class Search {
         // The goal need not depend on the order of the clocks, but the path keeps it.
         if (!model.balanced.empty())
             solver.add(encoder->isBalanced(finding.isBalanced(model)));
-        refine(model, *encoder, *known, *whole, target, finding, t, budget);
+        auto avoided = target.endings;
+        if (finding.isBalanced(model))
+            avoided.clear();
+        else if (finding.end)
+            avoided = avoidEndings(target, finding, t);
+        solver.add(avoided.isFree(*encoder, t));
+        refine(model, *encoder, *known, *whole, target, avoided, finding, t, budget);
         solver.pop();
+    }
+
+    // Look for a path on which nothing ends the simulation, or else only what has to. Returns
+    // what the path does without.
+    Endings avoidEndings(const Target &target, Finding &finding, int t) {
+        auto &solver = whole->solver;
+        auto avoided = target.endings;
+        std::vector<z3::expr> names;
+        for (std::size_t i = 0; i < avoided.size(); ++i) {
+            names.push_back(ctx.bool_const(("question!" + std::to_string(questions++)).c_str()));
+            solver.add(z3::implies(names.back(), avoided.isFree(*encoder, i, t)));
+        }
+        while (avoidsEndings && !names.empty()) {
+            z3::expr_vector asked(ctx);
+            for (const auto &name : names)
+                asked.push_back(name);
+            const auto answer = whole->check(asked);
+            avoidsEndings = answer.has_value();
+            if (!answer) break;
+            if (*answer == z3::sat) {
+                record(*encoder, solver.get_model(), finding, t, &target.endings);
+                return avoided;
+            }
+            const auto core = solver.unsat_core();
+            if (core.empty()) break;
+            for (const auto &one : core) {
+                const auto found = std::ranges::find(names, one.id(), &z3::expr::id);
+                avoided.erase(static_cast<std::size_t>(found - names.begin()));
+                names.erase(found);
+            }
+        }
+        avoided.clear();
+        return avoided;
     }
 
     // Look for a path of the group that reaches the goal at a sample.
@@ -388,7 +441,8 @@ class Search {
         : model(model), depth(depth), budget(budget), mode(mode), parts(partition(model, goals)),
           first(ctx, budget), legality(model, parts.legality, first) {
         for (auto goal : goals)
-            targets.push_back({model.properties[goal], goal, mode});
+            targets.push_back({model.properties[goal], goal, mode,
+                               Endings(model, model.properties[goal])});
         result.findings.resize(model.properties.size());
         for (const auto &[cone, members] : parts.groups) {
             auto &group = *groups.emplace_back(std::make_unique<Group>(model, cone, first));
