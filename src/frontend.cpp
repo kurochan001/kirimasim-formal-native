@@ -5047,9 +5047,11 @@ struct Reader {
     }
 
     // A signal keeps its value on the paths that do not assign it. This can be any value that it
-    // had at some moment before, also between two samples. The model leaves it open.
-    void keep(const string &name, frontend::Bits &value, unsigned offset, unsigned width) {
-        for (const auto &gap : value.gaps(offset, width)) {
+    // had at some moment before, also between two samples. The model leaves it open. The result
+    // tells whether there is such a path.
+    bool keep(const string &name, frontend::Bits &value, unsigned offset, unsigned width) {
+        const auto gaps = value.gaps(offset, width);
+        for (const auto &gap : gaps) {
             const BitType type{gap.width, false, static_cast<int>(gap.width) - 1, 0};
             const auto any = model.add(type, Unknown{model.outsideReads.size()});
             model.outsideReads.push_back(
@@ -5065,10 +5067,17 @@ struct Reader {
                                                         value.read(model, type, gap.offset), any})
                                   : any);
         }
+        return !gaps.empty();
+    }
+
+    // An always_comb should assign its signals on every path. The user may want to know.
+    void breaksPromise(const string &name, const ProceduralBlockSymbol &block) {
+        model.incomplete.emplace(name, position(block.location));
     }
 
     void lowerCombinational(const Statement &block, bool follows, const Drives &driven,
-                            bool holds = false) {
+                            bool holds = false,
+                            const ProceduralBlockSymbol *promise = nullptr) {
         Place place(block.sourceRange);
         drives = driven;
         postponed = assignedLater(block);
@@ -5081,7 +5090,8 @@ struct Reader {
         for (const auto &[name, bits] : drives) {
             auto &value = frame.path.locals.at(name);
             runs(bits, [&](unsigned offset, unsigned width) {
-                if (holds) keep(name, value, offset, width);
+                if (holds && keep(name, value, offset, width) && promise)
+                    breaksPromise(name, *promise);
                 require(value.known(offset, width),
                         "incomplete combinational assignment to " + name);
             });
@@ -5123,6 +5133,8 @@ struct Reader {
                                             : named         ? openLatch
                                                     : "incomplete combinational assignment to " +
                                                           name});
+                    if (block.procedureKind == ProceduralBlockKind::AlwaysComb)
+                        breaksPromise(name, block);
                     forget(name);
                 }
                 self.visitDefault(a);
@@ -7116,6 +7128,8 @@ struct Reader {
         bool holds = false;
         // The process if that is all it is for, as in a latch that data opens.
         const ProceduralBlockSymbol *holding = nullptr;
+        // The process if its keyword promises that there is no such path.
+        const ProceduralBlockSymbol *promise = nullptr;
     };
 
     // An assignment such as "assign unused = clk_i;" tells other tools that an input is not
@@ -7430,7 +7444,9 @@ struct Reader {
             require(p, "unsupported module member: " + string(s.name));
             auto &b = p->getBody();
             if (p->procedureKind == ProceduralBlockKind::AlwaysComb) {
-                comb.emplace_back(&b, true);
+                const auto latch = frontend::latchOf(*p);
+                const auto open = latch ? transparent(*latch) : std::nullopt;
+                comb.emplace_back(&b, true, nullptr, open, !open, latch && !open ? p : nullptr, p);
             } else if (p->procedureKind == ProceduralBlockKind::Initial) {
                 initials.push_back(&b);
             } else if (p->procedureKind == ProceduralBlockKind::Final) {
@@ -7526,10 +7542,14 @@ struct Reader {
         for (std::size_t i = 0; i < comb.size(); ++i) {
             const auto &own = driven[assigns.size() + i].drives;
             const auto known = callsOfC.size();
-            if (comb[i].latch)
+            if (!comb[i].latch) {
+                lowerCombinational(*comb[i].body, comb[i].follows, own, comb[i].holds,
+                                   comb[i].promise);
+            } else {
                 lowerLatch(*comb[i].latch, comb[i].follows, own);
-            else
-                lowerCombinational(*comb[i].body, comb[i].follows, own, comb[i].holds);
+                for (const auto &name : own | std::views::keys)
+                    if (comb[i].promise) breaksPromise(name, *comb[i].promise);
+            }
             if (comb[i].events) coversReads(*comb[i].events, *comb[i].body, own);
             for (const auto &[name, bits] : own)
                 if (parts.contains(name))
@@ -7706,11 +7726,15 @@ struct Reader {
             signals.push_back(reset.signal);
         const auto inReset = model.readBy(signals);
         std::vector<Comparison> open;
+        // The same with those that nothing needs.
+        std::vector<ExprId> doubtful;
         const Compared *first = nullptr, *resetting = nullptr;
         for (auto &one : comparisons) {
-            if (!needed.at(one.result)) continue;
+            if (!needed.at(one.result) && model.inouts.empty()) continue;
             Place place(one.range);
             if (!uncertain().reason(one.left) && !uncertain().reason(one.right)) continue;
+            doubtful.push_back(one.result);
+            if (!needed.at(one.result)) continue;
             one.place = position(one.range.start());
             open.push_back(one);
             if (!first) first = &one;
@@ -7727,6 +7751,7 @@ struct Reader {
                 (first->property.empty() ? reader(first->result)
                                          : ", in property " + first->property));
         }
+        std::vector<ExprId> gaps;
         for (ExprId id = 0; id < model.expressions.size(); ++id) {
             const auto &expr = model.expressions[id];
             const auto access = std::get_if<Access>(&expr.value);
@@ -7735,19 +7760,39 @@ struct Reader {
                 if (found == declared.end()) continue;
                 Place place(found->second);
                 require(!loopVariables.contains(*name), "loop variable read outside: " + *name);
-                if (needed[id] && undriven.contains(*name))
+                if (id >= needed.size() || !needed[id] || !undriven.contains(*name)) continue;
+                // The flags of followX belong to whole vectors.
+                if (access || !open.empty())
                     throw std::invalid_argument("undriven signal: " + withoutDriver(*name) +
                                                 reader(id));
+                gaps.push_back(id);
             }
         }
-        // Without a value nothing can tell which bits of a port the design drives. Then nothing
-        // reads the port either.
+        if (auto bits = model.neededBits(gaps); !bits.empty()) {
+            auto nameAt = [&](ExprId id) { return std::get<string>(model.expressions[id].value); };
+            const auto name = nameAt(bits.front());
+            std::erase_if(bits, [&](ExprId id) { return nameAt(id) != name; });
+            const auto label = model.onlyNeededBits(bits);
+            Place place(declared.at(name));
+            throw std::invalid_argument("undriven signal: " + withoutDriver(name) +
+                                        (label.empty() ? label : ", needed by property " + label));
+        }
+        // No bit of the others gets to a register, a clock or a property. Any value will do.
+        for (auto id : gaps) {
+            const auto name = std::get<string>(model.expressions[id].value);
+            const auto type = model.expressions[id].type;
+            model.definitions.emplace(name, type.width == 1 ? model.add(type, false)
+                                                            : model.add(type, Literal{"0"}));
+        }
+        // Leave out a port that nothing reads if nothing can tell which bits the design drives.
+        std::set<string> used;
+        for (ExprId id = 0; id < needed.size(); ++id)
+            if (auto name = std::get_if<string>(&model.expressions[id].value); name && needed[id])
+                used.insert(*name);
         std::erase_if(model.inouts, [&](const auto &port) {
-            if (!port.second.driven) return false;
+            if (!port.second.driven || used.contains(port.second.outside)) return false;
             const auto reads = model.readBy({*port.second.driven});
-            bool known = std::ranges::none_of(open, [&](const auto &one) {
-                return reads.at(one.result);
-            });
+            bool known = std::ranges::none_of(doubtful, [&](ExprId id) { return reads.at(id); });
             for (ExprId id = 0; known && id < reads.size(); ++id)
                 if (auto name = std::get_if<string>(&model.expressions[id].value);
                     name && reads[id])

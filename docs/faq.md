@@ -159,7 +159,7 @@ First check the exit code and standard error. Common causes are the following.
 | `two assignments at one edge could pulse the clock …`, `the first value could make an edge at the start: …`, `a reset makes an edge between two samples …` | A register is this clock, and it could have an edge that no edge of its own clock makes. Assign it once in each branch, start it with the level before the edge, or give the same reset to all processes at this edge and in the `disable iff` of all properties there. See [Q42](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes). A reset can also open a gate in [a circuit that switches between clocks](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
 | `expected one driver of the clock …` | Two assignments or outputs drive the wire of this clock, or something drives an input of the top. With different values the clock would be unknown. |
 | `expected a latch that holds the enable of the gated clock …` | The enable can change while the clock is 1, which makes an additional edge. Add a latch as in a clock-gating cell, take the enable from a register at the other edge of the clock, or use the clock itself and the condition as an enable. See [Q37](#q37-how-does-the-checker-treat-a-gated-clock). |
-| `incomplete combinational assignment to …` | On some path the `always_comb` gives this signal no value. Assign a default at the beginning. If the design needs a latch, write `always_latch`. See [Q45](#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). |
+| `incomplete combinational assignment to …` | On some path the block gives this signal no value, and it also depends on a clock. In a latch that a clock opens, such as the one of a gate, assign the signal on every path while the latch is open. In other blocks do not read the clock. Blocks without a clock may leave out a signal, see [Q45](#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). |
 | `combinational cycle through …` | This bit depends on itself without a register in between. Look for a sum, a comparison or a variable index on the way, because these read whole vectors. See [Q47](#q47-when-does-the-checker-report-a-combinational-cycle). |
 | `expected sources with one clock each for the clock …` | Logic joins this clock from several ones, and a gate stands between two places where clocks come together. Move the gate in front of the first place or behind the last one. See [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
 | `the clock of a latch has several sources, one of them behind a register: …` | This latch, for example in a gating cell, stands behind a circuit that switches between clocks, and one of these comes from a register. Gate each clock in front of the switch instead. See [Q46](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs). |
@@ -208,7 +208,7 @@ The candidate failed one of three checks. For example, the `frames` for `closure
 
 Use `assign` or a `wire` initializer for a single expression. In `always_comb` define each output on every path, with blocking assignments as usual. For example, `always_comb begin y = a; if (sel) y = b; end` defines `y` even when `sel` is zero. A read before the first assignment to a signal written by that same block is rejected.
 
-Parts of a vector work too. A register block can start with `rdata = 32'h0;` and then assign `rdata[0] = enable;` under a condition. Every bit needs a value on every path and exactly one driver. The [list of supported syntax](supported-syntax.md#combinational-logic) has the details.
+Parts of a vector work too. A register block can start with `rdata = 32'h0;` and then assign `rdata[0] = enable;` under a condition. Every bit needs exactly one driver. A bit that some path does not assign [keeps its value](#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). The [list of supported syntax](supported-syntax.md#combinational-logic) has the details.
 
 ### Q19. What if several `case` items match?
 
@@ -745,6 +745,7 @@ This prints `BOUNDED_SAFE`. The report has `"free":["checks.pick"]`, so a reader
 - Without `same` the signal can have another value at every sample, like an input. `read` then fails, because `last` would belong to another entry.
 - Name each signal, exactly as the message does. An option for all of them at once would also hide the ones that you forgot to connect.
 - If only some bits of a signal have no driver, the message names these, for example `w[7:5]`, the member `s.a` or the element `t[1]`. Give the same name to `--free`, in quotes because of the shell: `--free 'w[7:5]'`. The other bits keep their driver.
+- The message appears only if a register, a clock or a property depends on these bits. A vector may carry them along. After `assign v = w;` the design can still use `v[4:0]`. A sum or a comparison of the whole vector needs all bits.
 - A signal with a driver, an input or a register is rejected with `--free expects a signal without a driver, not q`. This includes a signal with an initial value, such as `logic f = 0;`. An array without any driver is named as a whole and can have up to 256 words. A clock has to be an input of the top.
 - The option works in all checks. Here `--find-invariant checks.read` proves the assertion for any number of samples.
 - The [replay tool](../tools/replay.py) drives these signals from the testbench. In a plain simulation they are X or Z.
@@ -909,11 +910,18 @@ While `sel` is 0, `rdata` holds something from before. It can be the value of th
 | A witness without `held` | The path is the same whatever the latch holds. The checker looks for such a path first |
 | A witness with `held` | At this sample the path needs a certain value in the closed latch. The real latch may not be able to have it, so check that yourself. The replay tool refuses such a witness |
 
-- This holds for `always @*`, an event list and `always_latch`, and for each bit on its own. After `y[1:0] = d` on some path only these two bits can be held.
-- An `always_comb` promises a value on every path. If one is missing, it is rejected with `incomplete combinational assignment to …`.
+- This holds for `always @*`, an event list, `always_latch` and `always_comb`, and for each bit on its own. After `y[1:0] = d` on some path only these two bits can be held.
 - If the property needs what the latch holds, use a register instead, or assign a default first, as in `rdata = 0;` at the beginning of the block.
 - An asynchronous reset, a `disable iff` and the enable of a gated clock cannot read a held value, because they also react between two samples. If the design has a clock from a register, the latch needs `=` and not `<=`.
 - A latch that a clock opens, as in a gating cell, is no open value. [Q37](#q37-how-does-the-checker-treat-a-gated-clock) describes it.
+
+An `always_comb` promises a value on every path, so a missing one is often a mistake. The simulator makes a latch of it all the same, and so does the checker. In addition, the report lists the signal with the place of the block. With `always_comb` in the example above it has:
+
+```json
+"incomplete":{"rdata":"read_port.sv:3:3"}
+```
+
+The list does not change the verdict. It only looks at the text and not at whether the path can ever be taken. For example, a `case` without a `default` over an enumeration with three values in two bits is in the list, even if the fourth value never occurs. To get a signal off the list, assign a default at the beginning of the block.
 
 ### Q46. How does the checker treat a circuit that switches between clocks while it runs?
 

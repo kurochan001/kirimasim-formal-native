@@ -651,7 +651,6 @@ def rejected(exe):
           "assignment to non-state signal")
     fails(one + "assign w = '{x, x}; assign w[1] = x;", "multiple combinational drivers for w")
     fails(one + "always_comb begin w[1] = w[0]; w[0] = x; end", "read before blocking assignment")
-    fails(one + "always_comb w[i[0]] = x;", "incomplete combinational assignment to w")
     fails(one + "assign w[0] = w[1]; assign w[1] = w[0];", "combinational cycle")
     fails("logic [1:0] w [2] = '{0, 0}; assign w = '{x, x};", "array with an initial value")
     fails("logic q [2][2] = '{default: 0}; assign q = '{default: x[0]};",

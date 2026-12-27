@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-#include "model.hpp"
+#include "cycles.hpp"
 #include <algorithm>
 #include <ranges>
 #include <stdexcept>
@@ -61,11 +61,19 @@ Uses walk(const Model &model, ExprId root) {
 }
 } // namespace
 
-std::vector<bool> Model::needed() const {
-    auto checks = properties;
-    for (const auto &ending : endings)
+namespace {
+std::vector<Property> checksOf(const Model &model) {
+    auto checks = model.properties;
+    for (const auto &ending : model.endings)
         if (ending.reached) checks.push_back(*ending.reached);
-    return needed(checks, true);
+    return checks;
+}
+} // namespace
+
+std::vector<bool> Model::needed() const { return needed(checksOf(*this), true); }
+
+std::vector<ExprId> Model::neededBits(const std::vector<ExprId> &signals) const {
+    return neededBits(roots(checksOf(*this), true), signals);
 }
 
 std::string Model::onlyNeededBy(ExprId id) const {
@@ -75,9 +83,33 @@ std::string Model::onlyNeededBy(ExprId id) const {
     return {};
 }
 
+std::string Model::onlyNeededBits(const std::vector<ExprId> &signals) const {
+    if (!neededBits(roots({}, true), signals).empty()) return {};
+    for (const auto &p : properties)
+        if (!neededBits(roots({&p, 1}, false), signals).empty()) return p.id;
+    return {};
+}
+
 std::vector<bool> Model::needed(std::span<const Property> checks, bool design) const {
-    std::vector<ExprId> roots;
-    auto need = [&](ExprId id) { roots.push_back(id); };
+    auto [all, moments] = roots(checks, design);
+    all.insert(all.end(), moments.begin(), moments.end());
+    return readBy(std::move(all));
+}
+
+std::vector<ExprId> Model::neededBits(const Roots &roots,
+                                      const std::vector<ExprId> &signals) const {
+    const auto always = readBy(roots.moments);
+    const auto sampled = bitsReadBy(*this, roots.values, signals);
+    std::vector<ExprId> result;
+    for (std::size_t i = 0; i < signals.size(); ++i)
+        if (always.at(signals[i]) || sampled[i]) result.push_back(signals[i]);
+    return result;
+}
+
+Model::Roots Model::roots(std::span<const Property> checks, bool design) const {
+    Roots result;
+    auto need = [&](ExprId id) { result.values.push_back(id); };
+    auto needAlways = [&](ExprId id) { result.moments.push_back(id); };
     auto written = [&](const Update &update) {
         need(update.guard);
         need(update.rhs);
@@ -90,26 +122,41 @@ std::vector<bool> Model::needed(std::span<const Property> checks, bool design) c
         std::set<std::string> signals;
         for (const auto &reset : resets) {
             std::ranges::for_each(reset.updates, written);
-            need(reset.signal);
+            needAlways(reset.signal);
             for (const auto &source : reset.sources)
                 signals.insert(source.signal);
         }
         for (ExprId id = 0; id < expressions.size(); ++id)
             if (auto name = std::get_if<std::string>(&expressions[id].value))
-                if (signals.contains(*name)) need(id);
+                if (signals.contains(*name)) needAlways(id);
         for (const auto &[name, id] : initial)
             need(id);
         for (const auto &clock : clocks)
-            if (clock.gate) need(clock.gate->enable);
+            if (clock.gate) needAlways(clock.gate->enable);
     }
     for (const auto &p : checks) {
-        if (p.disable) need(*p.disable);
+        if (p.disable) needAlways(*p.disable);
         for (auto attempt : p.attempts())
             for (const auto *sequence : {&attempt->lhs, &attempt->rhs})
                 for (const auto &step : *sequence)
                     need(step.test);
     }
-    return readBy(std::move(roots));
+    // If any of this reads an inout port, the report shows which bits the design drives.
+    std::set<std::string> ports;
+    for (const auto &[name, port] : inouts)
+        if (port.driven) ports.insert(port.outside);
+    if (ports.empty()) return result;
+    auto all = result.values;
+    all.insert(all.end(), result.moments.begin(), result.moments.end());
+    const auto read = readBy(std::move(all));
+    std::set<std::string> known;
+    for (ExprId id = 0; id < expressions.size(); ++id)
+        if (auto name = std::get_if<std::string>(&expressions[id].value);
+            name && read[id] && ports.contains(*name))
+            known.insert(*name);
+    for (const auto &[name, port] : inouts)
+        if (port.driven && known.contains(port.outside)) need(*port.driven);
+    return result;
 }
 
 std::vector<bool> Model::readBy(std::vector<ExprId> open) const {

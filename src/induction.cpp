@@ -131,7 +131,8 @@ Candidate candidate(Model &model, std::string_view label,
     if (!model.outsideReads.empty())
         throw std::invalid_argument(
             "induction requires addresses inside each memory and no X literal, and a single "
-            "process for each bit, and no net that can be Z, and no C function");
+            "process for each bit, and no net that can be Z, and no C function, and a value on "
+            "every path of each combinational block");
     if (!target->others.empty() || target->open || target->duration() > 1 ||
         target->lhs.size() > 1 || target->rhs.size() != 1 ||
         (target->duration() && target->lhs.empty()))

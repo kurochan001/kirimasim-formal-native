@@ -782,17 +782,6 @@ def rejected(exe):
           "expected an automatic variable with an initializer")
     fails("always_comb begin logic t [2]; t[0] = 1; y = t[1]; end",
           "read before blocking assignment: t")
-    # Outputs of the block still need a value on every path.
-    fails("typedef enum logic [1:0] {A, B, C} t; always_comb case (t'(a[1:0])) A: y = 1; B: y = 2; "
-          "C: y = 3; endcase", "incomplete combinational assignment to y")
-    fails("always_comb casez (a) 4'b1???: y = 1; 4'b0??1: y = 0; endcase",
-          "incomplete combinational assignment to y")
-    fails("always_comb case ({a, b, a}) 0: y = 1; 1: y = 0; endcase",
-          "incomplete combinational assignment to y")
-    fails("always_comb case (1'b1) a[0]: y = 1; !a[0]: y = 0; endcase",
-          "incomplete combinational assignment to y")
-    fails("always_comb for (int i = 0; i < 4; i++) begin if (a[i]) break; y[i] = 1; end",
-          "incomplete combinational assignment to y")
     # Registers and variables need different assignments.
     fails("always_ff @(posedge clk) y = a;", "expected nonblocking assignment")
     fails("always_ff @(posedge clk) begin logic t; {t, y} = a; y <= t; end",
@@ -862,8 +851,6 @@ def rejected(exe):
           "a function may use only its arguments and its own variables: en")
     fails("task t(input logic v, output logic [3:0] q); if (v) q = 1; endtask "
           "always_comb t(en, y);", "a path of the task gives no value: q")
-    fails("task t(input logic v); if (v) y = 1; endtask always_comb t(en);",
-          "incomplete combinational assignment to y")
     fails("task t(output logic [3:0] q); if (q == 0) q = 1; endtask always_comb t(y);",
           "read before blocking assignment: q")
     fails("task t(output logic [3:0] p, q); p = 1; q = 2; endtask always_comb t(y, y);",

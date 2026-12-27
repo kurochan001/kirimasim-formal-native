@@ -24,7 +24,7 @@ from combinational import test
 from gated_clocks import Gates
 from random_diff import check
 from several_clocks import bounded, proved, replay, results, run, wire
-from styles import DECLARED, FAILED, SAFE, Block, differs, listed, rejection
+from styles import DECLARED, FAILED, SAFE, Block, differs, listed
 
 OTHER = {"posedge": "negedge", "negedge": "posedge"}
 
@@ -204,7 +204,7 @@ def postponed(exe, rng, count, sim):
 
 def cases(exe, rng, count):
     """A case with or without all values and with or without a default."""
-    accepted = 0
+    complete = 0
     for _ in range(count):
         values = rng.sample(range(4), rng.choice([3, 4, 4, 4]))
         table, items = {}, []
@@ -222,17 +222,30 @@ def cases(exe, rng, count):
         table = [table.get(value, default) for value in range(4)]
         design = ("module m(input logic clk, input logic [1:0] i); logic [1:0] y; "
                   f"always_comb {body} same: assert property (@(posedge clk) y == {{}}); endmodule")
-        if None in table or "" in table:
-            rejection(exe, design.format("y"), "incomplete combinational assignment to y")
+        missing = [value for value, result in enumerate(table) if result in (None, "")]
+        if missing:
+            # Without an item y holds a value, which can be any.
+            design = design.replace("same:", " ".join(
+                f"o{value}{y}: cover property (@(posedge clk) i == {value} && y == {y});"
+                for value in missing for y in range(4)) + " same:")
+            table = [0 if value in missing else result for value, result in enumerate(table)]
+            known = " || ".join(["1'b0"] + [f"i == {value}" for value in missing])
+            words = ", ".join(f"2'd{value}" for value in reversed(table))
+            report = test(exe, design.format(f"(({known}) ? y : 2'({{{{{words}}}}} >> "
+                                             "(4'd2 * i)))"), SAFE)
+            check(list(report["incomplete"]) == ["y"] and
+                  all(p["status"] in ("COVERED", "BOUNDED_SAFE") for p in report["properties"]) and
+                  len(report["properties"]) == 1 + 4 * len(missing), (design, report))
             continue
-        accepted += 1
+        complete += 1
         words = ", ".join(f"2'd{value}" for value in reversed(table))
-        test(exe, design.format(f"2'({{{{{words}}}}} >> (4'd2 * i))"), SAFE)
+        report = test(exe, design.format(f"2'({{{{{words}}}}} >> (4'd2 * i))"), SAFE)
+        check("incomplete" not in report, (design, report))
         wrong = [*reversed(table)]
         wrong[rng.randrange(4)] ^= 1
         words = ", ".join(f"2'd{value}" for value in wrong)
         test(exe, design.format(f"2'({{{{{words}}}}} >> (4'd2 * i))"), FAILED)
-    return accepted
+    return complete
 
 
 def unknown_cases(exe, rng, count, sim):
@@ -279,11 +292,11 @@ def unknown_cases(exe, rng, count, sim):
         design = source + "".join(
             f"\n{key}: cover property (@(posedge clk) i == {value} && "
             f"y {'===' if same else '!=='} {other});" for key, value, other, same in goals)
-        if any(result(f"{value:02b}") is None for value in range(4)):
-            rejection(exe, design + " endmodule", "incomplete combinational assignment to y")
-            seen["rejected"] += 1
-            continue
         _, report = run(exe, design + " endmodule", ["m", "2"])
+        # An X does not count as a path, because the block has an item for each value.
+        misses = any(result(f"{value:02b}") is None for value in range(4))
+        check(("incomplete" in report) == misses, (design, report))
+        seen["cases that miss a value"] += misses
         found = {p["id"]: p["status"] for p in report["properties"]}
         for key, value, other, same in goals:
             hit = found[key] == "COVERED"
@@ -425,17 +438,18 @@ def rejected(exe):
     # Comparisons that do not leave a single level of the clock.
     for test in ("clk == en", "clk != 1'bx", "{clk, en} == 2'b00", "clk == 2"):
         fails(f"always_latch if ({test}) l = en; assign g = clk & l; " + use, "")
-    # Only the default of such a case may leave a value open, and nothing after it.
+    # Only the default of such a case leaves nothing open.
     full = ("logic y, z; always_comb begin case (x) 1'b0: y = 1; 1'b1: y = en; default: ; endcase "
             "{} end k0: cover property (@(posedge clk) y && z);")
-    results(exe, HEAD + full.format("z = y;") + " endmodule", 4, 0)
-    open_ = "incomplete combinational assignment to z"
-    for after in ("if (en) z = y;", "if (!en) begin end else z = 1;",
-                  "case (en) 1'b0: z = 1; default: ; endcase", "z = z;"):
-        fails(full.format(after), "read before" if after == "z = z;" else open_)
-    fails(full.format("z = 1;").replace("1'b1: y = en;", "1'b1: if (en) y = 1;"),
-          "incomplete combinational assignment to y")
-    fails(full.format("").replace("default: ;", "default: z = 1;"), open_)
+    for text, name in (
+            (full.format("z = y;"), None), (full.format("if (en) z = y;"), "z"),
+            (full.format("if (!en) begin end else z = 1;"), "z"),
+            (full.format("case (en) 1'b0: z = 1; default: ; endcase"), "z"),
+            (full.format("z = 1;").replace("1'b1: y = en;", "1'b1: if (en) y = 1;"), "y"),
+            (full.format("").replace("default: ;", "default: z = 1;"), "z")):
+        _, report = results(exe, HEAD + text + " endmodule", 4, 0)
+        check([*report.get("incomplete", {})] == ([name] if name else []), (text, report))
+    fails(full.format("z = z;"), "read before blocking assignment: z")
     # The default is still read, also if only it assigns a register or has a check.
     found, _ = results(exe, HEAD + """logic only; always_ff @(posedge clk) case (x)
       1'b0: n <= 1; 1'b1: n <= 2; default: begin only <= 1; never: assert (0); end endcase
@@ -486,8 +500,8 @@ def main():
     rejected(args.native)
     rng, counts = random.Random(args.seed), Counter()
     postponed(args.native, rng, args.count * 2, sim)
-    accepted = cases(args.native, rng, args.count * 2)
-    print(f"{args.count * 2} groups of blocks without blocking, {accepted} cases")
+    complete = cases(args.native, rng, args.count * 2)
+    print(f"{args.count * 2} groups of blocks without blocking, {complete} complete cases")
     seen = unknown_cases(args.native, rng, args.count, sim)
     print("With X:", ", ".join(f"{n} {name}" for name, n in sorted(seen.items())))
     for _ in range(args.count):

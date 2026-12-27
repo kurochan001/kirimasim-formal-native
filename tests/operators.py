@@ -374,7 +374,6 @@ def rejected(exe):
           "X/Z bits in an item of case")
     fails("always_comb casez (a) 4'b1x00: y = 1; default: y = 0; endcase",
           "X bits in an item of casez")
-    fails("always_comb casez (a) 4'b1?00: y = 1; endcase", "incomplete combinational assignment")
     # A pattern is no licence for the same digits elsewhere.
     fails("localparam bit A = 4'b1?0? ==? 4'b1000; assign y = A;",
           "X/Z bits in a two-state constant: A")

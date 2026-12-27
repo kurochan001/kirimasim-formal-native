@@ -553,7 +553,6 @@ def rejected(exe):
     seen = " seen: cover property (@(posedge clk) r);"
     several = "multiple combinational drivers for q"
     early = "read before blocking assignment: q"
-    incomplete = "incomplete combinational assignment to q"
     fails(vector + "assign q[0] = a; wire r = q[1];" + seen, open + ":1], needed by property seen")
     fails("wire [3:0] q; assign q[3:1] = 3'd0; wire r = ^q;" + seen, "undriven signal: q[0]")
     fails(vector + "always_comb q[2:0] = 3'd0; wire r = q[x];" + seen, open + "]")
@@ -564,15 +563,9 @@ def rejected(exe):
     fails("wire [3:0] q = 4'd0; assign q[0] = a;", several)
     fails("wire [3:0] q; assign q[3:1] = 3'd0; assign q[1:0] = x;", several)
     # An index that is not constant can write every bit.
-    fails(vector + "always_comb begin q[2:0] = 3'd0; q[x] = a; end", incomplete)
     fails(vector + "assign q[0] = a; always_comb begin q[3:1] = 3'd0; q[x] = a; end",
           "invalid or unsupported")
     fails(vector + "assign q[0] = a; always_comb for (int i = 1; i < 4; i++) q[i] = a;", several)
-    fails(vector + "always_comb begin q[3:1] = 3'd0; if (a) q[0] = a; end", incomplete)
-    fails(vector + "always_comb begin q[3:1] = 3'd0; if (x[0]) q[1] = a; else q[0] = a; end",
-          incomplete)
-    fails(vector + "always_comb begin q[3:1] = 3'd0; case (x) 2'd0: q[0] = a; 2'd1: q[0] = !a; "
-          "endcase end", incomplete)
     fails(vector + "always_comb begin q[3:1] = {3{q[0]}}; q[0] = a; end", early)
     fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] = ^q; end", early)
     fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] = q[x]; end", early)

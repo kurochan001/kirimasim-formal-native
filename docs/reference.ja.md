@@ -91,6 +91,7 @@
 | `assumptions` | いつも | 使った `assume` の名前 |
 | `unlabelled` | ラベルのないアサーションがあるとき | 付けた名前ごとの、ソースの位置。`"_assert_1": "fifo.sv:24:3"` のように書く。ほかの結果ファイルにも載る |
 | `imported` | 設計から [C の関数](faq.ja.md#q48-c-の関数を呼ぶ設計はどう扱われますか)を呼べるとき | C での名前ごとの、関数の宣言。`"ram": "int ram(input int i)"` のように書く。検査器は関数の中身を読んでいない。ほかの結果ファイルにも載る |
+| `incomplete` | `always_comb` に、ある信号へ代入しない経路があるとき | その信号ごとの、ブロックの位置。`"rdata": "read_port.sv:3:3"` のように書く。代入しない経路では、信号は[前の値を保つ](faq.ja.md#q45-値が代入されない経路のある信号はどう扱われますか)。ほかの結果ファイルにも載る |
 | `skipped` | `--skip` を付けたとき | 外したアサーションと `cover` のラベル。このファイルの判定には含まれない |
 | `free` | `--free` を付けたとき | 任意の値を取るものとして読んだ、駆動元のない信号やビット。つなぎ忘れの信号を入れると、判定は別の設計についてのものになる |
 | `stable` | `--stable` を付けたとき | 最初から最後まで値が変わらないとした入力。判定はどの値についても当てはまるが、途中で変わる場合には当てはまらない |
@@ -127,7 +128,7 @@
 
 ## induction.json
 
-`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`imported`、`skipped`、`free`、`stable`、`periods`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
+`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`imported`、`incomplete`、`skipped`、`free`、`stable`、`periods`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
 
 | 項目 | 意味 |
 |---|---|

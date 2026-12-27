@@ -31,6 +31,9 @@ NONBLOCKING = re.compile(rf"((?:^|\)|\bbegin\b|\belse\b)\s*){TARGET}(\s*<=\s*)(?
 NET = re.compile(r"\b(wire(?: *\[[^\]]*\])*|assign)( +[^=;\[]+=)")
 
 
+CONSTANT = re.compile(r"\bif \((?:\d+'d\d+|[-() +&|^~!])+\) ")
+
+
 def with_delays(rng, source, mixed):
     """Give some processes and nets delays, the same ones in a process unless they are mixed."""
     choices = ["", "#1 ", "#(2) ", "#0.5 ", "#3ns "]
@@ -61,7 +64,9 @@ def compared(args, rng):
                 counts[f"rejected: {limit}"] += 1
                 continue
             found = json.loads(json.dumps(facts(report))) if report else None
-            check(found == wanted and (not report or report["delays"] == "ignored"),
+            # The checker does not read a branch that a constant excludes, nor the delays in it.
+            check(found == wanted and (not report or report.get("delays") == "ignored" or
+                                       "delays" not in report and CONSTANT.search(design)),
                   (design, options, wanted, found, line))
             counts["rejected as before" if code == 2 and not wanted else "same"] += 1
     return counts

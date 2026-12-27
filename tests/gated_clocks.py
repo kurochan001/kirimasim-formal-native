@@ -108,9 +108,9 @@ class Gated(Several):
         test = "" if self.edges[clock] == "negedge" else rng.choice("!~")
         clock = wire(clock)
         test += clock
-        event = rng.choice(["always_latch", "always @*", f"always @({clock}, {value})",
-                            f"always @({value} or {clock})"] if value.isidentifier() else
-                           ["always_latch", "always @*"])
+        event = rng.choice(["always_latch", "always_comb", "always @*"] + (
+            [f"always @({clock}, {value})", f"always @({value} or {clock})"]
+            if value.isidentifier() else []))
         body = f"if ({test}) {name} {rng.choice(['=', '=', '<='])} {value};"
         return f"{event} {rng.choice([body, f'begin {body} end'])}"
 

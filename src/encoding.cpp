@@ -1032,11 +1032,13 @@ std::vector<UnknownRead> Encoder::unknownReads(const z3::model &solution, int en
     for (const auto &p : model.properties)
         for (auto attempt : p.attempts())
             if (attempt->disable) conditions.push_back(*attempt->disable);
+    // The condition of any other read may depend on a signal without a driver.
+    const auto needed = model.needed();
     const auto inDisable = model.readBy(std::move(conditions));
     for (int t = 0; t <= end; ++t)
         for (std::size_t i = 0; i < model.outsideReads.size(); ++i) {
             const auto &read = model.outsideReads[i];
-            if (t < read.firstSample) continue;
+            if (t < read.firstSample || !needed.at(read.value)) continue;
             auto width = model.expressions.at(read.value).type.width;
             auto add = [&](const std::string &moment) {
                 const auto chosen = solution.eval(unknown(i, t, moment), true);

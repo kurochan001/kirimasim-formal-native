@@ -835,6 +835,22 @@ def directed(exe):
         check(goal["status"] == "FAILED" and goal.get("unknown_reads", []) == reads and
               (trace is None or trace.items() <= goal["trace"][-1].items()), (body, goal))
     a, c = "a: assert property (@(posedge clk) ", "c: cover property (@(posedge clk) "
+    # The design drives a port only for some values of a signal that starts as X. The report
+    # shows who drives it if anything reads the port.
+    late = "logic s; always_ff @(posedge clk) s <= e;\nassign p = (s === 1'b1) ? f : 1'bz;\n"
+    report, found = goals(exe, f"{late}c: cover property (@(posedge clk) 1 ##1 !p && !f);")
+    check(found["c"]["status"] == "COVERED" and "unknown_reads" not in found["c"] and
+          found["c"]["trace"][1]["p"] == ("z" if found["c"]["trace"][1]["s"] else 0), found)
+    report, _ = goals(exe, f"{late}{c}e);")
+    check("p" not in report["signals"], report["signals"])
+    # The check of a candidate cannot follow an X, but here nothing depends on one.
+    run_design(exe, f"module m(input clk, e, f, inout p);\n{late}logic q = 0; "
+               f"always_ff @(posedge clk) q <= 0;\n{a}!q);\nendmodule\n", ["--induct", "a", "m"], 0)
+    # The same for bits without a driver. Here only one of them decides.
+    gap = "wire [1:0] w, v = {w[1], w[0]}; assign w[0] = e;\n"
+    holds(f"{gap}assign p = v[0] ? f : 1'bz;\n{a}e |-> p == f); {c}!e && p);")
+    report, _ = goals(exe, f"{gap}assign p = v[1] ? f : 1'bz;\n{c}e);")
+    check("p" not in report["signals"], report["signals"])
     # Something outside drives a bit exactly while the design does not.
     fails("assign io = e ? d : 'z; assign p = f ? 1'b1 : 1'bz;\n" + a +
           "!(e && !f && d == 5 && p));", [], trace={"io": "zzzz", "p": 1, "d": "0101"})
@@ -960,6 +976,8 @@ def rejected(exe):
     fails("wire w; pad u(.io(w), .oe(e), .o(f), .i()); assign p = w;",
           "--free expects a signal without a driver, not w", ["--free", "w"], PAD)
     fails("wire u; assign p = u ? e : 1'bz;", "undriven signal: u")
+    fails("wire [1:0] w; assign w[0] = e, io[1] = w[1] ? f : 1'bz;",
+          "undriven signal: w[1], needed by property a")
     fails("wire [1:0] w; assign w[0] = e ? f : 1'bz, w[0] = p; assign io[0] = w[1];",
           "undriven signal: w[1], needed by property a")
     # Other nets and ports.
