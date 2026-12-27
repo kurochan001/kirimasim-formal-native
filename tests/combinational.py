@@ -100,7 +100,7 @@ def main():
         "wire a = !a;",
         "wire a,b; assign a = b; assign b = a;",
         "logic a, b; always_comb a = b; assign b = x ? a : x;",
-        "logic a; always_comb if (x) a = x;",
+        "logic a; always_comb if (x) a = !a;",
         "logic a; always @* a = !a;",
         "logic a, b; always_comb begin b = a; a = x; end",
         "logic a; always_comb begin a = x; a <= !x; end",

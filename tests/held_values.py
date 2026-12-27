@@ -5,10 +5,14 @@ The signal then holds its value. The checker leaves it open, so it must reach ev
 model of the latch can reach, in which inputs change one at a time between two samples, and
 never later. Where the report names no held value, the path must exist in the model as well. A
 second version of each design assigns a free input first and must give the same results in all
-modes. With --sim the model has to agree with the simulator, which also runs the witnesses."""
+modes. With --sim the model has to agree with the simulator, which also runs the witnesses.
+
+An always_comb promises a value on every path. The report has to list each signal that some input
+leaves without one, and no signal that every path through the text assigns."""
 import argparse
 import json
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,8 +35,16 @@ class Leave(Exception):
     pass
 
 
+class Some:
+    """A random statement as a text and as a function that runs one path with numbers. "always" has
+    the bits that every path through the text assigns, whatever the conditions are."""
+
+    def __init__(self, text, run, always=(), leaves=False):
+        self.text, self.run, self.always, self.leaves = text, run, set(always), leaves
+
+
 class Block:
-    """Random statements, each as a text and as a function that runs one path with numbers."""
+    """Random statements for one block."""
 
     def __init__(self, rng, state):
         self.rng, self.state = rng, state
@@ -63,7 +75,8 @@ class Block:
         name = rng.choice("yyyz")
         if name == "z":
             value = self.expr(1)
-            return f"z @ {value[0]};", lambda env, out: out["z"].__setitem__(0, value[1](env))
+            return Some(f"z @ {value[0]};",
+                        lambda env, out: out["z"].__setitem__(0, value[1](env)), {("z", 0)})
         form = rng.randrange(4)
         if form == 0:  # The index 3 selects nothing, and 2 only one bit of two.
             count = rng.randint(1, 2)
@@ -74,7 +87,7 @@ class Block:
             def one(env, out):
                 for bit in range(min(count, 3 - env["s"])):
                     out["y"][env["s"] + bit] = value[1](env) >> bit & 1
-            return f"y[s{' +: 2' if count > 1 else ''}] @ {value[0]};", one
+            return Some(f"y[s{' +: 2' if count > 1 else ''}] @ {value[0]};", one)
         width = rng.randint(1, 2) if form < 3 else 3
         low = rng.randint(0, 3 - width)
         self.driven |= set(range(low, low + width))
@@ -86,7 +99,7 @@ class Block:
             word = 7 * value[1](env) if width == 3 else value[1](env)
             for bit in range(width):
                 out["y"][low + bit] = word >> bit & 1
-        return f"{part} @ {text};", some
+        return Some(f"{part} @ {text};", some, {("y", low + bit) for bit in range(width)})
 
     def rest(self):
         """Assign the other bits as well, because nothing may read a bit without a driver."""
@@ -97,16 +110,16 @@ class Block:
             for bit, value in values.items():
                 if when[1](env):
                     out["y"][bit] = value[1](env)
-        return (f"if ({when[0]}) begin " + " ".join(
+        return Some(f"if ({when[0]}) begin " + " ".join(
             f"y[{bit}] @ {value[0]};" for bit, value in values.items()) + " end", run)
 
     def several(self, depth, inside):
         items = [self.statement(depth, inside) for _ in range(self.rng.randint(1, 2))]
 
         def run(env, out):
-            for _, one in items:
-                one(env, out)
-        return "begin " + " ".join(text for text, _ in items) + " end", run
+            for one in items:
+                one.run(env, out)
+        return Some("begin " + " ".join(one.text for one in items) + " end", run, *follow(items))
 
     def statement(self, depth=2, inside=False):
         rng = self.rng
@@ -116,13 +129,15 @@ class Block:
         if kind < 5:
             test_, yes = self.expr(1), self.several(depth - 1, inside)
             no = self.several(depth - 1, inside) if rng.randrange(3) == 0 else None
+            paths = [yes, no or Some("", None)]
 
             def branch(env, out):
                 if test_[1](env):
-                    yes[1](env, out)
+                    yes.run(env, out)
                 elif no:
-                    no[1](env, out)
-            return f"if ({test_[0]}) {yes[0]}" + (f" else {no[0]}" if no else ""), branch
+                    no.run(env, out)
+            return Some(f"if ({test_[0]}) {yes.text}" + (f" else {no.text}" if no else ""), branch,
+                        *meet(paths))
         if kind == 5:
             self.reads.add("s")
             arms = {n: self.several(depth - 1, inside)
@@ -132,19 +147,21 @@ class Block:
             def choose(env, out):
                 arm = arms.get(env["s"], other)
                 if arm:
-                    arm[1](env, out)
-            return ("case (s) " + " ".join(f"{n}: {arm[0]}" for n, arm in arms.items()) +
-                    (f" default: {other[0]}" if other else " default: ;") + " endcase", choose)
+                    arm.run(env, out)
+            paths = [*arms.values()] + ([other or Some("", None)] if len(arms) < 4 else [])
+            return Some("case (s) " + " ".join(f"{n}: {arm.text}" for n, arm in arms.items()) +
+                        (f" default: {other.text}" if other else " default: ;") + " endcase",
+                        choose, *meet(paths))
         if kind == 6 and inside:
             test_ = self.expr(1)
 
             def leave(env, out):
                 if test_[1](env):
                     raise Leave
-            return f"if ({test_[0]}) break;", leave
+            return Some(f"if ({test_[0]}) break;", leave, (), True)
         i, self.count = f"i{self.count}", self.count + 1
         value, body = self.expr(1), self.statement(0)
-        stop = self.statement(1, True) if rng.randrange(2) else ("", lambda env, out: None)
+        stop = self.statement(1, True) if rng.randrange(2) else Some("", lambda env, out: None)
         self.reads.add("d")
         self.driven |= {1, 2}
 
@@ -153,12 +170,26 @@ class Block:
                 for n in range(2):
                     if env["d"] >> n & 1:
                         out["y"][n + 1] = value[1](env)
-                    stop[1](env, out)
+                    stop.run(env, out)
             except Leave:
                 pass
-            body[1](env, out)
-        return (f"for (int {i} = 0; {i} < 2; {i}++) begin if (d[{i}]) y[{i} + 1] @ {value[0]}; "
-                f"{stop[0]} end {body[0]}", loop)
+            body.run(env, out)
+        return Some(f"for (int {i} = 0; {i} < 2; {i}++) begin if (d[{i}]) y[{i} + 1] @ {value[0]}; "
+                    f"{stop.text} end {body.text}", loop, stop.always | body.always)
+
+
+def follow(items):
+    """What several statements in a row always assign, and whether a path can leave them."""
+    always = set()
+    for one in items:
+        always |= one.always
+        if one.leaves:
+            return always, True
+    return always, False
+
+
+def meet(paths):
+    return set.intersection(*(one.always for one in paths)), any(one.leaves for one in paths)
 
 
 class Design:
@@ -171,11 +202,11 @@ class Design:
             items.append(self.block.rest())
         self.items = items
         reads = sorted(self.block.reads)
-        self.head = rng.choice(["always @*", "always_latch"] + (
+        self.head = rng.choice(["always @*", "always_latch", "always_comb", "always_comb"] + (
             [f"always @({rng.choice([' or ', ', ']).join(rng.sample(reads, len(reads)))})"] * 2
             if reads else []))
-        # Without a signal to start it, only always_latch runs at time 0.
-        if not reads or reads == ["q"]:
+        # Without a signal to start it, only these two run at time 0.
+        if (not reads or reads == ["q"]) and self.head != "always_comb":
             self.head = "always_latch"
         # Nothing in the block reads what it assigns, so both kinds do the same.
         self.assigns = "<=" if self.head == "always_latch" and rng.randrange(2) else "="
@@ -187,8 +218,8 @@ class Design:
     def run(self, env, held):
         out = {name: [held[name] >> bit & 1 for bit in range(width)]
                for name, width in HELD.items()}
-        for _, one in self.items:
-            one(env, out)
+        for one in self.items:
+            one.run(env, out)
         return {name: sum(bit << n for n, bit in enumerate(bits)) for name, bits in out.items()}
 
     def next(self, env, now):
@@ -214,7 +245,7 @@ class Design:
                 lambda env, now: when[1](env) and ({**env, **now}[name] & mask) == value)
 
     def source(self, twin=False):
-        body = "\n    ".join(text for text, _ in self.items)
+        body = "\n    ".join(one.text for one in self.items)
         driven = [name for name in HELD if f"{name} @" in body or f"{name}[" in body]
         head, first = ("always_comb", " ".join(f"{n} = u{n};" for n in driven)) if twin else \
             (self.head, "")
@@ -230,9 +261,23 @@ class Design:
                 "".join(f"  g{i}: {text};\n" for i, (text, _) in enumerate(self.goals)) +
                 "endmodule\n")
 
+    def incomplete(self):
+        """The signals that some input leaves without a value, and those that a path in the text
+        does not assign."""
+        if self.head != "always_comb":
+            return set(), set()
+        always, _ = follow(self.items)
+        words = [{**word, "q": q} for word in WORDS for q in range(8)]
+        zeros, ones = dict.fromkeys(HELD, 0), {name: (1 << w) - 1 for name, w in HELD.items()}
+        never = self.never()
+        return ({name for name in HELD if name not in never and any(
+                     self.run(env, zeros)[name] != self.run(env, ones)[name] for env in words)},
+                {name for name, width in HELD.items() if name not in never and
+                 not always >= {(name, bit) for bit in range(width)}})
+
     # The model. Bits that no statement can assign are 0.
     def never(self):
-        body = " ".join(text for text, _ in self.items)
+        body = " ".join(one.text for one in self.items)
         return [name for name in HELD if f"{name} @" not in body and f"{name}[" not in body]
 
     def fills(self):
@@ -339,6 +384,14 @@ def generated(exe, rng, sim, counts):
     found = {p["id"]: (p["status"], p.get("sample")) for p in report["properties"]}
     check(found == {p["id"]: (p["status"], p.get("sample")) for p in other["properties"]},
           (source, twin, found, other["properties"]))
+    least, most = design.incomplete()
+    listed = report.get("incomplete", {})
+    check(least <= listed.keys() <= most and "incomplete" not in other and
+          all(re.fullmatch(r"(.*/)?design\.sv:3:3", place) for place in listed.values()),
+          (source, listed, least, most))
+    counts["always_comb with a gap" if listed else "always_comb without a gap"] += \
+        design.head == "always_comb"
+    counts["gaps without an input"] += len(listed.keys() - least)
     any_, real = design.first_hits(False), design.first_hits(True)
     replayed = False
     for i, p in enumerate(report["properties"]):
@@ -369,6 +422,37 @@ def generated(exe, rng, sim, counts):
     if sim:
         simulated(sim, rng, design, source, counts)
         included(exe, sim, rng, counts)
+
+
+def lists(exe, rng, counts):
+    """Many blocks in one design, some of which start with a value for everything."""
+    designs = [Design(rng) for _ in range(20)]
+    for design in designs:
+        design.head, design.assigns = "always_comb", "="
+        if rng.randrange(2):
+            name = rng.choice(["y", "z", "y[1:0]"])
+            if "y" in design.never() and name != "z":
+                name = "y"  # Otherwise nothing would drive the last bit.
+            low = dict(y=3, z=1).get(name, 2)
+
+            def clear(env, out, name=name[0], count=low):
+                out[name][:count] = [0] * count
+            design.items.insert(rng.randint(0, len(design.items)), Some(
+                f"{name} @ 0;", clear, {(name[0], bit) for bit in range(low)}))
+    source = "".join("\n".join(line for line in design.source().splitlines()
+                               if not line.startswith("  g")).replace(
+        "module m(", f"module m{k}(") + "\n" for k, design in enumerate(designs))
+    source += ("module top(input logic clk, a, input logic [1:0] s, d);\n  " + " ".join(
+        f"m{k} u{k}(.*);" for k in range(len(designs))) +
+        "\n  p: assert property (@(posedge clk) 1);\nendmodule\n")
+    _, report = report_of(exe, source, "top", "2")
+    listed = report.get("incomplete", {})
+    for k, design in enumerate(designs):
+        least, most = design.incomplete()
+        found = {name.split(".")[1] for name in listed if name.split(".")[0] == f"u{k}"}
+        check(least <= found <= most, (design.source(), found, least, most))
+        counts["blocks with a gap" if found else "blocks without a gap"] += 1
+        counts["gaps without an input"] += len(found - least)
 
 
 def replay_known(sim, source, report, key, counts):
@@ -507,6 +591,7 @@ def directed(exe, sim):
                   "always @(en, d) if (en) y <= d;", "always_latch if (en) y = d;",
                   "always_latch if (en) y <= d;",
                   "always_latch begin if (en) begin y <= d; end end",
+                  "always_comb if (en) y = d;", "always_comb begin if (en) y <= d; end",
                   "always @* case (en) 1: y = d; endcase",
                   "always @* begin : own logic [3:0] t; t = ~d; if (en) y = ~t; end",
                   "always @* begin if (en) y[1:0] = d[1:0]; if (en) y[3:2] = d[3:2]; end",
@@ -516,6 +601,7 @@ def directed(exe, sim):
         found = goals(exe, f"{block}\n{follow}{keeps}", 1)
         check(found["p"]["status"] == "BOUNDED_SAFE" and found["h"]["status"] == "FAILED" and
               {read["held"] for read in found["h"]["unknown_reads"]} == {"y"}, (block, found))
+    promises(exe)
     # Where the paths together assign every bit, nothing is open, however the source says it.
     for block in ("always @* begin if (en) y = d; if (!en) y = 1; end",
                   "always @* begin if (en) y = d; else if (d[0]) y = 1; if (!en) y = 1; end",
@@ -614,18 +700,84 @@ def directed(exe, sim):
         check(found["p"]["status"] == "BOUNDED_SAFE", (block, found))
 
 
+def promises(exe):
+    """All ways in which an always_comb can miss a signal, with what the report has to list."""
+    def listed(body, options=(), code=0):
+        report = test(exe, HEAD + body + "\nendmodule\n", code, options)
+        return {name: place.rsplit("design.sv:", 1)[1]
+                for name, place in report.get("incomplete", {}).items()}
+    # A condition, an index, a loop that ends early or has no pass, items that do not cover every
+    # value of the type, a task, and a branch that never runs.
+    for block, held in (
+            ("always_comb y[i] = d[0];", "en |-> y[i] == d[0]"),
+            ("always_comb begin y[2:0] = 3'd0; y[i] = en; end", "i == 0 || y[0] == 0"),
+            ("always_comb begin y[3:1] = 0; if (en) y[0] = d[0]; end", "y[3:1] == 0"),
+            ("always_comb begin y[3:1] = 0; if (en) y[1] = 1; else y[0] = 1; end", "y[1] == en"),
+            ("always_comb case (i) 0: y = 1; 1: y = 2; endcase", "i > 1 || y == i + 1"),
+            ("always_comb unique case (i) 0: y = 1; 1: y = 2; 2: y = 3; endcase",
+             "i > 2 || y == i + 1"),
+            ("typedef enum logic [1:0] {A, B, C} t;\nalways_comb case (t'(i)) A: y = 1; B: y = 2; "
+             "C: y = 3; endcase", "i > 2 || y == i + 1"),
+            ("always_comb casez (d) 4'b1???: y = 1; 4'b0??1: y = 0; endcase", "!d[3] || y == 1"),
+            ("always_comb case ({en, i, en}) 0: y = 1; 1: y = 0; endcase",
+             "en || i != 0 || y == 1"),
+            ("always_comb case (1'b1) d[0]: y = 1; !d[0]: y = 0; endcase", "y == d[0]"),
+            ("always_comb for (int k = 0; k < 4; k++) begin if (d[k]) break; y[k] = 1; end",
+             "d[0] || y[0]"),
+            ("always_comb for (int k = 0; k < 3; k++) y[k] = d[k];", "y[2:0] == d[2:0]"),
+            ("always_comb for (int k = 0; k < 4; k++) y[k] = d[k];", None),
+            ("localparam int N = 0;\nlogic [3:0] y0;\nassign y = {4{en}};\n"
+             "always_comb for (int k = 0; k < N; k++) y0[k] = d[k];", "y == {4{en}}"),
+            ("task t(input logic v); if (v) y = 1; endtask\nalways_comb t(en);", "!en || y == 1"),
+            ("always_comb begin if (en) y = d; if (!en) y = 1; end", "y == (en ? d : 4'd1)"),
+            ("always_comb begin : own logic [3:0] t; t = d; if (en) y = t; end", "!en || y == d"),
+            ("always_comb if (1) y = d;", None), ("always_comb if (0) y = d; else y = 1;", None),
+            ("always_comb begin if (en) y = d; y = 1; end", None),
+            # A path that only an X can take does not count, whatever it has assigned before.
+            ("always_comb begin if (en) y = d; case (i[0]) 0: y = 1; 1: y = 2; endcase end", None),
+            ("always_comb begin if (en) y = d; case (i[0]) 0: y = 1; 1: y = 2; default: ; endcase "
+             "end\nc: cover property (@(posedge clk) disable iff (y[0]) d[0]);", None),
+            ("always_comb begin if (en) y = d; case (i[0]) 0: y = 1; 1: if (en) y = 2; endcase end",
+             "i[0] || y == 1"),
+            ("always_comb case (i[0]) 0: begin if (en) y = d; end 1: y = 2; endcase",
+             "!i[0] || y == 2"),
+            ("always_comb case (en) 0: y = 1; 1: y = 2; default: ; endcase", None),
+            ("always_comb case (i) 0, 1: y = 1; 2: y = 2; default: y = 3; endcase", None)):
+        name = "y0" if "y0" in block else "y"
+        line = 2 + block[:block.index("always_comb")].count("\n")
+        found = listed(f"{block}\np: assert property (@(posedge clk) {held or 1});")
+        check(found == ({name: f"{line}:1"} if held else {}), (block, found))
+    # Every mode has the list, also for a latch that a clock opens and one that nothing reads.
+    several = ("logic l, u, w; always_comb if (!clk) l = en; always_comb if (en) u = clk;\n"
+               "always_comb if (en) y = d; always_comb w = en;\n"
+               "p: assert property (@(posedge clk) en |-> y == d && l && w);\n")
+    want = {"l": "2:16", "u": "2:46", "y": "3:1"}
+    check(listed(several) == want, listed(several))
+    for mode in (["--k-induct", "p", "m", "2"], ["--find-invariant", "p", "m"]):
+        _, report = report_of(exe, HEAD + several + "endmodule\n", *mode)
+        check({name: place.rsplit("design.sv:", 1)[1]
+               for name, place in report["incomplete"].items()} == want, (mode, report))
+    # The other kinds of blocks promise nothing.
+    for head in ("always @*", "always_latch", "always @(en or d)"):
+        for block in ("y = d", "u = clk"):
+            check(listed(f"logic u; {head.replace('d)', 'd or clk)')} if (en) {block};\n"
+                         "p: assert property (@(posedge clk) 1);") == {}, (head, block))
+
+
 def rejected(exe):
     safe = "p: assert property (@(posedge clk) en |-> y == d);\n"
     latch = "always @* if (en) y = d;\n"
 
     def fails(body, message, options=()):
         test(exe, HEAD + body + "\nendmodule\n", 2, options, message)
-    # The keyword promises a value on every path.
-    fails("always_comb if (en) y = d;\n" + safe, "incomplete combinational assignment to y")
+    # A latch that a clock opens has to follow its inputs until then.
+    fails("always_comb if (!clk) if (en) y = d;\n" + safe,
+          "incomplete combinational assignment to y")
     # Nothing in the block reads what it holds.
     early = "read before blocking assignment: y"
     fails("always @* if (en) y = y + 1;\n" + safe, early)
     fails("logic z; always @* begin if (en) y = d; z = y[0]; end\n" + safe, early)
+    fails("always_comb if (en) y = y + 1;\n" + safe, early)
     fails("always @(en) if (en) y = d;\n" + safe, "the event list of the block lacks d")
     fails("always @* if (en) y = {3'b0, clk};\n" + safe,
           "incomplete combinational assignment to y")
@@ -670,6 +822,7 @@ def main():
     rng, counts = random.Random(args.seed), Counter()
     for _ in range(args.count):
         generated(exe, rng, sim, counts)
+        lists(exe, rng, counts)
     print(f"{args.count} blocks that hold values:",
           ", ".join(f"{n} {name}" for name, n in sorted(counts.items())))
 

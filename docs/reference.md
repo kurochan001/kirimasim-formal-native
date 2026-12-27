@@ -91,6 +91,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `assumptions` | Always | Names of the `assume`s in use |
 | `unlabelled` | With assertions that have no label | Their place in the source for each name, such as `"_assert_1": "fifo.sv:24:3"`. The other result files have this entry too |
 | `imported` | If the design can call [C functions](faq.md#q48-how-does-the-checker-treat-c-functions-that-a-design-calls) | The declaration of each function under its name in C, such as `"ram": "int ram(input int i)"`. The checker did not read their code. The other result files have this entry too |
+| `incomplete` | If an `always_comb` does not assign a signal on every path | The place of the block for each such signal, such as `"rdata": "read_port.sv:3:3"`. On the other paths the signal [keeps its value](faq.md#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). The other result files have this entry too |
 | `skipped` | With `--skip` | Labels of the assertions and covers that were left out. No verdict in the file covers them |
 | `free` | With `--free` | Signals or bits without a driver that can have any value. If one of them only lacks its driver by mistake, the verdict is about another design |
 | `stable` | With `--stable` | Inputs that keep one value for the whole run. The verdict covers each value, but no run in which one of them changes |
@@ -127,7 +128,7 @@ The overall `status` is the first row that applies.
 
 ## induction.json
 
-The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `imported`, `skipped`, `free`, `stable`, `periods`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
+The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `imported`, `incomplete`, `skipped`, `free`, `stable`, `periods`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
 
 | Entry | Meaning |
 |---|---|

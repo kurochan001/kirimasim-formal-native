@@ -250,21 +250,18 @@ void writeAssumptions(std::ostream &out, const Model &model) {
     for (const auto &p : model.properties)
         if (p.kind == Property::Assume && !p.id.empty()) assumed.push_back(p.id);
     list("assumptions", assumed);
-    if (!model.unlabelled.empty()) {
-        out << R"(,"unlabelled":{)";
-        for (bool first = true; const auto &[name, place] : model.unlabelled)
+    auto table = [&](std::string_view key, const std::map<std::string, std::string> &entries) {
+        if (entries.empty()) return;
+        out << ",\"" << key << "\":{";
+        for (bool first = true; const auto &[name, text] : entries)
             out << (std::exchange(first, false) ? "\"" : ",\"") << name << R"(":")"
-                << escaped(place) << '"';
+                << escaped(text) << '"';
         out << '}';
-    }
+    };
+    table("unlabelled", model.unlabelled);
     if (!model.skipped.empty()) list("skipped", model.skipped);
-    if (!model.imported.empty()) {
-        out << R"(,"imported":{)";
-        for (bool first = true; const auto &[name, declaration] : model.imported)
-            out << (std::exchange(first, false) ? "\"" : ",\"") << name << R"(":")"
-                << escaped(declaration) << '"';
-        out << '}';
-    }
+    table("imported", model.imported);
+    table("incomplete", model.incomplete);
     std::set<std::string> free;
     for (const auto &[signal, name] : model.free)
         free.insert(name);

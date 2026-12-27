@@ -313,7 +313,6 @@ def directed(exe):
         "logic q [0:1]; always @(posedge clk) q[0] <= x; wire r = q[1]; "
         "c: cover property (@(posedge clk) r);",
         "logic q [0:1]; always @(posedge clk) q[x] <= x; always_ff @(posedge clk) q[0] <= x;",
-        "logic q [0:1]; always_comb q[x] = x;",
         "logic q [0:1] = '{0,1'bx}; always @(posedge clk) q[x] <= x;",
         "logic q [0:1] = '{0,x}; always @(posedge clk) q[x] <= x;",
         "logic q []; always @(posedge clk) q[x] <= x;",

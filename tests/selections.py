@@ -411,8 +411,6 @@ def rejected(exe):
           "multiple drivers for q")
     fails("always_ff @(posedge clk) q[i[0] +: 2] <= d[1:0]; always_ff @(posedge clk) "
           "q[3:2] <= d;", "multiple drivers for q")
-    fails("logic [3:0] w; always_comb w[i] = a; always_ff @(posedge clk) q <= w;",
-          "incomplete combinational assignment to w")
     fails("logic [3:0] w; always_comb begin w = 0; {w[i], w[0]} = d[1:0]; end "
           "always_ff @(posedge clk) q <= w;", "a concatenation may assign one bit twice: w")
     # The port of a child and the signal of its parent are one signal.

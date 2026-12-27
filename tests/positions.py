@@ -195,7 +195,7 @@ def main():
              "multiple combinational drivers for q"),
             ("  logic q;\n  always_ff @(posedge clk) q <= a;\n"
              "  always_ff @(posedge clk)\n    if (b) /*^*/q <= b;", "multiple drivers for q"),
-            ("  logic q;\n  always_comb /*^*/if (a) q = b;",
+            ("  logic q;\n  always_comb if (!clk) /*^*/if (a) q = b;",
              "incomplete combinational assignment to q"),
             ("  wire v = a;\n  wire /*^*/w = !w;", "combinational cycle through w"),
             # Functions and variables of a block. The place is inside, not at the call.

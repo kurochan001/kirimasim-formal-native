@@ -13,6 +13,20 @@
 #include <vector>
 
 namespace native {
+// Where the parts of concatenations begin. Some have thousands of them.
+class ConcatParts {
+    std::unordered_map<ExprId, std::vector<unsigned>> known;
+
+  public:
+    // The part with this bit and the place of the bit in it.
+    std::pair<ExprId, unsigned> find(const Model &model, ExprId id, unsigned bit);
+};
+
+// For each of these signals, which are names in expressions, whether some bit of it can matter
+// for one of the roots. As for Cycles, a bit does not matter only if this also holds with an X.
+std::vector<bool> bitsReadBy(const Model &model, const std::vector<ExprId> &roots,
+                             const std::vector<ExprId> &signals);
+
 // Combinational signals can depend on each other through different bits only, as y does in
 // assign y = {y[2:0] & b, a}. Such a cycle settles in simulation, because each bit has its value
 // once the bits before it have theirs. This finds groups of neighboring bits that do not depend
@@ -46,12 +60,7 @@ class Cycles {
     unsigned widthOf(ExprId id) const { return model.expressions.at(id).type.width; }
     int &levelOf(const Bit &bit) { return levels[places.at(bit.id) + bit.offset]; }
     std::optional<bool> choice(ExprId id);
-    // The operands with the same number of bits of which each bit of the result needs only one.
-    // Nothing if it needs all bits.
-    std::optional<std::vector<ExprId>> bitwise(ExprId id) const;
-    // Call the function with the operands. The encoder can also use the indices of a read of a
-    // memory, which the model keeps beside the expression.
-    template <typename Visit> void eachPart(ExprId id, Visit visit) const;
+    ConcatParts concats;
     template <typename Visit> void needs(const Bit &bit, Visit visit);
     void follow(const Bit &root);
 

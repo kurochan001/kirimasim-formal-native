@@ -505,10 +505,22 @@ struct Model {
     // For each expression whether a register, a clock or a property depends on it. Nothing in a
     // report shows the others, such as a wire that nothing reads.
     std::vector<bool> needed() const;
-    // The label of a property that depends on the expression if nothing but properties does.
+    // The label of a property that depends on the expression if nothing but properties does. The
+    // second form looks at each bit of these signals, like neededBits().
     std::string onlyNeededBy(ExprId id) const;
+    std::string onlyNeededBits(const std::vector<ExprId> &signals) const;
     // The same as needed() for some of the properties, with or without the rest of the design.
     std::vector<bool> needed(std::span<const Property> checks, bool design) const;
+    // Which of these signals have a bit on which a register, a clock or a property depends. A
+    // vector can carry a bit without a value to a place that only the others leave.
+    std::vector<ExprId> neededBits(const std::vector<ExprId> &signals) const;
+    // The expressions that some of the properties and, if wanted, the rest of the design use.
+    // Those in "moments" also count between two samples.
+    struct Roots {
+        std::vector<ExprId> values, moments;
+    };
+    Roots roots(std::span<const Property> checks, bool design) const;
+    std::vector<ExprId> neededBits(const Roots &roots, const std::vector<ExprId> &signals) const;
     // Everything that the value of these expressions depends on at one sample.
     std::vector<bool> readBy(std::vector<ExprId> roots) const;
     // The value at sample 0 if the initial values alone determine it, up to 64 bits.
@@ -587,6 +599,8 @@ struct Model {
     std::set<std::string> skipped;
     // The place in the source of each assertion without a label, by the name that it got.
     std::map<std::string, std::string> unlabelled;
+    // The signals that an always_comb does not assign on every path, with its place.
+    std::map<std::string, std::string> incomplete;
     // The C functions that the design calls, with their declarations.
     std::map<std::string, std::string> imported;
     // The registers whose first value is the result of one, which can be anything.
