@@ -93,14 +93,14 @@ void Bits::merge(Model &model, BitType type, ExprId condition, const Bits &yes, 
             continue;
         }
         // It does not matter where an idle path has no value.
-        const auto no = idle.no ? std::nullopt : bits[i]->only;
-        const auto own = idle.yes ? std::nullopt : yes.bits[i]->only;
+        const bool holdsNo = !idle.no && bits[i]->only, holdsYes = !idle.yes && yes.bits[i]->only;
+        const ExprId no = bits[i]->only.value_or(0), own = yes.bits[i]->only.value_or(0);
         auto part = width == bits.size() ? type : BitType{width, false, int(width) - 1, 0};
         assign(i, width, model.add(part, Mux{condition, yes.read(model, part, i),
                                              read(model, part, i)}));
-        if (no || own) {
-            auto always = [&](auto only) { return only ? *only : model.add(bit, true); };
-            const auto first = always(own), second = always(no);
+        if (holdsNo || holdsYes) {
+            const auto first = holdsYes ? own : model.add(bit, true);
+            const auto second = holdsNo ? no : model.add(bit, true);
             limit(i, width, model.add(bit, Mux{condition, first, second}));
         }
         i += width;
