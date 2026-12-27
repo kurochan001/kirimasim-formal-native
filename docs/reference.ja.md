@@ -90,6 +90,7 @@
 | `top`、`depth` | いつも | 引数の値 |
 | `assumptions` | いつも | 使った `assume` の名前 |
 | `unlabelled` | ラベルのないアサーションがあるとき | 付けた名前ごとの、ソースの位置。`"_assert_1": "fifo.sv:24:3"` のように書く。ほかの結果ファイルにも載る |
+| `imported` | 設計から [C の関数](faq.ja.md#q48-c-の関数を呼ぶ設計はどう扱われますか)を呼べるとき | C での名前ごとの、関数の宣言。`"ram": "int ram(input int i)"` のように書く。検査器は関数の中身を読んでいない。ほかの結果ファイルにも載る |
 | `skipped` | `--skip` を付けたとき | 外したアサーションと `cover` のラベル。このファイルの判定には含まれない |
 | `free` | `--free` を付けたとき | 任意の値を取るものとして読んだ、駆動元のない信号やビット。つなぎ忘れの信号を入れると、判定は別の設計についてのものになる |
 | `stable` | `--stable` を付けたとき | 最初から最後まで値が変わらないとした入力。判定はどの値についても当てはまるが、途中で変わる場合には当てはまらない |
@@ -126,7 +127,7 @@
 
 ## induction.json
 
-`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`skipped`、`free`、`stable`、`periods`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
+`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`imported`、`skipped`、`free`、`stable`、`periods`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
 
 | 項目 | 意味 |
 |---|---|
@@ -221,6 +222,8 @@
 | `unknown_reads[].read_before_change`、`.sample` | [レジスタが作るクロック](faq.ja.md#q42-レジスタが作るクロックはどう扱われますか)のプロセスが、このサンプルの後でこの配線かラッチを読み、証拠のためにはエッジの前の値が必要 |
 | `unknown_reads[].read_after_change`、`.sample` | 同じく、エッジの後の値が必要。1 つの要素にあるのは、`sample` と、`memory` からこの行までの種類のうち 1 つだけ |
 | `unknown_reads[].glitch`、`.no_glitch`、`.sample` | このサンプルで、切り替えるクロックの一方のパルスが終わるのと同時に、もう一方のパルスが始まる。証拠のためには、その間に[切り替え後のクロックのエッジ](faq.ja.md#q46-動作中にクロックを切り替える回路はどう扱われますか)が必要（`no_glitch` なら、ないことが必要） |
+| `unknown_reads[].call`、`.sample`、`.function`、`.value` | 証拠のためには、[C の関数](faq.ja.md#q48-c-の関数を呼ぶ設計はどう扱われますか)が特定の値を返す必要がある。`call` は呼び出しのファイル、行、桁、`function` は C での名前、`value` は 2 進の値。クロック付きのプロセスの呼び出しはそのサンプルの後、ほかの場所の呼び出しは前に起こる |
+| `unknown_reads[].argument`、`.combinational` | `call` のある要素だけ。戻り値でなく出力の引数の値なら、その引数の名前。クロック付きのプロセスの外での呼び出しなら `true` |
 | `high_clocks` | ほかと切り替えるクロックのうち、`trace` の中でエッジがなく、ずっと 1 のものがあるときだけ出る。その入力の名前 |
 | `balanced_clocks` | `true` のときだけ出る。レジスタが作るクロックがあり、証拠のためには、そのエッジが元のクロックのエッジとそろう回路が必要。シミュレーターでは、この経路は起こらない |
 
@@ -265,6 +268,7 @@
 | `signals.<名前>.kind` | `input` か `state`。`--free` の信号は `free`。`clocks` が出るときは `clock` もあり、`trace` では、エッジのあるサンプルで 1 になる。`clk` の両方のエッジを使う設計では、名前が `posedge clk` と `negedge clk` になる。`clock` に出るクロックと組合せ論理の信号は入らない |
 | `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字。構造体と多次元の配列では `[幅 - 1:0]` とする |
 | `signals.<名前>.storage` | 子のレジスタや、駆動元のない信号やビットを、親の信号名で記録したときの、子の側の階層名（詳細） |
+| `signals.<名前>.started_by` | このレジスタの初期値を決める C の関数の名前（詳細） |
 | `signals.<名前>.part_of` | 信号のうち一部のビットだけがレジスタで、ほかを組合せ論理が駆動するときの、信号全体の名前（詳細） |
 | `budget.query_timeout_ms`、`.total_timeout_s` | 使った上限。制限なしは `null` |
 | `budget.memory_limit_mb` | メモリーの上限。指定したときだけ出る |

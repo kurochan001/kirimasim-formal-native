@@ -460,6 +460,7 @@ def recorded(args, rng):
     import declarations
     import disable
     import helpers
+    import imported
     import long_proofs
     import properties
     import ranges
@@ -472,11 +473,14 @@ def recorded(args, rng):
     # drives a reset gets its value at sample 0, which can be an edge of the other clock.
     reset_functions.Function.in_other_words = False
     reset_functions.Functions.needs_values = reset_functions.Functions.known_sources = True
+    # A clock from a register without a first value is an X, and so is all that it writes.
+    imported.Calls.exact = False
     makers = [lambda exe: accesses.compare(exe, rng, 4, {}),
               lambda exe: async_reset.generated(exe, rng, None),
               lambda exe: declarations.generated(exe, rng),
               lambda exe: disable.generated(exe, rng, None, Counter()),
               lambda exe: helpers.generated(space(native=exe, sim=None, smt=None), rng, Counter()),
+              lambda exe: imported.generated(exe, rng, None, Counter()),
               lambda exe: long_proofs.generated(space(native=exe, sim=None, smt=None), rng,
                                                 Counter()),
               lambda exe: properties.generated(exe, rng, None, []),

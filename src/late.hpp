@@ -38,6 +38,9 @@ class LateReads {
     std::map<std::string, std::vector<std::size_t>> resetsFrom;
     std::map<std::pair<std::string, int>, ExprId> values;
     std::map<std::pair<ExprId, int>, bool> known;
+    // The inputs and registers behind what starts each call of a C function again. An empty name
+    // stands for any of them.
+    std::map<std::size_t, std::set<std::string>> calls;
     // The order in which a latch and the registers before it act, which all of its readers see.
     std::map<std::string, ExprId> closings;
 
@@ -59,6 +62,7 @@ class LateReads {
     ExprId typed(ExprId id, const BitType &type);
     ExprId part(ExprId id, unsigned offset, unsigned width);
     ExprId written(ExprId word, const Update &update, const BitType &type);
+    const std::set<std::string> &startsOf(std::size_t read);
     // Whether the value depends on a register that changes at a certain step or before it.
     bool dependsOn(ExprId id, int step, bool exactly);
     bool isEarly(ExprId id, int step) { return step > 0 && dependsOn(id, step - 1, false); }

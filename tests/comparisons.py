@@ -697,7 +697,7 @@ def helpers(exe, head):
     source = head + """logic s; always_ff @(posedge clk) if (rst) s <= 0; else if (a) s <= q;
       told: assume property (@(posedge clk) on ##1 1 |-> ($past(s) === 1'b1) == b[0]);
       some: assume property (@(posedge clk) on && $isunknown({s, b}) |=> b[1]);
-      other: assume property (@(posedge clk) on && s !== 1'b1 |=> !b[1]);
+      third: assume property (@(posedge clk) on && s !== 1'b1 |=> !b[1]);
       goal: assert property (@(posedge clk) on && s |=> b[0]);
       also: assert property (@(posedge clk) on && !s |=> b == 0);
     """

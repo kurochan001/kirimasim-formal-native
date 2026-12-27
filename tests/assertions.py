@@ -606,7 +606,7 @@ def directed(exe, sim):
                    + GOAL), REJECTED, message="unsupported statement in an initial block")
     test(exe, body("initial begin always_true: assert (a); end" + GOAL), REJECTED,
          message="expected a check of constants in an initial block")
-    skipped = "localparam N = 3; initial if (N == 4) c: assert (0); else d: assert (N > 2);"
+    skipped = "localparam N = 3; initial if (N == 4) c: assert (0); else e: assert (N > 2);"
     check(statuses(exe, skipped + GOAL) == [("BOUNDED_SAFE", None)], skipped)
     test(exe, body("initial begin int n; n = 1; c: assert (n == 1) else n = 2; end" + GOAL),
          REJECTED, message=only)

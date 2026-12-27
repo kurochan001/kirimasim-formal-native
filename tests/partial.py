@@ -550,11 +550,11 @@ def rejected(exe):
     vector = "logic [3:0] q; "
     both = "combinational and clocked logic assign the same bits of q"
     open = "undriven signal: q[3"
-    seen = " c: cover property (@(posedge clk) r);"
+    seen = " seen: cover property (@(posedge clk) r);"
     several = "multiple combinational drivers for q"
     early = "read before blocking assignment: q"
     incomplete = "incomplete combinational assignment to q"
-    fails(vector + "assign q[0] = a; wire r = q[1];" + seen, open + ":1], needed by property c")
+    fails(vector + "assign q[0] = a; wire r = q[1];" + seen, open + ":1], needed by property seen")
     fails("wire [3:0] q; assign q[3:1] = 3'd0; wire r = ^q;" + seen, "undriven signal: q[0]")
     fails(vector + "always_comb q[2:0] = 3'd0; wire r = q[x];" + seen, open + "]")
     fails(vector + "assign q[2:0] = 3'd0; assign q[3] = q[3];", "combinational cycle through q[3]")
@@ -599,7 +599,7 @@ def rejected(exe):
     fails("logic q; assign {clk, q} = 2'd0;", "expected one driver of the clock clk")
     fails("wire q, c; assign {c, q} = {q, c};", "combinational cycle")
     fails("logic [1:0] w [0:1]; always_comb w[0] = x; wire r = w[a][0];" + seen,
-          "undriven signal: w[1], needed by property c")
+          "undriven signal: w[1], needed by property seen")
     fails("logic [6:4] q; always_comb begin q = 3'd0; q[x] = a; end",
           "selection outside declared range")
     # A block can give its bits values in between, so they must not cancel or reset anything.

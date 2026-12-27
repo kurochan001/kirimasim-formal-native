@@ -104,32 +104,39 @@ void writeUnknownReads(std::ostream &out, const Model &model,
                        const std::vector<UnknownRead> &unknown) {
     if (unknown.empty()) return;
     // One literal can stand for several values, as in a loop or a function.
-    std::set<std::tuple<int, std::string_view, std::string>> reads;
+    std::set<std::tuple<int, std::string_view, std::string, std::string>> reads;
     for (const auto &[read, sample, digits, moment] : unknown) {
         const auto &one = model.outsideReads.at(read);
         if (!one.processes.empty())
-            reads.emplace(sample, "last_writer", one.processes.at(digits == "1"));
+            reads.emplace(sample, "last_writer", one.processes.at(digits == "1"), "");
         else if (!one.literal.empty())
-            reads.emplace(sample, "literal", one.literal);
+            reads.emplace(sample, "literal", one.literal, "");
         else if (!one.start.empty())
-            reads.emplace(sample, "before_start", one.start);
+            reads.emplace(sample, "before_start", one.start, "");
         else if (!one.comparison.empty())
-            reads.emplace(sample, "comparison", one.comparison);
+            reads.emplace(sample, "comparison", one.comparison, "");
         else if (!one.holding.empty())
-            reads.emplace(sample, "held", one.holding);
+            reads.emplace(sample, "held", one.holding, "");
         else if (!one.glitch.empty())
-            reads.emplace(sample, digits == "1" ? "glitch" : "no_glitch", one.glitch);
+            reads.emplace(sample, digits == "1" ? "glitch" : "no_glitch", one.glitch, "");
+        else if (!one.call.empty())
+            reads.emplace(sample, "call", one.call,
+                          R"(,"function":")" + one.function + '"' +
+                              (one.argument.empty() ? ""
+                                                    : R"(,"argument":")" + one.argument + '"') +
+                              R"(,"value":")" + digits + '"' +
+                              (one.combinational ? R"(,"combinational":true)" : ""));
         else if (!one.late.empty())
             reads.emplace(sample, digits == "1" ? "read_before_change" : "read_after_change",
-                          one.late);
+                          one.late, "");
         else
-            reads.emplace(sample, "memory", one.memory);
+            reads.emplace(sample, "memory", one.memory, "");
     }
     out << R"(,"unknown_reads":[)";
     std::string_view next;
-    for (const auto &[sample, kind, name] : reads)
+    for (const auto &[sample, kind, name, result] : reads)
         out << std::exchange(next, ",") << R"({")" << kind << R"(":")" << escaped(name)
-            << R"(","sample":)" << sample << '}';
+            << R"(","sample":)" << sample << result << '}';
     out << ']';
 }
 
@@ -224,6 +231,13 @@ void writeAssumptions(std::ostream &out, const Model &model) {
         out << '}';
     }
     if (!model.skipped.empty()) list("skipped", model.skipped);
+    if (!model.imported.empty()) {
+        out << R"(,"imported":{)";
+        for (bool first = true; const auto &[name, declaration] : model.imported)
+            out << (std::exchange(first, false) ? "\"" : ",\"") << name << R"(":")"
+                << escaped(declaration) << '"';
+        out << '}';
+    }
     std::set<std::string> free;
     for (const auto &[signal, name] : model.free)
         free.insert(name);
@@ -351,6 +365,8 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
                 out << R"(,"storage":")" << it->second << '"';
             if (auto it = model.partOf.find(name); details && it != model.partOf.end())
                 out << R"(,"part_of":")" << it->second << '"';
+            if (auto it = model.started.find(name); details && it != model.started.end())
+                out << R"(,"started_by":")" << it->second.function << '"';
             out << '}';
         }
     }

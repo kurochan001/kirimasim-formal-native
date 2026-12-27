@@ -90,6 +90,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `top`, `depth` | Always | Values of the arguments |
 | `assumptions` | Always | Names of the `assume`s in use |
 | `unlabelled` | With assertions that have no label | Their place in the source for each name, such as `"_assert_1": "fifo.sv:24:3"`. The other result files have this entry too |
+| `imported` | If the design can call [C functions](faq.md#q48-how-does-the-checker-treat-c-functions-that-a-design-calls) | The declaration of each function under its name in C, such as `"ram": "int ram(input int i)"`. The checker did not read their code. The other result files have this entry too |
 | `skipped` | With `--skip` | Labels of the assertions and covers that were left out. No verdict in the file covers them |
 | `free` | With `--free` | Signals or bits without a driver that can have any value. If one of them only lacks its driver by mistake, the verdict is about another design |
 | `stable` | With `--stable` | Inputs that keep one value for the whole run. The verdict covers each value, but no run in which one of them changes |
@@ -126,7 +127,7 @@ The overall `status` is the first row that applies.
 
 ## induction.json
 
-The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `skipped`, `free`, `stable`, `periods`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
+The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `imported`, `skipped`, `free`, `stable`, `periods`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
 
 | Entry | Meaning |
 |---|---|
@@ -221,6 +222,8 @@ With `--period` the same files have `waits`. It lists registers with the time to
 | `unknown_reads[].read_before_change`, `.sample` | A process at [a clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) reads this wire or latch after the sample, and the evidence needs the value from before the edge |
 | `unknown_reads[].read_after_change`, `.sample` | The same, but the evidence needs the value from after the edge. An entry has `sample` and only one of these kinds, from `memory` to this one |
 | `unknown_reads[].glitch`, `.no_glitch`, `.sample` | At this sample one source of a clock ends its pulse while another one begins its own. The evidence needs [an edge of this clock](faq.md#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) between them, or none |
+| `unknown_reads[].call`, `.sample`, `.function`, `.value` | The evidence needs a certain result of [a C function](faq.md#q48-how-does-the-checker-treat-c-functions-that-a-design-calls). `call` holds the file, line and column of the call, `function` the name in C and `value` the result in binary. In a clocked process the call follows the sample, elsewhere it comes before it |
+| `unknown_reads[].argument`, `.combinational` | Only beside `call`. The name of the output argument if the value is not the one that the function returns, and `true` if the call is outside a clocked process |
 | `high_clocks` | Only if a clock that is switched to others has no edge in `trace` and is 1 all the time. The names of these inputs |
 | `balanced_clocks` | Only if `true`. The design has a clock from a register, and the evidence needs hardware in which its edge comes together with that of the source. A simulator does not show such a path |
 
@@ -265,6 +268,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | `signals.<name>.kind` | `input` or `state`, `free` for a signal of `--free`, or `clock` if `clocks` is there. In `trace` such a clock is 1 at each sample at which it has an edge. If the design uses both edges of `clk`, the names are `posedge clk` and `negedge clk`. A clock in `clock` and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
 | `signals.<name>.storage` | Hierarchical name of a child's register, or of its signal or bits without a driver, that is recorded under the parent's signal (details) |
+| `signals.<name>.started_by` | The C function that gives this register its first value (details) |
 | `signals.<name>.part_of` | Name of the whole signal if only some of its bits are registers and combinational logic drives others (details) |
 | `budget.query_timeout_ms`, `.total_timeout_s` | Limits in use, `null` for none |
 | `budget.memory_limit_mb` | Memory limit, only if set |

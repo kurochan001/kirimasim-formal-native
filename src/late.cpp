@@ -105,6 +105,33 @@ ExprId LateReads::after(const std::string &name, int step) {
     return result;
 }
 
+// The result of a call can start the same call again, so this visits each expression once.
+const std::set<std::string> &LateReads::startsOf(std::size_t read) {
+    const auto [entry, isNew] = calls.try_emplace(read);
+    if (!isNew) return entry->second;
+    std::vector<ExprId> open;
+    std::set<ExprId> seen;
+    auto look = [&](const std::string &name) {
+        if (auto it = model.definitions.find(name); it != model.definitions.end())
+            open.push_back(it->second);
+        else
+            entry->second.insert(name);
+    };
+    std::ranges::for_each(model.outsideReads.at(read).starts, look);
+    while (!open.empty()) {
+        const auto id = open.back();
+        open.pop_back();
+        if (!seen.insert(id).second) continue;
+        const auto &expr = model.expressions.at(id);
+        if (auto name = std::get_if<std::string>(&expr.value)) look(*name);
+        if (auto access = std::get_if<Access>(&expr.value)) look(access->memory);
+        if (auto unknown = std::get_if<Unknown>(&expr.value))
+            std::ranges::for_each(model.outsideReads.at(unknown->read).starts, look);
+        eachOperand(expr, [&](ExprId operand) { open.push_back(operand); });
+    }
+    return entry->second;
+}
+
 bool LateReads::dependsOn(ExprId id, int step, bool exactly) {
     const std::pair key{id, exactly ? step : -1 - step};
     if (auto it = known.find(key); it != known.end()) return it->second;
@@ -127,6 +154,11 @@ bool LateReads::dependsOn(ExprId id, int step, bool exactly) {
                 closed == latches.end() ? step : std::min(step, closed->second.step - 1);
             result = last >= 0 && (!exactly || last == step) &&
                      dependsOn(definition->second, last, exactly);
+        }
+    } else if (auto unknown = std::get_if<Unknown>(&expr.value)) {
+        for (const auto &name : startsOf(unknown->read)) {
+            result = result || name.empty();
+            look(name);
         }
     } else if (auto access = std::get_if<Access>(&expr.value)) {
         look(access->memory);
@@ -215,9 +247,15 @@ ExprId LateReads::simulated(Reader &reader, ExprId id) {
         else if (isEarly(id, reader.step))
             result = changed(*name, reader.step);
     } else if (auto unknown = std::get_if<Unknown>(&expr.value)) {
-        // The value was open before as well, but this one need not be the same.
         auto read = model.outsideReads.at(unknown->read);
-        if (read.late.empty()) {
+        if (!read.call.empty()) {
+            // Several processes could each read the result of another call.
+            if (isEarly(id, reader.step))
+                throw std::invalid_argument("a process at a clock from a register reads a result "
+                                            "after another call of the C function: " +
+                                            read.function);
+        } else if (read.late.empty()) {
+            // The value was open before as well, but this one need not be the same.
             read.condition = simulated(reader, read.condition);
             result = read.value = model.add(expr.type, Unknown{model.outsideReads.size()});
             model.outsideReads.push_back(std::move(read));

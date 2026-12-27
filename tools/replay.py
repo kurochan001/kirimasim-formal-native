@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from native_calls import (CLOCK, compile_library, functions_of, is_call, library, missing)
 from native_wave import (Clock, Levels, check_wave, clocks_in, edges_at, has_both, is_same, ports_of,
                          probes, require, witness_vcd)
 
@@ -218,6 +219,9 @@ def read_witness(path, target, deposits):
         if "storage" in meta:
             require(kind in ("free", "state") and re.fullmatch(pattern, meta["storage"]),
                     f"invalid register path for {name}")
+        if "started_by" in meta:
+            require(kind == "state" and isinstance(meta["started_by"], str),
+                    f"invalid start {name}")
         if "part_of" in meta:
             require(kind == "state" and re.fullmatch(register, meta["part_of"])
                     and name.startswith(meta["part_of"]), f"invalid part {name}")
@@ -275,7 +279,11 @@ def read_witness(path, target, deposits):
         False)) for one in clocks]
     # Simulation reads X where the two-state model chose a value for the witness.
     unknown = goal.get("unknown_reads", [])
-    require(isinstance(unknown, list) and all(
+    require(isinstance(unknown, list), "invalid unknown reads")
+    goal["functions"] = functions_of(report)
+    goal["calls"] = [read for read in unknown if is_call(read, len(rows))]
+    unknown = [read for read in unknown if not is_call(read, len(rows))]
+    require(all(
         isinstance(read, dict) and read.keys() - {"sample"} in (
             {"memory"}, {"literal"}, {"last_writer"}, {"before_start"}, {"comparison"},
             {"read_before_change"}, {"read_after_change"}, {"held"}, {"glitch"},
@@ -312,6 +320,8 @@ def read_witness(path, target, deposits):
                 and 0 <= pulse.get("bit", 0) < signals[pulse["input"]]["width"]
                 and ("bit" in pulse) == (signals[pulse["input"]]["width"] > 1),
                 "invalid reset pulse")
+    if goal["functions"]:
+        library(goal["functions"], goal["calls"], signals, rows[0])
     return top, signals, goal
 
 
@@ -360,11 +370,16 @@ def place_of(meta, bit):
 
 
 def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), unit=1,
-          places=Places(), stable=(), undo=False):
+          places=Places(), stable=(), undo=False, calls=False):
     clocks = clocks_in(clock)
     vectors = ports_of(clocks)
     inputs = [name for name, meta in signals.items() if meta["kind"] in ("input", "free")]
     lines, ports, ticks = ["`timescale 1ns/1ps", "module kf_tb;"], [], {}
+    if calls:
+        lines.append(f'  import "DPI-C" function void {CLOCK}(input int now);')
+    # The C function has already given these a value, which can be another one.
+    started = [name for name, meta in signals.items() if "started_by" in meta]
+    deposits = [name for name in deposits or () if name not in started] + started
     ports += [f".{name}(port_{name})" for name in places.interfaces]
     lines += places.lines()
     levels = Levels(clocks, rows)
@@ -406,7 +421,7 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
     for probe, name in probes(signals).items():
         lines.append(f"  wire [{signals[name]['width'] - 1}:0] {probe} = {places(name)};")
     early = undo or any(has_both(one, clocks) for one in clocks)
-    given = {signals[name].get("storage", name): rows[0][name] for name in deposits or ()}
+    given = {signals[name].get("storage", name): rows[0][name] for name in deposits}
     declared, first = undo_time_0(signals, unit, places, (stable or given) and rows[0],
                                   given) if early else ([], [])
     lines += [*declared, "  initial begin", *first]
@@ -441,7 +456,8 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
                 # The report does not say whether a register is an enumeration, which
                 # accepts no plain vector. A concatenation as the target accepts one.
                 state = f"{{{places(reg)}}}"
-                lines.append(f"    if ({places(reg)} === 'x) begin")
+                lines.append(f"    if ({places(reg)} !== {value}) begin" if name in started else
+                             f"    if ({places(reg)} === 'x) begin")
                 if reg.endswith("]") or "part_of" in signals[name]:
                     # force/release cannot target an unpacked word or a part of a variable.
                     # This requires a DUT that permits another procedural writer.
@@ -452,6 +468,8 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
             lines.append(pause((wait - 1) * unit))
         else:
             lines.append(pause(wait * unit))
+        if calls:
+            lines.append(f"    {CLOCK}({t});")
         edges = edges_at(clocks, row)
         rise = " ".join(f"{ticks[one]} = {int(one.rising)};" for one in edges)
         # A clock with both edges keeps its level until the other one.
@@ -469,6 +487,8 @@ def simulate(sim, folder, target):
     if re.search(r"\bgenblk[0-9]", (folder / "stimulus.sv").read_text()):
         # The testbench reads registers in a generate block without a name.
         cmd.insert(1, "--compat=all")
+    if (folder / "imported.c").exists():
+        cmd += compile_library(folder)
     run = subprocess.run(cmd, cwd=folder, text=True, capture_output=True, timeout=60)
     (folder / "sim.log").write_text(run.stdout + run.stderr)
     require(run.returncode in (0, 1), f"simulation failed, see {folder}/sim.log")
@@ -587,11 +607,18 @@ def main():
 
         def stimulus(count, undo):
             return bench(top, signals, rows[:count], deposits, pulses, clocks, goal["arrays"],
-                         goal["unit"], goal["places"], goal["stable"], undo)
-        exported = stimulus(len(rows), False)
+                         goal["unit"], goal["places"], goal["stable"], undo,
+                         bool(goal["functions"]))
+
+        def export(folder, count, undo):
+            (folder / "stimulus.sv").write_text(stimulus(count, undo))
+            if goal["functions"]:
+                (folder / "imported.c").write_text(
+                    library(goal["functions"], goal["calls"], signals, rows[0]))
+        stimulus(len(rows), False)
         root.mkdir()
         (root / "witness.vcd").write_text(wave)
-        (root / "stimulus.sv").write_text(exported)
+        export(root, len(rows), False)
     except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
         parser.error(str(exc))
     if not args.sim:
@@ -600,7 +627,7 @@ def main():
 
     def verify(folder, undo):
         (folder / "design.sv").write_bytes(source)
-        (folder / "stimulus.sv").write_text(stimulus(len(rows), undo))
+        export(folder, len(rows), undo)
         hits = simulate(sim, folder, goal)
         check_wave((folder / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clocks,
                    goal["unit"])
@@ -613,7 +640,7 @@ def main():
                 prefix = folder / "prefix"
                 prefix.mkdir()
                 (prefix / "design.sv").write_bytes(source)
-                (prefix / "stimulus.sv").write_text(stimulus(len(rows) - 1, undo))
+                export(prefix, len(rows) - 1, undo)
                 require(simulate(sim, prefix, goal) == 0, "cover already hit on the prefix")
     try:
         try:
@@ -628,6 +655,8 @@ def main():
             verify(again, True)
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"replay not verified: {exc}", file=sys.stderr)
+        if late := missing(goal["calls"], root):
+            print("the simulator did not call " + ", ".join(late), file=sys.stderr)
         if goal.get("may_be_canceled"):
             print("the report says that an order of changes can cancel this check "
                   "(may_be_canceled)", file=sys.stderr)

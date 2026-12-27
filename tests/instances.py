@@ -41,7 +41,7 @@ def generated(exe, rng):
     for i in range(lanes):
         prefix = f"lane[{i}]."
         expected.update({prefix + "unit.u.copy", prefix + "unit.u.high"})
-        design += f"if (i == {i}) begin : selected\n"
+        design += f"{'else ' * (i > 0)}if (i == {i}) begin : selected\n"
         for value in range(4):
             result = ((value + add) % 4) ^ ((i + key) % 4)
             design += (f"p{value}: assert property (@(posedge clk) x == 2'd{value} "

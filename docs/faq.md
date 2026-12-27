@@ -184,7 +184,8 @@ First check the exit code and standard error. Common causes are the following.
 | `an asynchronous reset that starts active ...` | The register that drives the reset is active from its declaration on. Give the named register an initial value equal to its reset value, or none. |
 | `asynchronous reset values must be constant` | The reset branch reads a signal that can change. Assign literals, parameters or a wire with a constant value there. |
 | `disable iff cannot read a signal with a delay: q` | At an edge the condition still sees the old value of `q`, and a moment later the new one. Use a signal without a delay. The other messages about delays are explained in [Q39](#q39-how-does-the-checker-treat-delays-such-as-q--1-d). |
-| `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors and an `` `include `` that cannot be found also stop here. |
+| `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors, an `` `include `` that cannot be found and a name that is declared twice also stop here. |
+| `an initial block must assign on every path or on none: q` | `q` has a first value, and an `initial` block gives it another one only under some condition, as in `initial if (f) q = 1;`. Leave out the value in the declaration. `q` then starts with any value, which covers both cases. |
 | `disable iff across samples ...` | An assumption spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. An `assert` or a `cover` accepts them all. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
 | `Z3 5.3.3 required` | Check the version of Z3 used at run time. |
 
@@ -1000,3 +1001,50 @@ The operators decide which bits count.
 - A path of this kind may pass 2,048 signals in a row. Otherwise the message is `more than 2048 signals in a row on a path`.
 - A latch that is open until the edge of a clock may not be on such a path, not even through different bits.
 - Two blocks on such a path can run several times while a register changes. So a process at [a clock from a register](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) cannot read a signal of the path that changes together with this clock. The message is `a process at a clock from a register reads a signal on a combinational cycle`.
+
+### Q48. How does the checker treat C functions that a design calls?
+
+With `import "DPI-C"` a design can call functions that are written in C. Models of memories often do this. The checker does not read the C code. It lets each call return any value.
+
+```systemverilog
+import "DPI-C" function int mem_read(input int addr);
+
+module fetch(input logic clk, go, input logic [7:0] addr);
+  logic valid = 0;
+  logic [31:0] data = 0;
+  always_ff @(posedge clk) begin
+    valid <= go;
+    if (go) data <= mem_read({24'd0, addr});
+  end
+  hold: assert property (@(posedge clk) valid && !go |=> $stable(data));
+  same: assert property (@(posedge clk) go && addr == 4 ##1 go && addr == 4 |=> $stable(data));
+endmodule
+```
+
+`hold` passes whatever the function does, because `data` changes only while `go` is 1. `same` fails. The checker does not know that the function reads a memory, so two reads of address 4 can give different values. The report has the declaration of each function, and with the evidence the values that it needs:
+
+```json
+"imported": {"mem_read": "int mem_read(input int addr)"}
+
+"unknown_reads": [
+  {"call": "fetch.sv:8:21", "sample": 0, "function": "mem_read",
+   "value": "00000000000000000000000000000001"},
+  {"call": "fetch.sv:8:21", "sample": 1, "function": "mem_read",
+   "value": "00000000000000000000000000000000"}]
+```
+
+If an assertion depends on what the function returns, state that as an assumption about the signal that takes the result, for example `even: assume property (@(posedge clk) valid |-> !data[0]);`. Like every assumption it limits what the verdict covers.
+
+| Where the design calls the function | What the checker does |
+|---|---|
+| In a clocked process | Each call can give a new value |
+| In `assign`, `always_comb` or a latch | The result can be another one at each sample |
+| `initial r = f();`, `logic v = f();`, `assign v = f();` | The function runs once. `r` or `v` is a register that starts with any value, and `signals` names the function in `started_by` |
+| A function without a result, such as `log_event(a);` | It does nothing in the design, so the call is left out. This is also allowed in the action of an assertion |
+
+- **Calls in combinational logic.** Simulation calls the function again only when a signal changes that the logic reads. The checker does not follow that. It misses nothing, but a counterexample can need a new result where the simulator makes no new call. The replay then says `the simulator did not call mem_read for sample 3`.
+- **X.** Results of the types `int`, `bit` and similar never have an X. Results of the type `logic` can, so `===` can go either way for them.
+- **Replay.** The [replay tool](../tools/replay.py) writes a small C file with the values from the report, compiles it with `cc` or the compiler in the variable `CC`, and gives it to the simulator. It cannot replay evidence in which two calls of one function need different results between the same two edges, and says so. If a property reads a signal whose declaration calls the function, as in `logic v = f();`, kirimasim 0.7.1 does not run the design. It does with `initial v = f();`.
+- **Rejected.** Tasks, functions with `context`, which could change signals of the design, and functions with `pure`. So are calls in a concurrent property, in a `disable iff`, in an asynchronous reset or as its reset value. For a property, store the result in a signal first.
+- **First values.** The results must give every bit of the register, and no bit of a result can stand in two places. The message is `a C function has to give the whole first value of r`.
+- **Clocks from registers.** A process at [such a clock](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) cannot read a result if the edge before could start the call again. The message is `a process at a clock from a register reads a result after another call of the C function`.
