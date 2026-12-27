@@ -445,8 +445,9 @@ struct Model {
     std::map<std::string, Period> periods;
     std::map<std::string, Wait> waits;
     std::map<std::string, BitType> inputs, states;
-    // The inputs that keep one value for the whole run. Each is a register that never changes.
-    std::set<std::string> stable;
+    // The signals that keep one value for the whole run. Each is a register that never changes.
+    // Those in "fixed" are no inputs, and the model does not have what drives them.
+    std::set<std::string> stable, fixed;
     // The dimensions of a signal with several of them, from the left. "width" is the number
     // of bits that an index selects.
     struct Dimension {
@@ -727,7 +728,7 @@ struct Choices {
     std::vector<std::string> skipped;
     // Signals without a driver that can have any value at each sample.
     std::vector<std::string> free;
-    // Inputs that keep one value for the whole run.
+    // Signals that keep one value for the whole run.
     std::vector<std::string> stable;
     // The periods of clocks by their names.
     std::map<std::string, Period> periods;

@@ -528,10 +528,9 @@ def rejected(exe):
         check(report["status"] == "COVERED", report)
     fails(other.format("c: assert (en);") + good + one + use, "unsupported combinational statement")
     # Other logic with clocks.
-    fails(one + "wire g = x ? a : b; " + use, clock.replace(" (", "; --stable can hold inputs "
-          "that select it ("))
-    fails(one + "wire g = a ^ x; " + use, clock.replace(" (", "; --stable can hold inputs that "
-          "select it ("))
+    selects = clock.replace(" (", "; --stable can hold what selects it: x (")
+    fails(one + "wire g = x ? a : b; " + use, selects)
+    fails(one + "wire g = a ^ x; " + use, selects)
     fails(one + "wire g = a | x; " + use, latch)
     fails(good + one.replace("x;", "g;") + use, "unknown signal or clock used as data: g")
     fails(good.replace("wire g = a & l", "wire g; assign g = a & l; assign g = x") + one + use,

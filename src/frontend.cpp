@@ -813,7 +813,7 @@ struct Reader {
                         (!hierarchy.childInputs.contains(&signal) ||
                          hierarchy.nets.isDriven(signal)),
                     "assignment to a connected port");
-        auto name = hierarchy.name(n->symbol);
+        auto name = writing ? hierarchy.name(n->symbol) : hierarchy.readAs(n->symbol);
         require(!writing || !wanted.contains(name), onlyUndriven + name);
         // The block would still find the value from before.
         require(writing || !postponed.contains(name),
@@ -1746,7 +1746,7 @@ struct Reader {
                 for (auto operand : all->operands())
                     self(self, *operand);
             if (auto n = left.as_if<ValueExpressionBase>(); n && !isLocal(n->symbol))
-                names.insert(nameOf(left));
+                names.insert(hierarchy.name(n->symbol));
         };
         std::set<const SubroutineSymbol *> known;
         auto visitor = makeVisitor(
@@ -2521,7 +2521,9 @@ struct Reader {
 
     // The value that a signal has before the first edge for a sampled function. It comes from the
     // declaration, also for a wire. A two-state type starts with 0.
-    ExprId atDeclaration(const Symbol &symbol, const string &name, BitType type) {
+    ExprId atDeclaration(const Symbol &symbol, string name, BitType type) {
+        // --stable holds a signal only from the start on.
+        if (hierarchy.isFixed(symbol)) name = hierarchy.name(symbol);
         const auto variable = frontend::Hierarchy::signal(symbol).as_if<VariableSymbol>();
         if (variable && hierarchy.firstValueOf(*variable)) {
             require(!startOfC.contains(name),
@@ -3365,7 +3367,7 @@ struct Reader {
             once(written, nameOf(places.back().base), places.back());
         }
         if (one.output)
-            given = valueOf(hierarchy.name(*one.output),
+            given = valueOf(hierarchy.readAs(*one.output),
                             typeOf(one.output->as<ValueSymbol>().getType()));
         const auto calls = callsOfC.size();
         // An inout port of a child has the name of the net that it belongs to.
@@ -3393,7 +3395,7 @@ struct Reader {
                     "combinational assignment width mismatch");
             const auto &symbol = frontend::Hierarchy::signal(
                 places[i].base.as<ValueExpressionBase>().symbol);
-            const auto name = nameOf(places[i].base);
+            const auto name = hierarchy.name(symbol);
             const bool isShared = hierarchy.nets.isShared(symbol);
             if (isShared || hierarchy.nets.canFloat(symbol)) {
                 if (!runs) runs = onOf(a.right(), one.output);
@@ -3405,7 +3407,7 @@ struct Reader {
                 require(readsSignals(a.right()) || functionIn(rhs).empty(), sharedOnce + name);
                 continue;
             }
-            values.at(nameOf(places[i].base))
+            values.at(name)
                 .assign(places[i].parts.front().offset, places[i].width, value);
         }
         const bool once = !readsSignals(a.right()) && !functionIn(rhs).empty();
@@ -4177,6 +4179,8 @@ struct Reader {
                                            "reads a memory");
             if (!isSignal(e)) return;
             mark(e, [&](const string &name, unsigned first, unsigned width) {
+                // A signal that never changes does not start a block.
+                if (model.stable.contains(name)) return;
                 for (auto bit = first; bit < first + width; ++bit)
                     require(has(listed, name, bit) || has(own, name, bit),
                             "the event list of the block lacks " + name);
@@ -4205,10 +4209,13 @@ struct Reader {
                 return;
             }
             any = true;
+            // A signal of --stable can already have its value from the declaration.
+            const bool starts = hasFirstValue(hierarchy.name(symbol));
             changes = changes || hierarchy.inputs.contains(&symbol) ||
                       hierarchy.isClock(symbol) || hierarchy.childOutputs.contains(&symbol) ||
-                      model.definitions.contains(name) || parts.contains(name);
-            known = known || hasFirstValue(name) ||
+                      model.definitions.contains(name) || parts.contains(name) ||
+                      (model.stable.contains(name) && !starts);
+            known = known || starts ||
                     (isLarge(name) ? model.large.at(name).initial.has_value()
                                    : memories.contains(name) &&
                                          std::ranges::any_of(wordsOf(name), [&](const auto &word) {
@@ -5251,7 +5258,7 @@ struct Reader {
         if (std::ranges::equal(part | std::views::take(half), part | std::views::drop(half)))
             return choose(table, first, half, select + 1);
         const auto &[symbol, place] = hierarchy.selects.at(select);
-        const auto name = hierarchy.name(*symbol);
+        const auto name = hierarchy.readAs(*symbol);
         const auto bit = this->part(model.add(model.states.at(name), name),
                                     static_cast<unsigned>(place), 1);
         const auto low = choose(table, first, half, select + 1);
@@ -5322,7 +5329,8 @@ struct Reader {
             const auto [id, offset] = *bit;
             const auto &value = model.expressions.at(id).value;
             require(!std::holds_alternative<Unknown>(value) &&
-                        !std::holds_alternative<Access>(value), frontend::needsLatch(name));
+                        !std::holds_alternative<Access>(value),
+                    frontend::needsLatch(name, gate.hint));
             if (auto signal = std::get_if<string>(&value)) {
                 if (model.stable.contains(*signal)) return;
                 if (auto it = latches.find(*signal); it != latches.end()) {
@@ -5336,7 +5344,7 @@ struct Reader {
                                                         return std::ranges::contains(sources,
                                                                                      closing);
                                                     }),
-                                frontend::needsLatch(name));
+                                frontend::needsLatch(name, gate.hint));
                     return;
                 }
                 if (auto wire = model.definitions.find(*signal); wire != model.definitions.end()) {
@@ -5345,7 +5353,7 @@ struct Reader {
                     return self(self, wire->second, offset);
                 }
                 require(model.states.contains(*signal) && !memories.contains(storeOf(*signal)),
-                        frontend::needsLatch(name));
+                        frontend::needsLatch(name, gate.hint));
                 registers.emplace(*signal, offset);
             }
             const auto unary = std::get_if<Unary>(&value);
@@ -5575,14 +5583,14 @@ struct Reader {
             };
             for (const auto &update : model.updates)
                 require(!readsBit(own, update) || isBack(processClocks.at(update.process)),
-                        frontend::needsLatch(clockName(clock)));
+                        frontend::needsLatch(clockName(clock), gate.hint));
             for (const auto &reset : model.resets) {
                 for (const auto &term : own.terms)
                     require(!term.latched || !term.direct ||
                                 std::ranges::none_of(reset.updates, [&](const Update &update) {
                                     return model.statesOf(term.expr).contains(update.state);
                                 }),
-                            frontend::needsLatch(clockName(clock)));
+                            frontend::needsLatch(clockName(clock), gate.hint));
                 if (std::ranges::any_of(reset.updates, [&](const Update &update) {
                         return readsBit(own, update) && !turnsOff(own.terms, update);
                     }))
@@ -6265,6 +6273,35 @@ struct Reader {
             read(test);
             test = both(gate->enable, test);
         }
+    }
+
+    // Nothing reads what drives the signals that --stable names, so take it out of the model.
+    void dropDrivers() {
+        if (hierarchy.fixed.empty()) return;
+        auto drop = [](auto &table) {
+            std::erase_if(table, [](const auto &one) {
+                if constexpr (requires { one.state; })
+                    return one.state.contains(frontend::Hierarchy::driver);
+                else if constexpr (requires { one.first; })
+                    return one.first.contains(frontend::Hierarchy::driver);
+                else
+                    return one.contains(frontend::Hierarchy::driver);
+            });
+        };
+        drop(model.updates);
+        for (auto &reset : model.resets)
+            drop(reset.updates);
+        std::erase_if(model.resets, [](const auto &reset) { return reset.updates.empty(); });
+        drop(model.definitions);
+        drop(model.states);
+        drop(model.initial);
+        drop(model.storage);
+        drop(model.shapes);
+        drop(model.partOf);
+        drop(model.blocks);
+        drop(model.incomplete);
+        drop(model.started);
+        drop(undriven);
     }
 
     // The memory of a word, or the register itself.
@@ -7150,6 +7187,7 @@ struct Reader {
         };
         auto isCopy = [&](const Symbol &symbol) {
             const auto &signal = frontend::Hierarchy::signal(symbol);
+            if (hierarchy.isFixed(signal)) return false;
             if (hierarchy.isClock(signal)) {
                 source.reset();
                 return true;
@@ -7329,6 +7367,15 @@ struct Reader {
                     require(!hierarchy.inputs.contains(&s) || !v.getInitializer(),
                             "input initializer");
                     continue;
+                }
+                if (hierarchy.isFixed(s)) {
+                    const auto path = hierarchy.path(s);
+                    model.states.emplace(path, typeOf(v.getType()));
+                    model.stable.insert(path);
+                    model.fixed.insert(path);
+                    shape(path, dimensionsOf(v.getType()));
+                    declared.emplace(path, s.location);
+                    origins.emplace(path, &v);
                 }
                 if (!hierarchy.childOutputs.contains(&s)) origins.emplace(hierarchy.name(s), &v);
                 auto array = v.getType().getCanonicalType().as_if<FixedSizeUnpackedArrayType>();
@@ -7715,6 +7762,7 @@ struct Reader {
             require(model.skipped.contains(label),
                     "--skip expects the label of an assertion or a cover, not " + label);
         splitReleases();
+        dropDrivers();
         const auto needed = model.needed();
         // Tell which property to leave out if that would help.
         auto reader = [&](ExprId id) {
@@ -7833,6 +7881,10 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
                  Use use) {
     Reader reader;
     reader.unwanted.insert(choices.skipped.begin(), choices.skipped.end());
+    for (const auto &name : choices.stable)
+        require(!std::ranges::contains(choices.free, name),
+                "--stable gives a signal without a driver any value as well, so leave out --free " +
+                    name);
     reader.wanted.insert(choices.free.begin(), choices.free.end());
     reader.hierarchy.held.insert(choices.stable.begin(), choices.stable.end());
     reader.model.periods = choices.periods;
@@ -7874,7 +7926,12 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
     };
     auto reject = [&](const std::invalid_argument &e, slang::SourceLocation location) {
         const auto &label = reader.current;
-        throw std::invalid_argument(e.what() + (label.empty() ? label : ", in property " + label) +
+        // Only the checker knows this name.
+        const string driver{frontend::Hierarchy::driver};
+        string text = e.what();
+        for (auto at = text.find(driver); at != text.npos; at = text.find(driver, at))
+            text.erase(at, driver.size());
+        throw std::invalid_argument(text + (label.empty() ? label : ", in property " + label) +
                                     " (" + reader.position(location) + ")");
     };
     Place::rejected.reset();

@@ -721,15 +721,18 @@ def rejected(exe):
                            [*(arg for name in held for arg in ("--stable", name)), "m", "4"], 2)
         check(not report and message in line, (body, message, line))
     clock = "expected an input of the top module as a clock: g"
-    hint = clock + "; --stable can hold inputs that select it (design.sv:2:"
+    def needs(*names):
+        return clock + "; --stable can hold what selects it: " + ", ".join(names) + " (design.sv:2:"
     # Something that can change selects the clock, which could make an edge of its own.
-    fails("wire g = s ? a : b;", hint)
-    fails("wire g = s ? a : b;", hint, "m")
-    fails("wire g = s & x ? a : b;", hint, "s")
-    fails("logic r; always_ff @(posedge a) r <= s; wire g = r ? a : b;", hint, "s")
-    fails("logic r; always_latch if (!a) r = s; wire g = r ? a : b;", hint, "s")
-    fails("wire g = s ^ m[1] ? a : b;", hint, "s")
-    fails("wire g = a ^ x;", hint, "s")
+    fails("wire g = s ? a : b;", needs("s"))
+    fails("wire g = s ? a : b;", needs("s"), "m")
+    fails("wire g = s & x ? a : b;", needs("x"), "s")
+    fails("logic r; always_ff @(posedge a) r <= s; wire g = r ? a : b;", needs("r"), "s")
+    fails("logic r; always_latch if (!a) r = s; wire g = r ? a : b;", needs("r"), "s")
+    fails("wire g = s ^ m[1] ? a : b;", needs("m"), "s")
+    fails("wire g = a ^ x;", clock + "; --stable can hold signals that select it (", "s")
+    fails("logic r, z; always_ff @(posedge a) r <= s; always_ff @(posedge b) z <= x; "
+          "wire g = b ^ r;", needs("r"))
     fails("logic g; always_comb g = s ? a : b;", clock + " (design.sv:2:", "s")
     fails("wire g = s & !s & a;", clock + " (design.sv:2:", "s")
     fails("wire g = m > 1 ? a : 1'bx;", clock, "s")
@@ -778,19 +781,20 @@ def rejected(exe):
     fails("wire c = a & s & !s; logic g = 0; always_ff @(posedge c) g <= !g;",
           clock[:-1] + "c (", "s")
     # Names that the option cannot hold.
-    name = "--stable expects an input of the top module, not "
-    for held in ("q", "g", "zz", "m[0]", "m.s"):
+    name = "--stable expects a signal of the design, not "
+    for held in ("zz", "m[0]", "m.s"):
         fails("wire g = a;", name + held, held)
-    fails("wire g = a;", "--stable cannot hold the clock a", "a")
-    fails("wire g = a;", "invalid or repeated input for --stable", "s", "s")
-    fails("wire g = a;", "invalid or repeated input for --stable", "")
+    for held in ("a", "g"):
+        fails("wire g = a;", "--stable cannot hold the clock " + held, held)
+    fails("wire g = a;", "invalid or repeated signal for --stable", "s", "s")
+    fails("wire g = a;", "invalid or repeated signal for --stable", "")
     fails("wire g = a;", "--stable cannot hold an unpacked array: v", "v",
           ports=PORTS.replace("x,", "x, input logic v[2], input logic", 1))
     # Limits.
     many = "module m(input logic [31:0] a, input logic x, input logic [8:0] s, output logic q);\n"
-    fails("wire g = ^s ? a[0] : a[1];", "at most 8 bits of the inputs of --stable can select "
+    fails("wire g = ^s ? a[0] : a[1];", "at most 8 bits of the signals of --stable can select "
           "clocks", "s", ports=many)
-    fails("wire g = a[s[4:0]];", "the inputs of --stable select between more than 16 clock trees",
+    fails("wire g = a[s[4:0]];", "the signals of --stable select between more than 16 clock trees",
           "s", ports=many)
     line = run(exe, PORTS + "wire g = s ? a : b;" + use, ["--stable", "s", "--induct", "k", "m"],
                2)[0]

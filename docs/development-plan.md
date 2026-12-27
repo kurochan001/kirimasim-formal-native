@@ -870,6 +870,17 @@ The [test for held values](../tests/held_values.py) now also builds random `alwa
 
 In the survey 55 modules are now rejected instead of 70, and none is newly rejected. Seven of the 15 are those above. The other eight are the tops of three processors and parts of them. There some members of structures get no value, and nothing that matters reads them. The eighth module with an incomplete `always_comb` is still rejected, because with its default parameters an output depends on a bit without a driver. The simulator confirmed all nine witnesses that it was given for four of the 15. For most of the others the checker found no witness about the outputs within 15 s.
 
+**Signals inside the design that select a clock, 2026-12-28.** In the survey 13 modules stop at a clock that does not come from an input of the top in a form that the checker can follow. In several of them a multiplexer chooses between clocks, and a configuration register or logic behind it selects. Until now `--stable` could only name an input of the top. Now it also holds [signals inside the design](faq.md#hold-a-signal-inside-the-design), and the message names the ones to hold.
+
+- Holding a signal means what `force` means in a testbench. It has one value from the start on, which can be any, and what drives it has no influence. So the verdict is about each fixed setting. It also covers settings that the design never reaches, and it says nothing about a change of the setting.
+- The other choice was to accept such a clock without an option and to assume that the register does not change. But then a verdict would rest on a promise that nobody has given. The option makes it visible, and the report lists the signal in `stable`.
+- The message looks for the smallest set of up to three signals in front of the clock with which one source is left for every value. If inputs of the top alone decide the selection, it names these, because then the logic behind them stays as it is. If several sets would do, as in `a ^ b`, it does not guess.
+- A gate without a latch gets no hint. There a wrong time of the enable makes a short pulse in the hardware too, so the option would hide what the message is about.
+
+The [new test](../tests/fixed.py) compares each design with a reference that reads an input in place of the held signal. In 240 random designs (seeds 61–66) all modes gave the same results. In 36 others such a signal selects a clock, and the test holds only what the messages name. For 20 of them this was enough. In 128 designs of other tests 232 inputs became signals inside the design, and no result changed. The simulator repeated all 96 witnesses that it was given with `force`. Of 72 kinds of deliberate errors the tests detected 51. The others change no result. They concern cleaning up, checks that another one repeats, or a hint in a message.
+
+In the survey still 55 of 2,493 modules are rejected, because the user has to choose what to hold. With what the messages name three of the 13 modules that stop at their clocks are accepted.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

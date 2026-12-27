@@ -969,7 +969,8 @@ def rejected(exe):
     fails("wire k; assign k = clk; assign k = e ? 1'b0 : 1'bz; logic q;\n"
           "always_ff @(posedge k) q <= e;", "expected one driver of the clock k")
     # Options for inputs and for signals without a driver.
-    fails(drive, "--stable expects an input of the top module, not p", ["--stable", "p"])
+    fails(drive, "--stable cannot hold a net that can be Z or has "
+          "several drivers: p", ["--stable", "p"])
     fails("", "--free expects a signal without a driver, not p", ["--free", "p"])
     fails("wire w = e ? f : 1'bz; assign w = f ? e : 1'bz;",
           "--free expects a signal without a driver, not w", ["--free", "w"])

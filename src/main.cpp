@@ -27,8 +27,9 @@ constexpr std::string_view usage =
     "                        option for several of them\n"
     "  --free SIGNAL         Give a signal without a driver any value at each sample, like an\n"
     "                        input, and list it in the report. Repeat the option for several\n"
-    "  --stable INPUT        Let an input keep one value, which can be any, for the whole run, and\n"
-    "                        list it in the report. Repeat the option for several inputs\n"
+    "  --stable SIGNAL       Let an input or a signal inside the design keep one value, which can\n"
+    "                        be any, for the whole run, and list it in the report. What drives\n"
+    "                        it has no influence. Repeat the option for several signals\n"
     "  --period CLOCK=N[@M]  Let a clock have the period N and, if M is given, a rising edge at\n"
     "                        the time M, and list this in the report. Repeat the option for at\n"
     "                        least two clocks\n"
@@ -125,9 +126,9 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
                                                : options.proved;
             if (value.empty() || std::ranges::contains(labels, value))
                 throw std::invalid_argument("invalid or repeated " +
-                                            std::string(key == "--free"     ? "signal"
-                                                        : key == "--stable" ? "input"
-                                                                            : "label") +
+                                            std::string(key == "--free" || key == "--stable"
+                                                            ? "signal"
+                                                            : "label") +
                                             " for " + std::string(key));
             labels.emplace_back(value);
             continue;

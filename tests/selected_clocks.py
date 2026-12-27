@@ -897,7 +897,7 @@ def rejected(exe):
           "assign g = (c0 & e) | (c1 & f);", latch)
     fails(regs + "assign g = (c0 & f) | (c1 & e);", latch)
     fails(regs + "assign g = (c0 & e & x) | (c1 & f);", clock)
-    fails(regs + "assign g = (c0 & e) | (c1 & s);", clock + "; --stable can hold inputs")
+    fails(regs + "assign g = (c0 & e) | (c1 & s);", clock + "; --stable can hold signals")
     fails("logic [1:0] e = 0; always_ff @(negedge c0) e <= {2{x}}; "
           "assign g = |({c1, c0} & e);", latch)
     # The enable is logic of registers, so only their processes tell.
