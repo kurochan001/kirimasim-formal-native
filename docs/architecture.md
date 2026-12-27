@@ -76,6 +76,7 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 | [property.cpp](../src/property.cpp) | Turns properties into clauses, each with a condition and the ways to satisfy it |
 | [memory.cpp](../src/memory.cpp) | Turns memory accesses into a selection and an update of each word |
 | [range.cpp](../src/range.cpp) | Works out which values an index can take and which bits a selection can touch |
+| [nets.cpp](../src/nets.cpp) | Collects the drivers of every signal and finds the `inout` ports that the design drives, the nets that can be Z and those that several drivers share |
 | [bits.cpp](../src/bits.cpp) | Keeps the value of each bit of a combinational signal while its assignments are read |
 | [place.cpp](../src/place.cpp) | Remembers the place in the source that is being read, for the message of a rejection |
 | [dependencies.cpp](../src/dependencies.cpp), [xvalues.cpp](../src/xvalues.cpp) | Finds constants and the signals behind a reset, and follows which registers can still be X |

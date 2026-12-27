@@ -31,7 +31,9 @@ Each "yes" and "no" below was confirmed with a small design, most recently on 20
 | `import p::*;`, `import p::RUN;` | Yes | Before a module, in its header or inside it |
 | Signals of a package or `$unit` | No | |
 | Two declarations of one name in the same scope | No | `slang rejected source`. Also a label with the name of a signal, and two modules with one name |
-| `inout` | No | |
+| `inout wire [7:0] io` | Yes | [Something outside](faq.md#q49-how-does-the-checker-treat-inout-ports-and-1bz) can drive the bits that the design does not drive. Also at children and in a `modport`. Not as an unpacked array, as a clock of the top or in an interface at a port of the top |
+| `assign bus = en ? d : 'z;` | Yes | Several drivers can share a `wire` or `tri` if at most one of them can never be Z. If two have different values or all are Z, the net has any value |
+| `tri0`, `tri1`, `triand`, `trior`, `trireg`, `wand`, `wor`, `supply0`, `supply1`, strengths, `pullup`, `bufif0`, `alias` | No | |
 | Unpacked arrays as ports, `input logic [7:0] a [4]` | Yes | As an input of the top, up to 256 elements. Each one appears in `trace` under a name such as `a[2]` |
 
 ## Expressions
@@ -63,7 +65,7 @@ Widths and signs follow the types and conversions that slang determines.
 | `$countbits` | No | |
 | `1'bx`, `'x`, `4'b1xx0`, `{4{1'bx}}` | Depends | Each X bit has any value at each sample ([Q35](faq.md#q35-what-does-the-checker-do-with-1bx)). In everything that the design evaluates while it runs, such as assignments, conditions, port connections and function bodies. Not in properties, ranges, generate conditions, headers of loops and values of an asynchronous reset |
 | `localparam logic [1:0] P = 'x;`, `enum logic [1:0] {A, NONE = 'x}`, `parameter OP = 7'b1??0011` | Depends | Such a constant can be read where a literal with X can stand, and used as a pattern, for example in an item of `casez`. X and Z have the same meaning there as in a literal. The value can consist of literals, other constants, concatenations and assignment patterns, but not of other operators. A two-state type such as `bit` cannot hold an X |
-| `1'bz`, `'z` | No | Except in patterns, as above, in modules and generate branches of which the design has no instance, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
+| `1'bz`, `'z` | Depends | In `assign`, in a declaration such as `wire w = en ? d : 'z;` and at a port, where the value goes to a net as it is. It can stand in an arm of `? :`, in a concatenation and in a constant without a selection, but not in a condition or an operand such as `~`. Not in `always` blocks and functions. Everywhere in patterns, as above, as an operand of `===` and `!==`, in modules and generate branches of which the design has no instance, and in a right operand of `&&` or `\|\|` that a constant left operand makes irrelevant |
 | `f(a)` with a `function` | Yes | See [functions and tasks](#functions-and-tasks) |
 | Reading the clock as a value | No | An assignment such as `assign unused = ^{clk, en};` is allowed if nothing reads `unused`, also as the only one in an `always_comb` block |
 
@@ -193,7 +195,7 @@ A bounded check does not need a register for each word of a large memory, so its
 |---|---|---|
 | Child instances, `.clk`, `.*` | Yes | Connect the clock of a child directly to a clock. The port can have any name, as in `.aclk(clk)` |
 | An expression at an input, `.d({a, b})` | Yes | |
-| `.q(w)` at an output | Yes | If `w` has the same width, sign and range, both are one signal, recorded under the name in the parent |
+| `.q(w)` at an output | Yes | If `w` has the same width, sign and range, both are one signal, recorded under the name in the parent. If `w` also [has other drivers](faq.md#q49-how-does-the-checker-treat-inout-ports-and-1bz), it needs the same width as the port |
 | `.q(bus[1:0])`, `.q({h, l})`, `.q(w)` with another width or sign | Yes | Works like `assign` from the port. The port is recorded as `u.q` |
 | `.q()` or no connection at an output | Yes | An input must be connected |
 | `for` and `if` in `generate` | Yes | |
@@ -333,7 +335,10 @@ The checker accepts every form in the right column.
 | `case (a) 2'b1x: …` | `X/Z bits in an item of case` | `casez (a) 2'b1?: …` if both values are meant |
 | `localparam logic P = 1'bx;` and `if (P) …` around instances | `a constant with X/Z bits can only be a value or a pattern: P` | A constant without X |
 | `localparam bit P = 1'bx;` and `assign y = P;` | `X/Z bits in a two-state constant: P` | `localparam logic P = 1'bx;` |
-| `localparam logic P = 1'bz;` and `assign y = P;` | `X/Z bits in a constant` | `1'bx` if every value is possible |
+| `always_comb r = en ? d : 1'bz;` and `assign io = r;` | `X/Z bits in a constant` | `assign io = en ? d : 1'bz;` |
+| `assign y = a == 1'bz;` | `X/Z bits in a constant` | `!en`, the condition that turns off the driver |
+| `assign w = a; assign w = b;` | `multiple combinational drivers for w` | One driver, or `assign w = en ? a : 1'bz;` for at least one of the two |
+| `pullup u(sda);` | `unsupported module member` | An assumption, such as `up: assume property (@(posedge clk) !low \|-> sda);` for an `inout` port `sda` of the top that only `assign sda = low ? 1'b0 : 1'bz;` drives |
 | `assert property (@(posedge clk) y != 1'bx);` | `explicit X/Z literal` | An assertion about the condition that leads to the X |
 | `logic [7:0] mem [65536];` in a proof | `at most 16384 memory words` | `parameter N = 65536` and `mem [N]`, with a smaller `N` for the proof |
 | `logic [7:0] mem [65536];` with `mem <= '{default: 0};` | `expected accesses to single words of a memory with more than 16384 words: mem` | The same, with a smaller `N` for the check |

@@ -123,7 +123,8 @@ Wildcards wildcardsOf(const slang::syntax::SyntaxNode &parent,
 // Who evaluates an expression: slang while it builds the design, a property, or the design
 // itself while it runs. The value of a constant may only pass on its bits. Who evaluates it is
 // then decided where something reads the constant.
-enum class Evaluation { Elaboration, Constant, Property, Design };
+// The driver of a net can also be Z where nothing changes its value.
+enum class Evaluation { Elaboration, Constant, Property, Design, Driver };
 
 // A parameter or a value of an enumeration that is declared with the value in this clause.
 const slang::syntax::DeclaratorSyntax *constantWith(const slang::syntax::SyntaxNode &value) {
@@ -164,19 +165,39 @@ Evaluation evaluationOf(const slang::syntax::SyntaxNode &parent,
     };
     if (constantWith(parent)) return Evaluation::Constant;
     if (outer == Evaluation::Constant && !passesBits(parent.kind)) return Evaluation::Elaboration;
+    if (outer == Evaluation::Driver) {
+        switch (parent.kind) {
+            case SyntaxKind::SimplePropertyExpr:
+            case SyntaxKind::SimpleSequenceExpr:
+            case SyntaxKind::ParenthesizedExpression:
+            case SyntaxKind::ConcatenationExpression:
+            case SyntaxKind::MultipleConcatenationExpression:
+                break;
+            case SyntaxKind::AssignmentExpression:
+                return only(&child == parent.as<BinaryExpressionSyntax>().right, outer,
+                            Evaluation::Design);
+            case SyntaxKind::ConditionalExpression:
+                return only(&child != parent.as<ConditionalExpressionSyntax>().predicate, outer,
+                            Evaluation::Design);
+            default:
+                outer = Evaluation::Design;
+        }
+    }
     switch (parent.kind) {
         case SyntaxKind::ContinuousAssign:
         case SyntaxKind::NamedPortConnection:
         case SyntaxKind::OrderedPortConnection:
+            return Evaluation::Driver;
         case SyntaxKind::ExpressionStatement:
         case SyntaxKind::ReturnStatement:
             return Evaluation::Design;
         case SyntaxKind::EqualsValueClause: {
             // Not a parameter, a value of an enumeration or a variable of a for loop.
             auto declaration = parent.parent ? parent.parent->parent : nullptr;
+            if (declaration && declaration->kind == SyntaxKind::NetDeclaration)
+                return Evaluation::Driver;
             const bool signal = declaration &&
-                                (declaration->kind == SyntaxKind::NetDeclaration ||
-                                 declaration->kind == SyntaxKind::DataDeclaration ||
+                                (declaration->kind == SyntaxKind::DataDeclaration ||
                                  declaration->kind == SyntaxKind::LocalVariableDeclaration ||
                                  declaration->kind == SyntaxKind::ImplicitAnsiPort ||
                                  declaration->kind == SyntaxKind::PortDeclaration);
@@ -347,13 +368,15 @@ void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unu
     auto known = [&](slang::logic_t digit) {
         const bool z = digit.value == slang::logic_t::Z_VALUE;
         return !digit.isUnknown() || wildcards == Wildcards::XZ ||
-               evaluation == Evaluation::Constant || (wildcards == Wildcards::Z && z) ||
+               evaluation == Evaluation::Constant || evaluation == Evaluation::Driver ||
+               (wildcards == Wildcards::Z && z) ||
                (evaluation == Evaluation::Design && !z);
     };
     // The reader has looked at the bits of each constant in a pattern or in the design.
     if (auto name = sources.constantAt(node); name && wildcards == Wildcards::None) {
         Place place(node.sourceRange());
-        require(evaluation == Evaluation::Design || evaluation == Evaluation::Constant,
+        require(evaluation == Evaluation::Design || evaluation == Evaluation::Driver ||
+                    evaluation == Evaluation::Constant,
                 "a constant with X/Z bits can only be a value or a pattern: " + *name);
     }
     // slang computes the call itself, also as the whole value of a constant.
@@ -371,7 +394,8 @@ void checkLiterals(const slang::syntax::SyntaxNode &node, const SyntaxNodes &unu
     const bool compares =
         (node.kind == SyntaxKind::CaseEqualityExpression ||
          node.kind == SyntaxKind::CaseInequalityExpression) &&
-        (evaluation == Evaluation::Design || evaluation == Evaluation::Property);
+        (evaluation == Evaluation::Design || evaluation == Evaluation::Driver ||
+         evaluation == Evaluation::Property);
     for (uint32_t i = 0; i < node.getChildCount(); ++i) {
         if (auto child = node.childNode(i)) {
             checkLiterals(*child, unused, sources,
@@ -777,7 +801,8 @@ struct Reader {
         const auto &signal = frontend::Hierarchy::signal(n->symbol);
         if (writing)
             require(!hierarchy.childOutputs.contains(&signal) &&
-                        !hierarchy.childInputs.contains(&signal),
+                        (!hierarchy.childInputs.contains(&signal) ||
+                         hierarchy.nets.isDriven(signal)),
                     "assignment to a connected port");
         auto name = hierarchy.name(n->symbol);
         require(!writing || !wanted.contains(name), onlyUndriven + name);
@@ -1017,23 +1042,29 @@ struct Reader {
         if (!v.hasUnknown()) return literal(type, v);
         require(type.width == v.getBitWidth(), "invalid literal width");
         const auto digit = [&](unsigned i) { return v[static_cast<int>(i)]; };
+        const auto isZ = [&](unsigned i) { return digit(i).value == slang::logic_t::Z_VALUE; };
         for (unsigned i = 0; i < type.width; ++i)
-            require(!digit(i).isUnknown() || digit(i).value == slang::logic_t::X_VALUE,
-                    "X/Z bits in a constant");
+            require(!isZ(i) || !drivenNets.empty(), "X/Z bits in a constant");
         Concat word;
         for (auto end = type.width; end;) {
             auto start = end - 1;
-            while (start && digit(start - 1).isUnknown() == digit(end - 1).isUnknown())
+            while (start && digit(start - 1).isUnknown() == digit(end - 1).isUnknown() &&
+                   isZ(start - 1) == isZ(end - 1))
                 --start;
             const BitType part{end - start, false, static_cast<int>(end - start) - 1, 0};
-            if (digit(start).isUnknown()) {
+            if (isZ(start) && whileOff) {
+                word.parts.push_back(number(part.width, 0));
+            } else if (digit(start).isUnknown()) {
                 const auto any = model.add(part, Unknown{model.outsideReads.size()});
                 model.outsideReads.push_back({.memory = {},
-                                              .literal = position(e.sourceRange.start()),
+                                              .literal = {},
                                               .processes = {},
                                               .value = any,
                                               .condition = model.add({1, false}, true),
                                               .firstSample = 0});
+                auto &read = model.outsideReads.back();
+                (isZ(start) ? read.floating : read.literal) =
+                    isZ(start) ? drivenNets : position(e.sourceRange.start());
                 word.parts.push_back(any);
             } else {
                 word.parts.push_back(literal(part, v.slice(static_cast<int>(end) - 1,
@@ -2663,6 +2694,9 @@ struct Reader {
 
     ExprId expression(const Expression &e, int past = false) {
         Place place(e.sourceRange);
+        // Anything that computes with a Z gets no Z. "onOf" follows the same expressions.
+        if (!drivenNets.empty() && !passesZ(e))
+            return withoutZ([&] { return expression(e, past); });
         if (auto level = levelOf(e)) return *level;
         auto type = typeOf(*e.type);
         if (auto n = e.as_if<IntegerLiteral>()) return literal(e, n->getValue());
@@ -2703,8 +2737,11 @@ struct Reader {
                 const auto &chosen = known->isTrue() ? c->left() : c->right();
                 return model.add(type, Unary{Unary::Convert, expression(chosen, past)});
             }
-            return model.add(type, Mux{expression(*c->conditions[0].expr, past),
-                                       expression(c->left(), past), expression(c->right(), past)});
+            const auto when =
+                withoutZ([&] { return expression(*c->conditions[0].expr, past); });
+            if (!drivenNets.empty()) choices.insert_or_assign(c, when);
+            return model.add(type, Mux{when, expression(c->left(), past),
+                                       expression(c->right(), past)});
         }
         if (auto c = e.as_if<ConcatenationExpression>()) {
             Concat concat;
@@ -2787,11 +2824,300 @@ struct Reader {
         startWith(name, value);
     }
 
-    // Give a net or the input of a child the value of an expression.
-    void connect(const string &name, const Expression &e) {
-        const auto known = callsOfC.size();
+    // Several drivers can share a net. Each is on or off for each run of its bits, counted from
+    // the right. The condition has one bit, or one for each bit of the run. Without a condition
+    // the driver is always on.
+    struct Run {
+        unsigned width;
+        std::optional<ExprId> on;
+    };
+    using Runs = std::vector<Run>;
+    // What one driver gives some bits of a signal that can be Z or has several drivers.
+    struct Contribution {
+        unsigned offset;
+        ExprId value;
+        Runs runs;
+    };
+    std::map<string, std::vector<Contribution>> contributions;
+    // The nets that several drivers can share and the ports of the top that something outside
+    // drives as well, with their bits that have a driver.
+    std::map<string, std::vector<bool>> sharedBits;
+    std::set<string> sharedNets;
+    // The bits of them that have several drivers, as all bits of a port of the top have.
+    std::map<string, std::vector<bool>> contested;
+    // The nets of the driver that is being read. Only there a Z has a meaning.
+    string drivenNets;
+    // Whether nothing reads the value of this driver while it is off.
+    bool whileOff = false;
+    // The conditions of the "? :" in it.
+    std::map<const ConditionalExpression *, ExprId> choices;
+    // The signals of which something needs to know whether they are Z.
+    std::set<string> asked;
+
+    static string isOn(const string &name) { return name + "!on"; }
+
+    // Whether the bits of an operand of this expression are bits of its value, also as Z.
+    static bool passesZ(const Expression &e) {
+        switch (e.kind) {
+            case ExpressionKind::IntegerLiteral:
+            case ExpressionKind::UnbasedUnsizedIntegerLiteral:
+            case ExpressionKind::NamedValue:
+            case ExpressionKind::Conversion:
+            case ExpressionKind::ConditionalOp:
+            case ExpressionKind::Concatenation:
+            case ExpressionKind::Replication:
+                return true;
+            default:
+                return false;
+        }
+    }
+    template <typename F> ExprId withoutZ(F read) {
+        const auto nets = std::exchange(drivenNets, {});
+        const auto off = std::exchange(whileOff, false);
+        const auto value = read();
+        drivenNets = nets;
+        whileOff = off;
+        return value;
+    }
+
+    Run cut(const Run &run, unsigned offset, unsigned width) {
+        if (!run.on || model.expressions.at(*run.on).type.width == 1) return {width, run.on};
+        return {width, part(*run.on, offset, width)};
+    }
+    Runs cut(const Runs &runs, unsigned offset, unsigned width) {
+        Runs result;
+        unsigned at = 0;
+        for (const auto &run : runs) {
+            const auto first = std::max(at, offset), end = std::min(at + run.width, offset + width);
+            if (first < end) result.push_back(cut(run, first - at, end - first));
+            at += run.width;
+        }
+        return result;
+    }
+
+    std::optional<bool> constantOf(const std::optional<ExprId> &on) const {
+        if (!on) return true;
+        const auto value = std::get_if<bool>(&model.expressions.at(*on).value);
+        return value ? std::optional(*value) : std::nullopt;
+    }
+
+    // The condition for the bits of a run, one for each.
+    ExprId maskOf(const Run &run) {
+        const BitType type{run.width, false, static_cast<int>(run.width) - 1, 0};
+        const auto on = run.on ? *run.on : model.add({1, false}, true);
+        if (model.expressions.at(on).type.width == run.width) return on;
+        return model.add(type, Concat{{on}, run.width});
+    }
+
+    // The runs of one of two drivers, which a condition selects.
+    Runs chosen(ExprId when, const Runs &yes, const Runs &no) {
+        std::set<unsigned> ends;
+        unsigned width = 0;
+        for (const auto *runs : {&yes, &no}) {
+            unsigned at = 0;
+            for (const auto &run : *runs)
+                ends.insert(at += run.width);
+            width = at;
+        }
+        require(!ends.empty() && *ends.rbegin() == width, "invalid driver");
+        Runs result;
+        for (unsigned at = 0; auto end : ends) {
+            const auto a = cut(yes, at, end - at).front(), b = cut(no, at, end - at).front();
+            const auto first = constantOf(a.on), second = constantOf(b.on);
+            const auto size = end - at;
+            at = end;
+            if (first && first == second) {
+                result.push_back({size, a.on});
+            } else if (first && second) {
+                result.push_back({size, *first ? when : negated(when)});
+            } else {
+                auto width = [&](const Run &run) {
+                    return run.on ? model.expressions.at(*run.on).type.width : 1;
+                };
+                const bool single = width(a) == 1 && width(b) == 1;
+                const Run one{single ? 1 : size, a.on}, two{single ? 1 : size, b.on};
+                const BitType type{one.width, false, static_cast<int>(one.width) - 1, 0};
+                result.push_back({size, model.add(type, Mux{when, maskOf(one), maskOf(two)})});
+            }
+        }
+        return result;
+    }
+
+    // The bits of a driver that are not Z. It has been read, so its conditions are known.
+    Runs onOf(const Expression &e, const Symbol *output = nullptr) {
+        const auto width = typeOf(*e.type).width;
+        const Runs always{{width, std::nullopt}};
+        auto bitsOf = [&](const Symbol &symbol, unsigned offset) -> Runs {
+            const auto &signal = frontend::Hierarchy::signal(symbol);
+            if (!hierarchy.nets.canFloat(signal)) return always;
+            const auto name = hierarchy.name(signal);
+            const auto type = typeOf(signal.as<ValueSymbol>().getType());
+            if (asked.insert(name).second) {
+                model.states.emplace(isOn(name), BitType{type.width, false, type.left, type.right});
+                declared.emplace(isOn(name), signal.location);
+                origins.emplace(isOn(name), &signal.as<ValueSymbol>());
+            }
+            const auto all = model.add(model.states.at(isOn(name)), isOn(name));
+            return {{width, part(all, offset, width)}};
+        };
+        if (frontend::Nets::hasZ(e)) {
+            Runs result;
+            const auto word = frontend::Nets::wordOf(e).value();
+            for (unsigned i = 0; i < width; ++i) {
+                const bool on = word[static_cast<int>(i)].value != slang::logic_t::Z_VALUE;
+                if (!result.empty() && constantOf(result.back().on) == on) {
+                    ++result.back().width;
+                    continue;
+                }
+                result.push_back({1, on ? std::nullopt
+                                        : std::optional(model.add({1, false}, false))});
+            }
+            return result;
+        }
+        if (e.kind == ExpressionKind::EmptyArgument && output) return bitsOf(*output, 0);
+        if (auto c = e.as_if<ConditionalExpression>()) {
+            const auto &condition = *c->conditions[0].expr;
+            if (auto known = knownValue(condition))
+                return onOf(known->isTrue() ? c->left() : c->right(), output);
+            auto when = choices.at(c);
+            if (model.expressions.at(when).type.width > 1)
+                when = model.add({1, false}, Unary{Unary::ReduceOr, when});
+            return chosen(when, onOf(c->left(), output), onOf(c->right(), output));
+        }
+        if (auto c = e.as_if<ConcatenationExpression>()) {
+            Runs result;
+            for (auto part : c->operands() | std::views::reverse)
+                if (!part->type->isVoid())
+                    for (const auto &run : onOf(*part, output))
+                        result.push_back(run);
+            return result;
+        }
+        if (auto r = e.as_if<ReplicationExpression>()) {
+            Runs result;
+            const auto one = onOf(r->concat(), output);
+            for (int i = index(r->count()); i > 0; --i)
+                result.insert(result.end(), one.begin(), one.end());
+            return result;
+        }
+        if (auto c = e.as_if<ConversionExpression>()) {
+            // A type with two states turns Z into 0.
+            if (!e.type->isFourState() || !c->operand().type->isIntegral()) return always;
+            auto result = onOf(c->operand(), output);
+            const auto size = typeOf(*c->operand().type).width;
+            if (width <= size) return cut(result, 0, width);
+            const auto sign = cut(result, size - 1, 1).front();
+            result.push_back({width - size, extendsSign(*c) ? sign.on : std::nullopt});
+            return result;
+        }
+        if (e.as_if<ValueExpressionBase>() || e.as_if<ElementSelectExpression>() ||
+            e.as_if<RangeSelectExpression>() || e.as_if<MemberAccessExpression>()) {
+            const auto root = rootOf(e).as_if<ValueExpressionBase>();
+            const auto place = placeOf(e);
+            // With a variable index the value is open anyway while the driver is off.
+            if (root && place && isSignal(*root)) return bitsOf(root->symbol, *place);
+        }
+        return always;
+    }
+
+    // Read the right side of the driver of some nets, which can be Z.
+    ExprId driverValue(const Expression &e, const string &nets, bool off) {
+        drivenNets = nets;
+        whileOff = off;
         const auto value = expression(e);
+        drivenNets.clear();
+        whileOff = false;
+        return value;
+    }
+
+    // The places in the shared nets of the design that some bits of a signal stand for. An inout
+    // port of a child passes its drivers on to what it is connected to.
+    struct Spot {
+        string net;
+        unsigned offset, width, from;
+    };
+    void findSpots(const Symbol &symbol, const Spot &spot, std::vector<Spot> &result) {
+        const auto port = hierarchy.inouts.find(&symbol);
+        if (port == hierarchy.inouts.end()) {
+            require(!hierarchy.childInputs.contains(&symbol), "assignment to a connected port");
+            require(!wanted.contains(spot.net), onlyUndriven + spot.net);
+            result.push_back(spot);
+            return;
+        }
+        for (const auto &target : targets(port->second->left())) {
+            Place place(target.expr.sourceRange);
+            const auto width = typeOf(*target.expr.type).width;
+            const auto first = std::max(target.offset, spot.offset);
+            const auto end = std::min(target.offset + width, spot.offset + spot.width);
+            if (first >= end) continue;
+            const auto [signal, offset] = netAt(target.expr);
+            findSpots(*signal, {hierarchy.name(*signal), offset + (first - target.offset),
+                                end - first, spot.from + (first - spot.offset)}, result);
+        }
+    }
+    // The net of which an expression on the left side selects some bits, and the first bit.
+    std::pair<const Symbol *, unsigned> netAt(const Expression &target) const {
+        const auto root = rootOf(target).as_if<ValueExpressionBase>();
+        const auto place = placeOf(target);
+        require(root && place, "expected a constant index in a continuous assignment");
+        return {&frontend::Hierarchy::signal(root->symbol), *place};
+    }
+    // These places for one target of an assignment, or nothing if it is no shared net.
+    std::vector<Spot> spotsOf(const Expression &target) {
+        std::vector<Spot> result;
+        const auto root = rootOf(target).as_if<ValueExpressionBase>();
+        if (!root || !hierarchy.nets.isShared(frontend::Hierarchy::signal(root->symbol)))
+            return result;
+        const auto [signal, offset] = netAt(target);
+        findSpots(*signal, {hierarchy.name(*signal), offset, typeOf(*target.type).width, 0},
+                  result);
+        return result;
+    }
+
+    // Note the bits of shared nets that an assignment drives.
+    void claimShared(const Expression &target) {
+        for (const auto &spot : spotsOf(target)) {
+            require(model.states.contains(spot.net), "invalid combinational assignment target");
+            auto &bits = sharedBits[spot.net], &several = contested[spot.net];
+            bits.resize(model.states.at(spot.net).width);
+            several.resize(bits.size());
+            for (auto at = spot.offset; at < spot.offset + spot.width; ++at) {
+                several[at] = several[at] || bits[at];
+                bits[at] = true;
+            }
+        }
+    }
+    // Whether an assignment has some bits of a net for itself. Its value also counts there while
+    // it is Z, so that whatever reads the net then finds the same value as in the source of the Z.
+    bool isAlone(const Expression &target) {
+        for (const auto &spot : spotsOf(target)) {
+            const auto &several = contested.at(spot.net);
+            const auto first = several.begin() + spot.offset;
+            if (std::find(first, first + spot.width, false) != first + spot.width) return true;
+        }
+        return false;
+    }
+
+    // Add what an assignment drives there, or whether its value is Z.
+    void contribute(const Expression &target, ExprId value, const Runs &runs) {
+        for (const auto &[net, offset, width, from] : spotsOf(target))
+            contributions[net].push_back({offset, part(value, from, width),
+                                          cut(runs, from, width)});
+    }
+
+    // Give a net or the input of a child the value of an expression.
+    void connect(const string &name, const Expression &e, const Symbol &symbol) {
+        const auto known = callsOfC.size();
+        const bool isShared =
+            hierarchy.nets.isShared(symbol) && !hierarchy.inouts.contains(&symbol);
+        const bool alone = !isShared || std::ranges::contains(contested.at(name), false);
+        const auto value = driverValue(e, name, !alone);
         noteStarts(known, e, {});
+        if (isShared || hierarchy.nets.canFloat(symbol))
+            contributions[name].push_back({0, value, onOf(e)});
+        if (isShared) {
+            require(readsSignals(e) || functionIn(value).empty(), sharedOnce + name);
+            return;
+        }
         if (!readsSignals(e) && !functionIn(value).empty())
             defineOnce(name, value);
         else
@@ -2841,11 +3167,167 @@ struct Reader {
                 "multiple combinational drivers for " + name);
     }
 
+    static constexpr auto sharedOnce =
+        "a C function without a signal among its arguments cannot drive a net with several "
+        "drivers: ";
+
+    // An unknown value of some bits of a net.
+    ExprId openValue(unsigned width, ExprId condition, string OutsideRead::*kind,
+                     const string &net) {
+        const BitType type{width, false, static_cast<int>(width) - 1, 0};
+        const auto any = model.add(type, Unknown{model.outsideReads.size()});
+        model.outsideReads.push_back({.memory = {}, .literal = {}, .processes = {}, .value = any,
+                                      .condition = condition, .firstSample = 0});
+        model.outsideReads.back().*kind = net;
+        return any;
+    }
+
+    // The value of some bits of a shared net from the drivers that these bits have.
+    // "any" gets the condition under which one of them is on.
+    ExprId sharedValue(const string &net, unsigned width, const std::vector<Contribution> &all,
+                       std::optional<ExprId> outside, Run &any) {
+        const BitType type{width, false, static_cast<int>(width) - 1, 0};
+        const BitType bit{1, false};
+        auto combine = [&](Binary::Op op, ExprId a, ExprId b) {
+            return model.add(type, Binary{op, a, b});
+        };
+        auto invert = [&](ExprId a) { return model.add(type, Unary{Unary::Invert, a}); };
+        auto isSome = [&](ExprId a) {
+            return width == 1 ? a : model.add(bit, Unary{Unary::ReduceOr, a});
+        };
+        any = {width, model.add(bit, false)};
+        for (const auto &one : all) {
+            const auto &on = one.runs.front().on;
+            if (constantOf(on) == false) continue;
+            if (constantOf(any.on) == false) {
+                any.on = on;
+            } else if (!on || !any.on) {
+                any.on.reset();
+            } else {
+                const bool single = model.expressions.at(*on).type.width == 1 &&
+                                    model.expressions.at(*any.on).type.width == 1;
+                any.on = single ? model.add(bit, Binary{Binary::Or, *any.on, *on})
+                                : combine(Binary::BitOr, maskOf(any), maskOf({width, on}));
+            }
+        }
+        // What the net has while a driver of a bit is on.
+        std::optional<ExprId> value;
+        std::vector<Contribution> active;
+        std::ranges::copy_if(all, std::back_inserter(active), [&](const auto &one) {
+            return constantOf(one.runs.front().on) != false;
+        });
+        if (active.size() == 1) {
+            value = active.front().value;
+        } else if (!active.empty()) {
+            std::optional<ExprId> ones, zeros;
+            for (const auto &one : active) {
+                const auto &on = one.runs.front().on;
+                const auto mask = maskOf({width, on});
+                const auto high = on ? combine(Binary::BitAnd, mask, one.value) : one.value;
+                const auto low = on ? combine(Binary::BitAnd, mask, invert(one.value))
+                                    : invert(one.value);
+                ones = ones ? combine(Binary::BitOr, *ones, high) : high;
+                zeros = zeros ? combine(Binary::BitOr, *zeros, low) : low;
+            }
+            const auto both = combine(Binary::BitAnd, *ones, *zeros);
+            const auto open = openValue(width, isSome(both), &OutsideRead::conflict, net);
+            value = combine(Binary::BitAnd, *ones,
+                            combine(Binary::BitOr, invert(*zeros), open));
+        }
+        if (!any.on) return *value;
+        const auto off = invert(maskOf(any));
+        if (!outside) outside = openValue(width, isSome(off), &OutsideRead::floating, net);
+        if (!value) return *outside;
+        if (model.expressions.at(*any.on).type.width == 1)
+            return model.add(type, Mux{*any.on, *value, *outside});
+        return combine(Binary::BitOr, combine(Binary::BitAnd, maskOf(any), *value),
+                       combine(Binary::BitAnd, off, *outside));
+    }
+
+    // Give every shared net its value. Then nothing depends on its drivers any more.
+    void shareNets() {
+        for (const auto &[net, bits] : sharedBits) {
+            Place place(declared.at(net));
+            const auto width = static_cast<unsigned>(bits.size());
+            const auto found = contributions.find(net);
+            const auto all = found == contributions.end() ? std::vector<Contribution>()
+                                                          : found->second;
+            std::set<unsigned> ends{width};
+            for (const auto &one : all) {
+                ends.insert(one.offset);
+                for (auto at = one.offset; const auto &run : one.runs)
+                    ends.insert(at += run.width);
+            }
+            ends.erase(0);
+            const auto port = model.inouts.find(net);
+            std::optional<ExprId> outside;
+            if (port != model.inouts.end()) {
+                auto &input = port->second.outside;
+                input = net + "!outside";
+                model.inputs.emplace(input, port->second.type);
+                declared.emplace(input, declared.at(net));
+                outside = model.add(port->second.type, input);
+            }
+            frontend::Bits value(width);
+            Concat driven;
+            for (unsigned at = 0; const auto end : ends) {
+                const auto size = end - at;
+                std::vector<Contribution> here;
+                for (const auto &one : all) {
+                    const auto first = one.offset;
+                    const auto last = first + model.expressions.at(one.value).type.width;
+                    if (first <= at && end <= last)
+                        here.push_back({0, part(one.value, at - first, size),
+                                        cut(one.runs, at - first, size)});
+                }
+                Run any{size, std::nullopt};
+                if (!contested.at(net)[at] && here.size() == 1) {
+                    value.assign(at, size, here.front().value);
+                    any = here.front().runs.front();
+                } else if (!here.empty() || outside)
+                    value.assign(at, size,
+                                 sharedValue(net, size, here,
+                                             outside ? std::optional(part(*outside, at, size))
+                                                     : std::nullopt,
+                                             any));
+                else
+                    any.on = model.add({1, false}, false);
+                driven.parts.insert(driven.parts.begin(), maskOf(any));
+                at = end;
+            }
+            defineBits(net, bits, value);
+            const BitType type{width, false, static_cast<int>(width) - 1, 0};
+            if (outside) port->second.driven = model.add(type, std::move(driven));
+            else if (asked.contains(net)) define(isOn(net), model.add(type, std::move(driven)));
+        }
+        // The other signals have one driver for each bit.
+        for (const auto &name : asked) {
+            if (model.definitions.contains(isOn(name))) continue;
+            const auto type = model.states.at(isOn(name));
+            frontend::Bits on(type.width);
+            on.assign(0, type.width, maskOf({type.width, std::nullopt}));
+            for (const auto &one : contributions[name])
+                for (auto at = one.offset; const auto &run : one.runs) {
+                    on.assign(at, run.width, maskOf(run));
+                    at += run.width;
+                }
+            define(isOn(name), on.read(model, type, 0));
+        }
+    }
+
     // An assign statement, or the connection of a child's output.
     struct Continuous {
         const AssignmentExpression &assignment;
         const Symbol *output = nullptr;
     };
+
+    bool drivesShared(const Expression &left) const {
+        return std::ranges::any_of(targets(left), [&](const auto &target) {
+            const auto root = rootOf(target.expr).template as_if<ValueExpressionBase>();
+            return root &&
+                   hierarchy.nets.isShared(frontend::Hierarchy::signal(root->symbol));
+        });
+    }
 
     static Continuous assignmentOf(const ContinuousAssignSymbol &symbol) {
         Place place(symbol.getAssignment().sourceRange);
@@ -2857,8 +3339,9 @@ struct Reader {
     }
 
     void continuous(const Continuous &one, const Drives &driven) {
-        if (driven.empty()) return;
         const auto &a = one.assignment;
+        const bool shares = drivesShared(a.left());
+        if (driven.empty() && !shares) return;
         Place place(a.sourceRange);
         std::map<string, frontend::Bits> values;
         for (const auto &[name, bits] : driven)
@@ -2875,14 +3358,44 @@ struct Reader {
         if (one.output)
             given = valueOf(hierarchy.name(*one.output),
                             typeOf(one.output->as<ValueSymbol>().getType()));
-        const auto known = callsOfC.size();
-        auto rhs = expression(a.right());
-        noteStarts(known, a.right(), driven);
+        const auto calls = callsOfC.size();
+        // An inout port of a child has the name of the net that it belongs to.
+        string nets;
+        std::set<string> known;
+        auto note = [&](const string &net) {
+            if (known.insert(net).second) nets += (nets.empty() ? "" : ", ") + net;
+        };
+        for (const auto &target : parts) {
+            const auto spots = spotsOf(target.expr);
+            for (const auto &spot : spots)
+                note(spot.net);
+            if (spots.empty()) note(nameOf(rootOf(target.expr)));
+        }
+        const bool alone = !driven.empty() || std::ranges::any_of(parts, [&](const auto &target) {
+            return isAlone(target.expr);
+        });
+        auto rhs = driverValue(a.right(), nets, !alone);
+        noteStarts(calls, a.right(), driven);
         given.reset();
+        std::optional<Runs> runs;
         for (std::size_t i = 0; i < parts.size(); ++i) {
             auto value = valueFor(parts[i], rhs, parts.size() > 1);
             require(model.expressions.at(value).type.width == places[i].width,
                     "combinational assignment width mismatch");
+            const auto &symbol = frontend::Hierarchy::signal(
+                places[i].base.as<ValueExpressionBase>().symbol);
+            const auto name = nameOf(places[i].base);
+            const bool isShared = hierarchy.nets.isShared(symbol);
+            if (isShared || hierarchy.nets.canFloat(symbol)) {
+                if (!runs) runs = onOf(a.right(), one.output);
+                const auto own = cut(*runs, parts[i].offset, places[i].width);
+                if (isShared) contribute(parts[i].expr, value, own);
+                else contributions[name].push_back({places[i].parts.front().offset, value, own});
+            }
+            if (isShared) {
+                require(readsSignals(a.right()) || functionIn(rhs).empty(), sharedOnce + name);
+                continue;
+            }
             values.at(nameOf(places[i].base))
                 .assign(places[i].parts.front().offset, places[i].width, value);
         }
@@ -2900,6 +3413,12 @@ struct Reader {
     void claim(const Expression &left) {
         for (const auto &target : targets(left))
             claimPart(target.expr);
+    }
+    // The same for a continuous assignment, which can also drive a shared net.
+    void claimNets(const Expression &left) {
+        for (const auto &target : targets(left))
+            if (drivesShared(target.expr)) claimShared(target.expr);
+            else claimPart(target.expr);
     }
 
     void claimPart(const Expression &target) {
@@ -5770,6 +6289,10 @@ struct Reader {
         Place place(event.sourceRange);
         const bool high = event.edge == EdgeKind::PosEdge;
         auto signal = expression(event.expr);
+        for (const auto &name : model.wiresOf(signal))
+            require(!sharedNets.contains(name),
+                    "asynchronous reset cannot come from a net that several drivers share: " +
+                        name);
         auto sources = model.levels(signal, high);
         std::optional<ResetFunction> function;
         if (!sources) {
@@ -6168,8 +6691,8 @@ struct Reader {
         Place place(term.expression->sourceRange);
         require(!term.counted || !model.readsUnknown(id),
                 "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
-                "declared range, or an X literal, or a value that a latch holds, or a result "
-                "of a C function");
+                "declared range, or an X literal, or a value that a latch holds, or a net that can "
+                "be Z, or a result of a C function");
         if (!term.item) return id;
         return model.add({1, false}, Binary{Binary::Equal, id, read(*term.item)});
     }
@@ -6266,11 +6789,15 @@ struct Reader {
         for (const auto &name : signals)
             require(!delayed.contains(name), "disable iff cannot read a signal with a delay: " +
                                                  name);
+        for (const auto &name : signals)
+            require(!sharedNets.contains(name),
+                    "disable iff cannot read a net that several drivers share: " + name);
         // After an edge the address can differ from its sampled value, but the model
         // has one unknown value per read and sample.
         require(!model.readsUnknown(id),
                 "disable iff cannot read with an index that may lie outside the declared range, "
-                "or an X literal, or a value that a latch holds, or a result of a C function");
+                "or an X literal, or a value that a latch holds, or a net that can be Z, or a "
+                "result of a C function");
         // Inputs reach the design one at a time. With rst && x a step from
         // (0, 1) to (1, 0) may pass through (1, 1) and cancel, depending on the
         // order. An OR of single-input terms that is false before and after the
@@ -6578,6 +7105,9 @@ struct Reader {
             std::erase_if(hierarchy.connections, [&](const auto &one) {
                 return passes(one.second->left(), isCopy(*one.first));
             });
+            std::erase_if(hierarchy.inouts, [&](const auto &one) {
+                return passes(one.second->left(), isCopy(*one.first));
+            });
             std::erase_if(hierarchy.childInputs, [&](const auto &one) {
                 if (!reads(one.second)) return false;
                 drop(hierarchy.name(*one.first));
@@ -6702,7 +7232,7 @@ struct Reader {
                 if (hierarchy.childOutputs.contains(&s)) {
                     auto net = s.as_if<NetSymbol>();
                     require(!hierarchy.firstValueOf(v) &&
-                                (!net || net->netType.netKind == NetType::Wire),
+                                (!net || frontend::Nets::isWire(s)),
                             "invalid child output destination");
                     if (net && net->getDelay()) delayed.insert(n);
                     continue;
@@ -6714,6 +7244,8 @@ struct Reader {
                 }
                 if (hierarchy.inputs.contains(&s)) {
                     require(!v.getInitializer(), "input initializer");
+                    if (hierarchy.outside.contains(&s))
+                        model.inouts.emplace(n, Model::Inout{type, n, std::nullopt});
                     if (hierarchy.stable.contains(&s)) model.stable.insert(n);
                     (model.stable.contains(n) ? model.states : model.inputs).emplace(n, type);
                     continue;
@@ -6728,9 +7260,9 @@ struct Reader {
                     model.states.emplace(n, type);
                 }
                 if (auto net = s.as_if<NetSymbol>()) {
-                    require(net->netType.netKind == NetType::Wire &&
-                                !net->getDriveStrength().first && !net->getDriveStrength().second,
-                            "expected a simple wire: " + n);
+                    require(frontend::Nets::isWire(s), "expected a simple wire: " + n);
+                    if (hierarchy.outside.contains(&s))
+                        model.inouts.emplace(n, Model::Inout{type, {}, std::nullopt});
                     if (net->getDelay()) delayed.insert(n);
                     if (!isFree) nets.emplace(n, net->getInitializer());
                     continue;
@@ -6836,23 +7368,39 @@ struct Reader {
         for (const auto &[process, edges] : clocked)
             findAssigned(*process.body, clockedSignals);
         for (const auto &one : assigns)
-            record(one.assignment.sourceRange, [&] { claim(one.assignment.left()); });
+            record(one.assignment.sourceRange, [&] { claimNets(one.assignment.left()); });
         dropRepeated(assigns, driven);
         for (const auto &one : comb) {
             record(one.body->sourceRange, [&] { outputs(*one.body); });
             later.merge(assignedLater(*one.body));
         }
         for (auto &[name, init] : nets)
-            if (init)
-                driven.push_back({{{name, std::vector(model.states.at(name).width, true)}},
-                                  declared.at(name)});
+            if (init) {
+                std::vector<bool> all(model.states.at(name).width, true);
+                if (hierarchy.nets.isShared(*origins.at(name))) {
+                    contested[name] = std::exchange(sharedBits[name], std::move(all));
+                    contested[name].resize(model.states.at(name).width);
+                } else {
+                    driven.push_back({{{name, std::move(all)}}, declared.at(name)});
+                }
+            }
+        // Something outside drives all bits of a port of the top.
+        for (const auto &[name, port] : model.inouts)
+            if (nets.contains(name))
+                for (auto bits : {&sharedBits, &contested})
+                    (*bits)[name].assign(port.type.width, true);
+        for (const auto &[name, bits] : sharedBits) {
+            sharedNets.insert(name);
+            driven.push_back({{{name, bits}}, declared.at(name)});
+        }
         split(driven);
         for (auto &[symbol, rhs] : hierarchy.childInputs)
-            connect(hierarchy.name(*symbol), *rhs);
+            connect(hierarchy.name(*symbol), *rhs, *symbol);
         for (auto &[name, init] : nets)
-            if (init) connect(name, *init);
+            if (init) connect(name, *init, *origins.at(name));
         for (std::size_t i = 0; i < assigns.size(); ++i)
             continuous(assigns[i], driven[i].drives);
+        shareNets();
         for (std::size_t i = 0; i < comb.size(); ++i) {
             const auto &own = driven[assigns.size() + i].drives;
             const auto known = callsOfC.size();
@@ -6896,7 +7444,7 @@ struct Reader {
             checkLatch(model.definitions.at(name), hierarchy.variantsOf(latch.clock));
         std::vector<LateReads> reads;
         for (std::size_t mode = 0; mode < hierarchy.modeCount; ++mode) {
-            auto &late = reads.emplace_back(model, recomputed, later);
+            auto &late = reads.emplace_back(model, recomputed, later, sharedNets);
             for (const auto &[name, latch] : latches) {
                 const auto closing = hierarchy.inMode(latch.clock, mode);
                 Place place(declared.at(name));
@@ -7068,6 +7616,21 @@ struct Reader {
                                                 reader(id));
             }
         }
+        // Without a value nothing can tell which bits of a port the design drives. Then nothing
+        // reads the port either.
+        std::erase_if(model.inouts, [&](const auto &port) {
+            if (!port.second.driven) return false;
+            const auto reads = model.readBy({*port.second.driven});
+            bool known = std::ranges::none_of(open, [&](const auto &one) {
+                return reads.at(one.result);
+            });
+            for (ExprId id = 0; known && id < reads.size(); ++id)
+                if (auto name = std::get_if<string>(&model.expressions[id].value);
+                    name && reads[id])
+                    known = !undriven.contains(*name);
+            if (!known) model.inputs.erase(port.second.outside);
+            return !known;
+        });
         for (const auto &name : undriven) {
             model.large.erase(name);
             model.states.erase(name);

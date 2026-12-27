@@ -951,6 +951,18 @@ Trace Encoder::trace(const z3::model &solution, int end) const {
     return frames;
 }
 
+Trace Encoder::driven(const z3::model &solution, int end) const {
+    Trace frames;
+    for (int t = 0; t <= end && !model.inouts.empty(); ++t) {
+        auto &frame = frames.emplace_back();
+        for (const auto &[name, port] : model.inouts)
+            if (port.driven)
+                frame.emplace_back(name, digits(solution.eval(eval(*port.driven, t), true),
+                                                port.type.width));
+    }
+    return frames;
+}
+
 // The words of a large memory that the path reads or writes. Following the writes with values
 // is much faster than a term for each word and sample.
 void Encoder::addWords(Trace &frames, const std::string &name, const z3::model &solution) const {

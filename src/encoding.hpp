@@ -180,6 +180,8 @@ class Encoder {
     // The path has to reach sample "lastDue" of the assertion.
     z3::expr failsFrom(const Property &property) const;
     Trace trace(const z3::model &solution, int end) const;
+    // The bits of the inout ports that the design drives on this path.
+    Trace driven(const z3::model &solution, int end) const;
     std::vector<Pulse> pulses(const z3::model &solution, int end) const;
     std::vector<UnknownRead> unknownReads(const z3::model &solution, int end) const;
     z3::expr matches(const UnknownRead &read) const;

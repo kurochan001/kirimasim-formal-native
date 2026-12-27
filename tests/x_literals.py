@@ -278,7 +278,8 @@ def run(exe, source, tmp, name):
 
 # Parts of a source of which the design has no instance. What they declare has the names of the
 # constants and functions in the random designs.
-ABSENT = ("  wire z = a ? 1'bz : 1'b0;", "  wire [1:0] z = 'z;",
+ABSENT = ("  wire z = a & 1'bz;", "  wire [1:0] z = a + 2'bz1;",
+          "  logic z; always_comb z = a ? 1'bz : 1'b0;",
           "  localparam bit B = 1'bx === 1'bz;",
           "  localparam logic [1:0] K0 = 2'bz1, K1 = 2'd3 + 2'bx0;", "  if (1'bx) wire z = a;",
           "  function automatic logic f(logic v); return v ? 1'bz : 1'bx; endfunction\n"
@@ -403,10 +404,10 @@ def absent(exe):
             fine(f"{kind} foreign(input logic clk, a);\n{part}\nend{kind}\n{plain}endmodule\n")
         fine(f"{plain}if (0) begin\n{part}\nend\nendmodule\n")
     # The interface at a port of the top is not below the top.
-    bus = "interface bus; logic x; wire v = x ? 1'bz : 1'b0; modport p(input x); endinterface\n"
+    bus = "interface bus; logic x; wire v = x & 1'bz; modport p(input x); endinterface\n"
     test(exe, bus + "module m(input logic clk, bus.p b); c: cover property (@(posedge clk) b.x); "
          "endmodule\n", 2, message="X/Z bits in a constant")
-    test(exe, bus.replace("wire v = x ? 1'bz : 1'b0", "localparam bit K = 1'bx === 1'bz") +
+    test(exe, bus.replace("wire v = x & 1'bz", "localparam bit K = 1'bx === 1'bz") +
          "module m(input logic clk, bus.p b); c: cover property (@(posedge clk) b.x); endmodule\n",
          2, message="explicit X/Z literal")
 
@@ -600,7 +601,7 @@ def constants(exe):
     for value in ("!pk::TWO", "d[pk::TWO]", "d[pk::TWO +: 2]", "d << pk::TWO", "pk::TWO && d[0]"):
         fails(f"wire [1:0] y = {value};", two + "TWO")
     fails("logic y; always_comb if (pk::TWO) y = 1; else y = 0;", two + "TWO")
-    for value in ("pk::OPEN", "a ? pk::OPEN : 2'b0", "pk::LOAD"):
+    for value in ("~pk::OPEN", "a + pk::OPEN", "-pk::LOAD"):
         fails(f"wire [4:0] y = {value};", "X/Z bits in a constant")
     fails("localparam logic K = pk::TWO === 1'b0;", once + "TWO")
     fails("localparam logic K = 1'b0 === 1'bx;", "explicit X/Z literal")
@@ -665,8 +666,9 @@ def rejected(exe):
           "p: assert property (@(posedge clk) q != 1'bx);")
     fails("always_ff @(posedge clk) p: assert (a != 1'bx);", explicit, "")
     # Z is not supported.
-    fails("wire y = a ? 1'b1 : 1'bz;", "X/Z bits in a constant")
-    fails("wire [3:0] y = 'z;", "X/Z bits in a constant")
+    fails("wire y = !(a ? 1'b1 : 1'bz);", "X/Z bits in a constant")
+    fails("logic y; always_comb y = a ? 1'b1 : 1'bz;", "X/Z bits in a constant")
+    fails("wire [3:0] y = d + 4'bz;", "X/Z bits in a constant")
     fails("logic q; always_ff @(posedge clk or posedge a) if (a) q <= 1'bx; else q <= s[0];",
           "asynchronous reset values must be constant")
     fails("logic [1:0] q = 2'b1x; always_ff @(posedge clk) q <= s;",

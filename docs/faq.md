@@ -184,6 +184,7 @@ First check the exit code and standard error. Common causes are the following.
 | `an asynchronous reset that starts active ...` | The register that drives the reset is active from its declaration on. Give the named register an initial value equal to its reset value, or none. |
 | `asynchronous reset values must be constant` | The reset branch reads a signal that can change. Assign literals, parameters or a wire with a constant value there. |
 | `disable iff cannot read a signal with a delay: q` | At an edge the condition still sees the old value of `q`, and a moment later the new one. Use a signal without a delay. The other messages about delays are explained in [Q39](#q39-how-does-the-checker-treat-delays-such-as-q--1-d). |
+| `asynchronous reset cannot come from a net that several drivers share: …`, `disable iff cannot read a net that several drivers share: …` | The drivers of this net can turn on and off one after the other between two samples. Use the signal that turns them on, or a signal with one driver. See [Q49](#q49-how-does-the-checker-treat-inout-ports-and-1bz). |
 | `slang rejected source` | Find the file name, line and column in the slang diagnostics printed just before it. Syntax errors, an `` `include `` that cannot be found and a name that is declared twice also stop here. |
 | `an initial block must assign on every path or on none: q` | `q` has a first value, and an `initial` block gives it another one only under some condition, as in `initial if (f) q = 1;`. Leave out the value in the declaration. `q` then starts with any value, which covers both cases. |
 | `disable iff across samples ...` | An assumption spanning several samples accepts `rst`, `!ready` or `rst \|\| flush`, but not `rst && en`, a signal from `always_comb` or a register with two assignments in one step. An `assert` or a `cover` accepts them all. See [Q27](#q27-when-does-disable-iff-cancel-a-check). |
@@ -1048,3 +1049,56 @@ If an assertion depends on what the function returns, state that as an assumptio
 - **Rejected.** Tasks, functions with `context`, which could change signals of the design, and functions with `pure`. So are calls in a concurrent property, in a `disable iff`, in an asynchronous reset or as its reset value. For a property, store the result in a signal first.
 - **First values.** The results must give every bit of the register, and no bit of a result can stand in two places. The message is `a C function has to give the whole first value of r`.
 - **Clocks from registers.** A process at [such a clock](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) cannot read a result if the edge before could start the call again. The message is `a process at a clock from a register reads a result after another call of the C function`.
+
+### Q49. How does the checker treat `inout` ports and `1'bz`?
+
+Both the design and something outside can drive an `inout` port. The checker assumes that they never do so at the same time. Each bit that the design does not drive gets a 0 or a 1 from outside.
+
+```systemverilog
+module pad(input logic clk, oe, input logic [3:0] out, inout wire [3:0] io);
+  logic [3:0] in = 0;
+  assign io = oe ? out : 'z;
+  always_ff @(posedge clk) in <= io;
+  own:   assert property (@(posedge clk) oe |=> in == $past(out));
+  quiet: assert property (@(posedge clk) !oe |=> in == 0);
+  turn:  cover property (@(posedge clk) oe && io == 5 ##1 !oe && io == 3);
+endmodule
+```
+
+`own` passes, because nothing else drives `io` while `oe` is 1. `quiet` fails, because the value then comes from outside. In `trace` a port has the value that comes from outside, and `z` for each bit that the design drives. For `turn` this gives:
+
+```json
+"trace": [{"io": "zzzz", "oe": 1, "out": "0101", "in": "0000"},
+          {"io": "0011", "oe": 0, "out": "0000", "in": "0101"}]
+```
+
+Inside the design several drivers can share a net in the same way:
+
+```systemverilog
+module shared(input logic clk, sel_a, sel_b, input logic [3:0] a, b);
+  wire [3:0] data;
+  assign data = sel_a ? a : 'z;
+  assign data = sel_b ? b : 'z;
+  read: assert property (@(posedge clk) sel_a |-> data == a);
+endmodule
+```
+
+`read` fails, because both drivers can be on. For each bit the drivers that are on decide:
+
+| Drivers of the bit that are on | Its value | Entry in `unknown_reads` if the evidence needs a certain value |
+|---|---|---|
+| One, or several with the same value | The value that they drive | None |
+| Two with different values | Any value. Simulation has an X | `{"conflict": "data", "sample": 0}` |
+| None, at an `inout` port of the top | The value from outside | None, it is in `trace` |
+| None, at any other net | Any value. Simulation has a Z | `{"floating": "data", "sample": 0}` |
+
+A verdict without evidence therefore holds for every value that the circuit can see there. Evidence with one of these entries often shows a mistake in the enables. To look for it directly, write `one: assert property (@(posedge clk) $onehot({sel_a, sel_b}));`.
+
+- **An `inout` port that the design never drives** is an input like any other. It can also be a reset or an input of `--stable`.
+- **Ports of children.** If a net has several drivers and one of them is an `output` of a child, simulation joins the two nets. What the child reads from its own `output` can then come from another driver, as at an `inout` port. The checker does the same. An `output logic` is a variable, so it keeps its own value in the child. An `input` that something in the child drives is rejected.
+- **Both sides at once.** The checker does not report that something outside could drive the port at the wrong time, because it assumes that this never happens. Check the enables with assertions, for example that `oe` stays 0 for one clock cycle after each transfer from outside.
+- **Pull-ups.** A line such as `assign sda = low ? 1'b0 : 1'bz;` with a resistor and no other driver is high whenever the design lets go. State that as an assumption: `up: assume property (@(posedge clk) !low |-> sda);`.
+- **Asking for a Z.** Ask for the enable instead, here `!oe`. `io === 4'bz` is always false at a port of the top, because something always drives it. At any other net it can go either way while no driver is on, [as with an X](#q35-what-does-the-checker-do-with-1bx). `io == 4'bz` is rejected.
+- **Where a `1'bz` can stand.** Only where the value goes to a net as it is. The [list of supported syntax](supported-syntax.md#expressions) has the places. If a net that is Z goes through logic, as in `data & mask`, the logic sees any value.
+- **Replay.** The [replay tool](../tools/replay.py) drives each port from the testbench and lets go of the bits with a `z`. It refuses evidence with `conflict` or `floating`, because a simulator has an X or a Z there. Even without them a replay can fail if an expression reads such a net although its value does not matter, as in `data == data`. The simulator then gets an X.
+- **Rejected.** An asynchronous reset, a `disable iff` or a process at a [clock from a register](#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) cannot read a net that several drivers share, because the drivers can change one after the other between two samples. Such a net cannot carry a clock either.

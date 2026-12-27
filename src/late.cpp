@@ -217,6 +217,9 @@ ExprId LateReads::wire(Reader &reader, const std::string &name, ExprId id) {
     if (recomputed.contains(name))
         throw std::invalid_argument("a process at a clock from a register reads a signal on a "
                                     "combinational cycle: " + name);
+    if (shared.contains(name))
+        throw std::invalid_argument("a process at a clock from a register reads a net that several "
+                                    "drivers share: " + name);
     // The outputs of one block change together.
     const auto block = model.blocks.find(name);
     const auto key = block == model.blocks.end() ? name : "!" + std::to_string(block->second);

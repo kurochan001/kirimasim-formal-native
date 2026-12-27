@@ -184,6 +184,7 @@ endmodule
 | `an asynchronous reset that starts active ...` | リセットを作るレジスタが、宣言の初期値で有効になっています。表示されたレジスタの初期値をリセット値と同じにするか、初期値を外します。 |
 | `asynchronous reset values must be constant` | リセットの分岐が、変化する信号を参照しています。リテラル、パラメーター、値が定数の配線のどれかを代入します。 |
 | `disable iff cannot read a signal with a delay: q` | エッジの時点では、条件から `q` の古い値が見え、少し後に新しい値が見えます。遅延のない信号を使います。遅延についてのほかのメッセージは [Q39](#q39-q--1-d-のような遅延はどう扱われますか) で説明しています。 |
+| `asynchronous reset cannot come from a net that several drivers share: …`、`disable iff cannot read a net that several drivers share: …` | サンプルの間で、このネットの駆動元が順に切り替わることがあります。駆動の条件そのものか、駆動元が 1 つの信号を使います。[Q49](#q49-inout-ポートと-1bz-はどう扱われますか) を参照してください。 |
 | `slang rejected source` | 直前に表示される slang の診断で、ファイル名、行、列を確認します。構文エラー、見つからない `` `include ``、同じ名前の 2 回の宣言もここで止まります。 |
 | `an initial block must assign on every path or on none: q` | 宣言に初期値のある `q` に、`initial` ブロックが条件付きで別の値を与えています（`initial if (f) q = 1;` など）。宣言の初期値を消してください。`q` は任意の値から始まるので、どちらの場合も調べられます。 |
 | `disable iff across samples ...` | 複数サンプルにわたる仮定では `rst`、`!ready`、`rst \|\| flush` を使えます。`rst && en`、`always_comb` の信号、1 回のエッジで 2 度代入するレジスタは使えません。`assert` と `cover` では、どれも使えます。[Q27](#q27-disable-iff-はいつ検査を取り消しますか) を参照してください。 |
@@ -1048,3 +1049,56 @@ endmodule
 - **拒否するもの。** タスク、`context` の付いた関数（設計の信号を変えられるため）、`pure` の付いた関数です。並行アサーションのプロパティ、`disable iff`、非同期リセットの条件とリセット値の中の呼び出しも拒否します。プロパティで使うときは、結果を先に信号へ入れてください。
 - **初期値。** 関数の結果が、レジスタのすべてのビットを決める必要があります。結果の同じビットを 2 か所で使うこともできません。メッセージは `a C function has to give the whole first value of r` です。
 - **レジスタが作るクロック。** [このクロック](#q42-レジスタが作るクロックはどう扱われますか)のプロセスは、直前のエッジで関数が呼び直されうる結果を読めません。メッセージは `a process at a clock from a register reads a result after another call of the C function` です。
+
+### Q49. `inout` ポートと `1'bz` はどう扱われますか？
+
+`inout` ポートは、設計と外部の両方が駆動できます。検査器は、両方が同時に駆動することはないと仮定します。設計が駆動していないビットには、外部が 0 か 1 を与えます。
+
+```systemverilog
+module pad(input logic clk, oe, input logic [3:0] out, inout wire [3:0] io);
+  logic [3:0] in = 0;
+  assign io = oe ? out : 'z;
+  always_ff @(posedge clk) in <= io;
+  own:   assert property (@(posedge clk) oe |=> in == $past(out));
+  quiet: assert property (@(posedge clk) !oe |=> in == 0);
+  turn:  cover property (@(posedge clk) oe && io == 5 ##1 !oe && io == 3);
+endmodule
+```
+
+`oe` が 1 の間、`io` を駆動するのは設計だけなので、`own` は成り立ちます。`quiet` では値を外部が決めるので、失敗します。`trace` のポートには、外部が与える値が入ります。設計が駆動しているビットは `z` になります。`turn` の証拠は次のとおりです。
+
+```json
+"trace": [{"io": "zzzz", "oe": 1, "out": "0101", "in": "0000"},
+          {"io": "0011", "oe": 0, "out": "0000", "in": "0101"}]
+```
+
+設計の中でも、同じ書き方で、複数の駆動元が 1 つのネットを共有できます。
+
+```systemverilog
+module shared(input logic clk, sel_a, sel_b, input logic [3:0] a, b);
+  wire [3:0] data;
+  assign data = sel_a ? a : 'z;
+  assign data = sel_b ? b : 'z;
+  read: assert property (@(posedge clk) sel_a |-> data == a);
+endmodule
+```
+
+2 つの駆動元が同時に有効になりうるので、`read` は失敗します。値は、有効な駆動元によってビットごとに決まります。
+
+| 有効な駆動元 | そのビットの値 | 証拠に特定の値が必要なときの `unknown_reads` |
+|---|---|---|
+| 1 つ、または同じ値の複数 | 駆動している値 | なし |
+| 値の違う 2 つ | 任意の値。シミュレーションでは X | `{"conflict": "data", "sample": 0}` |
+| なし（トップの `inout` ポート） | 外部が与える値 | なし。`trace` に入る |
+| なし（ほかのネット） | 任意の値。シミュレーションでは Z | `{"floating": "data", "sample": 0}` |
+
+そのため、証拠のない判定は、回路がどの値を読んでも成り立ちます。この 2 種類の要素がある証拠は、駆動を許す条件の誤りを示していることがよくあります。直接調べるには、`one: assert property (@(posedge clk) $onehot({sel_a, sel_b}));` と書きます。
+
+- **設計がまったく駆動しない `inout` ポート**は、ふつうの入力と同じです。リセットや `--stable` の入力にも使えます。
+- **子モジュールのポート。** 複数の駆動元があるネットを子の `output` が駆動するとき、シミュレーションでは、両側のネットが 1 つにつながります。子が自分の `output` を読むと、`inout` ポートと同じように、ほかの駆動元の値が見えることがあります。検査器も同じように扱います。`output logic` は変数なので、子の中では自分の値のままです。子の中で駆動される `input` は拒否します。
+- **外部との衝突。** 外部が誤った時点でポートを駆動する可能性は、報告しません。そのようなことは起こらないと仮定しているためです。駆動を許す条件は、アサーションで調べてください。たとえば、外部からの転送の後、1 サイクルは `oe` が 0 のままであることを確かめます。
+- **プルアップ。** `assign sda = low ? 1'b0 : 1'bz;` のような線に抵抗だけがつながり、ほかに駆動するものがなければ、設計が駆動をやめている間は 1 になります。これは仮定として書きます。`up: assume property (@(posedge clk) !low |-> sda);`
+- **Z かどうかの比較。** 代わりに、駆動の条件を使ってください。この例では `!oe` です。トップのポートは必ず何かが駆動しているので、`io === 4'bz` はいつも偽になります。ほかのネットでは、有効な駆動元がない間、[X との比較](#q35-1bx-はどう扱われますか)と同じく、どちらの結果にもなりえます。`io == 4'bz` は拒否します。
+- **`1'bz` を書ける場所。** 値がそのままネットへ渡る場所だけです。詳しくは[対応する構文の一覧](supported-syntax.ja.md#式)にあります。`data & mask` のように、Z のネットを論理に通すと、その論理が読むのは任意の値です。
+- **再生。** [再生ツール](../tools/replay.py)は、テストベンチからポートを駆動し、`z` のビットでは駆動をやめます。`conflict` か `floating` のある証拠は、シミュレーターでは X か Z になるので、再生しません。どちらもない証拠でも、`data == data` のように、値が結果に影響しない式がこのネットを読むと、再生に失敗することがあります。シミュレーターでは結果が X になるためです。
+- **拒否するもの。** 非同期リセット、`disable iff`、[レジスタが作るクロック](#q42-レジスタが作るクロックはどう扱われますか)のプロセスは、複数の駆動元が共有するネットを読めません。サンプルの間で、駆動元が順に切り替わることがあるためです。クロックもこのネットを通せません。

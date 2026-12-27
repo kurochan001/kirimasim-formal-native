@@ -234,6 +234,9 @@ const std::string *Uncertain::cause(std::size_t read) {
         reads.push_back(isKnown                ? ""
                         : !one.call.empty()    ? one.function + " can return an X at " + one.call
                         : !one.holding.empty() ? "a latch can hold an X in " + one.holding
+                        : !one.floating.empty() ? "nothing may drive the net " + one.floating
+                        : !one.conflict.empty()
+                            ? "two drivers can have different values on the net " + one.conflict
                         : one.memory.empty()   ? "there is an X at " + one.literal + one.start + one.comparison
                                                : "an index can lie outside " + one.memory);
     }

@@ -636,7 +636,8 @@ def rejected(exe):
     # These look at the design between two samples as well.
     fails(latch + "p: assert property (@(posedge clk) disable iff (y[0]) en |=> 1);",
           "disable iff cannot read with an index that may lie outside the declared range, or "
-          "an X literal, or a value that a latch holds, or a result of a C function")
+          "an X literal, or a value that a latch holds, or a net that can be Z, or a result of a "
+          "C function")
     fails(latch + "logic q; always_ff @(posedge clk or posedge y[0]) if (y[0]) q <= 0; "
           "else q <= 1;\n" + safe, "asynchronous reset must combine bits of")
     fails(latch + "logic q = 0; wire g = clk & y[0]; always_ff @(posedge g) q <= 1;\n" + safe,

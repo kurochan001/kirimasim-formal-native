@@ -618,10 +618,10 @@ endmodule"""
     test(exe, old, SAFE)
     test(exe, old.replace("q <= d;", "q <= ~d;"), FAILED, depth=4)
     for header, message in (("clk, {a, b}); input clk, a, b;", ""),
-                            ("clk, .a(b)); input clk, b;", "only simple input and output ports"),
+                            ("clk, .a(b)); input clk, b;", "only simple input, output and inout"),
                             ("clk, .a(b[0])); input clk; input [1:0] b;",
-                             "only simple input and output ports"),
-                            ("clk, a); input clk; inout a;", "only simple input and output ports")):
+                             "only simple input, output and inout ports"),
+                            ("clk, a); input clk; ref logic a;", "")):
         rejection(exe, f"module m({header} p: assert property (@(posedge clk) 1); endmodule",
                   message)
 

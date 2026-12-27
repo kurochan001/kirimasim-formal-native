@@ -76,6 +76,7 @@
 | [property.cpp](../src/property.cpp) | プロパティを節に分ける。節は、条件と、それが成り立ったときに満たすべき一致の仕方からなる |
 | [memory.cpp](../src/memory.cpp) | メモリーの読み書きを、ワードごとの選択と更新に変える |
 | [range.cpp](../src/range.cpp) | 添字がとりうる値と、選択が触れうるビットを求める |
+| [nets.cpp](../src/nets.cpp) | すべての信号の駆動元を集め、設計が駆動する `inout` ポート、Z になりうるネット、複数の駆動元が共有するネットを見つける |
 | [bits.cpp](../src/bits.cpp) | 組合せ論理の代入を読む間、信号の値を 1 ビットずつ保持する |
 | [place.cpp](../src/place.cpp) | 読んでいるソースの位置を覚え、拒否のメッセージに付ける |
 | [dependencies.cpp](../src/dependencies.cpp)、[xvalues.cpp](../src/xvalues.cpp) | 定数と、リセットの元になる信号を調べ、どのレジスタがまだ X かもしれないかを追う |

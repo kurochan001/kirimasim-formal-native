@@ -208,6 +208,7 @@
 |---|---|
 | 1 ビットの値 | 数値の `0` か `1` |
 | 2 ビット以上の値 | 幅ちょうどの 2 進の文字列。宣言の左端のビットが先頭 |
+| `inout` ポートの値の `z` | このサンプルでは設計がこのビットを駆動し、[外部は駆動しない](faq.ja.md#q49-inout-ポートと-1bz-はどう扱われますか)。1 ビットのポートでは、数値でなく文字列の `"z"` になる |
 | `$isunknown(q)` | 帰納段階の `frames` だけに出る。`1` なら、このサンプルでレジスタ `q` が[まだ X かもしれない](unbounded-proofs.ja.md#x-との比較)。そのときの `q` の値は、あり得る値の一例 |
 | `reset_pulses[].input`、`.before_sample` | サンプルの間で一瞬だけ変わった入力と、その直後のサンプル。非同期リセットか、複数サンプルにわたる仮定の `disable iff` が読む入力 |
 | `may_be_canceled` | `true` のときだけ。対象の `disable iff` が複数の信号で決まり、変わる順序によっては、この検査が一瞬の値で取り消されることがある。[Q27](faq.ja.md#q27-disable-iff-はいつ検査を取り消しますか) を参照 |
@@ -219,6 +220,8 @@
 | `unknown_reads[].before_start`、`.sample` | `$past` などの関数が最初のサンプルより前の値を読み、[宣言からもその値が決まらない](supported-syntax.ja.md#アサーション)。その関数のファイル、行、桁が入る |
 | `unknown_reads[].comparison`、`.sample` | `===`、`!==`、`$isunknown` が比べる値が、このサンプル（`disable iff` の中なら、その直前かエッジの直後も含む）でまだ X かもしれず、証拠が[どちらかの結果](faq.ja.md#q35-1bx-はどう扱われますか)を必要とする。その比較のファイル、行、桁が入る |
 | `unknown_reads[].held`、`.sample` | この信号に[値が代入されない](faq.ja.md#q45-値が代入されない経路のある信号はどう扱われますか)サンプル（閉じているラッチなど）で、証拠に特定の値が必要 |
+| `unknown_reads[].floating`、`.sample` | あるビットで、このネットの[駆動元がすべて Z](faq.ja.md#q49-inout-ポートと-1bz-はどう扱われますか)なのに、証拠に特定の値が必要。1 つの `assign` が複数のネットを駆動するときは、`a, b` のように名前が並ぶ |
+| `unknown_reads[].conflict`、`.sample` | 同じく、値の違う駆動元が 2 つある |
 | `unknown_reads[].read_before_change`、`.sample` | [レジスタが作るクロック](faq.ja.md#q42-レジスタが作るクロックはどう扱われますか)のプロセスが、このサンプルの後でこの配線かラッチを読み、証拠のためにはエッジの前の値が必要 |
 | `unknown_reads[].read_after_change`、`.sample` | 同じく、エッジの後の値が必要。1 つの要素にあるのは、`sample` と、`memory` からこの行までの種類のうち 1 つだけ |
 | `unknown_reads[].glitch`、`.no_glitch`、`.sample` | このサンプルで、切り替えるクロックの一方のパルスが終わるのと同時に、もう一方のパルスが始まる。証拠のためには、その間に[切り替え後のクロックのエッジ](faq.ja.md#q46-動作中にクロックを切り替える回路はどう扱われますか)が必要（`no_glitch` なら、ないことが必要） |
@@ -265,7 +268,7 @@
 | `arrays.<名前>` | 入力にあるアンパックド配列の、宣言した範囲。`a [3:0]` なら `[[3, 0]]` で、次元ごとに 1 組ある。各要素は `a[2]` のような名前の入力になる。配列の入力がなければ省く |
 | `interfaces.<名前>.type`、`.modport`、`.ranges` | トップのポートにある interface の名前と modport。interface の配列なら、`arrays` と同じ形で宣言した範囲も入る。中の信号は `b.valid` や `b[2].valid` のような名前になる。このポートがなければ省く |
 | `large_memories.<名前>` | 16384 ワードを超えるメモリーの、宣言した範囲。形は `arrays` と同じ。`signals` と `trace` には、証拠が使うワードだけが出る。このようなメモリーがなければ省く |
-| `signals.<名前>.kind` | `input` か `state`。`--free` の信号は `free`。`clocks` が出るときは `clock` もあり、`trace` では、エッジのあるサンプルで 1 になる。`clk` の両方のエッジを使う設計では、名前が `posedge clk` と `negedge clk` になる。`clock` に出るクロックと組合せ論理の信号は入らない |
+| `signals.<名前>.kind` | `input` か `state`。トップの [`inout` ポート](faq.ja.md#q49-inout-ポートと-1bz-はどう扱われますか)は `inout`、`--free` の信号は `free`。`clocks` が出るときは `clock` もあり、`trace` では、エッジのあるサンプルで 1 になる。`clk` の両方のエッジを使う設計では、名前が `posedge clk` と `negedge clk` になる。`clock` に出るクロックと組合せ論理の信号は入らない |
 | `signals.<名前>.width`、`.signed`、`.left`、`.right` | 幅、符号、宣言した範囲の左右の添字。構造体と多次元の配列では `[幅 - 1:0]` とする |
 | `signals.<名前>.storage` | 子のレジスタや、駆動元のない信号やビットを、親の信号名で記録したときの、子の側の階層名（詳細） |
 | `signals.<名前>.started_by` | このレジスタの初期値を決める C の関数の名前（詳細） |

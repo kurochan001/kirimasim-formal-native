@@ -208,6 +208,7 @@ With `--period` the same files have `waits`. It lists registers with the time to
 |---|---|
 | A one-bit value | The number `0` or `1` |
 | A wider value | A binary string of exactly that width, starting with the leftmost declared bit |
+| `z` in the value of an `inout` port | The design drives this bit at this sample, so [nothing outside does](faq.md#q49-how-does-the-checker-treat-inout-ports-and-1bz). A port with one bit then has the string `"z"` instead of a number |
 | `$isunknown(q)` | Only in the `frames` of a step. With `1` the register `q` [can still be X](unbounded-proofs.md#comparisons-with-x) at this sample, and `q` itself then holds one possible value |
 | `reset_pulses[].input`, `.before_sample` | An asynchronous reset, or an input of the `disable iff` of an assumption over several samples, that changed for a moment between samples, and the sample after it |
 | `may_be_canceled` | Only if `true`. The `disable iff` of the target needs several signals at once, and some order of their changes could cancel this check for a moment. See [Q27](faq.md#q27-when-does-disable-iff-cancel-a-check) |
@@ -219,6 +220,8 @@ With `--period` the same files have `waits`. It lists registers with the time to
 | `unknown_reads[].before_start`, `.sample` | A function such as `$past` reads a value from before the first sample, and [no declaration gives it](supported-syntax.md#assertions). The file, line and column of the function |
 | `unknown_reads[].comparison`, `.sample` | A value that `===`, `!==` or `$isunknown` compares can still be X at this sample, or for a `disable iff` right before it or after its edge, and the evidence needs [a certain result](faq.md#q35-what-does-the-checker-do-with-1bx). The file, line and column of the comparison |
 | `unknown_reads[].held`, `.sample` | The evidence needs a certain value of this signal while [no path assigns it](faq.md#q45-what-if-a-block-does-not-assign-a-signal-on-every-path), as in a closed latch |
+| `unknown_reads[].floating`, `.sample` | The evidence needs a certain value of this net, but [all of its drivers are Z](faq.md#q49-how-does-the-checker-treat-inout-ports-and-1bz) for some bit. If one `assign` drives several nets, their names follow each other as in `a, b` |
+| `unknown_reads[].conflict`, `.sample` | The same, but two drivers have different values for some bit |
 | `unknown_reads[].read_before_change`, `.sample` | A process at [a clock from a register](faq.md#q42-how-does-the-checker-treat-a-clock-that-a-register-makes) reads this wire or latch after the sample, and the evidence needs the value from before the edge |
 | `unknown_reads[].read_after_change`, `.sample` | The same, but the evidence needs the value from after the edge. An entry has `sample` and only one of these kinds, from `memory` to this one |
 | `unknown_reads[].glitch`, `.no_glitch`, `.sample` | At this sample one source of a clock ends its pulse while another one begins its own. The evidence needs [an edge of this clock](faq.md#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) between them, or none |
@@ -265,7 +268,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | `arrays.<name>` | Declared bounds of an unpacked array among the inputs, such as `[[3, 0]]` for `a [3:0]`, one pair for each dimension. Its elements are inputs with names such as `a[2]`. Missing without such an input |
 | `interfaces.<name>.type`, `.modport`, `.ranges` | An interface at a port of the top, its modport and, for an array of interfaces, the declared bounds as in `arrays`. Its signals have names such as `b.valid` or `b[2].valid`. Missing without such a port |
 | `large_memories.<name>` | Declared bounds of a memory with more than 16,384 words, in the same form as in `arrays`. `signals` and `trace` have only those of its words that the evidence uses. Missing without such a memory |
-| `signals.<name>.kind` | `input` or `state`, `free` for a signal of `--free`, or `clock` if `clocks` is there. In `trace` such a clock is 1 at each sample at which it has an edge. If the design uses both edges of `clk`, the names are `posedge clk` and `negedge clk`. A clock in `clock` and combinational signals are left out |
+| `signals.<name>.kind` | `input` or `state`, `inout` for an [`inout` port](faq.md#q49-how-does-the-checker-treat-inout-ports-and-1bz) of the top, `free` for a signal of `--free`, or `clock` if `clocks` is there. In `trace` such a clock is 1 at each sample at which it has an edge. If the design uses both edges of `clk`, the names are `posedge clk` and `negedge clk`. A clock in `clock` and combinational signals are left out |
 | `signals.<name>.width`, `.signed`, `.left`, `.right` | Width, sign and the two bounds of the declared range. For structures and arrays with several dimensions the range is `[width - 1:0]` |
 | `signals.<name>.storage` | Hierarchical name of a child's register, or of its signal or bits without a driver, that is recorded under the parent's signal (details) |
 | `signals.<name>.started_by` | The C function that gives this register its first value (details) |

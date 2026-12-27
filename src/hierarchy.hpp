@@ -2,6 +2,7 @@
 #pragma once
 
 #include "model.hpp"
+#include "nets.hpp"
 #include <map>
 #include <optional>
 #include <set>
@@ -150,6 +151,12 @@ class Hierarchy {
     // Outputs that do not share one value with a whole signal of the parent. The connection
     // is a continuous assignment from the port.
     std::vector<std::pair<const Symbol *, const slang::ast::AssignmentExpression *>> connections;
+    Nets nets;
+    // The inout ports of the top.
+    std::set<const Symbol *> outside;
+    // The inout ports of children that something inside drives. They pass this on to the
+    // expression in the parent. Its value is in childInputs.
+    std::map<const Symbol *, const slang::ast::AssignmentExpression *> inouts;
 
     void read(const Scope &top);
     std::optional<std::size_t> clockOf(const Bit &bit) const;
