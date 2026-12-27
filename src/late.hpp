@@ -22,7 +22,7 @@ namespace native {
 // select between clocks, the steps depend on the mode, and each mode has an object of its own.
 class LateReads {
     Model &model;
-    const std::set<std::string> &recomputed, &later;
+    const std::set<std::string> &recomputed, &later, &shared;
     // The clock of each process that has been read, and its step.
     std::vector<int> steps;
     // The steps at which latches close, and whether they do so without any wire in between.
@@ -79,10 +79,11 @@ class LateReads {
     std::vector<std::pair<ExprId, ExprId>> copies;
 
     // Simulation can compute the first of these signals several times at one moment. The others
-    // are those that combinational logic assigns without blocking.
+    // are those that combinational logic assigns without blocking, and the last ones nets whose
+    // drivers can change one after the other.
     LateReads(Model &model, const std::set<std::string> &recomputed,
-              const std::set<std::string> &later)
-        : model(model), recomputed(recomputed), later(later) {}
+              const std::set<std::string> &later, const std::set<std::string> &shared)
+        : model(model), recomputed(recomputed), later(later), shared(shared) {}
 
     // Count one more process, after its updates are in the model. Without a step it never runs.
     // Until the last process is read, updates and resets only come in at the end.

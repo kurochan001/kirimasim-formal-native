@@ -281,6 +281,8 @@ struct OutsideRead {
     std::string call = {}, function = {}, argument = {};
     bool canBeX = false, combinational = false;
     std::set<std::string> starts = {};
+    // Or a net while no driver is on, or while two of them have different values.
+    std::string floating = {}, conflict = {};
 };
 
 struct TimedTest {
@@ -468,6 +470,16 @@ struct Model {
         std::vector<std::string> bits;
     };
     std::map<std::string, SplitInput> splitInputs;
+    // The inout ports of the top. Where the design does not drive one, it has the value of an
+    // input that stands for everything outside. The input has the name of the port if the design
+    // never drives it.
+    struct Inout {
+        BitType type;
+        std::string outside;
+        // The bits that the design drives.
+        std::optional<ExprId> driven;
+    };
+    std::map<std::string, Inout> inouts;
     // Whether some signal has a delay. The model leaves it out.
     bool ignoresDelays = false;
     // Set if several expressions use one operand, so that the encoder must keep its terms.
@@ -648,6 +660,8 @@ struct UnknownRead {
 };
 struct Witness {
     Trace trace;
+    // The bits of the inout ports that the design drives, a 1 for each. See Model::inouts.
+    Trace driven = {};
     std::vector<Pulse> pulses;
     // The witness needs these values. It holds for any value of the other reads.
     std::vector<UnknownRead> unknownReads;

@@ -38,6 +38,23 @@ std::map<std::string, std::pair<std::string, std::size_t>> splitBits(const Model
     return result;
 }
 
+// The same frame with the inout ports in place of the inputs that stand for everything outside.
+// The bits that the design drives are "z".
+Frame withPorts(const Model &model, Frame frame, const Frame &driven) {
+    std::map<std::string, std::string> ports;
+    for (const auto &[name, port] : model.inouts)
+        if (port.driven) ports.emplace(port.outside, name);
+    for (auto &[name, digits] : frame) {
+        const auto port = ports.find(name);
+        if (port == ports.end()) continue;
+        name = port->second;
+        const auto &bits = std::ranges::find(driven, name, &Frame::value_type::first)->second;
+        for (std::size_t i = 0; i < digits.size(); ++i)
+            if (bits.at(i) == '1') digits[i] = 'z';
+    }
+    return frame;
+}
+
 // The same frame with the vectors of the design. A frame without some bit does not depend on it,
 // so any value will do.
 Frame joined(const Model &model, const Frame &frame) {
@@ -61,18 +78,19 @@ Frame joined(const Model &model, const Frame &frame) {
 }
 
 // The registers that the checker added belong only to the frames of a proof.
-void writeTrace(std::ostream &out, const Model &model, const Trace &trace, bool helpers) {
+void writeTrace(std::ostream &out, const Model &model, const Witness &witness, bool helpers) {
     out << '[';
-    bool firstFrame = true;
-    for (const auto &frame : trace) {
-        out << (firstFrame ? "{" : ",{");
-        firstFrame = false;
+    for (std::size_t t = 0; t < witness.trace.size(); ++t) {
+        out << (t ? ",{" : "{");
+        const auto frame = model.inouts.empty()
+                               ? witness.trace[t]
+                               : withPorts(model, witness.trace[t], witness.driven.at(t));
         bool first = true;
         for (const auto &[name, digits] : joined(model, frame)) {
             if (!helpers && model.isHidden(name)) continue;
             const bool flag = model.flagsOfX.contains(name);
             out << (first ? "" : ",") << '"' << (flag ? model.bitName(name, 0) : name) << "\":";
-            if (digits.size() == 1)
+            if (digits.size() == 1 && digits != "z")
                 out << digits;
             else
                 out << '"' << digits << '"';
@@ -117,6 +135,10 @@ void writeUnknownReads(std::ostream &out, const Model &model,
             reads.emplace(sample, "comparison", one.comparison, "");
         else if (!one.holding.empty())
             reads.emplace(sample, "held", one.holding, "");
+        else if (!one.floating.empty())
+            reads.emplace(sample, "floating", one.floating, "");
+        else if (!one.conflict.empty())
+            reads.emplace(sample, "conflict", one.conflict, "");
         else if (!one.glitch.empty())
             reads.emplace(sample, digits == "1" ? "glitch" : "no_glitch", one.glitch, "");
         else if (!one.call.empty())
@@ -183,7 +205,7 @@ void writeHighClocks(std::ostream &out, const Model &model, const Trace &trace) 
 void writeWitness(std::ostream &out, const Model &model, const Witness &witness,
                   std::string_view key = "trace", bool helpers = false) {
     out << ",\"" << key << "\":";
-    writeTrace(out, model, witness.trace, helpers);
+    writeTrace(out, model, witness, helpers);
     if (!witness.pulses.empty()) {
         out << R"(,"reset_pulses":[)";
         // The order matters only if a reset needs several levels at once.
@@ -339,6 +361,11 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
             inputs.erase(bit);
         inputs.emplace(name, split.type);
     }
+    for (const auto &[name, port] : model.inouts)
+        if (port.driven) {
+            inputs.erase(port.outside);
+            inputs.emplace(name, port.type);
+        }
     auto states = model.states;
     auto storage = details ? model.storage : std::map<std::string, std::string>();
     for (const auto &[name, word] : words) {
@@ -356,6 +383,7 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
             out << '"' << name << R"(":{"kind":")"
                 << (ticks                      ? "clock"
                     : model.free.contains(name) ? "free"
+                    : model.inouts.contains(name) ? "inout"
                     : group == &inputs || model.stable.contains(name) ? "input"
                                                                       : "state")
                 << R"(","width":)" << type.width << R"(,"signed":)"

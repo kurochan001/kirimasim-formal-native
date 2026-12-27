@@ -209,10 +209,10 @@ def read_witness(path, target, deposits):
     register = PATH + INDICES + "*"
     for name, meta in signals.items():
         kind = meta["kind"]
-        pattern = (IDENT + INDICES + "*" if kind == "input" else
+        pattern = (IDENT + (INDICES + "*") * (kind == "input") if kind in ("input", "inout") else
                    register + SLICE + "?")
         # The value of a clock tells whether it has an edge at the sample.
-        require(kind in ("input", "free", "state") and name not in names
+        require(kind in ("input", "inout", "free", "state") and name not in names
                 and (re.fullmatch(pattern, name) or places.owns(name))
                 or kind == "clock" and len(names) > 1 and name in names and meta["width"] == 1,
                 f"invalid signal {name}")
@@ -257,15 +257,18 @@ def read_witness(path, target, deposits):
     require(isinstance(rows, list) and len(rows) == goal["sample"] + 1, "invalid trace length")
     stable = goal["stable"] = report.get("stable", [])
     require(isinstance(stable, list) and all(
-        name in signals and signals[name]["kind"] == "input" and
+        name in signals and signals[name]["kind"] in ("input", "inout") and
         len({row[name] for row in rows if name in row}) == 1 for name in stable),
         "an input in \"stable\" must keep its value")
     for t, row in enumerate(rows):
         require(isinstance(row, dict) and row.keys() == signals.keys(), f"invalid frame {t}")
         for name, value in row.items():
             width = signals[name]["width"]
-            valid = (type(value) is int and value in (0, 1) if width == 1 else
-                     isinstance(value, str) and len(value) == width and set(value) <= {"0", "1"})
+            # The design drives the bits of an inout port with a z.
+            digits = {"0", "1"} | ({"z"} if signals[name]["kind"] == "inout" else set())
+            valid = (type(value) is int and value in (0, 1) or value == "z" in digits
+                     if width == 1 else
+                     isinstance(value, str) and len(value) == width and set(value) <= digits)
             require(valid, f"invalid {name} at sample {t}")
         require(edges_at(clocks, row), f"no clock has an edge at sample {t}")
     # Without an edge in the trace only this list tells that a clock is high.
@@ -287,7 +290,7 @@ def read_witness(path, target, deposits):
         isinstance(read, dict) and read.keys() - {"sample"} in (
             {"memory"}, {"literal"}, {"last_writer"}, {"before_start"}, {"comparison"},
             {"read_before_change"}, {"read_after_change"}, {"held"}, {"glitch"},
-            {"no_glitch"}) and "sample" in read
+            {"no_glitch"}, {"floating"}, {"conflict"}) and "sample" in read
         and all(isinstance(read[key], str) and read[key] for key in read if key != "sample")
         and re.fullmatch(PATH, read.get("memory", "m"))
         and type(read["sample"]) is int and 0 <= read["sample"] < len(rows)
@@ -303,7 +306,9 @@ def read_witness(path, target, deposits):
                                ("read_after_change", "an early change of a wire"),
                                ("held", "a certain value that a latch holds"),
                                ("glitch", "an edge between two pulses of different clocks"),
-                               ("no_glitch", "no edge between two pulses of different clocks"))
+                               ("no_glitch", "no edge between two pulses of different clocks"),
+                               ("floating", "a value of a net that nothing drives"),
+                               ("conflict", "a value of a net with two different drivers"))
              if any(key in read for read in unknown)]
     require(not unknown, "the witness needs " + " and ".join(needs))
     require(goal.get("balanced_clocks") is not True,
@@ -315,7 +320,7 @@ def read_witness(path, target, deposits):
                 and pulse.keys() - {"moment", "bit"} == {"input", "before_sample"}
                 and type(pulse["before_sample"]) is int and 0 <= pulse["before_sample"] < len(rows)
                 and type(pulse.get("moment", 0)) is int and 0 <= pulse.get("moment", 0) < 1000
-                and signals.get(pulse["input"], {}).get("kind") in ("input", "free")
+                and signals.get(pulse["input"], {}).get("kind") in ("input", "inout", "free")
                 and type(pulse.get("bit", 0)) is int
                 and 0 <= pulse.get("bit", 0) < signals[pulse["input"]]["width"]
                 and ("bit" in pulse) == (signals[pulse["input"]]["width"] > 1),
@@ -373,7 +378,7 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
           places=Places(), stable=(), undo=False, calls=False):
     clocks = clocks_in(clock)
     vectors = ports_of(clocks)
-    inputs = [name for name, meta in signals.items() if meta["kind"] in ("input", "free")]
+    inputs = [name for name, meta in signals.items() if meta["kind"] in ("input", "inout", "free")]
     lines, ports, ticks = ["`timescale 1ns/1ps", "module kf_tb;"], [], {}
     if calls:
         lines.append(f'  import "DPI-C" function void {CLOCK}(input int now);')
@@ -406,6 +411,14 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
             drives[name] = f"drive_{i}"
             lines.append(f"  logic{signed} [{meta['left']}:{meta['right']}] drive_{i};")
             connect[True](meta.get("storage", name), f"{{>>{{drive_{i}}}}}")
+            continue
+        if meta["kind"] == "inout":
+            # Only a net can have a driver on both sides. Where the design drives it, this is z.
+            drives[name] = f"drive_{i}"
+            value = f" = {meta['width']}'b{rows[0][name]}" if name in stable else ""
+            lines += [f"  logic{signed} [{meta['left']}:{meta['right']}] drive_{i}{value};",
+                      f"  wire{signed} [{meta['left']}:{meta['right']}] port_{name} = drive_{i};"]
+            ports.append(f".{name}(port_{name})")
             continue
         array, bracket, place = (name, "", "") if places.owns(name) else name.partition("[")
         variable = f"array_{sorted(arrays).index(array)}" if bracket else f"drive_{i}"

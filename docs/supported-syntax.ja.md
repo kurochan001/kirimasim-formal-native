@@ -31,7 +31,9 @@
 | `import p::*;`、`import p::RUN;` | 可 | モジュールの手前、見出し、中のどこでもよい |
 | package や `$unit` の信号 | 不可 | |
 | 同じスコープで同じ名前を 2 回宣言すること | 不可 | `slang rejected source`。信号と同じ名前のラベルや、同じ名前の 2 つのモジュールも含む |
-| `inout` | 不可 | |
+| `inout wire [7:0] io` | 可 | 設計が駆動していないビットは、[外部](faq.ja.md#q49-inout-ポートと-1bz-はどう扱われますか)が駆動する。子のポートと `modport` でも使える。アンパックド配列、トップのクロック、トップのポートにある interface の中では使えない |
+| `assign bus = en ? d : 'z;` | 可 | `wire` と `tri` は、複数の駆動元で共有できる。Z にならない駆動元は 1 つまで。値の違う駆動元が 2 つあるか、すべてが Z なら、任意の値になる |
+| `tri0`、`tri1`、`triand`、`trior`、`trireg`、`wand`、`wor`、`supply0`、`supply1`、強度、`pullup`、`bufif0`、`alias` | 不可 | |
 | アンパックド配列のポート `input logic [7:0] a [4]` | 可 | トップの入力では 256 要素まで。各要素は `a[2]` のような名前で `trace` に入る |
 
 ## 式
@@ -63,7 +65,7 @@
 | `$countbits` | 不可 | |
 | `1'bx`、`'x`、`4'b1xx0`、`{4{1'bx}}` | 条件付き | X の各ビットは、サンプルごとに任意の値になる（[Q35](faq.ja.md#q35-1bx-はどう扱われますか)）。使えるのは、代入、条件、ポート接続、関数の本体など、設計が動作中に評価する場所。プロパティ、範囲、generate の条件、ループの見出し、非同期リセットの値には使えない |
 | `localparam logic [1:0] P = 'x;`、`enum logic [1:0] {A, NONE = 'x}`、`parameter OP = 7'b1??0011` | 条件付き | X のリテラルを書ける場所で値として読める。`casez` の項目のようなパターンにも使える。X と Z の意味はリテラルと同じ。値に書けるのは、リテラル、ほかの定数、連接、代入パターン。ほかの演算子は使えない。`bit` のような 2 値の型には X を入れられない |
-| `1'bz`、`'z` | 不可 | 例外は、上のパターン、設計にインスタンスのないモジュールと generate の分岐、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
+| `1'bz`、`'z` | 条件付き | 値がそのままネットへ渡る場所で使える。`assign`、`wire w = en ? d : 'z;` のような宣言、ポートの接続がこれに当たる。`? :` の選ばれる側、連接、ビットを選択しない定数の中にも書ける。条件や、`~` などの演算子の中には書けない。`always` のブロックと関数の中でも使えない。どこにでも書けるのは、上のパターン、`===` と `!==` の片側、設計にインスタンスのないモジュールと generate の分岐、定数の左辺で結果が決まる `&&` と `\|\|` の右辺 |
 | `function` の呼び出し `f(a)` | 可 | [関数とタスク](#関数とタスク)を参照 |
 | クロックを値として読む | 不可 | `assign unused = ^{clk, en};` のような代入は、`unused` をどこからも読まなければ使える。この代入だけの `always_comb` でもよい |
 
@@ -193,7 +195,7 @@
 |---|---|---|
 | 子のインスタンス、`.clk`、`.*` | 可 | 子のクロックは、クロックのどれかに直接つなぐ。`.aclk(clk)` のように、ポートの名前は何でもよい |
 | 入力ポートへの式 `.d({a, b})` | 可 | |
-| 出力ポート `.q(w)` | 可 | `w` と幅、符号、範囲が同じなら 1 つの信号とみなし、親での名前で記録する |
+| 出力ポート `.q(w)` | 可 | `w` と幅、符号、範囲が同じなら 1 つの信号とみなし、親での名前で記録する。`w` に[ほかの駆動元もある](faq.ja.md#q49-inout-ポートと-1bz-はどう扱われますか)ときは、ポートと同じ幅が必要 |
 | `.q(bus[1:0])`、`.q({h, l})`、幅や符号の違う `.q(w)` | 可 | ポートからの `assign` と同じ。ポートは `u.q` の名前で記録する |
 | 出力の `.q()` と、接続の省略 | 可 | 入力は必ずつなぐ |
 | `generate` の `for` と `if` | 可 | |
@@ -333,7 +335,10 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `case (a) 2'b1x: …` | `X/Z bits in an item of case` | どちらの値でもよいなら `casez (a) 2'b1?: …` |
 | `localparam logic P = 1'bx;` と、インスタンスを囲む `if (P) …` | `a constant with X/Z bits can only be a value or a pattern: P` | X を含まない定数 |
 | `localparam bit P = 1'bx;` と `assign y = P;` | `X/Z bits in a two-state constant: P` | `localparam logic P = 1'bx;` |
-| `localparam logic P = 1'bz;` と `assign y = P;` | `X/Z bits in a constant` | どの値でもよいなら `1'bx` |
+| `always_comb r = en ? d : 1'bz;` と `assign io = r;` | `X/Z bits in a constant` | `assign io = en ? d : 1'bz;` |
+| `assign y = a == 1'bz;` | `X/Z bits in a constant` | 駆動を止める条件そのもの、つまり `!en` |
+| `assign w = a; assign w = b;` | `multiple combinational drivers for w` | 駆動元を 1 つにするか、少なくとも一方を `assign w = en ? a : 1'bz;` にする |
+| `pullup u(sda);` | `unsupported module member` | 仮定。トップの `inout` ポート `sda` を駆動するのが `assign sda = low ? 1'b0 : 1'bz;` だけなら、`up: assume property (@(posedge clk) !low \|-> sda);` |
 | `assert property (@(posedge clk) y != 1'bx);` | `explicit X/Z literal` | X になる条件そのものを調べるアサーション |
 | 証明での `logic [7:0] mem [65536];` | `at most 16384 memory words` | `parameter N = 65536` と `mem [N]` にして、証明のときだけ `N` を小さくする |
 | `logic [7:0] mem [65536];` への `mem <= '{default: 0};` | `expected accesses to single words of a memory with more than 16384 words: mem` | 同じ方法で、検査のときだけ `N` を小さくする |

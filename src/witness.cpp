@@ -5,6 +5,7 @@
 namespace native {
 void record(const Encoder &encoder, const z3::model &solution, Witness &witness, int end) {
     witness.trace = encoder.trace(solution, end);
+    witness.driven = encoder.driven(solution, end);
     witness.pulses = encoder.pulses(solution, end);
     witness.unknownReads = encoder.unknownReads(solution, end);
 }

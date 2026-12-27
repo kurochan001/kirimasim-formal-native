@@ -89,7 +89,7 @@ def main():
              "  localparam bit P = /*^*/f(1'b0);", "a constant cannot call a function with an X/Z "
              "literal: f"),
             ("  localparam logic [1:0] P = 1 ? 2'b01 : 2'b /*^*/0z;", "explicit X/Z literal"),
-            ("  localparam logic [1:0] P = 2'b0z;\n  wire [1:0] y = /*^*/P;",
+            ("  localparam logic [1:0] P = 2'b0z;\n  wire [1:0] y = x & /*^*/P;",
              "X/Z bits in a constant"),
             ("  localparam logic [1:0] /*^*/P = 2'(1) / 2'(0);",
              "expected a known integral parameter"),
@@ -105,8 +105,8 @@ def main():
             ("  logic [2:0] v;\n  assign v = {x, a};\n"
              "  p1: cover property (@(posedge clk) a ##1 /*^*/v[x][->1]);",
              "a repetition [->n] or [=n] cannot read with an index that may lie outside the "
-             "declared range, or an X literal, or a value that a latch holds, or a result of a "
-             "C function"),
+             "declared range, or an X literal, or a value that a latch holds, or a net that can "
+             "be Z, or a result of a C function"),
             ("  logic r = 0;\n  always_ff @(posedge clk) r <= !r;\n"
              "  p1: assume property (@(posedge clk) disable iff (/*^*/r && a) b |=> b);",
              "disable iff across samples requires an OR of terms that each follow one input or "
@@ -218,10 +218,11 @@ def main():
              "else r <= a;",
              "an asynchronous reset cannot depend on a register that it resets")):
         design(exe, body, message, *mode)
-    text = "module m(input logic clk, a, inout wire /*^*/q);" + TAIL
+    text = "module m(input logic clk, a, inout wire /*^*/q [2]);" + TAIL
     line, column = place(text)
     got = rejection(exe, {"m.sv": text})
-    check(got == f"invalid or unsupported: only simple input and output ports (m.sv:{line}:{column})\n", got)
+    check(got == "invalid or unsupported: expected a simple wire without unpacked dimensions as an "
+          f"inout port (m.sv:{line}:{column})\n", got)
     # The design as a whole counts at the name of the module.
     text = "module /*^*/m(input logic clk, a);\nendmodule\n"
     check(rejection(exe, {"m.sv": text}) ==

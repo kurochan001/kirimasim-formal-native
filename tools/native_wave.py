@@ -121,7 +121,7 @@ def witness_vcd(top, signals, rows, clock=Clock()):
             lines += [f"#{10*t}", *values(levels.end(rows[t - 1]))]
         for name, code in codes.items():
             value = row[name]
-            lines.append(f"{value}{code}" if type(value) is int else f"b{value} {code}")
+            lines.append(f"{value}{code}" if len(str(value)) == 1 else f"b{value} {code}")
         if not t:
             lines.append("$end")
         lines += [f"#{10*t+5}", *values(levels.start(row))]
@@ -136,6 +136,11 @@ def probes(signals):
     return {f"word_{i}": name for i, (name, meta) in enumerate(signals.items())
             if name.endswith("]") and meta["kind"] != "clock" or meta["kind"] == "free"
             or "part_of" in meta}
+
+
+def full(bits, width):
+    """All digits of a value. A VCD can leave out equal ones on the left, except for a 1."""
+    return bits.rjust(width, bits[0] if bits[0] in "xXzZ" else "0")
 
 
 def declarations(header, root, signals, clocks):
@@ -244,7 +249,9 @@ def check_wave(text, signals, rows, root, clock=Clock(), unit=1):
                     width = signals[name]["width"]
                     actual = before.get(key)
                     want = str(rows[sample][name])
-                    require(actual and actual.zfill(width) == want,
+                    # The design has a value of its own where the testbench drives z.
+                    require(actual and len(full(actual, width)) == width and all(
+                        digit in (other, "z") for digit, other in zip(want, full(actual, width))),
                             f"sample {sample} {name} expected {want}, got {actual}")
             else:
                 require(digit in ("0", "1") and now == 10 * sample * units,

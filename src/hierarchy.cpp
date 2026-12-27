@@ -429,6 +429,7 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         const Symbol *port = nullptr;
     };
     const Symbol &top;
+    const Nets &nets;
     std::vector<Control> controls = {};
     // The events of the process with several events around the present place, and those of any
     // process.
@@ -450,11 +451,15 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     // Constants have their value without any choice.
     const Choice constants = {};
 
-    Events(const Symbol &top, const std::set<const Symbol *> &inputs,
+    Events(const Symbol &top, const std::set<const Symbol *> &inputs, const Nets &nets,
            const std::map<string, const InterfacePortSymbol *> &interfaces)
-        : top(top) {
+        : top(top), nets(nets) {
         // Something outside the design drives its inputs.
         for (auto input : inputs) sources[input].push_back({0, widthOf(*input)});
+        // A net that several drivers can drive, or none, does not pass on a clock.
+        for (auto net : nets.all())
+            if (ValueSymbol::isKind(net->kind))
+                sources[net].insert(sources[net].end(), 2, {0, widthOf(*net)});
         top.visit(*this);
         for (const auto &[name, port] : interfaces)
             eachInstance(*port->getConnection().first, name,
@@ -492,9 +497,7 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
     }
     // A net with another type or strength can have another value than its driver.
     static bool isPlain(const Symbol &symbol) {
-        auto net = symbol.as_if<NetSymbol>();
-        return !net || (net->netType.netKind == NetType::Wire && !net->getDriveStrength().first &&
-                        !net->getDriveStrength().second);
+        return symbol.kind != SymbolKind::Net || Nets::isWire(symbol);
     }
     void drive(const Expression &left, const Expression *value, const Symbol *port,
                std::uint64_t from = 0) {
@@ -585,9 +588,11 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
             if (!e || !port->internalSymbol) continue;
             const auto &inside = Hierarchy::signal(*port->internalSymbol);
             auto assign = e->as_if<AssignmentExpression>();
-            if (port->direction == ArgumentDirection::In)
+            const bool isInout = nets.isInout(inside) && assign;
+            if (port->direction == ArgumentDirection::In || (isInout && !nets.isDriven(inside)))
                 sources[&inside].push_back(
-                    {0, widthOf(inside), 0, isPlain(inside) ? e : nullptr});
+                    {0, widthOf(inside), 0,
+                     !isPlain(inside) ? nullptr : isInout ? &assign->left() : e});
             else if (assign)
                 drive(assign->left(), nullptr, &inside);
         }
@@ -1296,7 +1301,7 @@ string needsLatch(const string &clock) {
 // can do so as well, but its processes also read its value. Without such an input each process
 // and each property names its own clock.
 void Hierarchy::findClock(const Scope &top) {
-    const Events events(top.asSymbol(), inputs, interfaces);
+    const Events events(top.asSymbol(), inputs, nets, interfaces);
     std::set<Bit> common;
     for (bool first = true; const auto &control : events.controls) {
         std::set<Bit> here;
@@ -1487,8 +1492,12 @@ void Hierarchy::checkPort(const PortSymbol &p) {
     Place place(p.location);
     // The port of an older style has the name of a signal that the module declares separately.
     require(p.internalSymbol && p.internalSymbol->name == p.name &&
-                (p.direction == ArgumentDirection::In || p.direction == ArgumentDirection::Out),
-            "only simple input and output ports");
+                (p.direction == ArgumentDirection::In || p.direction == ArgumentDirection::Out ||
+                 p.direction == ArgumentDirection::InOut),
+            "only simple input, output and inout ports");
+    require(p.direction != ArgumentDirection::InOut ||
+                (Nets::isWire(*p.internalSymbol) && p.getType().isIntegral()),
+            "expected a simple wire without unpacked dimensions as an inout port");
     ident(p.name);
     // An input only has a value for the case that nothing is connected.
     if (p.hasInitializer() && p.direction == ArgumentDirection::Out)
@@ -1521,8 +1530,8 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         auto connection = child.getPortConnection(*p);
         auto e = connection ? connection->getExpression() : nullptr;
         if (!e) {
-            // Nothing reads an output that is left open.
-            require(p->direction == ArgumentDirection::Out,
+            // Nothing reads an output that is left open. An inout port is a net of its own then.
+            require(p->direction != ArgumentDirection::In,
                     "unconnected input: " + string(p->name));
             continue;
         }
@@ -1536,10 +1545,21 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         // at a clock from a register can see one of them change before the other.
         auto a = e->as_if<AssignmentExpression>();
         require(a, "expected a signal for the output " + string(p->name));
+        if (nets.isInout(*p->internalSymbol)) {
+            require(widthOf(*a->left().type) == widthOf(p->getType()),
+                    p->direction == ArgumentDirection::InOut
+                        ? "expected a signal with the same width at the inout port " +
+                              string(p->name)
+                        : "expected a net with the same width at the output that shares it: " +
+                              string(p->name));
+            if (!isClock(*p->internalSymbol)) childInputs.emplace(p->internalSymbol, &a->left());
+            if (nets.isDriven(*p->internalSymbol)) inouts.emplace(p->internalSymbol, a);
+            continue;
+        }
         // The clock tree has checked what drives such a signal, and nothing reads its other bits.
         if (drivesClocks(a->left())) continue;
         auto dest = a->left().as_if<NamedValueExpression>();
-        if (!dest || isClock(*p->internalSymbol) || hasStates() ||
+        if (!dest || isClock(*p->internalSymbol) || hasStates() || nets.isShared(dest->symbol) ||
             (dest->symbol.kind != SymbolKind::Net && dest->symbol.kind != SymbolKind::Variable) ||
             !sameBits(*dest->type, p->getType())) {
             connections.emplace_back(p->internalSymbol, a);
@@ -1589,6 +1609,8 @@ void Hierarchy::fromOutside(const InstanceSymbol &interface, std::string_view mo
         auto port = symbol->as_if<PortSymbol>();
         require(port, "expected a simple port of an interface");
         checkPort(*port);
+        require(port->direction != ArgumentDirection::InOut,
+                "only inputs and outputs in an interface at the top");
         if (port->direction == ArgumentDirection::In) inputs.insert(port->internalSymbol);
     }
     std::set<const Symbol *> driven;
@@ -1620,6 +1642,13 @@ void Hierarchy::fromOutside(const InstanceSymbol &interface, std::string_view mo
 
 void Hierarchy::read(const Scope &top) {
     root = &top.asSymbol();
+    std::vector<const InstanceSymbol *> connected;
+    for (const auto &port : top.membersOfType<InterfacePortSymbol>())
+        if (auto instance = port.getConnection().first)
+            eachInstance(*instance, "", [&](const InstanceSymbol &one, const string &) {
+                connected.push_back(&one);
+            });
+    nets.read(top, connected);
     for (const auto &s : top.members()) {
         Place place(s.location);
         if (auto port = s.as_if<InterfacePortSymbol>()) {
@@ -1634,10 +1663,18 @@ void Hierarchy::read(const Scope &top) {
         }
         if (auto p = s.as_if<PortSymbol>()) {
             checkPort(*p);
-            if (p->direction == ArgumentDirection::In) inputs.insert(p->internalSymbol);
+            if (p->direction == ArgumentDirection::InOut) outside.insert(p->internalSymbol);
+            if (p->direction != ArgumentDirection::Out && !nets.isDriven(*p->internalSymbol))
+                inputs.insert(p->internalSymbol);
         }
     }
     findClock(top);
+    for (const auto &[bit, clock] : ticks)
+        if (outside.contains(bit.symbol)) {
+            Place place(bit.symbol->location);
+            require(false, "an inout port of the top cannot be a clock: " +
+                               string(bit.symbol->name));
+        }
     collect(top, "");
     for (const auto &[name, port] : interfaces)
         eachInstance(*port->getConnection().first, name,

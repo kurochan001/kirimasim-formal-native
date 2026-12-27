@@ -194,7 +194,6 @@ def directed(exe):
              "multiple combinational drivers for q"),
             ("logic q; always_comb q = 0; assign q = 0;", "multiple combinational drivers for q"),
             ("wire q; assign q = 1'bx; assign q = 0;", "multiple combinational drivers for q"),
-            ("wire q; assign q = 0; assign q = 1'bz;", "multiple combinational drivers for q"),
             ("wire q; assign q = 1'bx; assign q = 1'bx;", "multiple combinational drivers for q"),
             # Something reads the variable after all.
             ("logic q = a;", "constant initializer required"),
