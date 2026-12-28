@@ -2,9 +2,9 @@
 
 [日本語](HANDOFF.ja.md) · [README](README.md) · [Development plan](docs/development-plan.md)
 
-## Resume here, 2026-12-23
+## Resume here, 2026-12-28
 
-**Start at the latest `main`.** Update the documents in both languages when the syntax or the output changes. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps for the version before these pull requests. There the last checker change was `28f3524`, and the last replay and test changes were `83e1af6`.
+**Start at the latest `main`.** The [handoff of 2026-12-28](docs/notes/codex-handoff-2026-12-28.md) says what is open right now. #88 and #89 were merged before CI had checked them, so look at the newest run on `main` first. Update the documents in both languages when the syntax or the output changes. The [validation record](docs/notes/validation-2026-12-17.md) lists results by revision and reproduction steps for the version before these pull requests. There the last checker change was `28f3524`, and the last replay and test changes were `83e1af6`.
 
 | Pull request | What it added or changed |
 |---|---|
