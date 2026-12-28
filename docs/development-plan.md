@@ -1056,6 +1056,28 @@ The new figures are CPU time on macOS arm64, because other work was running on t
 
 [The tests](../tests/relations.py) evaluate the reported text in Python, repeat the three checks over every state and input, and give each invariant back to the checker as an assertion. All 600 random designs (seeds 1 to 8, 75 each) matched: 83 failed and 517 had an invariant, 461 with a relation. After the change the [earlier test](../tests/invariants.py) again matched on 4,500 designs (seeds 1 to 10, 150 of each of three kinds). Yices answered `unsat` to every query. The handbook gives the same verdicts as before, and the fork proved the 46 invariants that are not empty. The tests detected all 20 deliberate errors in this part, among them a text that differs from the checked relation and relations that are not checked over a step. One of them, a memory index without a word, was found only after a design for it was added.
 
+**Proofs about large designs, 2026-12-28.** Bounded checks have long left out what a goal does not need. The proofs did this only by following dependencies. A register that reads a memory depends on every word, although a proof may not need any of them. For an assertion about one flag beside a memory of one megabit `--find-invariant` ran for more than 20 s without a result.
+
+1. The search starts with the registers that the failure reads. Others come in when a formula or a cube needs them.
+2. If the value of a register after a step would bring in 2,000 or more bits, this value stays open at first. A proof without it is right. Only a path to a failure needs all such values, and then the search adds them one after another.
+3. The search has a Boolean for each bit and no words. Z3 takes much longer to give out a model with words, in particular if they come in at different times.
+4. In `--find-invariant` the three final checks leave out the next value of every register that nothing in the formula reads. Their conclusion is the same, because such an equation always has a solution. `--induct` still writes out all of them, because other tools read its files.
+5. Above 50,000 state bits there is no search for relations between registers.
+6. `--k-induct` compares whole states so that none repeats. It now joins the registers in pairs of equal size, because Z3 flattened one long concatenation again for each word of a memory.
+
+The flag beside the memory now takes 0.3 s of CPU time. A design in which the proof needs every word is about as fast as before. We compared both versions on 277 public modules with the same generated assertions, at most four for each, in random order. The total time was limited to 10 s, while other work was running. `STEP_SAT` counts as decided.
+
+| Mode | Assertions | Open before | Open now | Longer than 12 s before | Now |
+|---|---:|---:|---:|---:|---:|
+| `--k-induct` with K = 3 | 614 | 24 | 14 | 11 | 0 |
+| `--find-invariant` | 614 | 38 | 23 | 4 | 0 |
+
+One assertion in each mode was decided only before, both close to a time limit. All others that both versions decided have the same verdict.
+
+Public modules also served for a check of the whole chain. For 228 of them the simulator ran up to 22 random stimuli each, 5,016 runs in total, with up to 300 samples. No assertion failed there at an earlier sample than the checker reports, and none that it had proved failed at all.
+
+The tests of the proof modes run the same designs with a limit of 2 bits instead of 2,000, so that nearly every value is open at first. All results were the same.
+
 ### P6 Performance, portability, resource limits, distribution audit
 
 **Search optimization, 2026-12-17.** The 45-second outer limit on `wide_truncate` at depth 150 prompted optional checks in [bounded search](../src/search.cpp). At depths of at least 32 after an exact eight-sample prefix, check that repeating inputs permits every legal frame to extend. Separately look for an outstanding goal after one to four consecutive hit-free samples. This second check leaves inputs free and includes a preceding frame for delayed implications. Only discharge the remaining bound when both counterexample queries are unsatisfiable. Optional checks are capped at 100 ms each within the configured budgets. Compared 1,000 random cases at depth 40 (seed 17) and [late events](../tests/long_bound.py). Tests detected a mutation bypassing the extension check.

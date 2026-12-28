@@ -65,6 +65,12 @@ class Steps {
 class Walks {
     // Fewer paths for a design with many state bits, which make each step slower.
     static constexpr std::size_t walks = 24, length = 32, bitSamples = 400'000;
+
+  public:
+    // With more state bits than this even two paths take too long.
+    static constexpr std::size_t mostBits = 50'000;
+
+  private:
     Steps &steps;
     std::vector<Column> &columns;
     z3::expr_vector now, next, choices;
@@ -576,7 +582,10 @@ std::vector<std::vector<Relation>> findRelations(Model &model, const std::vector
         // Nothing that holds only while a value can be X helps a proof.
         if (type.width <= 64 && all.signals.contains(name) && !model.flagsOfX.contains(name))
             columns.push_back({name, type, {}});
-    if (columns.empty()) return found;
+    std::size_t bits = 0;
+    for (const auto &[name, type] : model.states)
+        if (all.signals.contains(name)) bits += type.width;
+    if (columns.empty() || bits > Walks::mostBits) return found;
     Budget share = budget;
     share.started = Budget::Clock::now();
     share.totalSeconds = 10;

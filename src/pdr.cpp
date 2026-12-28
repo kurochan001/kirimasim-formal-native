@@ -18,10 +18,6 @@ bool covers(const Cube &general, const Cube &cube) {
     return std::ranges::includes(cube, general);
 }
 
-z3::expr isSet(const z3::expr &word, unsigned bit) {
-    return word.is_bool() ? word : word.extract(bit, bit) == word.ctx().bv_val(1, 1);
-}
-
 // Frame i holds blocked cubes that no state within i steps of an initial state
 // meets. A cube stored in a frame is also blocked in every earlier one.
 class Search {
@@ -37,16 +33,51 @@ class Search {
     // Finished queries leave clauses behind. A new solver costs less than keeping them.
     static constexpr unsigned queriesPerSolver = 300;
 
+    const Model &model;
     z3::context ctx;
     Encoder encoder;
-    std::vector<std::pair<std::string, unsigned>> bits;
+    // Most registers of a large design have no influence on an assertion. So the search only knows
+    // those that a formula has read so far. A register comes in with its value at the start of a
+    // step. Its value at the end follows once a formula or a cube needs it. If this would bring
+    // in many other bits, such as a whole memory, the value is open at first. A proof is right
+    // without it, and only a path to a failure needs it.
+    struct Register {
+        std::string name;
+        BitType type;
+        z3::expr start, end;
+        std::optional<unsigned> firstBit;
+        bool hasStep = false;
+        // The number of unknown bits that its value at the end depends on.
+        std::optional<std::size_t> cost;
+    };
+    static constexpr std::size_t cheap = 2000;
+    // The registers whose value at the end was open during the search for the current path, and
+    // those for which the failure itself reads this value.
+    std::set<std::size_t> open, openInFailure;
+    std::vector<Register> registers;
+    // The registers by the terms for their values at the start and at the end of the step.
+    std::unordered_map<unsigned, std::size_t> starts, ends;
+    // Each term as a word of Booleans, by its id. The formulas in the solvers have no other names
+    // for registers and inputs, since Z3 needs much longer to give out a model with words.
+    struct Word {
+        z3::expr term, bits;
+    };
+    std::unordered_map<unsigned, Word> words;
+    // The registers at later samples. These and the inputs are the other terms of a formula.
+    z3::expr_vector others;
+    std::unordered_set<unsigned> known;
+    // The equations for all registers of the cone. The solvers have those of known registers.
+    Encoder::States firstStates, settledStates, nextStates;
+    // The bits of the known registers, each with a Boolean at two consecutive samples.
+    std::vector<std::pair<std::size_t, unsigned>> bits;
+    z3::expr_vector now, next;
     // The literals for registers that cannot be X.
     std::set<unsigned> surely;
-    // One Boolean for each register bit at two consecutive samples.
-    z3::expr_vector now, next;
     // The step also depends on inputs, pulses and values from outside a memory.
     z3::expr_vector inputs;
-    z3::expr legal, failure, atFailure, atStart;
+    // What holds in each step, in each legal state and in each first state.
+    z3::expr_vector step, legal, first;
+    z3::expr failure, atFailure, atStart;
     // The steps after the first one that the longest assertion needs.
     z3::expr later;
     // Known facts exclude states from the search. A cube may still contain such states.
@@ -62,43 +93,160 @@ class Search {
     std::optional<Watchdog> watchdog;
 
     z3::expr name(const std::string &kind, unsigned i) {
-        return ctx.bool_const((kind + "!" + std::to_string(i)).c_str());
+        return ctx.bool_const((kind + std::to_string(i)).c_str());
     }
     // Bit-blasting to a SAT solver suits many small queries over the same formulas.
     z3::solver solver() { return z3::solver(ctx, "QF_FD"); }
 
-    void define(z3::solver &solver, const z3::expr_vector &names, int t) {
-        for (unsigned i = 0; i < bits.size(); ++i)
-            solver.add(names[i] == isSet(encoder.value(bits[i].first, t), bits[i].second));
+    z3::expr wordOf(const std::string &prefix, const z3::expr &term) {
+        if (term.is_bool()) return ctx.bool_const((prefix + "0").c_str());
+        z3::expr_vector parts(ctx);
+        for (unsigned bit = term.get_sort().bv_size(); bit--;)
+            parts.push_back(z3::ite(ctx.bool_const((prefix + std::to_string(bit)).c_str()),
+                                    ctx.bv_val(1, 1), ctx.bv_val(0, 1)));
+        return joined(parts);
     }
-    void addStep(z3::solver &solver) {
-        encoder.transition(solver, 0);
-        define(solver, now, 0);
-        define(solver, next, 1);
+    static std::string nameOf(const char *kind, std::size_t reg) {
+        return kind + std::to_string(reg) + "!";
+    }
+    z3::expr lower(const z3::expr &formula) {
+        z3::expr_vector from(ctx), to(ctx);
+        for (const auto &term : constantsOf(formula)) {
+            auto it = words.find(term.id());
+            if (it == words.end()) {
+                std::string prefix;
+                if (auto reg = starts.find(term.id()); reg != starts.end())
+                    prefix = nameOf("now!", reg->second);
+                else if (reg = ends.find(term.id()); reg != ends.end())
+                    prefix = nameOf("next!", reg->second);
+                else
+                    prefix = nameOf("other!", words.size());
+                it = words.emplace(term.id(), Word{term, wordOf(prefix, term)}).first;
+            }
+            from.push_back(term);
+            to.push_back(it->second.bits);
+        }
+        return z3::expr(formula).substitute(from, to);
     }
 
-    void collectInputs() {
-        std::unordered_set<std::string> registers;
-        for (const auto &[state, bit] : bits)
-            for (int t = 0; t <= std::max(length, 1); ++t)
-                registers.insert(encoder.value(state, t).decl().name().str());
-        auto step = formula(ctx, [&](auto &s) { encoder.transition(s, 0); });
-        for (const auto &term : constantsOf(step && later && legal && failure))
-            if (!registers.contains(term.decl().name().str())) inputs.push_back(term);
+    void addStep(const z3::expr &formula) {
+        const auto fact = lower(formula);
+        step.push_back(fact);
+        forward.add(fact);
+        backward.add(fact);
+    }
+    void addLegal(const z3::expr &formula) {
+        const auto fact = lower(formula);
+        legal.push_back(fact);
+        forward.add(fact);
+    }
+    void addFirst(const z3::expr &formula) {
+        const auto fact = lower(formula);
+        first.push_back(fact);
+        initial.add(fact);
+        forward.add(z3::implies(atStart, fact));
+    }
+
+    // Each of these adds what the search has to read next.
+    void addStart(Register &reg, std::vector<z3::expr> &unread) {
+        if (reg.firstBit) return;
+        reg.firstBit = static_cast<unsigned>(bits.size());
+        const std::size_t number = &reg - registers.data();
+        for (unsigned bit = 0; bit < reg.type.width; ++bit) {
+            if (model.flagsOfX.contains(reg.name))
+                surely.insert(2 * static_cast<unsigned>(bits.size()));
+            bits.emplace_back(number, bit);
+            now.push_back(name(nameOf("now!", number), bit));
+            next.push_back(name(nameOf("next!", number), bit));
+        }
+        if (auto it = settledStates.find(reg.name); it != settledStates.end()) {
+            addLegal(reg.start == it->second);
+            unread.push_back(it->second);
+        }
+        if (auto it = firstStates.find(reg.name); it != firstStates.end()) {
+            addFirst(reg.start == it->second);
+            unread.push_back(it->second);
+        }
+    }
+    void addEnd(Register &reg, std::vector<z3::expr> &unread) {
+        if (std::exchange(reg.hasStep, true)) return;
+        addStart(reg, unread);
+        const auto &after = nextStates.at(reg.name);
+        addStep(reg.end == after);
+        unread.push_back(after);
+    }
+    // With "all" no value stays open.
+    void read(std::vector<z3::expr> unread, bool all = false) {
+        while (!unread.empty()) {
+            if (watchdog)
+                if (auto stop = watchdog->fired()) throw Interrupted{*stop};
+            const auto formula = unread.back();
+            unread.pop_back();
+            for (const auto &term : constantsOf(formula))
+                if (auto it = starts.find(term.id()); it != starts.end())
+                    addStart(registers[it->second], unread);
+                else if (it = ends.find(term.id()); it != ends.end())
+                    if (auto &reg = registers[it->second]; all || reg.hasStep || isCheap(reg))
+                        addEnd(reg, unread);
+                    else
+                        openInFailure.insert(it->second);
+                else if (known.insert(term.id()).second)
+                    inputs.push_back(lower(term));
+        }
+    }
+    void readEnd(Register &reg) {
+        std::vector<z3::expr> unread;
+        addEnd(reg, unread);
+        read(std::move(unread));
+    }
+    std::size_t costOf(Register &reg) {
+        if (!reg.cost) {
+            reg.cost = 0;
+            for (const auto &term : constantsOf(nextStates.at(reg.name)))
+                if (auto it = starts.find(term.id());
+                    it != starts.end() && !registers[it->second].firstBit)
+                    *reg.cost += registers[it->second].type.width;
+        }
+        return *reg.cost;
+    }
+    bool isCheap(Register &reg) { return costOf(reg) < cheap; }
+
+    // The literals of a cube whose values at the end of a step the search knows.
+    Cube closed(const Cube &cube) {
+        Cube result;
+        for (auto lit : cube)
+            if (auto &reg = registers[bits[lit / 2].first]; reg.hasStep || isCheap(reg)) {
+                readEnd(reg);
+                result.push_back(lit);
+            }
+        return result;
+    }
+    // Give one more register its value at the end. False if none was open.
+    bool refine() {
+        auto all = open;
+        all.insert(openInFailure.begin(), openInFailure.end());
+        std::erase_if(all, [&](auto i) { return registers[i].hasStep; });
+        if (all.empty()) return false;
+        readEnd(registers[std::ranges::min(all, {}, [&](auto i) {
+            return costOf(registers[i]);
+        })]);
+        for (auto &reg : registers)
+            reg.cost.reset();
+        return true;
     }
 
     void restart() {
         forward = solver();
         temporary = 0;
-        addStep(forward);
+        forward.add(step);
         forward.add(legal);
         for (auto relation : relations)
-            forward.add(encoder.eval(relation, 0));
+            forward.add(lower(encoder.eval(relation, 0)));
         forward.add(z3::implies(atFailure, later && failure));
-        forward.add(z3::implies(atStart, formula(ctx, [&](auto &s) { encoder.initialize(s); })));
+        forward.add(z3::implies(atStart, z3::mk_and(first)));
         for (unsigned i = 1; i < frames.size(); ++i)
             for (const auto &cube : frames[i])
-                forward.add(z3::implies(name("frame", i), !meets(cube, now)));
+                forward.add(z3::implies(name("frame!", i), !meets(cube, now)));
     }
 
     z3::expr literal(unsigned lit, const z3::expr_vector &names) {
@@ -143,7 +291,7 @@ class Search {
     void assumeFrame(z3::expr_vector &assumptions, unsigned i) {
         if (i == 0) assumptions.push_back(atStart);
         for (unsigned k = std::max(i, 1u); k < frames.size(); ++k)
-            assumptions.push_back(name("frame", k));
+            assumptions.push_back(name("frame!", k));
     }
 
     bool isInitial(const Cube &cube) {
@@ -174,13 +322,13 @@ class Search {
         if (temporary == queriesPerSolver) restart();
         z3::expr_vector assumptions(ctx);
         assumeFrame(assumptions, i - 1);
-        auto outside = name("outside", temporary);
+        auto outside = name("outside!", temporary);
         if (options & StartOutside) {
             ++temporary;
             forward.add(z3::implies(outside, !meets(cube, now)));
             assumptions.push_back(outside);
         }
-        auto ids = assume(assumptions, cube, next);
+        auto ids = assume(assumptions, closed(cube), next);
         const bool blocked = !satisfiable(forward, assumptions);
         if (blocked)
             cube = excludeInitial(core(forward, ids), cube);
@@ -198,7 +346,12 @@ class Search {
         backward.push();
         for (const auto &input : inputs)
             backward.add(input == model.eval(input, true));
-        backward.add(!(legal && goal));
+        for (auto i : openInFailure)
+            if (const auto &reg = registers[i]; !reg.hasStep) {
+                const auto word = lower(reg.end);
+                backward.add(word == model.eval(word, true));
+            }
+        backward.add(!(z3::mk_and(legal) && goal));
         z3::expr_vector assumptions(ctx);
         auto ids = assume(assumptions, state, now);
         if (satisfiable(backward, assumptions))
@@ -231,11 +384,12 @@ class Search {
         for (unsigned k = 1; k <= i; ++k)
             std::erase_if(frames[k], [&](const Cube &old) { return covers(cube, old); });
         frames[i].push_back(cube);
-        forward.add(z3::implies(name("frame", i), !meets(cube, now)));
+        forward.add(z3::implies(name("frame!", i), !meets(cube, now)));
     }
 
     // Block a cube in frame top, and first whatever leads to it. False if an initial state does.
     bool eliminate(const Cube &start, unsigned top) {
+        open.clear();
         std::priority_queue<Task> tasks;
         tasks.push({top, 0, start});
         while (!tasks.empty()) {
@@ -252,7 +406,9 @@ class Search {
             if (known) continue;
             auto cube = task.cube;
             if (!block(cube, task.frame, StartOutside | KeepModel)) {
-                auto before = predecessor(*counterexample, meets(task.cube, next));
+                for (auto lit : task.cube)
+                    if (const auto i = bits[lit / 2].first; !registers[i].hasStep) open.insert(i);
+                auto before = predecessor(*counterexample, meets(closed(task.cube), next));
                 tasks.push({task.frame - 1, task.steps + 1, before});
                 tasks.push(task);
                 continue;
@@ -271,15 +427,21 @@ class Search {
     Clause clauseOf(const Cube &cube) const {
         Clause clause;
         for (auto lit : cube)
-            clause.push_back({bits[lit / 2].first, bits[lit / 2].second, lit % 2 == 0});
+            clause.push_back(
+                {registers[bits[lit / 2].first].name, bits[lit / 2].second, lit % 2 == 0});
         return clause;
     }
 
     // Keep the relations and blocked cubes that rule out a failure, and then
     // those that keep the ones already chosen.
     void select(const std::vector<Cube> &cubes, Reachability &found) {
+        // The relations are known to hold after each step only if no value there is open.
+        std::vector<z3::expr> after;
+        for (auto relation : relations)
+            after.push_back(encoder.eval(relation, 1));
+        read(after, true);
         auto checker = solver();
-        addStep(checker);
+        checker.add(step);
         checker.add(legal);
         checker.add(z3::implies(atFailure, later && failure));
         const auto total = relations.size() + cubes.size();
@@ -288,17 +450,16 @@ class Search {
         for (std::size_t i = 0; i < total; ++i) {
             const auto n = static_cast<unsigned>(i);
             const bool relation = i < relations.size();
-            auto before = relation ? encoder.eval(relations[i], 0)
+            auto before = relation ? lower(encoder.eval(relations[i], 0))
                                    : !meets(cubes[i - relations.size()], now);
-            auto after = relation ? encoder.eval(relations[i], 1)
-                                  : !meets(cubes[i - relations.size()], next);
-            assumptions.push_back(name("holds", n));
+            auto kept = relation ? lower(after[i]) : !meets(cubes[i - relations.size()], next);
+            assumptions.push_back(name("holds!", n));
             ids.emplace(assumptions.back().id(), i);
             checker.add(z3::implies(assumptions.back(), before));
-            checker.add(z3::implies(name("fails", n), !after));
+            checker.add(z3::implies(name("fails!", n), !kept));
         }
         std::vector<bool> chosen(total);
-        std::vector<std::size_t> open;
+        std::vector<std::size_t> waiting;
         auto require = [&](const z3::expr &goal) {
             assumptions.push_back(goal);
             if (satisfiable(checker, assumptions))
@@ -307,14 +468,14 @@ class Search {
             for (const auto &term : checker.unsat_core())
                 if (auto it = ids.find(term.id()); it != ids.end() && !chosen[it->second]) {
                     chosen[it->second] = true;
-                    open.push_back(it->second);
+                    waiting.push_back(it->second);
                 }
         };
         require(atFailure);
-        while (!open.empty()) {
-            const auto i = open.back();
-            open.pop_back();
-            require(name("fails", static_cast<unsigned>(i)));
+        while (!waiting.empty()) {
+            const auto i = waiting.back();
+            waiting.pop_back();
+            require(name("fails!", static_cast<unsigned>(i)));
         }
         found.invariant.emplace();
         for (std::size_t i = 0; i < total; ++i)
@@ -332,7 +493,8 @@ class Search {
                 assumeFrame(assumptions, top);
                 assumptions.push_back(atFailure);
                 if (!satisfiable(forward, assumptions)) break;
-                if (!eliminate(predecessor(forward.get_model(), failure), top)) return {};
+                if (!eliminate(predecessor(forward.get_model(), failure), top) && !refine())
+                    return {};
             }
             // Move cubes to later frames. If a frame has none left, it equals the
             // next one, so no step leaves it.
@@ -352,36 +514,43 @@ class Search {
 
   public:
     Search(const Model &model, const Cone &cone, const std::vector<const Property *> &targets,
-           const std::vector<ExprId> &known)
-        : encoder(model, ctx, &cone), now(ctx), next(ctx), inputs(ctx), legal(ctx), failure(ctx),
+           const std::vector<ExprId> &facts)
+        : model(model), encoder(model, ctx, &cone), others(ctx),
+          firstStates(encoder.firstStates()),
+          settledStates(encoder.settledStates()), nextStates(encoder.nextStates(0)),
+          now(ctx), next(ctx), inputs(ctx), step(ctx), legal(ctx), first(ctx), failure(ctx),
           atFailure(ctx.bool_const("failure!")), atStart(ctx.bool_const("start!")), later(ctx),
-          relations(known), initial(solver()), forward(solver()), backward(solver()), frames(2) {
-        for (const auto &[state, type] : encoder.allRegisters())
-            for (unsigned bit = 0; bit < type.width; ++bit) {
-                const auto i = static_cast<unsigned>(bits.size());
-                bits.emplace_back(state, bit);
-                if (model.flagsOfX.contains(state)) surely.insert(2 * i);
-                now.push_back(name("now", i));
-                next.push_back(name("next", i));
-            }
-        legal = formula(ctx, [&](auto &s) {
-            encoder.startAnywhere(s);
-            encoder.assume(s, 0);
-        });
+          relations(facts), initial(solver()), forward(solver()), backward(solver()), frames(2) {
         z3::expr_vector failures(ctx);
         for (const auto *target : targets) {
             length = std::max(length, target->lastDue());
             failures.push_back(encoder.failsFrom(*target));
         }
         failure = z3::mk_or(failures);
-        later = formula(ctx, [&](auto &s) {
-            for (int t = 1; t < length; ++t)
-                encoder.transition(s, t);
+        later = encoder.neededSteps(failure, 1, length);
+        for (const auto &[state, type] : encoder.allRegisters()) {
+            const auto i = registers.size();
+            registers.push_back(
+                {state, type, encoder.value(state, 0), encoder.value(state, 1), {}, false, {}});
+            starts.emplace(registers[i].start.id(), i);
+            ends.emplace(registers[i].end.id(), i);
+            for (int t = 2; t <= length; ++t) {
+                others.push_back(encoder.value(state, t));
+                known.insert(others.back().id());
+            }
+        }
+        std::vector<z3::expr> unread{later, failure};
+        const auto assumed = formula(ctx, [&](auto &s) {
+            if (encoder.hasResets()) encoder.pulseOnly(s, {}, 0);
+            encoder.assume(s, 0);
         });
-        collectInputs();
-        encoder.initialize(initial);
-        define(initial, now, 0);
-        addStep(backward);
+        addLegal(assumed);
+        unread.push_back(assumed);
+        for (auto relation : relations)
+            unread.push_back(encoder.eval(relation, 0));
+        read(std::move(unread));
+        failure = lower(failure);
+        later = lower(later);
         // They have a solution from every state, so they do not restrict the first step.
         backward.add(later);
         restart();
@@ -411,6 +580,8 @@ class Search {
 Reachability reach(const Model &model, const Cone &cone,
                    const std::vector<const Property *> &targets,
                    const std::vector<ExprId> &relations, const Budget &budget) {
+    // The search only evaluates models, and to simplify them first can take longer than a query.
+    z3::set_param("model.compact", false);
     return Search(model, cone, targets, relations).result(budget);
 }
 } // namespace native

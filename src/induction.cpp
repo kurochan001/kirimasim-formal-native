@@ -157,10 +157,16 @@ Candidate candidate(Model &model, std::string_view label,
 }
 
 Induction induct(const Model &model, const std::vector<const Property *> &targets,
-                 ExprId predicate, const Budget &budget) {
+                 ExprId predicate, const Budget &budget, bool showsAll) {
     z3::context ctx;
     Encoder encoder(model, ctx);
     auto holds = encoder.eval(predicate, 0);
+    auto steps = [&](z3::solver &solver, int last) {
+        if (!showsAll)
+            return solver.add(encoder.neededSteps(z3::mk_and(solver.assertions()), 0, last));
+        for (int t = 0; t < last; ++t)
+            encoder.transition(solver, t);
+    };
     auto check = [&](int end, auto constrain) {
         Obligation result;
         // For a single query, the default solver of Z3 5.3.3 applies a bit-vector
@@ -187,8 +193,8 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
         solver.add(holds);
         encoder.startAnywhere(solver);
         encoder.assume(solver, 0);
-        encoder.transition(solver, 0);
         solver.add(!encoder.eval(predicate, 1));
+        steps(solver, 1);
     });
     for (const auto *target : targets) {
         const int end = target->lastDue();
@@ -196,9 +202,8 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
             solver.add(holds);
             encoder.startAnywhere(solver);
             encoder.assume(solver, 0);
-            for (int t = 0; t < end; ++t)
-                encoder.transition(solver, t);
             solver.add(encoder.failsFrom(*target));
+            steps(solver, end);
         }));
     }
     return result;
@@ -207,7 +212,7 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
 CheckedCandidate checkCandidate(const Model &model, const Candidate &candidate,
                                 const Budget &budget) {
     CheckedCandidate result;
-    result.checks = induct(model, {&candidate.target}, candidate.predicate, budget);
+    result.checks = induct(model, {&candidate.target}, candidate.predicate, budget, true);
     if (!result.checks.allUnsat()) return result;
     const Property fact{Property::Assert, "", {}, {{0, candidate.predicate}}};
     result.paths = legalPaths(model, {&fact}, 0, budget);
