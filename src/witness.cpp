@@ -91,7 +91,7 @@ void simplify(const Encoder &encoder, Queries &queries, Witness &witness, int en
                         solver.add(!encoder.pulse(name, t, moment));
         auto answer = queries.check();
         bool found = answer && *answer == z3::sat;
-        if (found) record(encoder, solver.get_model(), witness, end, endings);
+        if (found) record(encoder, queries.model(), witness, end, endings);
         solver.pop();
         return found;
     };

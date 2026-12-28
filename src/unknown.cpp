@@ -281,7 +281,7 @@ std::vector<UnknownRead> neededReads(const Model &model, Start start, const Trac
         auto answer = queries.check(fixed);
         if (!answer || *answer != z3::unsat) return std::nullopt;
         std::set<unsigned> core;
-        for (const auto &name : solver.unsat_core())
+        for (const auto &name : queries.core())
             core.insert(name.id());
         Chosen result;
         for (auto i : chosen)

@@ -1116,6 +1116,11 @@ The tests of the proof modes run the same designs with a limit of 2 bits instead
 
 slang stops at 1,024 levels of nesting, for example in a chain of `else if`. The limit is now 20,000 levels. Beyond it the report was `expected a module with the name m`, because the parser drops the module. Such a syntax error now appears with its place. [The tests](../tests/styles.py) check paths through 20,000 signals, loops with as many passes and 5,000 levels of nesting.
 
+**Large tables, 2026-12-28.** A `case` or a chain of `else if` with 800 items kept the bounded search busy for more than a minute, although the question is easy. The time went into the search of Z3's general solver. Its SAT solver needs 0.1 s, but is slower on most of the [benchmarks](../tests/bench.py), up to nine times. [Both now take turns](architecture.md#two-solvers-of-z3) on hard questions, in all modes. The amounts of work come from 16,000 questions about public modules, each given to both solvers.
+
+- The first version copied the formulas from the general solver and went on with a solver after an interrupt. Both gave paths that do not exist, because Z3 removes variables during a query. The checks of complete paths found some of them, and the tests found the others. Now the checker keeps the formulas itself and starts a new solver after each interrupt.
+- To test this, a build with 2,000 units instead of 3 million changes the solver all the time. In it, more than 200,000 answers with a path were compared with the original formulas, and none was wrong.
+
 The remaining work on speed:
 
 - A single hard goal, such as a sum over data in `pipeline`, gains nothing from groups.

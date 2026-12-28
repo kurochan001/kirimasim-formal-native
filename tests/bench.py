@@ -250,6 +250,23 @@ endmodule
 """
 
 
+def decoder(rows):
+    """A table with thousands of values, which is easy for a SAT solver only."""
+    items = "\n".join(f"      16'd{i * 7}: y = 8'd{i * 37 % 200};" for i in range(rows))
+    return f"""module decoder(input logic clk, input logic [15:0] a);
+  logic [7:0] y, q = 0;
+  always_comb
+    case (a ^ {{q, q}})
+{items}
+      default: y = 0;
+    endcase
+  always_ff @(posedge clk) q <= y;
+  low: assert property (@(posedge clk) q < 200);
+  top: cover property (@(posedge clk) q == 199);
+endmodule
+"""
+
+
 def bounded(name, source, top, depth, hits=(), quick=False):
     """All goals are safe or covered except those in hits."""
     labels = re.findall(r"^  (\w+): (assert|cover) property", source, re.M)
@@ -300,6 +317,8 @@ def cases():
                       words == 256)
     for words in (16, 1024):
         yield bounded(f"ram {words}", ram(words), "ram", 12, {"two": 3}, words == 16)
+    for rows in (200, 1600):
+        yield bounded(f"decoder {rows}", decoder(rows), "decoder", 8, {"top": 1}, rows == 200)
     for n, k in ((8, 2), (32, 2), (32, 8)):
         yield k_induct(f"arbiter {n}", arbiter(n), "arbiter", k, ["one", "asked", "busy"], n == 8)
     # Many assertions that hold together, each about a small part of the design.
@@ -307,6 +326,8 @@ def cases():
     for n in (4, 16):
         yield k_induct(f"queues {n}", queues(n), "queues", 2,
                        [f"{goal}{i}" for i in range(n) for goal in ("count", "limit")], n == 4)
+    yield k_induct("decoder 1600", decoder(1600), "decoder", 2, ["low"])
+    yield invariant("decoder 800", decoder(800), "decoder", "low")
     for words, width in ((4, 8), (16, 8)):
         yield invariant(f"fifo {words}x{width}", fifo(words, width), "fifo", "count", words == 4)
     yield invariant("arbiter 16", arbiter(16), "arbiter", "one")

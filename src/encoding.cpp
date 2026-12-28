@@ -394,7 +394,7 @@ z3::expr Encoder::pulse(const std::string &input, int t) const {
     return result;
 }
 
-void Encoder::pulseOnly(z3::solver &solver, const std::vector<Pulse> &pulses, int last) const {
+void Encoder::pulseOnly(Formulas &solver, const std::vector<Pulse> &pulses, int last) const {
     for (const auto &name : resetInputs())
         for (int t = 0; t <= last; ++t)
             for (int moment = 0; moment < moments; ++moment) {
@@ -683,7 +683,7 @@ Encoder::States Encoder::firstStates() const {
     return first;
 }
 
-void Encoder::initialize(z3::solver &solver) const {
+void Encoder::initialize(Formulas &solver) const {
     for (const auto &[name, expr] : firstStates())
         solver.add(value(name, 0) == expr);
 }
@@ -698,7 +698,7 @@ Encoder::States Encoder::settledStates() const {
     return first;
 }
 
-void Encoder::startAnywhere(z3::solver &solver) const {
+void Encoder::startAnywhere(Formulas &solver) const {
     const auto states = settledStates();
     // A pulse before sample 0 would only select some of these states.
     if (!resets.empty()) pulseOnly(solver, {}, 0);
@@ -712,7 +712,7 @@ Encoder::States Encoder::nextStates(int t) const {
     return next;
 }
 
-void Encoder::transition(z3::solver &solver, int t) const {
+void Encoder::transition(Formulas &solver, int t) const {
     for (const auto &[name, expr] : nextStates(t))
         solver.add(value(name, t + 1) == expr);
 }
@@ -861,7 +861,7 @@ z3::expr Encoder::holds(const Property &property, int t, bool always) const {
     return result.value();
 }
 
-void Encoder::assume(z3::solver &solver, int t) const {
+void Encoder::assume(Formulas &solver, int t) const {
     for (auto p : assumptions)
         if (t >= p->firstDue()) solver.add(holds(*p, t));
 }
@@ -875,7 +875,7 @@ z3::expr joined(const z3::expr_vector &parts) {
     return join(join, 0, parts.size());
 }
 
-void Encoder::simplePath(z3::solver &solver, int last, const Cone &state) const {
+void Encoder::simplePath(Formulas &solver, int last, const Cone &state) const {
     // On a shortest path to a failure, no state repeats up to the first frame
     // that the failing check reads: removing the loop gives a shorter failure.
     // A check that changes at the cut can only fail even earlier. Pulses on
@@ -893,12 +893,12 @@ void Encoder::simplePath(z3::solver &solver, int last, const Cone &state) const 
     solver.add(z3::distinct(states));
 }
 
-void Encoder::repeatInputs(z3::solver &solver, int t) const {
+void Encoder::repeatInputs(Formulas &solver, int t) const {
     for (const auto &[name, type] : inputs)
         solver.add(value(name, t + 1) == value(name, t));
 }
 
-void Encoder::quiet(z3::solver &solver, int last, const std::set<std::string> &others) const {
+void Encoder::quiet(Formulas &solver, int last, const std::set<std::string> &others) const {
     auto clear = [&](const z3::expr &term) { solver.add(!truth(term)); };
     for (const auto &[name, type] : inputs)
         for (int t = 0; t <= last && !others.contains(name); ++t)
