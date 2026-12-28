@@ -86,7 +86,7 @@
 | 変数 `i` を使う `y[i] = a;`、`y[i +: 4] = b;` | 可 | `always_comb` の中に限る。範囲外のビットへの代入は無視する。`i` がループ変数の場合も含めて、ほかの場所で `y` を駆動しないこと。`s.data[i]` のような一部への代入なら、この制限は `s.data` だけにかかる |
 | `logic [7:0] w [4];`、`w [2][3]` など | 可 | 組合せ論理だけが駆動する配列。何次元でもよく、`trace` には出ない。全体、一部の範囲、要素ごとのどれでも代入できる |
 | 代入先の連接 `{c, s} = …;`、`assign {c, q[1:0]} = …;` | 可 | 右辺を先に読む。同じビットは 1 回だけ書ける。`always_comb` では `{c, q[i]}` のように変数の添字も使えるが、連接の中のほかの部分が `i` を変えてはいけない |
-| `always_comb` の中の、値が決まらない経路 | 不可 | 先に既定値を代入する。10 ビットまでの選択式の値を、定数の項目ですべて挙げた `case` には、`default` がなくてもよい。`default: ;` のように、代入のない `default` があってもよい |
+| `always_comb` の中の、`y` に代入しない経路 | 可 | `y` は値を保ち、レポートの [`incomplete`](faq.ja.md#q45-値が代入されない経路のある信号はどう扱われますか) に載る。書き忘れなら、先に既定値を代入する。10 ビットまでの選択式の値を、定数の項目ですべて挙げた `case` には、`default` がなくてもよい。`default: ;` のように、代入のない `default` があってもよい |
 | `always_latch if (en) q = d;`、`always @* if (en) q = d;`、`always_comb if (en) q = d;` | 可 | データで開閉するラッチ。一部のビットだけでも、イベントリストを使う形でもよい。閉じている間は[任意の値](faq.ja.md#q45-値が代入されない経路のある信号はどう扱われますか)とみなす。非同期リセット、`disable iff`、ゲートされたクロックのイネーブルでは読めない |
 | `always_latch if (en) q <= d;` | 条件付き | 上と同じ。レジスタが作るクロックのある設計では使えない |
 | `always_latch if (!clk) q = d;` | 条件付き | クロックのエッジまで開いているラッチ。`always @*` や `always @(clk or d)`、`clk == 1'b0`、`<=` でもよい。`q` を読めるのは、[そのクロックのエッジで動くもの](faq.ja.md#q37-ゲートされたクロックはどう扱われますか)だけ。クロックに依存するほかのラッチは、どこからも読まなければ無視し、読めば拒否する |
@@ -111,7 +111,7 @@
 | `@(posedge ck[1])`、`.clk(bank_clk[i])` | 可 | クロックは、ベクトル、構造体、配列の 1 ビットでもよい。全体をポートに通してもよい。添字はすべて定数であること。トップの入力はパックド型であること。クロックを含む信号の、ほかのビットは読めない |
 | `wire n = ~clk;` と `@(posedge n)` | 可 | `@(negedge clk)` と同じ |
 | `always_ff @(posedge clk) half <= !half;` と `@(posedge half)` | 可 | [レジスタが作るクロック](faq.ja.md#q42-レジスタが作るクロックはどう扱われますか)。カウンターの 1 ビット、ゲートの後ろ、次のレジスタのクロックでもよい。代入するプロセスは 1 つで、分岐ごとに 1 回だけ代入する。このクロックと同時に変わるものは、エッジの前の値と後の値の両方を調べる |
-| `assign g = test ? clk : half;` と `@(posedge g)` | `--stable test` を付ければ可 | [クロックを選ぶ入力](faq.ja.md#q43-マルチプレクサーが選ぶクロックはどう扱われますか)は、最初から最後まで値が変わらないこと。検査は、そのすべての値を調べる。定数で選ぶなら、オプションは要らない。`&` と `\|` で書いた形、添字で選ぶ形、セルにした形でもよい |
+| `assign g = test ? clk : half;` と `@(posedge g)` | `--stable test` を付ければ可 | [クロックを選ぶ信号](faq.ja.md#q43-マルチプレクサーが選ぶクロックはどう扱われますか)は、入力でも設計の内側の信号でも、最初から最後まで値が変わらないこと。検査は、そのすべての値を調べる。定数で選ぶなら、オプションは要らない。`&` と `\|` で書いた形、添字で選ぶ形、セルにした形でもよい |
 | `assign g = (c0 & e0) \| (c1 & e1);` と `@(posedge g)` | 可 | [動作中にクロックを切り替える回路](faq.ja.md#q46-動作中にクロックを切り替える回路はどう扱われますか)。イネーブルは、ラッチの値か、そのクロックの反対のエッジで動くレジスタの値にする。このようなレジスタを使えば、`clk & en` だけでもよい |
 | `clk` が 1 の間に `en` が変わることのある `clk && en`、レジスタ `sel` による `sel ? c1 : c0` | 不可 | 短いパルスが出ることがある |
 | `q <= d;`、`q[3:1] <= …;`、`q[i +: 4] <= …;`、`{q, r} <= …;` | 可 | ノンブロッキング代入だけ。右辺は更新前の値を読み、最後の有効な代入が優先される。連接では、添字がどの値でも同じビットに 2 回代入しないこと |
@@ -362,7 +362,7 @@ invalid or unsupported: unsupported binary operation (fifo.sv:24:17)
 | `a[*0:1] \|=> b` | `\|=> and #=# after a sequence with an empty match` | `b and (a \|=> b)` |
 | `for (int i = 0; i != n; i++) …` | `loops need more than 65536 iterations` | `i < 8 && i < n` のように、ループを終わらせる定数を条件に入れる |
 | `assign gclk = clk && en;` と `always_ff @(posedge gclk)` | `expected a latch that holds the enable of the gated clock gclk` | `always_latch if (!clk) held = en;` と `assign gclk = clk && held;`、または `always_ff @(posedge clk) if (en) …` |
-| `assign c = sel ? a : b;` と `always_ff @(posedge c)` | `expected an input of the top module as a clock: c` | `sel` が途中で変わらない入力なら、[`--stable sel`](reference.ja.md#オプション) を付ける。それ以外なら、`c` をトップの入力にする |
+| `assign c = sel ? a : b;` と `always_ff @(posedge c)` | `expected an input of the top module as a clock: c` | `sel` が動作中に変わらないなら、[`--stable sel`](reference.ja.md#オプション) を付ける。固定すべき信号は、分かる場合はメッセージに出る。それ以外なら、`c` をトップの入力にする |
 | `half <= 0; if (en) half <= 1;` と `always_ff @(posedge half)` | `two assignments at one edge could pulse the clock half` | `if (en) half <= 1; else half <= 0;` |
 | 複数サンプルにわたる `assume` の `disable iff (rst && en)` | `disable iff across samples requires …` | `rst` だけにするか、`rst \|\| flush` のような論理和にする |
 

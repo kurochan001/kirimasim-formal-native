@@ -385,6 +385,7 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
             out << '"' << name << R"(":{"kind":")"
                 << (ticks                      ? "clock"
                     : model.free.contains(name) ? "free"
+                    : model.fixed.contains(name) ? "fixed"
                     : model.inouts.contains(name) ? "inout"
                     : group == &inputs || model.stable.contains(name) ? "input"
                                                                       : "state")

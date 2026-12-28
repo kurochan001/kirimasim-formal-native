@@ -213,7 +213,7 @@ def read_witness(path, target, deposits):
         pattern = (IDENT + (INDICES + "*") * (kind == "input") if kind in ("input", "inout") else
                    register + SLICE + "?")
         # The value of a clock tells whether it has an edge at the sample.
-        require(kind in ("input", "inout", "free", "state") and name not in names
+        require(kind in ("input", "inout", "free", "fixed", "state") and name not in names
                 and (re.fullmatch(pattern, name) or places.owns(name))
                 or kind == "clock" and len(names) > 1 and name in names and meta["width"] == 1,
                 f"invalid signal {name}")
@@ -258,9 +258,10 @@ def read_witness(path, target, deposits):
     require(isinstance(rows, list) and len(rows) == goal["sample"] + 1, "invalid trace length")
     stable = goal["stable"] = report.get("stable", [])
     require(isinstance(stable, list) and all(
-        name in signals and signals[name]["kind"] in ("input", "inout") and
-        len({row[name] for row in rows if name in row}) == 1 for name in stable),
-        "an input in \"stable\" must keep its value")
+        name in signals and signals[name]["kind"] in ("input", "inout", "fixed") and
+        len({row[name] for row in rows if name in row}) == 1 for name in stable) and all(
+        name in stable for name, meta in signals.items() if meta["kind"] == "fixed"),
+        "a signal in \"stable\" must keep its value")
     for t, row in enumerate(rows):
         require(isinstance(row, dict) and row.keys() == signals.keys(), f"invalid frame {t}")
         for name, value in row.items():
@@ -444,7 +445,11 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
     given = {signals[name].get("storage", name): rows[0][name] for name in deposits}
     declared, first = undo_time_0(signals, unit, places, (stable or given) and rows[0],
                                   given) if early else ([], [])
-    lines += [*declared, "  initial begin", *first]
+    lines += [*declared, "  initial begin"]
+    # Something in the design drives these, but the checker has left that out.
+    lines += [f"    force {{{places(name)}}} = {meta['width']}'b{rows[0][name]};"
+              for name, meta in signals.items() if meta["kind"] == "fixed"]
+    lines += first
     for t, row in enumerate(rows):
         here = [p for p in pulses if p["before_sample"] == t]
         # If a reset needs several levels at once, the inputs go through the moments in order.
@@ -514,6 +519,10 @@ def simulate(sim, folder, target):
         cmd += compile_library(folder)
     run = subprocess.run(cmd, cwd=folder, text=True, capture_output=True, timeout=60)
     (folder / "sim.log").write_text(run.stdout + run.stderr)
+    require("force of a net connected through a port" not in run.stderr,
+            "the simulator cannot hold a net at a port, so hold the variable behind it instead")
+    require("cannot force or release variable" not in run.stderr,
+            "the simulator cannot hold a signal with both registers and combinational bits")
     require(run.returncode in (0, 1), f"simulation failed, see {folder}/sim.log")
     result = json.loads((folder / "result.json").read_text())
     reports = result["reports"]

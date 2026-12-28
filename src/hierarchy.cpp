@@ -406,6 +406,32 @@ static void eachInstance(const Symbol &symbol, const string &path,
         eachInstance(*element, path + "[" + std::to_string(index++) + "]", use);
 }
 
+// Goes through the scopes that a member of another scope makes, with their paths and the instance
+// that has them. False for any other member.
+static bool
+eachScope(const Symbol &s, const string &path,
+          const std::function<void(const Scope &, const string &, const InstanceSymbol *)> &use) {
+    if (s.kind == SymbolKind::Instance || s.kind == SymbolKind::InstanceArray) {
+        eachInstance(s, path + ident(s.name), [&](const InstanceSymbol &child, const string &name) {
+            use(child.body, name + ".", &child);
+        });
+    } else if (auto block = s.as_if<GenerateBlockSymbol>()) {
+        if (!block->isUninstantiated)
+            use(*block, path + ident(block->getExternalName()) + ".", nullptr);
+    } else if (auto array = s.as_if<GenerateBlockArraySymbol>()) {
+        auto base = path + ident(array->getExternalName());
+        for (auto entry : array->entries) {
+            if (entry->isUninstantiated) continue;
+            auto index = entry->getArrayIndex();
+            require(index && index->as<int>().has_value(), "invalid generate index");
+            use(*entry, base + "[" + std::to_string(*index->as<int>()) + "].", nullptr);
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
 namespace {
 // Collects the events with an edge in all modules.
 struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
@@ -485,6 +511,13 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
 
     static std::uint64_t widthOf(const Symbol &symbol) {
         return frontend::widthOf(symbol.as<ValueSymbol>().getType());
+    }
+    // From now on nothing in the design drives the signal.
+    void fix(const Symbol &symbol) {
+        writers.erase(&symbol);
+        sources[&symbol].assign(1, {0, widthOf(symbol)});
+        origins.clear();
+        constants.known.clear();
     }
     void add(const SignalEventControl &event, Control &control) {
         if (event.edge == EdgeKind::None) return;
@@ -782,22 +815,14 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         if (!terms || terms->size() != 1 || !terms->front().value) return std::nullopt;
         return bitOf(*terms->front().expr, terms->front().place, top);
     }
-    // The bits of the inputs in "stable" that the logic in front of a clock reads.
-    void selects(const Bit &bit, const std::set<const Symbol *> &stable, std::set<Bit> &seen,
-                 std::set<Bit> &found) const {
-        if (stable.contains(bit.symbol)) found.insert(bit);
-        if (!seen.insert(bit).second) return;
-        if (const auto writer = writerOf(bit)) {
-            for (const auto &event : controls[*writer].events)
-                selects(event.signal, stable, seen, found);
-            return;
-        }
+    // Call the function with each bit that what drives a bit reads.
+    void eachRead(const Bit &bit, const std::function<void(const Bit &)> &use) const {
         const auto it = sources.find(bit.symbol);
         if (it == sources.end()) return;
         auto all = [&](const Expression &e, const Bit &first, std::uint64_t width) {
             if (e.type->isIntegral())
                 for (std::uint64_t i = 0; i < width; ++i)
-                    selects({first.symbol, first.place + i}, stable, seen, found);
+                    use({first.symbol, first.place + i});
         };
         // Follow the whole signal if an index is not constant.
         auto part = [&](auto &self, const auto &e) {
@@ -810,7 +835,7 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
         for (const auto &one : it->second) {
             const auto place = bit.place - one.first;
             if (place >= one.width) continue;
-            if (one.port) selects({one.port, place + one.from}, stable, seen, found);
+            if (one.port) use({one.port, place + one.from});
             if (one.value)
                 one.value->visit(makeVisitor(
                     [&](auto &self, const NamedValueExpression &e) { part(self, e); },
@@ -819,6 +844,18 @@ struct Events : ASTVisitor<Events, VisitFlags::AllGood> {
                     [&](auto &self, const RangeSelectExpression &e) { part(self, e); },
                     [&](auto &self, const MemberAccessExpression &e) { part(self, e); }));
         }
+    }
+    // The bits of the signals in "stable" that the logic in front of a clock reads.
+    void selects(const Bit &bit, const std::set<const Symbol *> &stable, std::set<Bit> &seen,
+                 std::set<Bit> &found) const {
+        if (stable.contains(bit.symbol)) found.insert(bit);
+        if (!seen.insert(bit).second) return;
+        auto next = [&](const Bit &read) { selects(read, stable, seen, found); };
+        if (const auto writer = writerOf(bit))
+            for (const auto &event : controls[*writer].events)
+                next(event.signal);
+        else
+            eachRead(bit, next);
     }
     const Bit &outermost(const Bit &bit) const {
         if (auto it = origins.find(bit); it != origins.end()) return it->second;
@@ -962,6 +999,7 @@ struct ClockTree {
         bool never = false;
         // The entry whose pulses this one ends.
         std::optional<std::size_t> pulse = std::nullopt;
+        string hint = "";
     };
     const Events &events;
     const std::set<const Symbol *> &inputs;
@@ -971,6 +1009,7 @@ struct ClockTree {
     std::set<Bit> open = {};
     Events::Choice choice = {};
     std::size_t number = 0;
+    std::map<Bit, string> hints = {};
     mutable std::set<Bit> joining = {};
     mutable std::map<std::pair<Bit, bool>, std::vector<std::pair<Bit, bool>>> chains = {};
 
@@ -1104,6 +1143,148 @@ struct ClockTree {
                }) > 1;
     }
 
+    // The inputs and registers whose edges a clock can have with the present choice, each with the
+    // level that makes the clock rise. None if it is constant, and nothing if several clocks
+    // are left.
+    using Sources = std::set<std::pair<Bit, bool>>;
+    std::optional<Sources> sourcesOf(const Bit &signal, std::set<Bit> &seen) const {
+        const auto &bit = events.outermost(signal);
+        if (events.valueOf(bit, choice)) return Sources{};
+        if (inputs.contains(bit.symbol) || events.writerOf(bit)) return Sources{{bit, true}};
+        if (!seen.insert(bit).second) return std::nullopt;
+        const auto terms = events.termsOf(bit, true, choice);
+        const auto place = terms ? clockAmong(*terms) : std::nullopt;
+        const auto from = place ? bitOf((*terms)[*place]) : std::nullopt;
+        const auto behind = from ? sourcesOf(*from, seen) : std::nullopt;
+        if (!behind || (*terms)[*place].value) return behind;
+        Sources result;
+        for (const auto &[source, level] : *behind)
+            result.emplace(source, !level);
+        return result;
+    }
+
+    // What --stable can hold so that a clock with several sources has only one of them for each
+    // value, as in a multiplexer: the smallest set of signals. A gate has just one source, so a
+    // missing latch does not count.
+    const string &hint(const Bit &clock) {
+        const auto [it, isNew] = hints.try_emplace(events.outermost(clock));
+        if (isNew) it->second = hintFor(it->first);
+        return it->second;
+    }
+    string hintFor(const Bit &clock) {
+        constexpr std::size_t most = 10, together = 3, mostBits = 8;
+        std::set<Bit> clocks;
+        for (const auto &control : events.controls)
+            for (const auto &event : control.events)
+                clocks.insert(events.outermost(event.signal));
+        // The signals in front of the clock, the nearest ones first, with the bits that it reads.
+        std::vector<std::pair<const Symbol *, std::vector<Bit>>> signals;
+        std::vector<Bit> open{clock};
+        std::set<Bit> seen{clock};
+        for (std::size_t i = 0; i < open.size() && i < 256; ++i)
+            events.eachRead(open[i], [&](const Bit &read) {
+                const auto bit = events.outermost(read);
+                if (events.valueOf(bit, choice) || !seen.insert(bit).second) return;
+                if (!inputs.contains(bit.symbol) && !events.writerOf(bit)) open.push_back(bit);
+                if (clocks.contains(bit) || !bit.symbol->as<ValueSymbol>().getType().isIntegral())
+                    return;
+                auto known = std::ranges::find(signals, bit.symbol, [](auto &one) {
+                    return one.first;
+                });
+                if (known != signals.end()) known->second.push_back(bit);
+                else if (signals.size() < most) signals.push_back({bit.symbol, {bit}});
+            });
+        const auto present = choice;
+        std::vector<std::size_t> set;
+        // This looks at so few values that even a large design needs no time for it.
+        unsigned rest = 4096;
+        auto decides = [&] {
+            std::vector<Bit> bits;
+            for (auto one : set)
+                bits.insert(bits.end(), signals[one].second.begin(), signals[one].second.end());
+            if (bits.size() > mostBits || rest < 1u << bits.size()) return false;
+            rest -= 1u << bits.size();
+            Sources sources;
+            bool decided = true;
+            for (unsigned value = 0; decided && value < 1u << bits.size(); ++value) {
+                choice = {present.values};
+                chains.clear();
+                for (std::size_t i = 0; i < bits.size(); ++i)
+                    choice.values.emplace(bits[i], value >> i & 1);
+                std::set<Bit> path;
+                const auto found = sourcesOf(clock, path);
+                decided = found.has_value();
+                if (found) sources.insert(found->begin(), found->end());
+            }
+            choice = present;
+            chains.clear();
+            return decided && sources.size() > 1;
+        };
+        std::vector<std::vector<std::size_t>> found;
+        auto search = [&](auto &self, std::size_t first, std::size_t count) -> void {
+            if (!count && decides()) found.push_back(set);
+            for (auto i = first; count && i + count <= signals.size(); ++i) {
+                set.push_back(i);
+                self(self, i + 1, count - 1);
+                set.pop_back();
+            }
+        };
+        for (std::size_t count = 1; found.empty() && count <= together; ++count)
+            search(search, 0, count);
+        if (found.empty()) return "";
+        // In "a ^ b" each of them could be the clock. Signals that only lead to the first ones
+        // are no other choice.
+        std::set<const Symbol *> behind;
+        std::set<Bit> path;
+        auto follow = [&](auto &self, const Bit &read) -> void {
+            const auto &bit = events.outermost(read);
+            if (!path.insert(bit).second) return;
+            behind.insert(bit.symbol);
+            if (events.writerOf(bit)) return;
+            events.eachRead(bit, [&](const Bit &next) { self(self, next); });
+        };
+        for (auto one : found.front())
+            for (const auto &bit : signals[one].second)
+                follow(follow, bit);
+        for (const auto &other : found)
+            for (auto one : other)
+                if (!behind.contains(signals[one].first)) return "";
+        std::set<string> names;
+        for (auto one : found.front())
+            for (const auto &bit : signals[one].second)
+                names.merge(decidedBy(bit));
+        string result;
+        for (const auto &name : names)
+            result += (result.empty() ? "; --stable can hold what selects it: " : ", ") + name;
+        return result;
+    }
+
+    // The inputs of the top if only a few of them decide a bit, and otherwise its own signal.
+    std::set<string> decidedBy(const Bit &bit) const {
+        std::set<string> names;
+        std::set<Bit> seen{bit};
+        std::vector<Bit> open{bit};
+        while (!open.empty()) {
+            const auto one = open.back();
+            open.pop_back();
+            if (inputs.contains(one.symbol)) {
+                names.insert(nameOf(*one.symbol, events));
+            } else {
+                const auto count = open.size();
+                bool found = false;
+                if (!events.writerOf(one))
+                    events.eachRead(one, [&](const Bit &read) {
+                        found = true;
+                        const auto &next = events.outermost(read);
+                        if (seen.insert(next).second) open.push_back(next);
+                    });
+                if (!found && open.size() == count) return {nameOf(*bit.symbol, events)};
+            }
+            if (names.size() > 3 || seen.size() > 64) return {nameOf(*bit.symbol, events)};
+        }
+        return names;
+    }
+
     // Whether something in the expression can have the edges of an input.
     bool reads(const Term &term) const {
         bool result = false;
@@ -1143,7 +1324,7 @@ struct ClockTree {
             for (auto terms : sides) {
                 Place place(terms.front().expr->sourceRange);
                 const auto at = clockAmong(terms);
-                require(at.has_value(), needsLatch(name));
+                require(at.has_value(), needsLatch(name, at ? "" : hint(bit)));
                 const auto clock = terms[*at];
                 terms.erase(terms.begin() + static_cast<std::ptrdiff_t>(*at));
                 const auto sources = add(*bitOf(clock), clock.value);
@@ -1151,6 +1332,7 @@ struct ClockTree {
                         "expected sources with one clock each for the clock " + name);
                 Gated entry{bit, rising, sources[0], std::move(terms), clock.expr};
                 entry.joins = true;
+                entry.hint = hint(bit);
                 const auto edge = enter(std::move(entry));
                 if (!std::ranges::contains(result, edge)) result.push_back(edge);
                 needsLevel(sources[0]);
@@ -1171,13 +1353,15 @@ struct ClockTree {
         const bool several = clocks.empty() && std::ranges::any_of(enables, [&](const Term &term) {
             return reads(term);
         });
+        const auto ending = clocks.size() == 1 || stopped ? "" : hint(bit);
         require(!clocks.empty() || stopped,
-                noInput + name + (several ? "; --stable can hold inputs that select it" : ""));
+                noInput + name + (several && ending.empty()
+                                      ? "; --stable can hold signals that select it" : ending));
         const auto logic = std::ranges::find_if(events.sources.at(bit.symbol), [&](auto &one) {
                                return bit.place - one.first < one.width;
                            })->value;
         Place place(logic->sourceRange);
-        require(clocks.size() == 1 || stopped, needsLatch(name));
+        require(clocks.size() == 1 || stopped, needsLatch(name, ending));
         std::vector<Edge> result;
         for (const auto &source : stopped
                                       ? std::vector{never(*bitOf(*stopped), stopped->value)}
@@ -1293,15 +1477,31 @@ struct ClockTree {
 };
 } // namespace
 
-string needsLatch(const string &clock) {
-    return "expected a latch that holds the enable of the gated clock " + clock;
+string needsLatch(const string &clock, const string &hint) {
+    return "expected a latch that holds the enable of the gated clock " + clock + hint;
 }
 
 // A single clock is the input that appears in every event with an edge. An asynchronous reset
 // can do so as well, but its processes also read its value. Without such an input each process
 // and each property names its own clock.
 void Hierarchy::findClock(const Scope &top) {
-    const Events events(top.asSymbol(), inputs, nets, interfaces);
+    Events events(top.asSymbol(), inputs, nets, interfaces);
+    for (const auto &name : held) {
+        const auto input = std::ranges::find_if(inputs, [&](auto symbol) {
+            return nameOf(*symbol, events) == name;
+        });
+        const auto symbol = input != inputs.end() ? *input : find(name);
+        require(symbol, "--stable expects a signal of the design, not " + name);
+        require(symbol->as<ValueSymbol>().getType().isIntegral(),
+                "--stable cannot hold an unpacked array: " + name);
+        stable.insert(symbol);
+        if (input != inputs.end()) continue;
+        require(!nets.canFloat(*symbol) && !nets.isShared(*symbol) && !outside.contains(symbol),
+                "--stable cannot hold a net that can be Z or has several drivers: " + name);
+        fixed.insert(symbol);
+        aliases.emplace(symbol, name + string(driver));
+        events.fix(*symbol);
+    }
     std::set<Bit> common;
     for (bool first = true; const auto &control : events.controls) {
         std::set<Bit> here;
@@ -1322,16 +1522,6 @@ void Hierarchy::findClock(const Scope &top) {
                 if (const auto &bit = events.outermost(event.signal);
                     common.contains(bit) && events.isRead(control, event.signal))
                     common.erase(bit);
-    for (const auto &name : held) {
-        const auto input = std::ranges::find_if(inputs, [&](auto symbol) {
-            return nameOf(*symbol, events) == name;
-        });
-        require(input != inputs.end(),
-                "--stable expects an input of the top module, not " + name);
-        require((*input)->as<ValueSymbol>().getType().isIntegral(),
-                "--stable cannot hold an unpacked array: " + name);
-        stable.insert(*input);
-    }
     ClockTree tree{events, inputs};
     // The clocks of all processes and properties, with the place of the first one.
     std::vector<std::tuple<Bit, bool, slang::SourceRange>> wanted;
@@ -1377,7 +1567,7 @@ void Hierarchy::findClock(const Scope &top) {
             events.selects(bit, stable, seen, chosen);
         }
     selects.assign(chosen.begin(), chosen.end());
-    require(selects.size() <= 8, "at most 8 bits of the inputs of --stable can select clocks");
+    require(selects.size() <= 8, "at most 8 bits of the signals of --stable can select clocks");
     std::vector<bool> hasEdge(wanted.size());
     const auto choices = std::size_t{1} << selects.size();
     for (; tree.number < choices; ++tree.number) {
@@ -1406,7 +1596,7 @@ void Hierarchy::findClock(const Scope &top) {
         modes.push_back(kinds.try_emplace(std::move(kind), kinds.size()).first->second);
     }
     modeCount = kinds.size();
-    require(modeCount <= 16, "the inputs of --stable select between more than 16 clock trees");
+    require(modeCount <= 16, "the signals of --stable select between more than 16 clock trees");
     auto add = [&](const Bit &bit, Clock clock) {
         ticks.emplace(bit, clocks.size());
         clocks.push_back(std::move(clock));
@@ -1446,7 +1636,7 @@ void Hierarchy::findClock(const Scope &top) {
                                one.isState ? std::optional(one.bit) : std::nullopt, own, false,
                                one.never && !source.gate, one.joins,
                                one.pulse ? std::optional(entries.at({*one.pulse, *own.begin()}))
-                                         : std::nullopt});
+                                         : std::nullopt, one.hint});
             add(one.bit, {"", one.rising});
         };
         // Which other clocks a joined one has depends on the mode as well.
@@ -1560,6 +1750,7 @@ void Hierarchy::connect(const InstanceSymbol &child) {
         if (drivesClocks(a->left())) continue;
         auto dest = a->left().as_if<NamedValueExpression>();
         if (!dest || isClock(*p->internalSymbol) || hasStates() || nets.isShared(dest->symbol) ||
+            isFixed(dest->symbol) || isFixed(*p->internalSymbol) ||
             (dest->symbol.kind != SymbolKind::Net && dest->symbol.kind != SymbolKind::Variable) ||
             !sameBits(*dest->type, p->getType())) {
             connections.emplace_back(p->internalSymbol, a);
@@ -1579,27 +1770,36 @@ void Hierarchy::collect(const Scope &scope, const string &path) {
             s.kind == SymbolKind::Modport || s.kind == SymbolKind::StatementBlock ||
             s.kind == SymbolKind::Genvar)
             continue;
-        if (s.kind == SymbolKind::Instance || s.kind == SymbolKind::InstanceArray) {
-            eachInstance(s, path + ident(s.name),
-                         [&](const InstanceSymbol &child, const string &name) {
-                             connect(child);
-                             collect(child.body, name + ".");
-                         });
-        } else if (auto block = s.as_if<GenerateBlockSymbol>()) {
-            if (!block->isUninstantiated)
-                collect(*block, path + ident(block->getExternalName()) + ".");
-        } else if (auto array = s.as_if<GenerateBlockArraySymbol>()) {
-            auto base = path + ident(array->getExternalName());
-            for (auto entry : array->entries) {
-                if (entry->isUninstantiated) continue;
-                auto index = entry->getArrayIndex();
-                require(index && index->as<int>().has_value(), "invalid generate index");
-                collect(*entry, base + "[" + std::to_string(*index->as<int>()) + "].");
-            }
-        } else {
+        if (!eachScope(s, path, [&](const Scope &inside, const string &name, auto child) {
+                if (child) connect(*child);
+                collect(inside, name);
+            }))
             members.push_back(&s);
-        }
     }
+}
+
+// The signal with this path below the top, or null.
+const Symbol *Hierarchy::find(const string &name) const {
+    const Symbol *result = nullptr;
+    auto look = [&](auto &self, const Scope &scope, const string &path) -> void {
+        for (const auto &s : scope.members()) {
+            if ((s.kind == SymbolKind::Variable || s.kind == SymbolKind::Net) &&
+                name == path + string(s.name))
+                result = &s;
+            // Other scopes can have names that the checker does not accept.
+            if (!result && name.starts_with(path + string(s.name)))
+                eachScope(s, path, [&](const Scope &inside, const string &next, auto) {
+                    if (!result && name.starts_with(next)) self(self, inside, next);
+                });
+        }
+    };
+    look(look, root->as<InstanceBodySymbol>(), "");
+    for (const auto &[port, symbol] : interfaces)
+        eachInstance(*symbol->getConnection().first, port,
+                     [&](const InstanceSymbol &one, const string &path) {
+                         look(look, one.body, path + ".");
+                     });
+    return result;
 }
 
 // An interface at the top gets its own input ports from outside, and what the modport lists as an

@@ -49,7 +49,7 @@ struct Latch {
     bool value;
     const slang::ast::Statement *body;
 };
-std::string needsLatch(const std::string &clock);
+std::string needsLatch(const std::string &clock, const std::string &hint = "");
 std::optional<Latch> latchOf(const slang::ast::ProceduralBlockSymbol &block);
 
 // Symbol identity matters: repeated instances share syntax and local names.
@@ -70,6 +70,7 @@ class Hierarchy {
 
     void checkPort(const slang::ast::PortSymbol &port);
     void findClock(const Scope &top);
+    const Symbol *find(const std::string &name) const;
     bool chainHasValue(std::size_t clock) const;
     void connect(const slang::ast::InstanceSymbol &child);
     void fromOutside(const slang::ast::InstanceSymbol &interface, std::string_view modport);
@@ -82,9 +83,14 @@ class Hierarchy {
     // assign it.
     static bool shared(const Symbol &symbol);
 
-    // The names of the inputs that keep one value for the whole run, and these inputs.
+    // The names of the signals that keep one value for the whole run, and these signals.
     std::set<std::string> held;
     std::set<const Symbol *> stable;
+    // Those that are no inputs of the top. Whatever reads such a signal finds a value with its
+    // path as the name. What drives it has another name, and nothing reads that one.
+    std::set<const Symbol *> fixed;
+    bool isFixed(const Symbol &symbol) const { return fixed.contains(&signal(symbol)); }
+    static constexpr std::string_view driver = "!driver";
     // The bits of them that select the clocks. The first bit is the highest one of a choice, and
     // each choice belongs to one mode. In a mode every clock has at most one source.
     std::vector<Bit> selects;
@@ -116,6 +122,8 @@ class Hierarchy {
         // The entry for the other edge if that one starts the pulses of a gate and this one ends
         // them. The source has the edge that goes back, and there is an edge only after the other.
         std::optional<std::size_t> pulse = std::nullopt;
+        // How a message ends if --stable could make this a clock with one source.
+        std::string hint = "";
     };
     std::map<std::size_t, Gate> gates;
     // All entries for the same edge of the same clock.
@@ -171,6 +179,9 @@ class Hierarchy {
     bool drivesClocks(const slang::ast::Expression &left) const;
     bool contains(const Scope *scope) const { return paths.contains(scope); }
     std::string name(const Symbol &symbol) const;
+    std::string readAs(const Symbol &symbol) const {
+        return isFixed(symbol) ? path(signal(symbol)) : name(symbol);
+    }
     // The first value of a variable, or null.
     const slang::ast::Expression *firstValueOf(const slang::ast::ValueSymbol &variable) const;
     std::string label(const Symbol &symbol) const;
