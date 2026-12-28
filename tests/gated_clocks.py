@@ -523,10 +523,9 @@ def rejected(exe):
               good + one + use, late)
     # Data opens this one, so it is like other logic.
     other = other.replace("(a)", "(x)")
-    for more in ("", "o++;", "o = o ^ x;"):
+    for more in ("", "o++;", "o = o ^ x;", "c: assert (x);"):
         report = run(exe, head + other.format(more) + good + one + use, ["m", "4"], 0)[1]
-        check(report["status"] == "COVERED", report)
-    fails(other.format("c: assert (en);") + good + one + use, "unsupported combinational statement")
+        check(report["status"] == ("BOUNDED_SAFE" if "assert" in more else "COVERED"), report)
     # Other logic with clocks.
     selects = clock.replace(" (", "; --stable can hold what selects it: x (")
     fails(one + "wire g = x ? a : b; " + use, selects)

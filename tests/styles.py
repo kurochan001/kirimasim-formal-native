@@ -196,8 +196,11 @@ def event_list_forms(exe):
     latch = "always @(a or d) if (a) y = d[0];"
     safe(latch, "!a || y == d[0]")
     test(exe, head + latch + tail.format("a || !y"), FAILED)
-    fails("always @(a or d) if (a) begin y = d[0]; k: assert (d[1]); end",
-          "unsupported combinational statement")
+    # A check in the block counts at every sample. What only it reads has to be in the list too.
+    test(exe, head + "always @(a or d) if (a) begin y = d[0]; k: assert (d[1] || a); end" +
+         tail.format("1"), SAFE)
+    fails("always @(a or d[0]) if (a) begin y = d[0]; k: assert (d[1]); end",
+          "the event list of the block lacks d")
     fails("always @(a) if (a) y = d[0];", "the event list of the block lacks d")
     fails("function logic f(input logic v); return v ^ d[0]; endfunction always @(a) y = f(a);",
           "a function may use only its arguments and its own variables: d")

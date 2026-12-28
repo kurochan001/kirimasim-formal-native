@@ -435,6 +435,8 @@ struct Model {
     // properties refer to them, because the updates have the condition of the gate as well.
     std::vector<Clock> clocks;
     bool hasSeveralClocks() const { return clocks.size() > 1 && clocks[1].isInput(); }
+    // Without one, each sample is a value for all inputs, and the only entry has no name.
+    bool hasClock() const { return !clocks.front().name.empty(); }
     bool isGated(const Property &p) const { return !clocks.at(p.clock).isInput(); }
     // Whether each sample is an edge of the clock of every property.
     bool looksAtEverySample() const {
@@ -600,6 +602,8 @@ struct Model {
     std::set<std::string> skipped;
     // The place in the source of each assertion without a label, by the name that it got.
     std::map<std::string, std::string> unlabelled;
+    // The labels of the checks in blocks of combinational logic, which hold at every sample.
+    std::set<std::string> settled;
     // The signals that an always_comb does not assign on every path, with its place.
     std::map<std::string, std::string> incomplete;
     // The C functions that the design calls, with their declarations.
@@ -621,6 +625,9 @@ struct Model {
         std::string property;
         // The labels of the checks that simulation has seen before at the same sample.
         std::set<std::string> after;
+        // Combinational logic runs right after an edge as well, before the inputs change. For
+        // a call there, the labels of the checks that simulation has seen before that.
+        std::optional<std::set<std::string>> afterEdge = std::nullopt;
     };
     std::vector<Ending> endings;
     // Whether the register does not start with an X.

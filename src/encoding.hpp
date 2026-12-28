@@ -166,6 +166,8 @@ class Encoder {
     z3::expr active(const Property &property, int start, int end, bool always = false) const;
     // A term about sample t also holds at all other moments at which this condition counts there.
     z3::expr throughout(const Calm &calm, int t, const z3::expr &term) const;
+    // A term about sample t right after the edge there, when only the registers have changed.
+    z3::expr afterEdge(const z3::expr &term, int t) const;
     // The order of the changes between two samples can matter for the condition.
     bool canFlicker(const Property &property) const;
     const std::set<std::string> &resetInputs() const { return pulsing; }

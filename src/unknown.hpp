@@ -44,6 +44,8 @@ class Known {
     z3::expr goal(const Property &property, int t, bool antecedent);
     // The same if it is not hit there.
     z3::expr noGoal(const Property &property, int t);
+    // The same right after the edge at sample t.
+    z3::expr noGoalAfterEdge(const Property &property, int t);
     // All of this for the path that ends with the goal.
     z3::expr path(const Property &property, int t, bool antecedent);
 };

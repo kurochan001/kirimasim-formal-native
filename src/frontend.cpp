@@ -4196,6 +4196,8 @@ struct Reader {
             [&](auto &self, const MemberAccessExpression &e) { inside(self, e, false); },
             [&](auto &, const NamedValueExpression &e) { use(e); },
             [&](auto &, const HierarchicalValueExpression &e) { use(e); },
+            // The arguments of a message start nothing.
+            [&](auto &self, const ImmediateAssertionStatement &a) { a.cond.visit(self); },
             [&](auto &self, const AssignmentExpression &a) {
                 for (const auto &target : targets(a.left()))
                     inside(self, target.expr, true);
@@ -4352,7 +4354,7 @@ struct Reader {
         if (auto block = s.as_if<BlockStatement>()) {
             require(block->blockKind == StatementBlockKind::Sequential, "parallel block");
             if (auto a = block->body.as_if<ImmediateAssertionStatement>();
-                a && frame.process && !frame.function && labels(*block))
+                a && (frame.process || frame.holds) && !frame.function && labels(*block))
                 immediate(*a, block);
             else
                 execute(block->body);
@@ -4390,11 +4392,13 @@ struct Reader {
             assignment(st->expr);
         } else if (auto check = s.as_if<ImmediateAssertionStatement>(); check && frame.initial) {
             startCheck(*check);
-        } else if (check && frame.process && !frame.function) {
+        } else if (check && (frame.process || frame.holds) && !frame.function) {
             immediate(*check, nullptr);
         } else
             require(s.kind == StatementKind::Empty,
-                    frame.task       ? "unsupported statement in a task"
+                    check && !frame.function
+                        ? "assertions in a latch that a clock opens are not supported"
+                    : frame.task     ? "unsupported statement in a task"
                     : frame.function ? "unsupported statement in a function"
                     : frame.initial ? "unsupported statement in an initial block"
                     : frame.process ? "unsupported sequential statement"
@@ -5214,6 +5218,7 @@ struct Reader {
         begin(nullptr, model.add({1, false}, true));
         frame.follows = follows;
         frame.holds = holds;
+        ownChecks = model.properties.size();
         for (const auto &[name, bits] : drives)
             frame.path.locals.emplace(name, static_cast<unsigned>(bits.size()));
         execute(block);
@@ -5985,6 +5990,14 @@ struct Reader {
         for (const auto &[position, clock] : endClocks)
             if (const auto &reached = model.endings[position].reached)
                 checkLatch(reached->rhs.front().test, {clock});
+    }
+
+    // A clock for what counts at every sample.
+    std::size_t anyClock() {
+        std::vector<std::size_t> edges;
+        for (std::size_t i = 0; i < hierarchy.clocks.size(); ++i)
+            if (!hierarchy.gates.contains(i)) edges.push_back(i);
+        return clockOfProperty(edges);
     }
 
     // The clock of a property has the edges of all sources that the clock can have. If the
@@ -6819,7 +6832,8 @@ struct Reader {
             call && (covers || kind == AssertionKind::Assert) &&
             !std::ranges::contains(model.endings, id, &Model::Ending::property)) {
             const auto check = a.as_if<ImmediateAssertionStatement>();
-            if (!check || check->isDeferred) endsLate.push_back(model.endings.size());
+            if (!check || (check->isDeferred && frame.process))
+                endsLate.push_back(model.endings.size());
             addEnding(*call, std::nullopt, id);
         }
         switch (kind) {
@@ -6867,11 +6881,15 @@ struct Reader {
         const auto start = (label ? label->sourceRange : a.sourceRange).start();
         const auto guard = frame.path.guard;
         require(!resetBranch, "assertions in an asynchronous reset branch are not supported");
-        // A process runs once at an edge, so a deferred assertion has nothing to wait for.
+        // A process runs once at an edge, so a deferred assertion has nothing to wait for. In
+        // combinational logic only the values count that a sample sees after all have settled.
+        if (!frame.process) blockClock = anyClock();
         auto [kind, id] = propertyInfo(a, label, a.assertionKind, a.ifTrue, a.ifFalse);
         auto calls = sampledCalls;
         auto condition = expression(a.cond, true);
         bool sampled = sampledBranch || sampledCalls != calls;
+        require(!sampled || frame.process,
+                "sampled functions such as $past need a clock, so use a concurrent assertion");
         if (sampled) checkSampled(guard, start);
         // The guard is false at sample 0, so begin one sample earlier and let the
         // check start at sample 1, where $past has a sample to read.
@@ -6900,7 +6918,9 @@ struct Reader {
         }
         for (auto test : {guard, condition})
             if (sampled && model.readsBefore(test)) sameCheck(id)->readsBefore = true;
-        if (!a.isDeferred) {
+        if (!frame.process) {
+            model.settled.insert(id);
+        } else if (!a.isDeferred) {
             ran.push_back(id);
             direct.insert(id);
         }
@@ -7887,6 +7907,13 @@ struct Reader {
         }
         for (auto position : endsLate)
             model.endings[position].after = direct;
+        // Combinational logic has settled before the edge. A call there can come before
+        // anything at the same sample, and also right after the assignments of the registers.
+        for (auto &ending : model.endings) {
+            const bool isSettled = model.settled.contains(ending.property);
+            auto &before = isSettled ? ending.afterEdge.emplace(direct) : ending.after;
+            before.insert(model.settled.begin(), model.settled.end());
+        }
         for (auto check : late)
             lateCheck(*check);
         for (const auto &name : wanted) {

@@ -233,6 +233,9 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unlabelled.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-mixed-drivers COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/mixed_drivers.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-combinational-checks COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/combinational_checks.py"
+    "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-loop-parts COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/loop_parts.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-rtl-forms COMMAND "${Python3_EXECUTABLE}" -B

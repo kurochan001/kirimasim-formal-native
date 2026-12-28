@@ -15,13 +15,22 @@ Endings::Endings(const Model &model, const Property &goal) : ordersClocks(!model
             if (found == model.properties.end()) continue;
             when = &*found;
         }
-        all.push_back({i, when, own || ending.after.contains(goal.id)});
+        // A failure that a sample has can show right after the edge before it.
+        int afterEdge = never;
+        if (ending.afterEdge) afterEdge = own ? 2 : ending.afterEdge->contains(goal.id);
+        all.push_back({i, when, own || ending.after.contains(goal.id), afterEdge});
     }
 }
 
 std::optional<z3::expr> Endings::happens(const One &one, const Encoder &encoder, int t, int end) {
-    if (t < one.when->firstDue() || (one.late && t == end)) return std::nullopt;
-    return encoder.goal(*one.when, t);
+    if (t < one.when->firstDue()) return std::nullopt;
+    std::optional<z3::expr> result;
+    if (!one.late || t < end) result = encoder.goal(*one.when, t);
+    if (t + one.afterEdge <= end) {
+        const auto after = encoder.afterEdge(encoder.goal(*one.when, t), t);
+        result = result ? *result || after : after;
+    }
+    return result;
 }
 
 z3::expr Endings::isFree(const Encoder &encoder, std::size_t i, int end) const {
@@ -41,8 +50,11 @@ z3::expr Endings::isFree(const Encoder &encoder, int end) const {
 z3::expr Endings::isFree(Known &known, z3::context &ctx, int end) const {
     auto result = ctx.bool_val(true);
     for (const auto &one : all)
-        for (int t = one.when->firstDue(); t <= end - one.late; ++t)
-            result = result && known.noGoal(*one.when, t);
+        for (int t = one.when->firstDue(); t <= end; ++t) {
+            if (!one.late || t < end) result = result && known.noGoal(*one.when, t);
+            if (t + one.afterEdge <= end)
+                result = result && known.noGoalAfterEdge(*one.when, t);
+        }
     return result;
 }
 

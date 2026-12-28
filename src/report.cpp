@@ -259,6 +259,7 @@ void writeAssumptions(std::ostream &out, const Model &model) {
         out << '}';
     };
     table("unlabelled", model.unlabelled);
+    if (!model.settled.empty()) list("combinational", model.settled);
     if (!model.skipped.empty()) list("skipped", model.skipped);
     table("imported", model.imported);
     table("incomplete", model.incomplete);
@@ -307,7 +308,9 @@ void writeSignals(std::ostream &out, const Model &model, bool details = false,
         out << '}';
     };
     const auto &clock = model.clocks.front();
-    if (model.hasSeveralClocks()) {
+    if (!model.hasClock()) {
+        out << R"(,"clocks":[])";
+    } else if (model.hasSeveralClocks()) {
         out << R"(,"clocks":[)";
         for (std::string_view next; const auto &one : model.clocks) {
             if (!one.isInput()) break;

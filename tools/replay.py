@@ -11,8 +11,8 @@ import sys
 from pathlib import Path
 
 from native_calls import (CLOCK, compile_library, functions_of, is_call, library, missing)
-from native_wave import (Clock, Levels, check_wave, clocks_in, edges_at, has_both, is_same, ports_of,
-                         probes, require, witness_vcd)
+from native_wave import (MARK, Clock, Levels, check_wave, clocks_in, edges_at, has_both, is_same,
+                         ports_of, probes, require, witness_vcd)
 
 IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
 # An array of instances can have several dimensions.
@@ -83,7 +83,8 @@ class Places:
 
 
 def clocks_of(report, places):
-    """The entry is missing for the rising edge of a single port with the name clk."""
+    """The entry is missing for the rising edge of a single port with the name clk. The list is
+    empty for a design without a clock."""
     clocks = report.get("clocks", [report.get("clock", {"name": "clk", "edge": "posedge"})])
     require(isinstance(clocks, list) and all(
         isinstance(clock, dict) and clock.keys() - {"vector"} == {"name", "edge"}
@@ -101,7 +102,7 @@ def clocks_of(report, places):
     edges = [(clock["name"], clock["edge"]) for clock in clocks]
     names = [name for name, _ in edges]
     require(len(set(edges)) == len(clocks) and ("clocks" not in report or
-                                                (len(clocks) > 1 and "clock" not in report)),
+                                                (len(clocks) != 1 and "clock" not in report)),
             "invalid clocks")
     result = []
     for clock in clocks:
@@ -201,6 +202,14 @@ def read_witness(path, target, deposits):
         name != target and place[0] == goal["place"][0] and not re.search(r"_cover_[0-9]+$", name)
         and (not path or name.startswith(path + ".")) for name, place in unlabelled.items())
     goal["unlabelled_lines"] = {line for line, _ in unlabelled.values()}
+    # For a $finish it prints no scope either. The report of a proof does not have all labels.
+    label = target.rpartition(".")[2]
+    others = [p["id"] for p in report.get("properties", [])] + report.get("skipped", [])
+    goal["is_only"] = sum(name.rpartition(".")[2] == label for name in others) == 1
+    settled = report.get("combinational", [])
+    require(isinstance(settled, list) and all(isinstance(name, str) for name in settled),
+            "invalid checks in combinational logic")
+    goal["is_combinational"], goal["has_combinational"] = target in settled, bool(settled)
     clocks = goal["clocks"] = clocks_of(report, places)
     names = {clock.name for clock in clocks}
     top = report["top"]
@@ -230,7 +239,7 @@ def read_witness(path, target, deposits):
         require(type(meta["signed"]) is bool and all(type(x) is int for x in (width, left, right))
                 and 1 <= width <= 65536 and width == abs(left - right) + 1
                 and all(-(2**31) <= x < 2**31 for x in (left, right)), f"invalid type of {name}")
-    require(len(names) == 1 or names <= signals.keys(), "missing clock")
+    require(len(names) < 2 or names <= signals.keys(), "missing clock")
     elements = arrays_of(report, signals, places)
     require(all(name in elements for name, meta in signals.items()
                 if meta["kind"] == "input" and name.endswith("]")), "missing array")
@@ -272,7 +281,7 @@ def read_witness(path, target, deposits):
                      if width == 1 else
                      isinstance(value, str) and len(value) == width and set(value) <= digits)
             require(valid, f"invalid {name} at sample {t}")
-        require(edges_at(clocks, row), f"no clock has an edge at sample {t}")
+        require(not clocks or edges_at(clocks, row), f"no clock has an edge at sample {t}")
     # Without an edge in the trace only this list tells that a clock is high.
     high = goal.get("high_clocks", [])
     quiet = {one.name.partition(" ")[2] for one in clocks if has_both(one, clocks)
@@ -383,8 +392,11 @@ def place_of(meta, bit):
 
 
 def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), unit=1,
-          places=Places(), stable=(), undo=False, calls=False):
+          places=Places(), stable=(), undo=False, calls=False, settled=False):
     clocks = clocks_in(clock)
+    if settled:
+        # Checks in combinational logic run at time 0 as well, so no input may be X then.
+        stable = [name for name, meta in signals.items() if meta["kind"] in ("input", "inout")]
     vectors = ports_of(clocks)
     inputs = [name for name, meta in signals.items() if meta["kind"] in ("input", "inout", "free")]
     lines, ports, ticks = ["`timescale 1ns/1ps", "module kf_tb;"], [], {}
@@ -410,6 +422,8 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
         else:
             lines.append(f"  logic {variable} = {levels.value(name)};")
             connect[places.owns(name)](name, variable)
+    if not clocks:
+        lines.append(f"  logic {MARK} = 0;")
     drives = {}
     for i, name in enumerate(inputs):
         meta = signals[name]
@@ -500,6 +514,8 @@ def bench(top, signals, rows, deposits, pulses=(), clock=Clock(), arrays=(), uni
         # A clock with both edges keeps its level until the other one.
         fall = " ".join(f"{ticks[one]} = {int(not one.rising)};" for one in edges
                         if not has_both(one, clocks))
+        if not clocks:
+            rise, fall = f"{MARK} = 1;", f"{MARK} = 0;"
         lines.append(f"    {rise}{pause(5 * unit)[3:]} {fall}")
     lines += ["    #1; $finish;", "  end", "endmodule"]
     return "\n".join(lines) + "\n"
@@ -533,11 +549,14 @@ def simulate(sim, folder, target):
     require(result["end"]["reason"] == ("fatal" if reports["fatal"] else "finish")
             and errors == reports["assertion_failures"] + len(actions)
             and run.returncode == int(bool(errors)), "unexpected simulator errors")
+    end = int(result["end"]["time"]["steps"])
+    # A check in combinational logic fails before the edge, so its action can end the run there.
+    target["stopped"] = target["is_combinational"] and end < edge_of(target)
     if target["kind"] == "assert":
         ended = finished_by(run.stderr, design, target["unlabelled_lines"])
+        name = target["id"].rpartition(".")[2] if target["is_only"] else target["id"]
         check_failure(run.stderr, design, target, actions,
-                      [int(result["end"]["time"]["steps"])
-                       for _ in ended if ended[0] == (target["place"] or [target["id"]])[0]])
+                      [end for _ in ended if ended[0] == (target["place"] or [name])[0]])
     else:
         coverage = json.loads((folder / "coverage.json").read_text())
         name = "kf_tb.dut." + target["id"]
@@ -603,6 +622,11 @@ def finished_by(stderr, design, known=()):
     return [label[1] if label else start + 1] if label or start + 1 in known else []
 
 
+def edge_of(target):
+    """The time of the edge at the last sample, in picoseconds."""
+    return (target["sample"] * 10000 + 5000) * target["unit"]
+
+
 def check_failure(stderr, design, target, actions, ended=()):
     # kirimasim identifies a failing assertion by source line, scope and time.
     # Be conservative where there is no unambiguous same-line label.
@@ -638,9 +662,15 @@ def check_failure(stderr, design, target, actions, ended=()):
             head + r"(?:\s*#0|\s+final)?\s*\(", statement)
         if concurrent or immediate:
             times.append(int(match[3]))
+    edge = edge_of(target)
+    if target["is_combinational"]:
+        # It fails once all values are there, which can be right after the edge before. It can also
+        # have failed earlier for a moment, while signals were changing.
+        require(any(edge - 10000 * target["unit"] <= time < edge for time in times),
+                "could not confirm the labeled assertion at the requested sample")
+        return
     # Overlapping attempts of one sequence can fail together at this edge.
-    require(set(times) == {(target["sample"] * 10000 + 5000) * target["unit"]},
-            "could not confirm the labeled assertion at the requested edge")
+    require(set(times) == {edge}, "could not confirm the labeled assertion at the requested edge")
 
 
 def main():
@@ -673,7 +703,7 @@ def main():
         def stimulus(count, undo):
             return bench(top, signals, rows[:count], deposits, pulses, clocks, goal["arrays"],
                          goal["unit"], goal["places"], goal["stable"], undo,
-                         bool(goal["functions"]))
+                         bool(goal["functions"]), goal["has_combinational"])
 
         def export(folder, count, undo):
             (folder / "stimulus.sv").write_text(stimulus(count, undo))
@@ -695,7 +725,7 @@ def main():
         export(folder, len(rows), undo)
         hits = simulate(sim, folder, goal)
         check_wave((folder / "replay.vcd").read_text(), signals, rows, ["kf_tb", "dut"], clocks,
-                   goal["unit"])
+                   goal["unit"], goal["stopped"])
         if goal["kind"] == "cover":
             # Attempts that began at different samples can match together at the last one. The
             # shorter prefix below shows that none matched before.

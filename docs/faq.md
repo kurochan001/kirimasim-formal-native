@@ -1170,10 +1170,41 @@ If the circuit goes on at this point, such a failure is as real as any other. If
 | `else $fatal;` after an assumption | Nothing, because an assumption never fails |
 | A `final` block | Ignores the block if it has no checks |
 | A branch that parameters exclude or that only an X can reach | Ignores it, also a `$fatal` or `$error` there |
-| `always_comb`, `initial`, a function with a result, the reset branch of an asynchronous reset, `$finish` for an assertion that passes | Rejects the design |
+| As a statement in `always_comb`, `initial`, a function with a result, the reset branch of an asynchronous reset, `$finish` for an assertion that passes | Rejects the design |
 
-- **The same sample.** A simulator stops in the middle of the clock edge. Other processes may not run any more, and no concurrent assertion is evaluated. So a call at the last sample of `trace` counts as well. Only an immediate assertion that the same process checks before the call comes first, without `#0` or `final`.
+- **The same sample.** A simulator stops in the middle of the clock edge. Other processes may not run any more, and no concurrent assertion is evaluated. So a call at the last sample of `trace` counts as well. Only an immediate assertion that the same process checks before the call comes first, without `#0` or `final`. An assertion [in `always_comb`](#q51-how-does-the-checker-treat-assertions-in-always_comb-and-designs-without-a-clock) can end the simulation before the edge and right after it.
 - **`$stop`** is ignored like `$display`, because a simulation can go on after it.
 - **`$fatal` and `$error` as statements of the design**, as in `if (bad) $fatal;`, are rejected. Write `a: assert (!bad) else $fatal;` instead, so that the checker looks for this case.
 - **Proofs** also cover everything after a `$finish`. If the check from the initial state fails, its evidence can have `simulation_ends` as well.
 - **Replay.** With `--sim` the [replay tool](../tools/replay.py) refuses evidence with `simulation_ends`. Without `--sim` it still writes the waveform. To see the failure in simulation, check and replay a copy of the design without the call.
+
+### Q51. How does the checker treat assertions in `always_comb` and designs without a clock?
+
+Decoders, arbiters and many other modules have no clock. Put the checks into a combinational block:
+
+```systemverilog
+module arbiter(input logic [3:0] req, output logic [3:0] grant);
+  always_comb begin
+    grant = req & -req;
+    one:   assert ($onehot0(grant));
+    last:  assert (!req[3] || grant[3]);
+    third: cover (grant[2]);
+  end
+endmodule
+```
+
+Here a sample is one value for all inputs. Nothing passes from one sample to the next, so sample 0 already shows everything. The run finds that `last` fails, for example for `req = 4'b1100`, and that `third` can be hit. `one` holds for all 16 values, at any depth. `--k-induct one arbiter 1 arbiter.sv out` says the same as `ALL_UNSAT`.
+
+In a design with clocks these checks count at every sample, whichever clock has its edge there. The registers still have their old values, as for a concurrent assertion. Assumptions restrict every sample in the same way.
+
+| Where the check stands | What the checker does |
+|---|---|
+| `always_comb`, `always @*`, `always @(a or b)`, a latch that data opens | Checks it at every sample, once all signals have their values. `#0` and `final` make no difference |
+| A latch that a clock opens, a task, a function | Rejects the design |
+| With `$past`, `$rose` and similar | Rejects the design, because nothing says which edge comes before. Write a concurrent assertion |
+
+- **Between two samples** simulation runs the block as well: each time one of its signals changes, and right after an edge, when the registers have changed and the inputs have not. The checker does not look for failures that exist only there, because no register can take over such a value. In simulation, `assert final` ignores the values that signals pass through while they settle.
+- **`else $fatal;`** can end a simulation right after an edge, before the next sample. The checker takes this into account for [`simulation_ends`](#q50-how-does-the-checker-treat-finish-in-a-design), but not values that last for no time or a reset pulse between two samples.
+- **Event lists** must have every signal that the checks read. Arguments of messages do not count.
+- **Report.** `combinational` lists the labels of these checks. Without any clock `clocks` is an empty list.
+- **Replay.** The [replay tool](../tools/replay.py) expects the failure between the edge before the sample and the one at the sample. Without a clock its testbench has a variable `sample_now` that marks the samples. It cannot confirm a `cover` in a process, because kirimasim does not count these.

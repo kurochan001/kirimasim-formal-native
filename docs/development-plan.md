@@ -900,6 +900,17 @@ In the survey 54 of 2,493 modules are now rejected instead of 55, and none is ne
 | 4 | An event list that lacks a signal | Nothing, simulation and hardware differ |
 | 7 | Others, such as cycles, overlapping drivers and parameters that do not fit | One of them needs an `always_latch` that writes words of an array in a loop |
 
+**Checks in combinational blocks, 2026-12-28.** Of the 3,080 public modules in the survey 587 have no clock. Until now the checker could do nothing with them, because it stopped with `missing input clk`. It also rejected every immediate assertion in an `always_comb`, although this is the natural place for a check in such a module. [Both now work](faq.md#q51-how-does-the-checker-treat-assertions-in-always_comb-and-designs-without-a-clock).
+
+- The check counts at every sample, with the values that all signals have in the end. This is what a register could take over. The other choice was to look at every moment at which simulation runs the block. But then an assertion about a register and an input would fail right after nearly every edge, and nobody could use the result.
+- Without a clock a sample is one value for all inputs. So the first sample shows everything, and a run with any depth is a complete check.
+- A failure with `else $fatal` can end a simulation right after an edge. For [`simulation_ends`](faq.md#q50-how-does-the-checker-treat-finish-in-a-design) the checker therefore also evaluates the check with the new registers and the old inputs.
+- A design without any goal is now rejected with `no assertions or cover goals`, also if it has no clock.
+
+The [new test](../tests/combinational_checks.py) finds the first sample of each goal on its own, from all reachable states and all inputs. All modes agreed with it on 159 random designs (seeds 31–34), of which 58 have no clock. The simulator confirmed all 305 witnesses that it was given, and 172 others need the note that an action ends the simulation too early. The tests detect 29 of 33 kinds of deliberate errors. The other four change no result.
+
+Of the 587 modules without a clock 567 are now accepted. Eight do not pass slang, because they need files or macros that the survey does not have. The other 12 are rejected, most of them testbenches.
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.

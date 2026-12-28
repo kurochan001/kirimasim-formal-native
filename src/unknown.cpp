@@ -192,6 +192,10 @@ z3::expr Known::noGoal(const Property &property, int t) {
     return result;
 }
 
+z3::expr Known::noGoalAfterEdge(const Property &property, int t) {
+    return transition(t) && encoder.afterEdge(noGoal(property, t), t);
+}
+
 z3::expr Known::attempt(const Property &p, int t, bool antecedent) {
     auto matched = [&](const Sequence &sequence, int start) {
         auto result = ctx.bool_val(true);

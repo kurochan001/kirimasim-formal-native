@@ -272,10 +272,10 @@ def rejections(exe):
         source = BUS.replace("GOAL", "")
         check(source.count(old) >= 1, old)
         rejected(exe, ["m", "3"], source.replace(old, new, 1), reason)
-    # Without any event the clock is a port of the top itself.
+    # A design without a clock needs a check in a combinational block.
     rejected(exe, ["m", "3"], """interface i(input logic clk); logic d; modport t(input clk, d);
       endinterface module m(i.t p, output logic q); assign q = p.d; endmodule""",
-             "missing input clk")
+             "no assertions or cover goals")
     # The modport says what comes from outside. This one leaves a signal without a value.
     rejected(exe, ["m", "3"], """interface i(input logic clk); logic a, b, c; assign c = a && b;
       modport t(input clk, a, c); endinterface

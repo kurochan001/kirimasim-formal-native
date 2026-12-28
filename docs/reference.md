@@ -90,6 +90,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with 
 | `top`, `depth` | Always | Values of the arguments |
 | `assumptions` | Always | Names of the `assume`s in use |
 | `unlabelled` | With assertions that have no label | Their place in the source for each name, such as `"_assert_1": "fifo.sv:24:3"`. The other result files have this entry too |
+| `combinational` | With immediate checks in combinational blocks | Labels of these checks, assumptions included. They count [at every sample](faq.md#q51-how-does-the-checker-treat-assertions-in-always_comb-and-designs-without-a-clock). The other result files have this entry too |
 | `imported` | If the design can call [C functions](faq.md#q48-how-does-the-checker-treat-c-functions-that-a-design-calls) | The declaration of each function under its name in C, such as `"ram": "int ram(input int i)"`. The checker did not read their code. The other result files have this entry too |
 | `incomplete` | If an `always_comb` does not assign a signal on every path | The place of the block for each such signal, such as `"rdata": "read_port.sv:3:3"`. On the other paths the signal [keeps its value](faq.md#q45-what-if-a-block-does-not-assign-a-signal-on-every-path). The other result files have this entry too |
 | `skipped` | With `--skip` | Labels of the assertions and covers that were left out. No verdict in the file covers them |
@@ -265,7 +266,7 @@ A proof says nothing about samples that no legal path reaches. The checker there
 | Entry | Meaning |
 |---|---|
 | `clock.name`, `.edge` | Clock port of the top and `posedge` or `negedge`. Missing for the rising edge of `clk` |
-| `clocks[].name`, `.edge` | The same for each clock, in place of `clock`, if there are several. A clock has two entries if the design uses both of its edges. Gated clocks, clocks from registers and those behind a multiplexer are not listed |
+| `clocks[].name`, `.edge` | The same for each clock, in place of `clock`, if there are several. A clock has two entries if the design uses both of its edges. Gated clocks, clocks from registers and those behind a multiplexer are not listed. The list is empty for a design without any clock |
 | `clock.vector`, `clocks[].vector` | Only if the clock is one bit of an input, such as `ck[1]`: `name` and `width` of the input, and the place of the `bit`, counted from the right |
 | `arrays.<name>` | Declared bounds of an unpacked array among the inputs, such as `[[3, 0]]` for `a [3:0]`, one pair for each dimension. Its elements are inputs with names such as `a[2]`. Missing without such an input |
 | `interfaces.<name>.type`, `.modport`, `.ranges` | An interface at a port of the top, its modport and, for an array of interfaces, the declared bounds as in `arrays`. Its signals have names such as `b.valid` or `b[2].valid`. Missing without such a port |

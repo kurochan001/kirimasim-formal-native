@@ -658,6 +658,10 @@ z3::expr Encoder::with(const States &states, const z3::expr &term, int t,
     return result.substitute(from, to);
 }
 
+z3::expr Encoder::afterEdge(const z3::expr &term, int t) const {
+    return with(edgeAt(t).settled, term, t, "settled");
+}
+
 z3::expr Encoder::start(const std::string &name) const {
     const auto symbol = name + "!start";
     const auto width = model.states.at(name).width;
