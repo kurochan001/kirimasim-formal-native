@@ -43,6 +43,7 @@
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/syntax/AllSyntax.h>
+#include <slang/parsing/Parser.h>
 #include <slang/syntax/SyntaxTree.h>
 #include <algorithm>
 #include <bit>
@@ -8037,6 +8038,8 @@ struct Reader {
         model.ignoresDelays = !delayed.empty();
     }
 };
+// The stack of the main thread would only allow a small part of this.
+constexpr std::uint32_t deepestNesting = 20'000;
 } // namespace
 
 Model readDesign(const std::string &top, const std::string &source, const Choices &choices,
@@ -8052,7 +8055,10 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
     reader.model.periods = choices.periods;
     reader.use = use;
     reader.model.top = ident(top);
-    auto tree = slang::syntax::SyntaxTree::fromFile(source);
+    slang::parsing::ParserOptions parsing;
+    parsing.maxRecursionDepth = deepestNesting;
+    auto tree = slang::syntax::SyntaxTree::fromFile(
+        source, slang::syntax::SyntaxTree::getDefaultSourceManager(), slang::Bag(parsing));
     require(bool(tree), "cannot read source");
     // Other modules of the file need not be a part of the design.
     CompilationOptions options;
@@ -8071,12 +8077,14 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
                       slang::diag::DuplicateDefinition, slang::diag::ParameterDoesNotExist})
         engine.setSeverity(code, slang::DiagnosticSeverity::Error);
     const auto &diagnostics = design.getAllDiagnostics();
-    require(std::ranges::none_of(diagnostics,
-                                 [](const auto &one) {
-                                     return one.code == slang::diag::InvalidTopModule;
-                                 }),
-            "expected a module with the name " + top);
     engine.issue(diagnostics);
+    // A syntax error can also hide the module.
+    require(engine.getNumErrors() != 1 ||
+                std::ranges::none_of(diagnostics,
+                                     [](const auto &one) {
+                                         return one.code == slang::diag::InvalidTopModule;
+                                     }),
+            "expected a module with the name " + top);
     if (engine.getNumErrors() > 0) std::cerr << text->getString();
     require(engine.getNumErrors() == 0 && !design.hasIssuedErrors() && !design.hasFatalErrors(),
             "slang rejected source");

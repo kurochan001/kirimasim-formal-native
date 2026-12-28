@@ -650,6 +650,32 @@ endmodule"""
         rejection(exe, head + body + kept, message)
 
 
+def long_paths(exe):
+    """Expressions with thousands of levels, which need more stack than most programs have."""
+    n, head = 20000, "module m(input logic clk, input logic [7:0] a, s, output logic [7:0] y);\n"
+    chain = f"wire [{n}:0] c; assign c[0] = a[0]; assign y = c[{n}];\nfor (genvar i = 0; i < {n}; i++) "
+    # Each design with a value of y that never occurs, and one that does.
+    designs = [
+        (chain + "assign c[i + 1] = c[i] & a[i % 8];", "a != 255 && y[0]", "y[0]"),
+        (chain + "assign c[i + 1] = s[i % 8] ? c[i] : a[i % 7];", "&a && !y[0]", "!y[0]"),
+        ("wire [7:0] c0 = a;\n" + "".join(f"wire [7:0] c{i + 1} = ~c{i};\n" for i in range(n)) +
+         f"assign y = c{n};", "y != a", "y == 77"),
+        (f"always_comb begin y = a; for (int i = 0; i < {n}; i++) y = y | s; end",
+         "s[3] && !y[3]", "y == 5"),
+        ("assign y = " + "(~" * 5000 + "a" + ")" * 5000 + ";", "y != a", "y == 9"),
+    ]
+    levels = "".join(f"else if (a[2:0] == {i % 8}) y = {i % 5};\n" for i in range(1, 5000))
+    designs.append((f"always_comb if (a[2:0] == 0) y = 0;\n{levels}else y = 9;", "y > 4", "y == 3"))
+    for body, never, sometimes in designs:
+        report = test(exe, f"{head}{body}\n  p: assert property (@(posedge clk) !({never}));\n"
+                           f"  r: cover property (@(posedge clk) {sometimes});\nendmodule\n", SAFE)
+        check(report["properties"][1]["status"] == "COVERED", (body[:200], report))
+    levels = "".join(f"else if (a == {i}) y = 0;\n" for i in range(25000))
+    rejection(exe, f"{head}always_comb if (s == 0) y = 0;\n{levels}else y = 9;\nendmodule\n",
+              "slang rejected source")
+    rejection(exe, "module n(input logic clk); endmodule\n", "expected a module with the name m")
+
+
 def members(exe):
     """Processes that drive different members or elements, also by a variable index."""
     head = ("module m(input logic clk, input logic [1:0] x, i); "
@@ -684,6 +710,7 @@ def main():
     exe, sim, rng = args.exe.resolve(), args.sim and args.sim.resolve(), random.Random(args.seed)
     modules(exe)
     members(exe)
+    long_paths(exe)
     event_list_forms(exe)
     starts(exe, sim)
     input_array_forms(exe, sim)

@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <charconv>
 #include <iostream>
+#include <pthread.h>
 #include <stdexcept>
 #include <string_view>
 
 namespace {
+constexpr std::size_t stackSize = std::size_t{1} << 30;
 constexpr std::string_view usage =
     "usage: kirimasim-formal-native TOP DEPTH SOURCE.sv NEW_DIR [options]\n"
     "       kirimasim-formal-native --induct LABEL TOP SOURCE.sv NEW_DIR [options]\n"
@@ -253,8 +255,30 @@ int run(int argc, char **argv) {
 }
 } // namespace
 
+// The checker, slang and Z3 follow expressions by recursion. A design with a long chain of
+// assignments needs far more stack for that than the first thread of a process has.
 int main(int argc, char **argv) {
-    const int code = run(argc, argv);
+    struct Job {
+        int argc;
+        char **argv;
+        int code = 3;
+    } job{argc, argv};
+    auto start = [](void *given) -> void * {
+        auto &job = *static_cast<Job *>(given);
+        job.code = run(job.argc, job.argv);
+        return nullptr;
+    };
+    pthread_attr_t attributes;
+    pthread_t thread;
+    pthread_attr_init(&attributes);
+    // The system only takes the memory that is in use.
+    const bool started = !pthread_attr_setstacksize(&attributes, stackSize) &&
+                         !pthread_create(&thread, &attributes, start, &job);
+    pthread_attr_destroy(&attributes);
+    if (started)
+        pthread_join(thread, nullptr);
+    else
+        start(&job);
     native::raiseCaughtSignal();
-    return code;
+    return job.code;
 }
