@@ -1112,6 +1112,10 @@ The tests of the proof modes run the same designs with a limit of 2 bits instead
 - **Relations.** If an assertion names only some words of a memory, the search relates each of them alone, as in `at != 2'd1 || mem[1] == want`.
 - [The tests](../tests/cones.py) prove 1,040 random designs with several parts in both modes and compare verdicts, step paths and invariants with a search of the whole design. [The enumeration of steps](../tests/k_resets.py) computes the dependencies on its own and matched on 920 designs. Tests detected 33 deliberate errors. Two mistakes of the first version showed up on the way: it lost pulses that cancel an assumed assertion, and it compared the number of assumed assertions instead of the assertions.
 
+**Long paths and deep nesting, 2026-12-28.** The checker, slang and Z3 follow expressions by recursion. A path through about 20,000 assignments, such as `assign c[i + 1] = c[i] & en[i];` in a generate loop, therefore ended in a crash. The checker now runs in a thread with a stack of 1 GiB. The system only takes the part of it that is in use. If it refuses such a thread, everything runs in the first one as before.
+
+slang stops at 1,024 levels of nesting, for example in a chain of `else if`. The limit is now 20,000 levels. Beyond it the report was `expected a module with the name m`, because the parser drops the module. Such a syntax error now appears with its place. [The tests](../tests/styles.py) check paths through 20,000 signals, loops with as many passes and 5,000 levels of nesting.
+
 The remaining work on speed:
 
 - A single hard goal, such as a sum over data in `pipeline`, gains nothing from groups.

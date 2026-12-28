@@ -93,6 +93,7 @@ Widths and signs follow the types and conversions that slang determines.
 | Reading an output of a block before assigning it there | No | |
 | `assign y = {y[2:0] & b, a};` | Yes | A signal can depend on itself through [different bits](faq.md#q47-when-does-the-checker-report-a-combinational-cycle), also through several blocks, instances and members of structures |
 | Combinational loops | No | No bit may depend on itself. Each bit of a sum, a comparison or a selection with a variable index depends on all bits of the operands |
+| Long paths and deep nesting | Yes | A path may go through tens of thousands of signals. `if`, `else if` and parentheses can have up to 20,000 levels |
 
 The checker uses the values after all signals have settled. A simulator can fail to settle where two blocks read each other's outputs and first assign a default. Each run then wakes the other block, although the values stay the same in the end.
 
