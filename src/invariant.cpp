@@ -127,7 +127,7 @@ FoundInvariant findInvariant(const Model &design, KPlan &plan, const Budget &bud
     for (const auto &fact : facts)
         parts.push_back(fact.rhs.front().test);
     const auto predicate = join(model, Binary::And, parts);
-    auto checks = induct(model, targets, predicate, budget);
+    auto checks = induct(model, targets, predicate, budget, false);
     auto fails = [](const Obligation &check) { return !check.trace.empty(); };
     if (fails(checks.initiation) || fails(checks.closure) ||
         std::ranges::any_of(checks.exclusions, fails))

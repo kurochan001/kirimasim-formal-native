@@ -32,7 +32,11 @@ class Encoder {
     z3::expr matches(const Sequence &sequence, int last) const;
     void addCalm(z3::expr &result, const Calm &calm, int t) const;
     z3::expr canceledByPulse(const z3::expr &condition, int t) const;
+
+  public:
     using States = std::map<std::string, z3::expr>;
+
+  private:
     // Register values after the edge at a sample. If registers drive resets, the
     // assigned values can differ from those once the resets have acted.
     struct Edge {
@@ -142,11 +146,19 @@ class Encoder {
     // A disable iff also counts before the sample, during each pulse, and after the edge there.
     // The names of these moments.
     std::vector<std::string> otherMoments(int t) const;
+    // The values of the registers at sample 0. Those without a first value are missing.
+    States firstStates() const;
     void initialize(z3::solver &solver) const;
     // Sample 0 may have any state in which a visible reset has already acted. A design with a
-    // large memory has no such state.
+    // large memory has no such state. The values are those after these resets.
+    States settledStates() const;
     void startAnywhere(z3::solver &solver) const;
+    // The values of the registers at sample t + 1, as terms about sample t.
+    States nextStates(int t) const;
     void transition(z3::solver &solver, int t) const;
+    // The transitions from sample "first" to "last", but only for the registers that the
+    // formula reads. Nothing else depends on the others, so they cannot change an answer.
+    z3::expr neededSteps(const z3::expr &formula, int first, int last) const;
     void assume(z3::solver &solver, int t) const;
     // No two samples from 0 through last have the same values in the registers of a cone.
     void simplePath(z3::solver &solver, int last, const Cone &state) const;
@@ -199,4 +211,7 @@ template <typename F> z3::expr formula(z3::context &ctx, F fill) {
 }
 // The variables of a formula, each once.
 z3::expr_vector constantsOf(const z3::expr &formula);
+// Z3 flattens every concatenation inside another one. Pairs of equal size keep that cheap for many
+// parts. The first part is the leftmost one.
+z3::expr joined(const z3::expr_vector &parts);
 } // namespace native

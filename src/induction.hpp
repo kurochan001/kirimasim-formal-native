@@ -45,8 +45,9 @@ Candidate candidate(Model &model, std::string_view label,
                     const std::optional<std::string> &invariant);
 // Check that a state predicate holds initially, is kept by every legal step and
 // rules out a failure or a hit of each target.
+// The traces have the values of all registers only if "showsAll" is true. That takes longer.
 Induction induct(const Model &model, const std::vector<const Property *> &targets,
-                 ExprId predicate, const Budget &budget);
+                 ExprId predicate, const Budget &budget, bool showsAll);
 CheckedCandidate checkCandidate(const Model &model, const Candidate &candidate,
                                 const Budget &budget);
 int reportInduction(const Model &model, const Candidate &candidate, const CheckedCandidate &result,

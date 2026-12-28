@@ -5,6 +5,7 @@
 #include <memory>
 #include <ranges>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace native {
@@ -668,7 +669,7 @@ z3::expr Encoder::start(const std::string &name) const {
     return width == 1 ? ctx.bool_const(symbol.c_str()) : ctx.bv_const(symbol.c_str(), width);
 }
 
-void Encoder::initialize(z3::solver &solver) const {
+Encoder::States Encoder::firstStates() const {
     States first;
     for (const auto &[name, type] : registers) {
         auto init = model.initial.find(name);
@@ -679,28 +680,65 @@ void Encoder::initialize(z3::solver &solver) const {
         }
     }
     settle(first, 0, true);
-    for (const auto &[name, expr] : first)
+    return first;
+}
+
+void Encoder::initialize(z3::solver &solver) const {
+    for (const auto &[name, expr] : firstStates())
         solver.add(value(name, 0) == expr);
 }
 
-void Encoder::startAnywhere(z3::solver &solver) const {
+Encoder::States Encoder::settledStates() const {
     if (!model.large.empty()) throw std::logic_error("large memory in a proof");
-    if (resets.empty()) return;
-    // A pulse before sample 0 would only select some of these states.
-    pulseOnly(solver, {}, 0);
     States first;
+    if (resets.empty()) return first;
     for (const auto &[name, type] : registers)
         first.emplace(name, value(name, 0));
     settle(first, 0);
-    for (const auto &[name, expr] : first)
+    return first;
+}
+
+void Encoder::startAnywhere(z3::solver &solver) const {
+    const auto states = settledStates();
+    // A pulse before sample 0 would only select some of these states.
+    if (!resets.empty()) pulseOnly(solver, {}, 0);
+    for (const auto &[name, expr] : states)
         solver.add(value(name, 0) == expr);
 }
 
-void Encoder::transition(z3::solver &solver, int t) const {
+Encoder::States Encoder::nextStates(int t) const {
     auto next = edge(t).settled;
     settle(next, t + 1);
-    for (const auto &[name, expr] : next)
+    return next;
+}
+
+void Encoder::transition(z3::solver &solver, int t) const {
+    for (const auto &[name, expr] : nextStates(t))
         solver.add(value(name, t + 1) == expr);
+}
+
+z3::expr Encoder::neededSteps(const z3::expr &formula, int first, int last) const {
+    z3::expr_vector all(ctx);
+    std::vector<z3::expr> read;
+    std::unordered_set<unsigned> seen;
+    auto add = [&](const z3::expr &part) {
+        for (const auto &term : constantsOf(part))
+            if (seen.insert(term.id()).second) read.push_back(term);
+    };
+    add(formula);
+    for (int t = last - 1; t >= first; --t) {
+        std::unordered_map<unsigned, z3::expr> after;
+        for (const auto &[name, expr] : nextStates(t))
+            after.emplace(value(name, t + 1).id(), expr);
+        // One value can depend on another one of the same sample, such as that of a reset which
+        // keeps its value. So the list grows on the way.
+        for (std::size_t i = 0; i < read.size(); ++i)
+            if (auto it = after.find(read[i].id()); it != after.end()) {
+                all.push_back(read[i] == it->second);
+                add(it->second);
+            }
+    }
+    return z3::mk_and(all);
 }
 
 z3::expr Encoder::matches(const Sequence &sequence, int last) const {
@@ -828,6 +866,15 @@ void Encoder::assume(z3::solver &solver, int t) const {
         if (t >= p->firstDue()) solver.add(holds(*p, t));
 }
 
+z3::expr joined(const z3::expr_vector &parts) {
+    auto join = [&](auto &self, unsigned from, unsigned to) -> z3::expr {
+        if (to - from == 1) return parts[static_cast<int>(from)];
+        const unsigned middle = from + (to - from) / 2;
+        return z3::concat(self(self, from, middle), self(self, middle, to));
+    };
+    return join(join, 0, parts.size());
+}
+
 void Encoder::simplePath(z3::solver &solver, int last, const Cone &state) const {
     // On a shortest path to a failure, no state repeats up to the first frame
     // that the failing check reads: removing the loop gives a shorter failure.
@@ -841,7 +888,7 @@ void Encoder::simplePath(z3::solver &solver, int last, const Cone &state) const 
         if (parts.empty())
             states.push_back(ctx.bool_val(true));
         else
-            states.push_back(parts.size() == 1 ? parts[0] : z3::concat(parts));
+            states.push_back(joined(parts));
     }
     solver.add(z3::distinct(states));
 }

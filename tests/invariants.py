@@ -481,6 +481,66 @@ def directed(args):
     check(r["status"] == "INCONCLUSIVE" and r["search"]["status"] == "INCONCLUSIVE" and
           r["search"]["reason"] == "query_timeout" and "invariant" not in r, r)
 
+    # Most of a large design does not matter for an assertion. Here a memory with 2^20 bits is
+    # in its cone, but the value of q changes nothing. For the second assertion each register
+    # needs the next one.
+    large = """module m(input logic clk, rst_n, we, input logic [12:0] a, input logic [127:0] d);
+      logic [127:0] mem [0:8191];
+      logic [127:0] q;
+      logic late = 0;
+      logic [2:0] n [0:15] = '{default: 0};
+      always_ff @(posedge clk) begin
+        if (we) mem[a] <= d;
+        q <= mem[a];
+        late <= late && q[5];
+      end
+      always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) for (int i = 0; i < 16; i++) n[i] <= 0;
+        else for (int i = 0; i < 16; i++) n[i] <= i == 15 ? 5 : n[i + 1];
+      p: assert property (@(posedge clk) q[3] |-> !late);
+      r: assert property (@(posedge clk) n[0] != 2 || q[7]);
+    endmodule"""
+    for label in "p", "r":
+        r = run(args, large, [label], "--total-timeout-s", "100")
+        check(r["status"] == "INVARIANT_FOUND" and
+              (r["invariant"] == ["!late"] if label == "p" else len(r["invariant"]) >= 16), r)
+
+    # Here every word decides. Only even data are written unless n can reach LAST.
+    words = """module m(input logic clk, we, input logic [5:0] a, input logic [39:0] d);
+      logic [39:0] mem [0:63] = '{default: 0};
+      logic [39:0] q = 0, twin = 0;
+      logic [2:0] n = 0;
+      always_ff @(posedge clk) begin
+        if (we) mem[a] <= {d[39:1], n == LAST};
+        if (n != 4) n <= n + 1;
+        q <= mem[a];
+        twin <= mem[a];
+      end
+      same: assert property (@(posedge clk) q == twin);
+      p: assert property (@(posedge clk) !q[0]);
+      r: assert property (@(posedge clk) we |=> !q[0]);
+    endmodule"""
+    for label, last in itertools.product("pr", (4, 6)):
+        r = run(args, words.replace("LAST", str(last)), [label], "--total-timeout-s", "100")
+        if last == 6:
+            check(r["status"] == "INVARIANT_FOUND" and len(r["invariant"]) >= 64, r)
+        else:
+            base = r["targets"][0]["checks"]["base"]
+            check(r["status"] == "FAILED" and base["sample"] == 6, r)
+    r = run(args, words.replace("LAST", "4"), ["same"], "--total-timeout-s", "100")
+    # On a busy machine the time for relations can run out. The search then needs two clauses
+    # for each bit.
+    check(r["status"] == "INVARIANT_FOUND" and
+          (r["invariant"] == ["q == twin"] or len(r["invariant"]) >= 80), r)
+
+    # The value of r after an edge depends on that of rst_n at the same sample.
+    r = run(args, """module m(input logic clk, rst_n, d);
+      logic r = 0;
+      always_ff @(posedge clk or negedge rst_n) if (!rst_n) r <= 0; else r <= d;
+      p: assert property (@(posedge clk) rst_n |=> r == $past(d));
+    endmodule""", ["p"], "--stable", "rst_n")
+    check(r["status"] == "INVARIANT_FOUND", r)
+
     for text, labels, message in (
             (pair, ["none"], "expected an assert label"),
             (pair.replace("p: assert", "p: cover"), ["p"], "expected an assert label")):

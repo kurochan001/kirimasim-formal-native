@@ -47,8 +47,8 @@ The proofs ask questions of their own. Most of them need only a part of the desi
 |---|---|
 | Base of `--k-induct` and the short search before `--find-invariant` | The groups above |
 | Step of `--k-induct` | What the assertion depends on. The other assertions come in only if a path to a failure is left without them |
-| Search for an invariant | One search for each group of assertions, over the registers that this group depends on |
-| `initiation`, `closure` and `exclusion` | The whole design, so that an error in the choice of a part cannot confirm itself |
+| Search for an invariant | One search for each group of assertions. It starts with the registers that the failure reads and brings in others when a path needs them |
+| `initiation`, `closure` and `exclusion` | The whole design, so that an error in the choice of a part cannot confirm itself. In `--find-invariant` the next values of registers that nothing in the formula reads are left out. An error there could only make a check fail |
 | Paths without an end | What the assumptions depend on, and the parts of the invariant that share a signal with it |
 
 ## Memories
