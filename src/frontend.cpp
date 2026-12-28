@@ -1392,8 +1392,9 @@ struct Reader {
         return &base->as<ValueExpressionBase>();
     }
 
-    // Nothing for the name of a signal, for a memory word and for all other values.
-    std::optional<Step> step(const Expression &e) const {
+    // Nothing for the name of a signal, for a memory word and for all other values. The caller can
+    // ask whether the selection is outside the declared range, which is an error otherwise.
+    std::optional<Step> step(const Expression &e, bool *outside = nullptr) const {
         if (auto access = e.as_if<MemberAccessExpression>()) {
             auto field = access->member.as_if<FieldSymbol>();
             typeOf(*access->value().type);
@@ -1440,8 +1441,11 @@ struct Reader {
                 left = index(part->left());
             }
         }
-        require(range.containsPoint(left) && range.containsPoint(right),
-                "selection outside declared range");
+        if (!range.containsPoint(left) || !range.containsPoint(right)) {
+            require(outside, "selection outside declared range");
+            *outside = true;
+            return std::nullopt;
+        }
         const auto high = range.translateIndex(left), low = range.translateIndex(right);
         require(high >= low && static_cast<unsigned>(high - low + 1) * scale ==
                                    typeOf(*e.type).width,
@@ -3418,9 +3422,7 @@ struct Reader {
                 defineBits(name, bits, values.at(name));
     }
 
-    // Record the bits that a combinational assignment can write. A selection that is not
-    // constant, also in a loop, counts as the whole signal. The standard uses the same rule
-    // for the variables that no other process may write.
+    // Record the bits that a combinational assignment can write.
     void claim(const Expression &left) {
         for (const auto &target : targets(left))
             claimPart(target.expr);
@@ -3429,10 +3431,12 @@ struct Reader {
     void claimNets(const Expression &left) {
         for (const auto &target : targets(left))
             if (drivesShared(target.expr)) claimShared(target.expr);
-            else claimPart(target.expr);
+            else claimPart(target.expr, false);
     }
 
-    void claimPart(const Expression &target) {
+    // In a block a constant index can lie outside the declared range, because nothing need get to
+    // the assignment. Reading the block rejects the others.
+    void claimPart(const Expression &target, bool inBlock = true) {
         Place place(target.sourceRange);
         const auto &root = rootOf(target);
         const auto word = memoryOf(root);
@@ -3448,10 +3452,33 @@ struct Reader {
         auto &bits = drives.try_emplace(name, width).first->second;
         // With a variable index, the statement drives all elements that it can select.
         auto part = &target;
-        auto first = placeOf(*part);
-        for (; !first; first = placeOf(*part))
-            part = &step(*part)->value;
-        std::fill_n(bits.begin() + *first, typeOf(*part->type).width, true);
+        for (;;) {
+            bool outside = false;
+            const auto last = step(*part, inBlock ? &outside : nullptr);
+            if (!last || !last->selector) break;
+            part = &last->value;
+        }
+        for (auto first : placesOf(*part, inBlock))
+            std::fill_n(bits.begin() + first, typeOf(*part->type).width, true);
+    }
+
+    // All places at which a selection can begin. In a block there is none if a constant index
+    // lies outside the declared range.
+    std::vector<unsigned> placesOf(const Expression &e, bool inBlock) const {
+        bool outside = false;
+        const auto last = step(e, inBlock ? &outside : nullptr);
+        if (outside) return {};
+        if (!last) return {0};
+        const auto before = placesOf(last->value, inBlock);
+        std::vector<unsigned> result;
+        const auto elements = typeOf(*last->value.type).width / last->scale;
+        for (auto place : before)
+            if (last->selector)
+                for (unsigned i = 0; i + last->count <= elements; ++i)
+                    result.push_back(place + i * last->scale);
+            else
+                result.push_back(place + last->offset);
+        return result;
     }
 
     // Call the function with the offset and the width of each group of adjacent set bits.
@@ -3492,6 +3519,8 @@ struct Reader {
     struct Driver {
         Drives drives;
         slang::SourceLocation location;
+        // What the text of a block assigns, also in passes of a loop that never happen.
+        Drives written = {};
     };
 
     // A constant expression as a single literal.
@@ -3554,6 +3583,28 @@ struct Reader {
             }
             if (std::ranges::none_of(bits, [](bool bit) { return bit; })) drives.clear();
         }
+    }
+
+    // Bits that only passes of a loop would assign that never happen keep their value like those
+    // on a path without an assignment, unless something else drives them.
+    void giveRest(std::vector<Driver> &all) const {
+        Drives driven;
+        for (const auto &one : all)
+            for (const auto &[name, bits] : one.drives) {
+                auto &sum = driven.try_emplace(name, bits.size()).first->second;
+                std::ranges::transform(sum, bits, sum.begin(), std::logical_or{});
+            }
+        for (auto &one : all)
+            for (const auto &[name, bits] : one.written) {
+                // The rest of such a signal are registers.
+                if (clockedSignals.contains(name)) continue;
+                auto &sum = driven.try_emplace(name, bits.size()).first->second;
+                for (std::size_t i = 0; i < bits.size(); ++i)
+                    if (bits[i] && !sum[i]) {
+                        one.drives.try_emplace(name, bits.size()).first->second[i] = true;
+                        sum[i] = true;
+                    }
+            }
     }
 
     // Find the signals with several drivers before reading any expression.
@@ -3995,27 +4046,86 @@ struct Reader {
         });
     }
 
+    // Whether a loop goes on, as far as constants tell. In "i < 4 && !found" the first part does.
+    std::optional<bool> goesOn(const Expression &condition) {
+        if (const auto value = condition.eval(*bindings); value.isInteger())
+            return value.isTrue();
+        const auto both = condition.as_if<BinaryExpression>();
+        if (!both || both->op != BinaryOperator::LogicalAnd) return std::nullopt;
+        const auto left = goesOn(both->left()), right = goesOn(both->right());
+        return left && right ? *left && *right : left ? left : right;
+    }
+
+    // Call the function for each pass of a loop, as in unroll, but without reading anything. If
+    // constants do not tell the passes, the result is false.
+    template <typename Body> bool eachPass(const ForLoopStatement &loop, Body body) {
+        std::vector<std::pair<const ValueSymbol *, slang::ConstantValue>> variables;
+        for (auto symbol : loop.loopVars)
+            if (auto start = symbol->getInitializer())
+                variables.emplace_back(symbol, constant(*start));
+        for (auto init : loop.initializers)
+            if (auto a = init->as_if<AssignmentExpression>(); a && !a->isCompound())
+                if (auto n = a->left().as_if<NamedValueExpression>())
+                    variables.emplace_back(&n->symbol, constant(a->right()));
+        if (variables.size() != loop.loopVars.size() + loop.initializers.size() ||
+            variables.empty() || !loop.stopExpr ||
+            std::ranges::any_of(variables, [&](const auto &one) {
+                return !one.second.isInteger() || (bindings && bindings->findLocal(one.first));
+            }))
+            return false;
+        bool known = true;
+        withLocals([&] {
+            for (auto &[symbol, value] : variables)
+                bindings->createLocal(symbol, std::move(value));
+            while (true) {
+                const auto more = goesOn(*loop.stopExpr);
+                known = more && (!*more || ++iterations <= maxIterations);
+                if (!known || !*more) break;
+                body();
+                for (auto step : loop.steps)
+                    known = known && step->eval(*bindings).isInteger();
+                if (!known) break;
+            }
+            for (auto &[symbol, value] : variables)
+                bindings->deleteLocal(symbol);
+        });
+        return known;
+    }
+
     // Record every output of a block first. A read of such an output must then see a
-    // preceding blocking assignment on every path to the read.
-    void outputs(const Statement &s) {
+    // preceding blocking assignment on every path to the read. With "passes" only what some pass
+    // of a loop assigns counts, and not what constants exclude.
+    void outputs(const Statement &s, bool passes) {
         if (auto block = s.as_if<BlockStatement>()) {
-            outputs(block->body);
+            outputs(block->body, passes);
         } else if (auto list = s.as_if<StatementList>()) {
             for (auto child : list->list)
-                outputs(*child);
+                outputs(*child, passes);
         } else if (auto branch = s.as_if<ConditionalStatement>()) {
-            outputs(branch->ifTrue);
-            if (branch->ifFalse) outputs(*branch->ifFalse);
+            if (const auto only = passes ? decidedBranch(*branch) : std::nullopt) {
+                if (*only) outputs(**only, passes);
+                return;
+            }
+            outputs(branch->ifTrue, passes);
+            if (branch->ifFalse) outputs(*branch->ifFalse, passes);
         } else if (auto cs = s.as_if<CaseStatement>()) {
+            if (const auto only = passes ? decidedItem(*cs) : std::nullopt) {
+                if (*only) outputs(**only, passes);
+                return;
+            }
             for (const auto &item : cs->items)
-                outputs(*item.stmt);
-            if (cs->defaultCase) outputs(*cs->defaultCase);
+                outputs(*item.stmt, passes);
+            if (cs->defaultCase) outputs(*cs->defaultCase, passes);
         } else if (auto loop = s.as_if<ForLoopStatement>()) {
-            outputs(loop->body);
+            if (!passes || !eachPass(*loop, [&] { outputs(loop->body, passes); }))
+                outputs(loop->body, passes);
         } else if (auto each = s.as_if<ForeachLoopStatement>()) {
-            outputs(each->body);
+            if (passes)
+                unroll(*each, [&](const Statement &body) { outputs(body, passes); });
+            else
+                outputs(each->body, passes);
         } else if (auto times = s.as_if<RepeatLoopStatement>()) {
-            outputs(times->body);
+            outputs(times->body, passes);
         } else if (auto st = s.as_if<ExpressionStatement>()) {
             if (auto a = st->expr.as_if<AssignmentExpression>()) claim(a->left());
             if (auto step = increment(st->expr)) claim(step->operand());
@@ -4026,7 +4136,7 @@ struct Reader {
                 require(calls.insert(&f).second, "recursive task: " + string(f.name));
                 const auto function = std::exchange(frame.function, &f);
                 const bool task = std::exchange(frame.task, true);
-                outputs(f.getBody());
+                outputs(f.getBody(), passes);
                 frame.function = function;
                 frame.task = task;
                 calls.erase(&f);
@@ -4305,6 +4415,24 @@ struct Reader {
         return !checks;
     }
 
+    // The only alternative that constants leave, or null if that is empty.
+    std::optional<const Statement *> decidedBranch(const ConditionalStatement &branch) {
+        if (branch.conditions.size() != 1 || branch.conditions[0].pattern) return std::nullopt;
+        const auto &test = *branch.conditions[0].expr;
+        const auto known = knownValue(test);
+        if (!known || !skips(test, known->isTrue() ? branch.ifFalse : &branch.ifTrue))
+            return std::nullopt;
+        return known->isTrue() ? &branch.ifTrue : branch.ifFalse;
+    }
+    std::optional<const Statement *> decidedItem(const CaseStatement &s) {
+        const auto known = knownChoice(s);
+        if (!known) return std::nullopt;
+        bool alone = skips(s.expr, *known == s.defaultCase ? nullptr : s.defaultCase);
+        for (const auto &item : s.items)
+            alone = alone && (&*item.stmt == *known || skips(s.expr, &*item.stmt));
+        return alone ? known : std::nullopt;
+    }
+
     void conditional(const ConditionalStatement &branch) {
         require(branch.conditions.size() == 1 && !branch.conditions[0].pattern,
                 "unsupported conditional");
@@ -4312,10 +4440,10 @@ struct Reader {
         auto other = [&] {
             if (branch.ifFalse) execute(*branch.ifFalse);
         };
-        if (auto known = knownValue(test);
-            known && skips(test, known->isTrue() ? branch.ifFalse : &branch.ifTrue)) {
+        if (const auto only = decidedBranch(branch)) {
             noteDecided(test);
-            return known->isTrue() ? execute(branch.ifTrue) : other();
+            if (*only) execute(**only);
+            return;
         }
         // Checks under this branch may use $past. Registers may not depend on it.
         const auto count = sampledCalls;
@@ -4330,14 +4458,9 @@ struct Reader {
     }
 
     void choose(const CaseStatement &s) {
-        if (auto known = knownChoice(s)) {
-            bool alone = skips(s.expr, *known == s.defaultCase ? nullptr : s.defaultCase);
-            for (const auto &item : s.items)
-                alone = alone && (&*item.stmt == *known || skips(s.expr, &*item.stmt));
-            if (alone) {
-                if (*known) execute(**known);
-                return;
-            }
+        if (const auto only = decidedItem(s)) {
+            if (*only) execute(**only);
+            return;
         }
         const auto start = frame.path;
         const auto arms = cases(s);
@@ -5103,6 +5226,12 @@ struct Reader {
                         "incomplete combinational assignment to " + name);
             });
             defineBits(name, bits, value);
+            auto others = bits;
+            others.flip();
+            runs(others, [&](unsigned offset, unsigned width) {
+                if (!value.empty(offset, width))
+                    throw std::logic_error("unexpected assignment to " + name);
+            });
         }
         frame = {};
         postponed.clear();
@@ -7556,9 +7685,14 @@ struct Reader {
             record(one.assignment.sourceRange, [&] { claimNets(one.assignment.left()); });
         dropRepeated(assigns, driven);
         for (const auto &one : comb) {
-            record(one.body->sourceRange, [&] { outputs(*one.body); });
+            record(one.body->sourceRange, [&] { outputs(*one.body, false); });
+            auto written = std::move(driven.back().drives);
+            driven.pop_back();
+            record(one.body->sourceRange, [&] { outputs(*one.body, true); });
+            driven.back().written = std::move(written);
             later.merge(assignedLater(*one.body));
         }
+        iterations = 0;
         for (auto &[name, init] : nets)
             if (init) {
                 std::vector<bool> all(model.states.at(name).width, true);
@@ -7578,6 +7712,7 @@ struct Reader {
             sharedNets.insert(name);
             driven.push_back({{{name, bits}}, declared.at(name)});
         }
+        giveRest(driven);
         split(driven);
         for (auto &[symbol, rhs] : hierarchy.childInputs)
             connect(hierarchy.name(*symbol), *rhs, *symbol);

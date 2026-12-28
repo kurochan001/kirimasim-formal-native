@@ -23,6 +23,11 @@ bool Bits::known(unsigned offset, unsigned width) const {
     return std::all_of(first, first + width, [](const auto &bit) { return bit && !bit->only; });
 }
 
+bool Bits::empty(unsigned offset, unsigned width) const {
+    const auto first = bits.begin() + offset;
+    return std::none_of(first, first + width, [](const auto &bit) { return bit.has_value(); });
+}
+
 void Bits::assign(unsigned offset, unsigned width, ExprId value) {
     for (unsigned i = 0; i < width; ++i)
         bits.at(offset + i) = Source{value, i};

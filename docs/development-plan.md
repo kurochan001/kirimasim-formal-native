@@ -881,6 +881,25 @@ The [new test](../tests/fixed.py) compares each design with a reference that rea
 
 In the survey still 55 of 2,493 modules are rejected, because the user has to choose what to hold. With what the messages name three of the 13 modules that stop at their clocks are accepted.
 
+**Parts of a signal in loops, 2026-12-28.** In the survey a module was rejected with `multiple combinational drivers`, although each bit of its signal has one driver. One block assigns `r[i].x` in a loop, and another assigns `r[i].y`. The checker used to give a block every bit that some value of the index could select. Now it goes through the [passes of a loop](supported-syntax.md#combinational-logic) before it decides which block drives which bit. It also leaves out branches that constants exclude.
+
+- This follows the same rules as reading the block itself. If the two did not agree, a bit could lose its driver without notice. So the checker ends with an error if a block assigns a bit that it has not claimed.
+- Some bits are named in a block, but no pass assigns them. Such a bit belongs to the first block that names it, and like any other value of a missing path it is open. The report lists the signal under `incomplete` if the block is an `always_comb`.
+- An index in a variable of the block, such as `k` in `k = i + 2; r[k] = a;`, still counts as any value.
+
+The [new test](../tests/loop_parts.py) builds random signals whose bits several blocks drive in loops. It keeps a list of who drives each bit, and an interpreter runs the blocks. The checker must reject a design exactly if two blocks drive one bit. It did so for 214 random designs (seeds 71–74), of which 13 have such a bit and 201 do not. For the 201 the report named all 228 bits that no pass assigns. The simulator confirmed all 84 witnesses that it was given. 66 more need a value that a block holds and were not replayed. The tests detect all 33 kinds of deliberate errors.
+
+In the survey 54 of 2,493 modules are now rejected instead of 55, and none is newly rejected. Little is left that the checker could accept with more syntax:
+
+| Modules | Reason | What helps |
+|---:|---|---|
+| 18 | A clock that `ClockTree` cannot follow, such as one from a multiplexer | `--stable` for what the message names, in 11 of them. This is enough for three. Most of the others stop at a further reason |
+| 11 | A signal without a driver | `--free` |
+| 9 | A module or a type that the survey does not find, or an associative array | Files for the survey |
+| 5 | A clock used as data | The survey has chosen the wrong clock |
+| 4 | An event list that lacks a signal | Nothing, simulation and hardware differ |
+| 7 | Others, such as cycles, overlapping drivers and parameters that do not fit | One of them needs an `always_latch` that writes words of an array in a loop |
+
 - Arrays (memories): updates when the write address is a variable, out-of-range indices.
 - Reset verification: asynchronous reset, circuits containing registers without an initial value, and the handling of four-state expressions such as `=== 1'bx` (D6).
 - SVA: explicit `disable iff` and `default disable iff`, `##N`, bounded repetition, `$rose`, `$fell` and `$stable`, next-cycle implication in `assume`. Conditions that span several samples are expressed by adding monitor circuits with history to the state.
