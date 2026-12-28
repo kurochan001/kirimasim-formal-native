@@ -35,7 +35,13 @@ class Muxed:
         # For which values it has edges at all.
         self.runs = {name: [True] * len(self.values) for name in self.clocks}
         for i in range(rng.randint(1, 4)):
-            self.node(f"c{i}", "mux" if i == 0 else rng.choice(("mux", "mux", "div", "gate", "not")))
+            last = f"c{i - 1}"
+            # A stopped clock often has more than one gate behind it.
+            if i and False in self.runs[last] and rng.random() < .5:
+                self.node(f"c{i}", rng.choice(("gate", "gate", "mux")), last)
+            else:
+                kinds = ("mux", "mux", "div", "gate", "not") if i else ("mux",)
+                self.node(f"c{i}", rng.choice(kinds))
         self.body, self.checks = [], []
         self.fill()
 
@@ -56,10 +62,10 @@ class Muxed:
         for one in self.plain:
             one.append(line)
 
-    def node(self, name, kind):
+    def node(self, name, kind, one=None):
         rng = self.rng
         clean = [c for c, both in self.clocks.items() if both]
-        one = rng.choice(list(self.clocks))
+        one = one or rng.choice(list(self.clocks))
         if kind == "mux":
             others = [c for c in self.clocks if c != one]
             other = rng.choice(others)
@@ -286,6 +292,12 @@ def bounded(exe, rng, sim):
     return counts
 
 
+def failed_before(reports):
+    """The first failure for each value. An assumption can also end all paths after it."""
+    checks = [report.get("checks") or report["targets"][0]["checks"] for _, report in reports]
+    return [one["base"]["sample"] for one in checks if one.get("base", {}).get("status") == "SAT"]
+
+
 def proved(exe, rng):
     design, source, parts, counts = generated(rng, exe)
     goals = [text.split(":")[0] for text in design.checks if ": assert" in text]
@@ -296,6 +308,8 @@ def proved(exe, rng):
     line, report = run(exe, source, [*STABLE, "--k-induct", goal, "m", k])
     lines = [run(exe, part, ["--k-induct", goal, "m", k]) for part in parts]
     kinds = {one for one, _ in lines}
+    if kinds != {"INCONSISTENT"} and failed_before(lines):
+        kinds.add("BASE_FAILED")
     for state in ("BASE_FAILED", "STEP_SAT", "ALL_UNSAT", "INCONSISTENT"):
         if state in kinds:
             break
@@ -309,11 +323,12 @@ def proved(exe, rng):
         check(line == state or (weaker and line == "ALL_UNSAT"), (source, goal, k, line, kinds))
     counts[line] += 1
     if line == "BASE_FAILED":
-        check(report["checks"]["base"]["sample"] == min(
-            one["checks"]["base"]["sample"] for text, one in lines if text == line),
-            (source, goal, k))
+        check(report["checks"]["base"]["sample"] == min(failed_before(lines)), (source, goal, k))
     line, _ = run(exe, source, [*STABLE, "--find-invariant", goal, "m"])
-    kinds = {run(exe, part, ["--find-invariant", goal, "m"])[0] for part in parts}
+    lines = [run(exe, part, ["--find-invariant", goal, "m"]) for part in parts]
+    kinds = {one for one, _ in lines}
+    if kinds != {"INCONSISTENT"} and failed_before(lines):
+        kinds.add("FAILED")
     for state in ("FAILED", "INVARIANT_FOUND", "INCONSISTENT"):
         if state in kinds:
             break
@@ -746,8 +761,24 @@ def rejected(exe):
     # The same if the input holds the clock at 1, so that only the enable is left.
     fails("wire c = s ? 1'b1 : a; logic l; always_latch if (!a) l = x; wire g = c & l;", latch, "s")
     fails("wire c = s | a; wire g = c & x;", latch, "s")
-    run(exe, PORTS + "wire c = s | a; logic l; always_latch if (!c) l = x; wire g = c & l;" + use,
-        ["--stable", "s", "m", "4"], 0)
+    gate = "wire c = s | a; logic l; always_latch if (!c) l = x; wire g = c & l;"
+    run(exe, PORTS + gate + use, ["--stable", "s", "m", "4"], 0)
+    # The same behind another gate, where the level of a stopped clock is not known.
+    gate = gate.replace("g =", "d =") + " logic n; always_latch if "
+    for closed, enable, message in (
+            ("!a", "n", latch), ("!d", "n & rst_n", latch), ("!d", "x", latch),
+            ("d", "n", "expected a latch that is open until the edge of a clock")):
+        fails(f"{gate}({closed}) n = m[0]; wire g = d & {enable};", message, "s")
+    third = " wire e = d & n; logic o; always_latch if (!e) o = m[1]; wire g = e & o;"
+    for closed, last in (("!d", " wire g = d & n;"), ("!c", " wire g = d & n;"), ("!d", third)):
+        text = f"{PORTS}{gate}({closed}) n = m[0];{last}"
+        run(exe, text + use, ["--stable", "s", "m", "4"], 0)
+        # For one value it never has an edge. For the other one a pulse can end at sample 0.
+        found = results(exe, text + """ logic r = 0; always_ff @(negedge g) r <= 1;
+          with_s: cover property (@(posedge b) r && s);
+          without: cover property (@(posedge b) r && !s); endmodule""", 5, 4,
+                        ["--stable", "s"])[0]
+        check(found == {"with_s": ("NOT_REACHED", None), "without": ("COVERED", 1)}, found)
     late = "expected reads of a latch only at the edges of its clock: l"
     wire = "wire g = s ? a : b; logic l; always_latch if (!a) l = x; logic r; "
     fails(wire + "always_ff @(posedge g) r <= l;", late, "s")

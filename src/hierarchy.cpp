@@ -1346,9 +1346,21 @@ struct ClockTree {
         for (std::size_t i = 0; i < terms.size(); ++i)
             ((only ? i == *only : isClock(terms[i])) ? clocks : enables).push_back(terms[i]);
         const auto stopped = clocks.empty() ? held(bit, rising) : std::nullopt;
+        // Behind a gate that stops with its clock the level depends on what its latch holds. It
+        // is no enable, and a further gate needs its latch at this one.
+        auto isQuiet = [&](const Term &term) {
+            std::set<Bit> seen{bit};
+            return isStopped(term, seen);
+        };
+        if (clocks.empty() && !stopped)
+            if (const auto it = std::ranges::find_if(enables, isQuiet); it != enables.end()) {
+                clocks.push_back(*it);
+                enables.erase(it);
+            }
         const auto others = events.termsOf(bit, !rising, choice);
         if (clocks.empty() && !stopped && others &&
-            (std::ranges::any_of(*others, isClock) || held(bit, !rising)))
+            (std::ranges::any_of(*others, isClock) || held(bit, !rising) ||
+             std::ranges::any_of(*others, isQuiet)))
             return addEnds(bit, rising);
         const bool several = clocks.empty() && std::ranges::any_of(enables, [&](const Term &term) {
             return reads(term);
@@ -1424,6 +1436,21 @@ struct ClockTree {
             result = term;
         }
         return result;
+    }
+
+    // Whether the term is a clock for other choices that never changes for this one, although
+    // its level is not known.
+    bool isStopped(const Term &term, std::set<Bit> &seen) const {
+        const auto from = bitOf(term);
+        if (!from) return false;
+        const auto &bit = events.outermost(*from);
+        if (inputs.contains(bit.symbol) || events.writerOf(bit) || !seen.insert(bit).second)
+            return false;
+        if (held(bit, term.value)) return true;
+        const auto terms = events.termsOf(bit, term.value, choice);
+        return terms && std::ranges::any_of(*terms, [&](const Term &next) {
+                   return isStopped(next, seen);
+               });
     }
 
     // A clock that keeps its level for this choice.
