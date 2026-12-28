@@ -68,7 +68,7 @@ class BoundShortcut {
     std::optional<z3::check_result> check(Queries &queries) {
         // Zero would mean no limit.
         const auto used = first.work();
-        queries.solver.set("rlimit", used < allowance ? allowance - used : 1u);
+        queries.limitWork(used < allowance ? allowance - used : 1u);
         auto answer = queries.check();
         return answer ? std::optional(*answer) : std::nullopt;
     }
@@ -156,7 +156,7 @@ void refine(const Model &model, const Encoder &encoder, Known &known, Queries &q
         auto answer = queries.check();
         bool found = answer && *answer == z3::sat;
         if (found) {
-            record(encoder, solver.get_model(), finding, t, &target.endings);
+            record(encoder, queries.model(), finding, t, &target.endings);
             simplify(encoder, queries, finding, t, &target.endings);
             finding.unknownReads.clear();
         }
@@ -225,7 +225,7 @@ class Search {
         // Remove the known values first. The solver is slow with thousands of them.
         const auto steps = z3::tactic(ctx, "propagate-values") & z3::tactic(ctx, "solve-eqs") &
                            z3::tactic(ctx, "smt");
-        Queries queries(first, steps.mk_solver());
+        Queries queries(first, [&] { return steps.mk_solver(); });
         auto &solver = queries.solver;
         auto signals = cone.signals;
         signals.insert(legality.cone.signals.begin(), legality.cone.signals.end());
@@ -255,7 +255,7 @@ class Search {
         if (!answer) return std::unexpected(answer.error());
         if (*answer != z3::sat) throw std::logic_error("witness does not fit the design");
         Witness witness;
-        const auto solution = solver.get_model();
+        const auto solution = queries.model();
         record(*encoder, solution, witness, t, &target.endings);
         // Often the path is already the same for all of these values.
         if (!witness.unknownReads.empty()) {
@@ -272,7 +272,7 @@ class Search {
     // Record a hit that the solver of a group has found.
     std::optional<Stop> add(const Target &target, Group &group, Witness &part, int t) {
         if (!rest)
-            record(legality.encoder, legality.queries.solver.get_model(), rest.emplace(), t);
+            record(legality.encoder, legality.queries.model(), rest.emplace(), t);
         auto witness = complete(target, group.cone, part, t);
         if (!witness) return witness.error();
         auto &finding = result.findings[target.index];
@@ -340,10 +340,10 @@ class Search {
             avoidsEndings = answer.has_value();
             if (!answer) break;
             if (*answer == z3::sat) {
-                record(*encoder, solver.get_model(), finding, t, &target.endings);
+                record(*encoder, whole->model(), finding, t, &target.endings);
                 return avoided;
             }
-            const auto core = solver.unsat_core();
+            const auto core = whole->core();
             if (core.empty()) break;
             for (const auto &one : core) {
                 const auto found = std::ranges::find(names, one.id(), &z3::expr::id);
@@ -369,7 +369,7 @@ class Search {
             z3::expr_vector asked(ctx);
             asked.push_back(question);
             auto answer = group.queries.check(asked);
-            if (answer && *answer == z3::sat) record(group.encoder, solver.get_model(), part, t);
+            if (answer && *answer == z3::sat) record(group.encoder, group.queries.model(), part, t);
             if (!answer || *answer == z3::sat) solver.add(!question);
             return answer;
         };

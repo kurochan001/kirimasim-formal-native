@@ -653,7 +653,8 @@ endmodule"""
 def long_paths(exe):
     """Expressions with thousands of levels, which need more stack than most programs have."""
     n, head = 20000, "module m(input logic clk, input logic [7:0] a, s, output logic [7:0] y);\n"
-    chain = f"wire [{n}:0] c; assign c[0] = a[0]; assign y = c[{n}];\nfor (genvar i = 0; i < {n}; i++) "
+    chain = (f"wire [{n}:0] c; assign c[0] = a[0]; assign y = c[{n}];\n"
+             f"for (genvar i = 0; i < {n}; i++) ")
     # Each design with a value of y that never occurs, and one that does.
     designs = [
         (chain + "assign c[i + 1] = c[i] & a[i % 8];", "a != 255 && y[0]", "y[0]"),
@@ -674,6 +675,50 @@ def long_paths(exe):
     rejection(exe, f"{head}always_comb if (s == 0) y = 0;\n{levels}else y = 9;\nendmodule\n",
               "slang rejected source")
     rejection(exe, "module n(input logic clk); endmodule\n", "expected a module with the name m")
+
+
+def tables(exe, rng):
+    """Tables with many rows, for which the checker has to change to another solver."""
+    more = ("--query-timeout-ms", "30000")
+    for style in "case", "unique", "else":
+        keys = rng.sample(range(1 << 16), 900)
+        rows = {key: rng.randrange(200) for key in keys}
+        odd, value = keys[rng.randrange(900)], rng.randrange(200, 256)
+        items = [f"a == {key}) y = {entry};" for key, entry in rows.items()]
+        text = "if (" + "\nelse if (".join(items) + "\nelse y = 0;" if style == "else" else \
+            f"{'unique ' if style == 'unique' else ''}case (a)\n" + \
+            "\n".join(f"{key}: y = {entry};" for key, entry in rows.items()) + \
+            "\ndefault: y = 0; endcase"
+        for wrong in False, True:
+            source = ("module m(input logic clk, input logic [15:0] a);\nlogic [7:0] y, q = 0;\n"
+                      f"always_comb {text}\nalways_ff @(posedge clk) q <= y;\n"
+                      "p: assert property (@(posedge clk) q < 200);\n"
+                      f"r: cover property (@(posedge clk) q == {rows[odd]} ##1 q == 0);\n"
+                      "endmodule\n")
+            if wrong:
+                old = f"a == {odd}) y = " if style == "else" else f"\n{odd}: y = "
+                check(source.count(old) == 1, (odd, source[:200]))
+                source = re.sub(re.escape(old) + r"\d+", f"{old}{value}", source)
+            report = test(exe, source, FAILED if wrong else SAFE, more, depth=5)
+            p, r = report["properties"]
+            check((p["status"], p.get("sample")) ==
+                  (("FAILED", 1) if wrong else ("BOUNDED_SAFE", None)), p)
+            if wrong:
+                check(int(p["trace"][0]["a"], 2) == odd and int(p["trace"][1]["q"], 2) == value,
+                      (odd, value, p))
+            entries = rows | ({odd: value} if wrong else {})
+            if rows[odd] in entries.values():
+                check(r["status"] == "COVERED" and r["sample"] in (1, 2), r)
+                values = [int(frame["q"], 2) for frame in r["trace"]]
+                read = [entries.get(int(frame["a"], 2), 0) for frame in r["trace"]]
+                check(values == [0, *read[:-1]] and values[-2:] == [rows[odd], 0], (values, read))
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "m.sv"
+                path.write_text(source)
+                out = Path(tmp) / "out"
+                r = subprocess.run([exe, "--k-induct", "p", "m", "2", path, out, *more],
+                                   capture_output=True, text=True, timeout=60)
+                check(r.stdout.strip() == ("BASE_FAILED" if wrong else "ALL_UNSAT"), r)
 
 
 def members(exe):
@@ -711,6 +756,7 @@ def main():
     modules(exe)
     members(exe)
     long_paths(exe)
+    tables(exe, rng)
     event_list_forms(exe)
     starts(exe, sim)
     input_array_forms(exe, sim)

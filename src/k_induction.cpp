@@ -132,7 +132,7 @@ class Step {
         return result;
     }
 
-    std::optional<Stop> fill(const Encoder &encoder, z3::solver &solver,
+    std::optional<Stop> fill(const Encoder &encoder, Formulas &solver,
                              const Chosen &assumed) const {
         encoder.startAnywhere(solver);
         for (int t = 0; t <= end; ++t) {
@@ -156,7 +156,7 @@ class Step {
         if (!answer) {
             result.stop = answer.error();
         } else if (*answer == z3::sat) {
-            record(encoder, queries.solver.get_model(), result, end);
+            record(encoder, queries.model(), result, end);
             simplify(encoder, queries, result, end);
         }
         return result;
@@ -178,7 +178,7 @@ class Step {
         if (!answer) {
             result.stop = answer.error();
         } else if (*answer == z3::sat) {
-            record(encoder, solver.get_model(), result, end);
+            record(encoder, queries.model(), result, end);
             simplify(encoder, queries, result, end);
         }
         return result;

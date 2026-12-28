@@ -132,8 +132,10 @@ class Walks {
         auto &ctx = steps.context();
         const auto &encoder = steps.encode();
         auto initial = steps.solver(), step = steps.solver();
-        encoder.initialize(initial);
-        encoder.assume(initial, 0);
+        initial.add(formula(ctx, [&](auto &s) {
+            encoder.initialize(s);
+            encoder.assume(s, 0);
+        }));
         auto legal = formula(ctx, [&](auto &s) {
             encoder.startAnywhere(s);
             encoder.assume(s, 0);
@@ -515,7 +517,7 @@ std::vector<Relation> inductive(Steps &steps, Guesses &guesses) {
         return ctx.bool_const((kind + ("!" + std::to_string(i))).c_str());
     };
     auto initial = steps.solver();
-    encoder.initialize(initial);
+    initial.add(formula(ctx, [&](auto &s) { encoder.initialize(s); }));
     std::vector<Relation> alive;
     auto starts = [&](const Relation &relation) {
         initial.push();
@@ -537,9 +539,11 @@ std::vector<Relation> inductive(Steps &steps, Guesses &guesses) {
     }
 
     auto closure = steps.solver();
-    encoder.startAnywhere(closure);
-    encoder.assume(closure, 0);
-    encoder.transition(closure, 0);
+    closure.add(formula(ctx, [&](auto &s) {
+        encoder.startAnywhere(s);
+        encoder.assume(s, 0);
+        encoder.transition(s, 0);
+    }));
     std::vector<std::size_t> kept;
     std::vector<z3::expr> after;
     for (std::size_t i = 0; i < alive.size(); ++i) {

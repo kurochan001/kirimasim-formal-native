@@ -3,6 +3,7 @@
 
 #include "cone.hpp"
 #include "model.hpp"
+#include "solver.hpp"
 #include <deque>
 #include <unordered_map>
 #include <z3++.h>
@@ -148,24 +149,24 @@ class Encoder {
     std::vector<std::string> otherMoments(int t) const;
     // The values of the registers at sample 0. Those without a first value are missing.
     States firstStates() const;
-    void initialize(z3::solver &solver) const;
+    void initialize(Formulas &solver) const;
     // Sample 0 may have any state in which a visible reset has already acted. A design with a
     // large memory has no such state. The values are those after these resets.
     States settledStates() const;
-    void startAnywhere(z3::solver &solver) const;
+    void startAnywhere(Formulas &solver) const;
     // The values of the registers at sample t + 1, as terms about sample t.
     States nextStates(int t) const;
-    void transition(z3::solver &solver, int t) const;
+    void transition(Formulas &solver, int t) const;
     // The transitions from sample "first" to "last", but only for the registers that the
     // formula reads. Nothing else depends on the others, so they cannot change an answer.
     z3::expr neededSteps(const z3::expr &formula, int first, int last) const;
-    void assume(z3::solver &solver, int t) const;
+    void assume(Formulas &solver, int t) const;
     // No two samples from 0 through last have the same values in the registers of a cone.
-    void simplePath(z3::solver &solver, int last, const Cone &state) const;
-    void repeatInputs(z3::solver &solver, int t) const;
+    void simplePath(Formulas &solver, int last, const Cone &state) const;
+    void repeatInputs(Formulas &solver, int t) const;
     // Give the value zero to every input, and to the first state where it is open, except
     // for the signals that have other constraints.
-    void quiet(z3::solver &solver, int last, const std::set<std::string> &others) const;
+    void quiet(Formulas &solver, int last, const std::set<std::string> &others) const;
     z3::expr eval(ExprId id, int t) const;
     // With "always" the condition of a disable iff may not even be true for a moment while
     // signals change.
@@ -189,7 +190,7 @@ class Encoder {
     z3::expr pulse(const std::string &input, int t) const;
     int pulseMoments() const { return moments; }
     // Exactly the given pulses happen from sample 0 through the last one.
-    void pulseOnly(z3::solver &solver, const std::vector<Pulse> &pulses, int last) const;
+    void pulseOnly(Formulas &solver, const std::vector<Pulse> &pulses, int last) const;
     // An attempt that starts at sample 0 fails, on a path that is legal up to that check.
     // The path has to reach sample "lastDue" of the assertion.
     z3::expr failsFrom(const Property &property) const;
@@ -203,11 +204,11 @@ class Encoder {
     z3::expr matches(const Frame &frame, int t, bool inputs, bool states) const;
 };
 
-// The encoder adds its constraints to a solver. Return them as one formula.
+// What the encoder would add to a solver, as one formula.
 template <typename F> z3::expr formula(z3::context &ctx, F fill) {
-    z3::solver collected(ctx);
+    Formulas collected;
     fill(collected);
-    return z3::mk_and(collected.assertions());
+    return collected.together(ctx);
 }
 // The variables of a formula, each once.
 z3::expr_vector constantsOf(const z3::expr &formula);

@@ -161,9 +161,9 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
     z3::context ctx;
     Encoder encoder(model, ctx);
     auto holds = encoder.eval(predicate, 0);
-    auto steps = [&](z3::solver &solver, int last) {
+    auto steps = [&](Formulas &solver, int last) {
         if (!showsAll)
-            return solver.add(encoder.neededSteps(z3::mk_and(solver.assertions()), 0, last));
+            return solver.add(encoder.neededSteps(solver.together(ctx), 0, last));
         for (int t = 0; t < last; ++t)
             encoder.transition(solver, t);
     };
@@ -171,15 +171,15 @@ Induction induct(const Model &model, const std::vector<const Property *> &target
         Obligation result;
         // For a single query, the default solver of Z3 5.3.3 applies a bit-vector
         // strategy that does not finish on some small formulas. Skip it.
-        Queries queries(budget, z3::solver(ctx, z3::solver::simple()));
+        Queries queries(budget, [&] { return z3::solver(ctx, z3::solver::simple()); });
         constrain(queries.solver);
         result.formula = queries.text();
         auto answer = queries.check();
         if (!answer)
             result.stop = answer.error();
         else if (*answer == z3::sat) {
-            result.trace = encoder.trace(queries.solver.get_model(), end);
-            result.driven = encoder.driven(queries.solver.get_model(), end);
+            result.trace = encoder.trace(queries.model(), end);
+            result.driven = encoder.driven(queries.model(), end);
         }
         return result;
     };

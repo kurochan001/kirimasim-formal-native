@@ -7,7 +7,9 @@
 
 namespace native {
 namespace {
-z3::solver basicSolver(z3::context &ctx) { return z3::solver(ctx, z3::solver::simple()); }
+auto basicSolver(z3::context &ctx) {
+    return [&ctx] { return z3::solver(ctx, z3::solver::simple()); };
+}
 
 // Does a legal path from an initial state reach the sample?
 bool reaches(const Model &model, const Cone &legality, int sample, const Budget &budget) {
@@ -60,14 +62,14 @@ std::string continuation(const Model &model, const std::vector<const Property *>
         auto answer = stuck.check();
         if (!answer) return {};
         if (*answer == z3::unsat) return stuck.text();
-        auto sample = stuck.solver.get_model();
+        auto sample = stuck.model();
         successor.solver.push();
         for (const auto &term : before)
             successor.solver.add(term == sample.eval(term, true));
         answer = successor.check();
         // This sample may be unreachable, so it does not settle the question.
         if (!answer || *answer == z3::unsat) return {};
-        auto next = successor.solver.get_model();
+        auto next = successor.model();
         successor.solver.pop();
 
         z3::expr_vector from(ctx), to(ctx);
@@ -128,7 +130,7 @@ void follow(const Model &model, const Cone &legality, const Budget &budget, Lega
         }
         if (*answer == z3::sat) {
             auto &loop = result.loop;
-            record(encoder, solver.get_model(), loop, t);
+            record(encoder, queries.model(), loop, t);
             simplify(encoder, queries, loop, t);
             const auto first = std::ranges::find(loop.trace, loop.trace.back());
             result.loopStart = static_cast<int>(first - loop.trace.begin());

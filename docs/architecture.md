@@ -51,6 +51,14 @@ The proofs ask questions of their own. Most of them need only a part of the desi
 | `initiation`, `closure` and `exclusion` | The whole design, so that an error in the choice of a part cannot confirm itself. In `--find-invariant` the next values of registers that nothing in the formula reads are left out. An error there could only make a check fail |
 | Paths without an end | What the assumptions depend on, and the parts of the invariant that share a signal with it |
 
+## Two solvers of Z3
+
+Z3 has two solvers for the same kind of formula, and no rule tells which of them is faster for a question. Most questions in the bounded search are easier for the general solver. For a large table, such as a `case` with hundreds of items, it needs much longer than the SAT solver.
+
+A question therefore first goes to the solver that answered the last one. If it is not done after a certain amount of work, the other one gets the same amount, and then both get four times as much, until one answers or the time for the query is over. The amount counts steps of Z3 instead of time, so the load of the machine does not decide which solver answers.
+
+An interrupted solver is never asked again, because it can have lost how the variables that it removed follow from the others. The checker keeps all formulas as they were added and gives them to a new solver. The searches for invariants and relations always use the SAT solver.
+
 ## Memories
 
 The `Model` has a register for each word of a memory. The bounded search does not use them if it can follow the accesses instead. It compares the address of a read with those of all earlier writes and takes the data of the last one that matches. If there is none, the word still has its first value, which is a function of the address. The number of words then hardly matters.
@@ -95,7 +103,7 @@ A memory with more than 16,384 words has no registers in the `Model` at all, onl
 | [pdr.cpp](../src/pdr.cpp) | Searches for clauses over single bits (PDR) |
 | [paths.cpp](../src/paths.cpp) | Looks for a path that satisfies the assumptions forever |
 | [witness.cpp](../src/witness.cpp), [unknown.cpp](../src/unknown.cpp) | Remove needless reset pulses from the evidence, tell where a `$finish` ends its simulation and check whether unknown values affect it |
-| [budget.cpp](../src/budget.cpp), [queries.hpp](../src/queries.hpp), [watchdog.hpp](../src/watchdog.hpp), [signals.cpp](../src/signals.cpp) | Time, memory and signals |
+| [budget.cpp](../src/budget.cpp), [queries.hpp](../src/queries.hpp), [solver.hpp](../src/solver.hpp), [watchdog.hpp](../src/watchdog.hpp), [signals.cpp](../src/signals.cpp) | Time, memory and signals |
 | [report.cpp](../src/report.cpp) | Decides the verdict and writes JSON and `.smt2` files |
 | [tools/replay.py](../tools/replay.py) | Turns a counterexample into waveforms and replays it in kirimasim |
 | [tools/native_calls.py](../tools/native_calls.py) | Writes and compiles C functions that return the values of the evidence, for the replay |
