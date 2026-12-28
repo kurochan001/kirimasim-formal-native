@@ -475,6 +475,9 @@ def accepted(exe):
     # One block does it even for its own results, through a wire.
     safe("logic [1:0] q; wire w = q[0]; always_comb begin q[0] = a; q[1] = w ^ b; end",
          "q == {a ^ b, a}")
+    # A loop drives only what its passes select.
+    safe(vector + "assign q[0] = a; always_comb for (int i = 1; i < 8; i++) q[i] = b;",
+         "q == {{7{b}}, a}")
     # The parts have no sign, the vector has one.
     safe("logic signed [2:0] q; logic signed [4:0] r; assign q[2] = a; assign q[1:0] = {b, b}; "
          "assign r = q;", "(q < 0) == a && r == {{3{a}}, b, b}")
@@ -565,7 +568,7 @@ def rejected(exe):
     # An index that is not constant can write every bit.
     fails(vector + "assign q[0] = a; always_comb begin q[3:1] = 3'd0; q[x] = a; end",
           "invalid or unsupported")
-    fails(vector + "assign q[0] = a; always_comb for (int i = 1; i < 4; i++) q[i] = a;", several)
+    fails(vector + "assign q[0] = a; always_comb for (int i = 0; i < 4; i++) q[i] = a;", several)
     fails(vector + "always_comb begin q[3:1] = {3{q[0]}}; q[0] = a; end", early)
     fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] = ^q; end", early)
     fails(vector + "always_comb begin q[2:0] = 3'd0; q[3] = q[x]; end", early)

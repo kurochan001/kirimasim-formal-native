@@ -27,6 +27,7 @@ class Bits {
   public:
     explicit Bits(unsigned width) : bits(width) {}
     bool known(unsigned offset, unsigned width) const;
+    bool empty(unsigned offset, unsigned width) const;
     void assign(unsigned offset, unsigned width, ExprId value);
     // Assign the bits only where the condition holds. Those without a value stay without one,
     // since an index may select others, or keep the condition if the block can hold a value.
