@@ -237,9 +237,9 @@ def main():
                  "p: cover (!x);"):
         test(exe, f"module m(input logic clk, x); always @(posedge clk) begin {body} end other: "
              "cover property (@(posedge clk) x); endmodule", 2)
-    for process in ("always_comb", "always @*", "initial"):
+    for process, code in (("always_comb", 1), ("always @*", 1), ("initial", 2)):
         test(exe, f"module m(input logic clk, x); {process} begin p: assert(x); end "
-             "other: cover property (@(posedge clk) x); endmodule", 2)
+             "other: cover property (@(posedge clk) x); endmodule", code)
     test(exe, "module m(input logic clk, x); always @(posedge clk) begin a: assume(x); end "
          "endmodule", 2)
     print(f"{count} generated guarded checks, assumptions, witnesses and rejection cases passed")

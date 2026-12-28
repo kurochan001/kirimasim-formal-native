@@ -8,11 +8,16 @@ namespace native {
 // The statements that can end a simulation before it shows the goal at the last sample of a path.
 class Known;
 class Endings {
+    // More than the samples of any path.
+    static constexpr int never = 1 << 20;
     struct One {
         std::size_t position;
         const Property *when;
         // Whether simulation sees the goal first if both happen at the same sample.
         bool late;
+        // One in combinational logic can also happen right after an edge. At how many samples at
+        // the end of the path simulation has seen the goal before that.
+        int afterEdge = never;
     };
     std::vector<One> all;
     bool ordersClocks;

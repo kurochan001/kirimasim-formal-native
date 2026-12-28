@@ -246,9 +246,10 @@ Property names are relative to the top, such as `left.ap_sample` or `lane[1].uni
 | `else $error("…", a);`, `$info("…");` after the condition | Yes | For failing and passing. `$error`, `$warning`, `$info`, `$display`, `$write`, `$strobe`, `$monitor` and `$stop`, also several in `begin … end`. They are not executed |
 | `else $fatal(1, "…");`, `else $finish;`, `cover property (…) $finish;` | Yes | They [end a simulation](faq.md#q50-how-does-the-checker-treat-finish-in-a-design) in which the assertion fails or the cover is hit. Not for an assertion that passes |
 | An action that does anything else | No | |
-| Immediate `assert`, `assume`, `cover` | Yes | Only in a process at the clock edge. Checks the old values on the branch taken. The label includes the names of enclosing blocks. In a loop every pass has the check, and all of them share one name |
+| Immediate `assert`, `assume`, `cover` | Yes | In a process at the clock edge. Checks the old values on the branch taken. The label includes the names of enclosing blocks. In a loop every pass has the check, and all of them share one name |
 | `assert #0 (a);`, `assert final (a);` | Yes | In a process at the clock edge, where they check the same values as without `#0` or `final` |
-| Immediate assertions in `always_comb` | No | |
+| The same in `always_comb`, `always @*`, `always @(a or b)` and a latch that data opens | Yes | Checked [at every sample](faq.md#q51-how-does-the-checker-treat-assertions-in-always_comb-and-designs-without-a-clock) with the values that all signals have in the end. Not with `$past` and similar |
+| A design without any clock | Yes | With such checks. Each sample is one value for all inputs |
 | Assertions without a label | Yes | The report calls them `_assert_1`, `_assume_1` and `_cover_1`, counted in the order of the source in each instance and generate block, and gives [their places](reference.md#reportjson) in `unlabelled`. The names work with all options, but a label is safer, because a new assertion before it changes the numbers |
 
 `$rose` and `$fell` compare the least significant bit, `$stable` and `$changed` the whole value. An immediate check with `$past` must be inside a condition such as `if (past_valid)` that the initial values make false at sample 0.

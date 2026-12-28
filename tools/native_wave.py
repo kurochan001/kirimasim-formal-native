@@ -9,6 +9,10 @@ from collections import namedtuple
 Clock = namedtuple("Clock", "name rising port width bit high",
                    defaults=("clk", True, None, 1, 0, False))
 
+# A design without a clock has none of these. Its testbench then marks each sample with an edge of a
+# variable of its own.
+MARK, MARK_NAME = "sample_now", "!sample"
+
 
 def require(condition, message):
     if not condition:
@@ -92,7 +96,7 @@ def witness_vcd(top, signals, rows, clock=Clock()):
             value = levels.value(name)
             yield f"{value}{keys[name]}" if len(value) == 1 else f"b{value} {keys[name]}"
 
-    lines = [f"$comment Native two-state witness, sampled before {edge} $end",
+    lines = [f"$comment Native two-state witness{', sampled before ' * bool(edge)}{edge} $end",
              "$timescale 1 ns $end", f"$scope module {top} $end"]
     names = {one.name for one in clocks}
     signals = {name: meta for name, meta in signals.items() if name not in names}
@@ -148,7 +152,7 @@ def declarations(header, root, signals, clocks):
     require(scale, "unsupported or missing timescale")
     units = {"ns": 1, "ps": 1000, "fs": 1000000}[scale[1]]
     scope, codes = [], {}
-    aliases = probes(signals) if root == ["kf_tb", "dut"] else {}
+    aliases = probes(signals) | {MARK: MARK_NAME} if root == ["kf_tb", "dut"] else {}
     for line in header.splitlines():
         fields = line.split()
         if not fields:
@@ -183,15 +187,16 @@ def declarations(header, root, signals, clocks):
     return units, codes
 
 
-def check_wave(text, signals, rows, root, clock=Clock(), unit=1):
+def check_wave(text, signals, rows, root, clock=Clock(), unit=1, stopped=False):
     """Compare DUT ports and registers immediately before each sampling edge.
 
     No assumption about the order of NBA updates within the edge's timestamp.
-    The first change of time saves a snapshot before applying any such updates.
+    The first change of time saves a snapshot before applying any such updates. A simulation that
+    has "stopped" ends before the last edge.
     """
     header, sep, body = text.partition("$enddefinitions $end")
     require(sep, "incomplete VCD")
-    clocks = clocks_in(clock)
+    clocks = clocks_in(clock) or [Clock(MARK_NAME)]
     ports = ports_of(clocks)
     units, codes = declarations(header, root, signals, ports)
     units *= unit
@@ -258,4 +263,5 @@ def check_wave(text, signals, rows, root, clock=Clock(), unit=1):
                         f"unexpected clock value at tick {now}")
         values[code] = bits
     finish()
-    require(sample == len(rows), f"expected {len(rows)} edges, got {sample}")
+    wanted = len(rows) - stopped
+    require(sample == wanted, f"expected {wanted} edges, got {sample}")

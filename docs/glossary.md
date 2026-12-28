@@ -33,7 +33,7 @@ The explanations follow the [toggle example](../examples/toggle.sv), with `en` a
 
 | Term or symbol | How to read and use it |
 |---|---|
-| SVA (SystemVerilog Assertions) | The SystemVerilog mechanism for describing properties of a circuit and conditions to check. The checker accepts named module-level concurrent properties and immediate checks in clocked processes. |
+| SVA (SystemVerilog Assertions) | The SystemVerilog mechanism for describing properties of a circuit and conditions to check. The checker accepts named module-level concurrent properties and immediate checks in clocked processes and combinational blocks. |
 | Immediate assertion | Tests values when execution reaches the statement. A skipped branch cannot cause a violation or a cover hit. |
 | Property and label | A rule or condition you want to check, and the name that identifies it. In the example, `ap_flip` is the label of the rule for flipping. |
 | `assert property` (assertion) | A rule that must hold. The checker searches the legal paths for an example that breaks it. |

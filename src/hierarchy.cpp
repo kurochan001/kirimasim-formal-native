@@ -1542,10 +1542,13 @@ void Hierarchy::findClock(const Scope &top) {
     } else if (common.size() == 1) {
         use(*common.begin());
     } else if (events.controls.empty()) {
-        const auto clk = std::ranges::find_if(
-            inputs, [&](auto input) { return input->name == "clk" && !events.portOf(*input); });
-        require(clk != inputs.end() && Events::widthOf(**clk) == 1, "missing input clk");
-        wanted.emplace_back(Bit{*clk}, true, slang::SourceRange{});
+        // Combinational logic alone has no clock. Each sample is a value for all inputs. The
+        // only entry has no name and no input.
+        clocks.push_back({""});
+        bits.push_back(Bit{nullptr});
+        modes.push_back(0);
+        modeCount = 1;
+        return;
     } else {
         require(common.empty(), "expected one input as the clock of all processes and properties");
         for (const auto &control : events.controls) {

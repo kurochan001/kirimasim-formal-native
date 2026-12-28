@@ -222,8 +222,9 @@ endmodule"""
     fails(q + "always_ff @(posedge a or posedge b) q <= d; endmodule", one)
     fails(q + "wire g = a ^ b; always_ff @(posedge g) q <= d; endmodule", no + "g")
     fails(q + "wire g = a && b; always_ff @(posedge g) q <= d; endmodule", latch + "g")
-    fails(q + "assign q = d; endmodule", "missing input clk")
-    fails("module m; endmodule", "missing input clk")
+    # A design without a clock needs checks in combinational blocks.
+    fails(q + "assign q = d; endmodule", "no assertions or cover goals")
+    fails("module m; endmodule", "no assertions or cover goals")
     fails(q + process.format("posedge a") + goal.format("posedge a", "posedge a iff b") +
           "endmodule", "only @(posedge a) is supported, in property c (design.sv:2:95)")
     # A signal that nothing reads may still be assigned from the clock.
