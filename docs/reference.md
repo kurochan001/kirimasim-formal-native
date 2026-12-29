@@ -31,6 +31,7 @@ Put these arguments after `kirimasim-formal-native`.
 
 | Option | Value | Default | Checks | Effect |
 |---|---|---|---|---|
+| `--profile` | None | Off | Bounded | Measures search time and solver work per goal. Enables `--details` |
 | `--details` | None | Off | Bounded | Adds reasons, limits, the signal table and versions to `report.json` |
 | `--check-assumption` | Label | None | All | Checks an immediate or concurrent `assume` as an assertion. Its condition no longer constrains any goal, even at the same sample. Use the full relative label, including any instance indices |
 | `--check-assumptions-below-top` | None | Off | All | Applies the same change to every `assume` in descendant instances. Top-level generate scopes and named blocks belong to the top. `restrict` and checks in `initial` blocks are unchanged |
@@ -109,6 +110,7 @@ The `schema` is `kirimasim-formal/1`. Entries marked "details" appear when you u
 | `signals`, `clock`, `clocks`, `arrays`, `interfaces`, `large_memories` | If a signal is wider than one bit, with several clocks, or details | [Signal table](#signal-table-limits-and-versions) |
 | `delays` | If the design has delays | `ignored`. See [FAQ Q39](faq.md#q39-how-does-the-checker-treat-delays-such-as-q--1-d) |
 | `budget`, `versions` | Details | [Limits and versions](#signal-table-limits-and-versions) |
+| `profile` | With `--profile` | Measurements for the main search and the optional antecedent search, kept separate |
 | `stop_reason` | If the search stopped early (details), or after a signal | [Reason](#reasons) |
 
 Elements of `properties`:
@@ -132,6 +134,20 @@ The overall `status` is the first row that applies.
 | 3 | A goal is undecided or a `cover` was not reached | `INCONCLUSIVE` |
 | 4 | There is an `assert` | `BOUNDED_SAFE` |
 | 5 | Only `cover`s, all reached | `COVERED` |
+
+### Measuring individual goals
+
+With `--profile`, look up a label under `profile.properties.goals`. With `--antecedents`, see also `profile.antecedents.goals`. Each pass charges path feasibility, extending a group of goals by another sample and shortcuts for long bounds to `shared`.
+
+| Entry | Meaning |
+| --- | --- |
+| `elapsed_us` | Wall time in microseconds spent on the goal, including witness construction |
+| `solver_us` | Part of that time spent preparing and running solver attempts, including retries |
+| `queries`, `attempts` | Logical solver questions and actual attempts, including retries |
+| `rlimit_count` | Sum of increases in Z3's resource counter during the attempts. This measures work independently of the clock |
+| `slowest_sample`, `longest_us` | Most expensive sample of this goal and its duration. Omitted for unvisited goals and `shared` |
+
+Read verdicts and hit samples from `properties`. Unvisited goals have zero counters. Parsing and partitioning are outside these totals. Later goals can benefit from what a solver learned on earlier goals in the group. Measuring costs time and can change which queries finish near a deadline.
 
 ## induction.json
 

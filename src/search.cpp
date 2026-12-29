@@ -180,10 +180,37 @@ bool Result::allUnsat() const {
 }
 
 namespace {
+// A measurement covers the work at one sample, including retries and any witness
+// completion. The shared solver and the goal solvers all refer to the search's budget.
+class Measurement {
+    Budget &budget;
+    int sample;
+    Budget::Clock::time_point start{};
+
+  public:
+    Measurement(Budget &budget, Metrics &metrics, int sample = -1)
+        : budget(budget), sample(sample) {
+        if (!budget.profile) return;
+        budget.active = &metrics;
+        start = Budget::Clock::now();
+    }
+
+    ~Measurement() {
+        if (auto *stats = std::exchange(budget.active, nullptr)) {
+            const auto duration = Budget::Clock::now() - start;
+            stats->elapsed += duration;
+            if (sample >= 0 && (duration > stats->longest || stats->slowestSample < 0)) {
+                stats->longest = duration;
+                stats->slowestSample = sample;
+            }
+        }
+    }
+};
+
 class Search {
     const Model &model;
     const int depth;
-    const Budget &budget;
+    Budget budget;
     const SearchMode mode;
     std::vector<Target> targets;
     Partition parts;
@@ -357,7 +384,7 @@ class Search {
 
     // Look for a path of the group that reaches the goal at a sample.
     std::expected<bool, Stop> reaches(Group &group, const Target &target, int t) {
-        group.reach(t);
+        Measurement measured(budget, result.findings[target.index].metrics, t);
         auto &solver = group.queries.solver;
         const auto event = target.event(group.encoder, t);
         Witness part;
@@ -399,6 +426,7 @@ class Search {
 
     // Ask for each goal of a group that is due. Return false at the end of the run.
     bool checkGoals(Group &group, int t) {
+        bool extended = false;
         for (auto target : std::vector(group.open)) {
             auto &finding = result.findings[target->index];
             auto due = target->p.firstDue();
@@ -406,6 +434,11 @@ class Search {
                 due = target->p.duration();
                 for (auto attempt : target->p.attempts())
                     if (!attempt->lhs.empty()) due = std::min(due, attempt->duration());
+            }
+            if (!extended && t >= due) {
+                Measurement measured(budget, result.shared);
+                group.reach(t);
+                extended = true;
             }
             auto reached = t < due ? false : reaches(group, *target, t);
             if (reached) {
@@ -420,6 +453,13 @@ class Search {
             if (!reached || *reached) std::erase(group.open, target);
         }
         return true;
+    }
+
+    std::expected<z3::check_result, Stop> legalPath(int t) {
+        Measurement measured(budget, result.shared);
+        legality.reach(t);
+        rest.reset();
+        return legality.queries.check();
     }
 
     void finishBound() {
@@ -439,7 +479,7 @@ class Search {
     Search(const Model &model, const std::vector<std::size_t> &goals, int depth,
            const Budget &budget, SearchMode mode)
         : model(model), depth(depth), budget(budget), mode(mode), parts(partition(model, goals)),
-          first(ctx, budget), legality(model, parts.legality, first) {
+          first(ctx, this->budget), legality(model, parts.legality, first) {
         for (auto goal : goals)
             targets.push_back({model.properties[goal], goal, mode,
                                Endings(model, model.properties[goal])});
@@ -456,13 +496,12 @@ class Search {
             result.pathStop = budget.stopped();
             if (result.pathStop) break;
             if (t == 8 && depth >= 32) {
+                Measurement measured(budget, result.shared);
                 finishBound();
                 if (finished) break;
             }
             // Earlier witnesses remain valid if no legal path reaches this sample.
-            legality.reach(t);
-            rest.reset();
-            auto paths = legality.queries.check();
+            auto paths = legalPath(t);
             if (!paths) {
                 result.pathStop = paths.error();
                 break;

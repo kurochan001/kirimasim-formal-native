@@ -433,6 +433,34 @@ std::string_view reason(const Finding &finding, const Result &result, int depth)
     throw std::logic_error("incomplete goal without a reason");
 }
 
+void writeMetrics(std::ostream &out, const Metrics &value) {
+    auto micros = [](Metrics::Duration time) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(time).count();
+    };
+    out << R"({"elapsed_us":)" << micros(value.elapsed) << R"(,"solver_us":)"
+        << micros(value.solver) << R"(,"queries":)" << value.queries << R"(,"attempts":)"
+        << value.attempts << R"(,"rlimit_count":)" << value.units;
+    if (value.slowestSample >= 0)
+        out << R"(,"slowest_sample":)" << value.slowestSample << R"(,"longest_us":)"
+            << micros(value.longest);
+    out << '}';
+}
+
+void writeProfile(std::ostream &out, const Model &model, const Result &result, bool antecedents) {
+    out << R"({"shared":)";
+    writeMetrics(out, result.shared);
+    out << R"(,"goals":{)";
+    bool first = true;
+    for (std::size_t i = 0; i < result.findings.size(); ++i) {
+        const auto &p = model.properties[i];
+        if (antecedents ? !p.hasAntecedent() : p.kind == Property::Assume) continue;
+        out << (first ? "" : ",") << '"' << p.id << R"(":)";
+        writeMetrics(out, result.findings[i].metrics);
+        first = false;
+    }
+    out << "}}";
+}
+
 void writeAntecedent(std::ostream &out, const Model &model, const Property &property,
                      const Result &result, std::size_t index, int depth) {
     const auto &check = result.findings.at(index);
@@ -510,6 +538,15 @@ int report(const Model &model, int depth, const Result &result, const Options &o
         writeDelays(out, model);
         if (model.hasVectors() || model.hasSeveralClocks())
             writeSignals(out, model, false, words);
+    }
+    if (options.budget.profile) {
+        out << R"(,"profile":{"properties":)";
+        writeProfile(out, model, result, false);
+        if (antecedents) {
+            out << R"(,"antecedents":)";
+            writeProfile(out, model, *antecedents, true);
+        }
+        out << '}';
     }
     if (result.pathStop && (options.details || result.pathStop == Stop::Interrupted))
         out << R"(,"stop_reason":")" << nameOf(*result.pathStop) << '"';

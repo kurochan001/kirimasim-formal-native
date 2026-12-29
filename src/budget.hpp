@@ -2,6 +2,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string_view>
 
@@ -34,10 +35,21 @@ struct Limit {
     Stop timeout;
 };
 
+// One running total for a goal, or for work several goals share. Keep the clock's
+// resolution until the report, even when individual solver calls are very short.
+struct Metrics {
+    using Duration = std::chrono::steady_clock::duration;
+    Duration elapsed{}, solver{}, longest{};
+    std::uint64_t queries = 0, attempts = 0, units = 0;
+    int slowestSample = -1;
+};
+
 struct Budget {
     using Clock = std::chrono::steady_clock;
     Clock::time_point started = Clock::now();
     unsigned queryMs = 3000;
+    bool profile = false;
+    Metrics *active = nullptr; // Only set during a measured part of a bounded search.
     std::optional<unsigned> totalSeconds;
     // Counts what Z3 has allocated, in units of 2^20 bytes.
     std::optional<unsigned> memoryMb;

@@ -130,14 +130,20 @@ class Queries {
 
     // What Z3 has done in this context so far, in its own units. Unlike time, this does
     // not depend on the load of the machine. One millisecond is about 8000 units.
-    unsigned work() const {
+    std::uint64_t workCount() const {
         const auto statistics = solver.z3.statistics();
         for (unsigned i = 0; i < statistics.size(); ++i)
             if (statistics.key(i) == "rlimit count")
                 // Z3 changes to a floating-point value where 32 bits no longer suffice.
-                return statistics.is_uint(i) ? statistics.uint_value(i)
-                                             : std::numeric_limits<unsigned>::max();
+                return statistics.is_uint(i)
+                           ? statistics.uint_value(i)
+                           : static_cast<std::uint64_t>(statistics.double_value(i));
         return 0;
+    }
+
+    unsigned work() const {
+        return static_cast<unsigned>(
+            std::min<std::uint64_t>(workCount(), std::numeric_limits<unsigned>::max()));
     }
 
     // The formula for any solver. Z3 has names of its own for a division by a constant that is
@@ -156,13 +162,24 @@ class Queries {
         if (auto stop = budget.stopped(start)) return std::unexpected(*stop);
         const auto allowed = budget.limit(start);
         if (allowed.milliseconds == 0) return std::unexpected(Stop::TotalTimeout);
+        if (budget.active) ++budget.active->queries;
         auto left = allowed.milliseconds;
         auto units = onlyUnits.value_or(
             std::max(lastUnits, assumptions.empty() ? firstUnitsAlone : firstUnits));
         for (;;) {
             for (const bool useOther : {startsWithOther, !startsWithOther}) {
+                const auto before = budget.active ? workCount() : 0;
+                const auto begin = budget.active ? Budget::Clock::now() : start;
                 const auto answer = ask(useOther, assumptions, {left, units});
                 const auto now = Budget::Clock::now();
+                if (auto *stats = budget.active) {
+                    ++stats->attempts;
+                    stats->solver += now - begin;
+                    // Both solvers use the same context. Count the delta for this attempt,
+                    // including any reconstruction after an interruption.
+                    const auto after = workCount();
+                    if (after >= before) stats->units += after - before;
+                }
                 if (auto stop = budget.stopped(now)) {
                     // An interrupt can arrive as the query ends, and the next call on the
                     // solver would then fail. Any other query clears it.

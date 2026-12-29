@@ -45,6 +45,7 @@ constexpr std::string_view usage =
     "                        the time M, and list this in the report. Repeat the option for at\n"
     "                        least two clocks\n"
     "  --antecedents         Also check assertion triggers within the bound\n"
+    "  --profile             Measure bounded solver queries and work per goal and pass\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
     "  --query-timeout-ms N  Limit each solver query (default 3000 ms)\n"
     "  --total-timeout-s N   Limit elapsed search time from startup (default unlimited)\n"
@@ -108,6 +109,10 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         options.details = true;
         if (arg == "--details" && !detailsSet) {
             detailsSet = true;
+            continue;
+        }
+        if (arg == "--profile" && !options.budget.profile) {
+            options.budget.profile = true;
             continue;
         }
         if (arg == "--antecedents" && !options.antecedents) {
@@ -194,6 +199,9 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
     if (choices.goals == native::Property::Cover &&
         (choices.checkBelowTop || !choices.checkAssumptions.empty()))
         throw std::invalid_argument("cannot check assumptions with --goals cover");
+    if (options.budget.profile &&
+        (options.target || !options.kTargets.empty() || !options.proved.empty()))
+        throw std::invalid_argument("--profile is only available for bounded checks");
     if (options.choices.goals &&
         (options.target || !options.kTargets.empty() || !options.proved.empty()))
         throw std::invalid_argument("--goals is only available for bounded checks");

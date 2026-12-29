@@ -719,10 +719,12 @@ struct Witness {
     }
 };
 struct Finding : Witness {
+    Metrics metrics;
     int checkedSamples = 0;
     std::optional<Stop> stop;
 };
 struct Result {
+    Metrics shared;
     int firstIllegal = -1;
     std::optional<Stop> pathStop;
     std::vector<Finding> findings;
