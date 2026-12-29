@@ -225,6 +225,20 @@ initiation.smt2 unsat
 
 This confirms the solver only. It does not check the translation from SystemVerilog to formulas. The [architecture page](architecture.md#how-the-verdicts-are-checked) describes how that translation is tested.
 
+### Recheck the original design
+
+The [recheck tool](../tools/recheck_invariant.py) takes trusted local sources and a native `invariant.json`. Give it the `informal` executable of kirimasim-formal as `--prover`. The original results stay untouched.
+
+```bash
+build/kirimasim-formal-native --find-invariant ap_flip toggle examples/toggle.sv out-toggle
+python3 -B tools/recheck_invariant.py out-toggle/invariant.json examples/toggle.sv \
+  --smt yices-smt2 --prover ../kirimasim-formal/target/release/informal
+```
+
+The script derives the required queries from the report. It requires Yices to answer `unsat` for initiation, closure, every exclusion and continuation. IC3 then proves each named assertion on a copy of the source. When the invariant has clauses, it must also prove their conjunction as an extra assertion. A missing file, mismatched name, undecided answer or timeout fails the check.
+
+This subset requires a single module using `@(posedge clk)`, simple labels, no assumptions or helper registers, and a continuation query. It excludes macros, strings and escaped identifiers. Each tool checks the supplied inputs. This comparison cannot establish the provenance of the saved formulas or certify every translation rule. It leaves the shared verdict unchanged.
+
 ## When it does not work
 
 | Result | Common cause | What to try |

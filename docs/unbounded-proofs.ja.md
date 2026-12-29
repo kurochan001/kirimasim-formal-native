@@ -225,6 +225,20 @@ initiation.smt2 unsat
 
 この確認で分かるのはソルバーの正しさまでです。SystemVerilog から式への変換は確かめられません。[実装の構成](architecture.ja.md#判定が正しいことをどう確かめているか)に、変換をどう試験しているかをまとめました。
 
+### 元の設計でも検査する
+
+[再検査ツール](../tools/recheck_invariant.py) は、信頼できるローカルの設計と `invariant.json` を使います。`--prover` には kirimasim-formal の `informal` 実行ファイルを指定します。元の結果は書き換えません。
+
+```bash
+build/kirimasim-formal-native --find-invariant ap_flip toggle examples/toggle.sv out-toggle
+python3 -B tools/recheck_invariant.py out-toggle/invariant.json examples/toggle.sv \
+  --smt yices-smt2 --prover ../kirimasim-formal/target/release/informal
+```
+
+初期条件、保存、各目標の違反の除外、経路の継続の問い合わせを報告から列挙し、全部が Yices で `unsat` になることを確認します。次に、元の設計の写しで IC3 が各目標を証明することを確認します。不変条件が空でなければ、写しにアサーションとして追加し、それも証明させます。欠落、名前の不一致、未決着、時間切れは成功になりません。
+
+対象は `@(posedge clk)` を使う単一モジュールで、単純なラベル、仮定なし、補助レジスタなし、継続の問い合わせありの場合です。マクロ、文字列、エスケープした識別子などは扱いません。各ツールは渡された入力を検査します。保存した数式がこのソースから生成されたことの保証や、すべての変換規則の検証は範囲外です。共通仕様の判定は変更しません。
+
 ## うまくいかないとき
 
 | 結果 | よくある原因 | 試すこと |
