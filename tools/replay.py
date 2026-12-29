@@ -556,7 +556,8 @@ def simulate(sim, folder, target):
         ended = finished_by(run.stderr, design, target["unlabelled_lines"])
         name = target["id"].rpartition(".")[2] if target["is_only"] else target["id"]
         check_failure(run.stderr, design, target, actions,
-                      [end for _ in ended if ended[0] == (target["place"] or [name])[0]])
+                      [end for _ in ended if ended[0] == (target["place"] or [name])[0]],
+                      version=result["tool"]["version"])
     else:
         coverage = json.loads((folder / "coverage.json").read_text())
         name = "kf_tb.dut." + target["id"]
@@ -627,11 +628,16 @@ def edge_of(target):
     return (target["sample"] * 10000 + 5000) * target["unit"]
 
 
-def check_failure(stderr, design, target, actions, ended=()):
+def check_failure(stderr, design, target, actions, ended=(), *, version):
     # kirimasim identifies a failing assertion by source line, scope and time.
     # Be conservative where there is no unambiguous same-line label.
     path, _, label = target["id"].rpartition(".")
     instance = "kf_tb.dut" + ("." + path if path else "")
+    # Before 0.7.5 a scope ending in the label could be a different instance.
+    release = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", version)
+    require(release, "unknown kirimasim version")
+    labelled = f"{instance}.{label}"
+    scope = labelled if tuple(map(int, release.groups())) >= (0, 7, 5) else instance
     source = design.splitlines()
     line_of = target["place"] and target["place"][0]
     require(not line_of or not target["shares_line"] and 1 <= line_of <= len(source)
@@ -654,11 +660,12 @@ def check_failure(stderr, design, target, actions, ended=()):
             if int(match[1]) == line_of and is_here(match[2]):
                 times.append(int(match[3]))
             continue
-        if len(re.findall(r"\bassert\b", statement)) != 1:
+        # An immediate assume in the pass action can fail at this same scope and time.
+        if len(re.findall(r"\b(?:assert|assume)\b", statement)) != 1:
             continue
         head = rf"\s*{label}\s*:\s*assert"
-        concurrent = match[2] == instance and re.match(head + r"\s+property\b", statement)
-        immediate = match[2] == f"{instance}.{label}" and re.match(
+        concurrent = match[2] == scope and re.match(head + r"\s+property\b", statement)
+        immediate = match[2] == labelled and re.match(
             head + r"(?:\s*#0|\s+final)?\s*\(", statement)
         if concurrent or immediate:
             times.append(int(match[3]))

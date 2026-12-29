@@ -15,6 +15,33 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "replay.py"
 sys.path.insert(0, str(TOOL.parent))
 from native_wave import check_wave, witness_vcd
+from replay import check_failure
+
+
+def failure_scopes():
+    """A matching time and line alone cannot identify a concurrent failure."""
+    target = dict(id="u[1].ap", place=None, is_combinational=False, sample=0, unit=1)
+    old = "kf_tb.dut.u[1]"
+    new = old + ".ap"
+    assertion = "ap: assert property (@(posedge clk) a)"
+    for version, expected, other in (("0.7.4", old, new), ("0.7.5", new, old),
+                                     ("0.7.10", new, old)):
+        for statement, scope, time, ok in (
+                (assertion + ";", expected, 5000, True),
+                (assertion + ";", other, 5000, False),
+                (assertion + ";", expected, 15000, False),
+                (assertion + ";", new + ".child", 5000, False),
+                (assertion + " assume (x);", expected, 5000, False),
+                (assertion + " assert (x);", expected, 5000, False),
+                ("ap: assert (a);", new, 5000, True),
+                ("ap: assert (a);", old, 5000, False)):
+            line = f"design.sv:1: error: Assertion failed [{scope} @ {time}ps]"
+            try:
+                check_failure(line, statement, target, [], version=version)
+            except ValueError as exc:
+                check(not ok and "requested edge" in str(exc), (version, statement, line, exc))
+            else:
+                check(ok, (version, statement, line))
 
 
 def invoke(*args, code=0):
@@ -474,6 +501,7 @@ def main():
     parser.add_argument("--sim", type=Path)
     parser.add_argument("--count", type=int, default=40)
     args = parser.parse_args()
+    failure_scopes()
     generated_waveforms(args.count)
     with tempfile.TemporaryDirectory() as work:
         tmp = Path(work)
