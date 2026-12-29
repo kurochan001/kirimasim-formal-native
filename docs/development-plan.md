@@ -1010,6 +1010,8 @@ Our PDR needs a similar number of queries to ABC, at 0.1 to 0.2 ms each instead 
 - [x] Find relations between whole registers, for designs in which clauses over single bits are too many
 - [ ] Let another program check the whole result, including the translation from SystemVerilog
 
+**Independent checks on a subset, 2026-12-30.** The [recheck tool](unbounded-proofs.md#recheck-the-original-design) checks the saved formulas and the source assertions separately for a single module without assumptions or helpers. With Yices 2.7.0 and IC3 in kirimasim-formal `5cca453`, the [test](../tests/proof_recheck.py) confirmed two targets and their invariant. It detected changed RTL, a false invariant, a satisfiable replacement query and a missing file. Checking the correspondence of formulas and source across all supported constructs remains open.
+
 **Search for invariants, 2026-12-23.** `--find-invariant` runs the bounded search over eight samples, then [our PDR](../src/pdr.cpp), and writes `invariant.json`. The search only proposes. A failing path counts once the bounded search finds it as well, and an invariant once it passes the [three checks](../src/induction.cpp) of P4a, now for several assertions and with resets. A proposal that fails its check ends the run with exit code 3. [README](../README.md#search-for-an-invariant-experimental) and [FAQ Q29](faq.md#q29-how-do-i-read-the-invariant-that---find-invariant-reports) describe the output.
 
 [The tests](../tests/invariants.py) read the reported clauses and repeat the three checks in Python over every state, input and reset pulse. They matched on 3,000 random designs (seeds 1 to 10, 150 of each of two kinds). Of these, 926 failed and 2,074 had an invariant, which was not empty for 1,757. Yices 2.7.0 answered `unsat` to every query. In another 600 designs with resets (seeds 31 to 35 and 1226, 100 each), kirimasim 0.7.1 reproduced every failure that needs no value from outside a memory.
@@ -1120,6 +1122,8 @@ slang stops at 1,024 levels of nesting, for example in a chain of `else if`. The
 
 - The first version copied the formulas from the general solver and went on with a solver after an interrupt. Both gave paths that do not exist, because Z3 removes variables during a query. The checks of complete paths found some of them, and the tests found the others. Now the checker keeps the formulas itself and starts a new solver after each interrupt.
 - To test this, a build with 2,000 units instead of 3 million changes the solver all the time. In it, more than 200,000 answers with a path were compared with the original formulas, and none was wrong.
+
+**Goal profiles, 2026-12-30.** [Bounded profiles](reference.md#measuring-individual-goals) showed that sample 6 of `u_dut.ap_sound` reached the 20 s query limit in a depth-7 run on the DDR `mc_sched_reset` target. Trials changing which solver or which goal went first still left widely different numbers of goals undecided under different loads. Keep the default order and compare both solver work and undecided goals on identical inputs.
 
 The remaining work on speed:
 

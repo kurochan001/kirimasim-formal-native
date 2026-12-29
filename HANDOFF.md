@@ -97,7 +97,7 @@
 | Stage | Implemented and checked | Still open |
 |---|---|---|
 | P1.2 and P1.3 | Linux CI, time budgets, `--details` and antecedent reachability | Agreement on shared specification 0.3 |
-| P2 | M0–M7 examples. Verdicts and witnesses checked on 317 scalar, 100 vector and 12 hierarchical runs | Preserve scalar output as syntax support grows and count new cases separately |
+| P2 | M0–M7 examples. Verdicts and witnesses checked on 317 scalar, 100 vector, 12 hierarchical, 126 operator and 196 property runs, plus 22 expected rejections | Preserve scalar output as syntax support grows and count new cases separately |
 | P3 | Packed structures, unions and arrays, small memories with any number of dimensions, unpacked arrays in combinational logic and at ports, immediate checks, also in loops, assertions without a label, sequences with and without an upper bound, named sequences and properties, operators on properties, `until`, sampled values, `disable iff`, asynchronous reset, both also on registers, `for` loops, assignments to parts of a vector in combinational logic and to concatenations, registers and combinational bits in one signal, `inout` ports and nets with several drivers, `$finish`, bits without a driver, open and split outputs, packages, arrays of instances, interfaces, `bind`, reading `u.q`, functions and tasks, also those written in C, X literals, several clocks, both edges of a clock, also in one event, gated clocks, clocks from registers, clocks that an input selects, circuits that switch between clocks, periods of clocks, latches, comparisons with X, waveform replay and the 38 handbook exercises | Resets that need two registers at once, processes with both set and reset |
 | P4a, P4 and P5 | Experimental candidate checking with `--induct`, `--k-induct` over several assertions and the search for invariants with `--find-invariant`. The last two accept assertions with and without an upper bound, assumptions over several samples, `disable iff` and asynchronous reset, and each covers the eight proof exercises of the handbook | Larger designs in the search and certificate checking |
 | P6 and P7 | Long-bound optimization, [solvers for groups of goals](docs/notes/performance-2026-12-24.md), a memory limit, reports after a signal, [benchmarks](docs/notes/performance-2026-12-23.md), comparisons with the shared models and the fork | Speed of hard single goals, distribution license review and external comparisons under matching assumptions and sampling |
@@ -110,10 +110,10 @@ From the repository root, use an existing build directory. Set `b=build` on Linu
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|assertions|disable|moments|async-reset|register-resets|reset-functions|reset-vectors|delays|writers|top-interfaces|loops|memories|accesses|large-memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|assertions|disable|moments|async-reset|register-resets|reset-functions|reset-vectors|delays|writers|top-interfaces|loops|memories|accesses|large-memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay|profile|proof-recheck)$' --output-on-failure
 ```
 
-This runs 28 tests. Run `ctest --test-dir "$b" --output-on-failure` for all 87 local tests or 95 with the [shared tests](#using-the-shared-tests) enabled. Every pull request since #6 passed all tests of its version in Release and ASan/UBSan builds on macOS arm64 before its merge. The 32 tests before them passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. On 2026-12-22 they passed again at `1cecfc1` on macOS, and [every replay test passed with kirimasim 0.7.1](docs/notes/validation-2026-12-17.md#replay-with-kirimasim-071-2026-12-22). The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
+This runs 30 tests. Run `ctest --test-dir "$b" --output-on-failure` for all 89 local tests or 97 with the [shared tests](#using-the-shared-tests) enabled. Every pull request since #6 passed all tests of its version in Release and ASan/UBSan builds on macOS arm64 before its merge. The 32 tests before them passed locally in Release and ASan/UBSan builds on macOS and Ubuntu, both arm64. On 2026-12-22 they passed again at `1cecfc1` on macOS, and [every replay test passed with kirimasim 0.7.1](docs/notes/validation-2026-12-17.md#replay-with-kirimasim-071-2026-12-22). The original workspace has an untracked `build-validation-20261217/` directory. There, `python3 -B build-validation-20261217/audit.py --final --all` checks the recorded counts.
 
 ### CI on main
 
@@ -149,6 +149,8 @@ The example returns `BOUNDED_SAFE` with `cp_high` reached at sample 0. Include t
 | --- | --- |
 | `smoke`, `random-diff` | 60 directed checks and enumeration for 300 generated circuits |
 | `cli`, `budget`, `build-config` | Versions, exit codes, query and total timeouts, invalid dependencies |
+| `profile` | [Per-goal work](docs/reference.md#measuring-individual-goals), unvisited goals, separate antecedent pass, unchanged verdicts and witnesses, benchmark JSON |
+| `proof-recheck` | Missing and damaged evidence. To repeat with real solvers, run `tests/proof_recheck.py` with the checker and [both executables](docs/unbounded-proofs.md#recheck-the-original-design) |
 | `bench` | Verdicts of the small benchmark circuits. Run `tests/bench.py` without `--quick` to [measure](docs/notes/performance-2026-12-23.md#how-to-measure) |
 | `limits` | The memory limit and each signal in all modes, signals at random moments, no report that is cut short |
 | `vectors`, `vector-diff`, `indexing`, `memories` | Arithmetic, signs, index ranges, overlapping writes and reads, addresses that select no word |
@@ -248,6 +250,8 @@ By default the script runs eleven suites in a temporary directory. The last two,
 `native-shared-antecedents` uses the shared `vacuity.py` in the [antecedent tests](tests/antecedents.py). Across ten configurations at depth 12 it checks 96 antecedents (52 hits, 44 misses within the bound) and the transitions in the witnesses.
 
 `--suite hierarchy` checks four configurations of `branches` at depths 2, 3 and 5. It uses the cases from the shared `hierarchy.py` legacy rejection probe and verifies bounded results and witnesses against the reference model.
+
+On macOS arm64 on 2026-12-30, the additional operator and property cases at `94406ee` matched kirimasim 0.7.5 on 1,648 witnesses, 5,948 samples and 161 mutant/control pairs. The original 429 reports were byte-identical before and after profiling was added. To reproduce the new replay checks add `--suite operators --suite properties --sim "$KIRIMASIM" --verify-waves` with that shared revision.
 
 **Pins.** CI pairs the reference models from shared tests `94406ee` with the checker built here. The shared `versions.json` pins native `ea9a90e` for its own runs. Use shared tests `43058a8` to compare only the original 429 cases. Keep the shared revision identical on both sides of a comparison.
 

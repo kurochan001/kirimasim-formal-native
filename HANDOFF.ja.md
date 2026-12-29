@@ -97,7 +97,7 @@
 | 項目 | 実装・検証済み | 残っていること |
 |---|---|---|
 | P1.2・P1.3 | Linux CI、時間予算、`--details`、前件の到達性 | 共通仕様 0.3 の合意 |
-| P2 | M0〜M7 の例題。1ビット317件、多ビット100件、階層12件で判定と証拠を照合 | 構文を広げる際も従来の1ビット出力を維持し、追加事例を分けて集計 |
+| P2 | M0〜M7 の例題。1ビット317件、多ビット100件、階層12件、演算子126件、プロパティ196件で判定と証拠を照合。拒否22件も確認 | 構文を広げる際も従来の1ビット出力を維持し、追加事例を分けて集計 |
 | P3 | パックドの構造体・共用体・配列、小規模メモリー、組合せ論理とポートのアンパックド配列、即時検査（ループの中も含む）、ラベルのないアサーション、上限のあるシーケンスとないシーケンス、名前付きのシーケンスとプロパティ、プロパティの演算子、`until`、サンプル比較、`disable iff` と非同期リセット（どちらもレジスタに対応）、`for` ループ、組合せ論理でのベクトルの一部への代入、1つの信号に混ざったレジスタと組合せ論理、`inout` ポートと複数の駆動元が共有するネット、`$finish`、駆動元のないビット、インスタンス配列、interface、`bind`、`u.q` の読出し、関数とタスク（C の関数も含む）、X リテラル、複数のクロック、クロックの両エッジ（1つのイベントに書く形も含む）、ゲートされたクロック、レジスタが作るクロック、入力が選ぶクロック、動作中にクロックを切り替える回路、クロックの周期の指定、ラッチ、X との比較、波形再生、教材38課題 | 2つのレジスタがそろって有効になるリセット、セットとリセットの両方を持つプロセス |
 | P4a・P4・P5 | 候補検査 `--induct`、複数のアサーションを扱う `--k-induct`、不変条件を探す `--find-invariant` は試験機能。後の2つは上限のあるアサーションとないアサーション、数サンプルに及ぶ仮定、`disable iff`、非同期リセットを扱い、どちらでも教材の証明8課題が成立 | 大きい設計での探索、証明書検査 |
 | P6・P7 | 深い有界検査の探索短縮、[目標の組ごとのソルバー](docs/notes/performance-2026-12-24.ja.md)、メモリーの上限、シグナルを受けたときのレポート、[性能の基準](docs/notes/performance-2026-12-23.ja.md)、共通の参照モデルとフォークとの比較 | 単独で重い目標の高速化、配布時のライセンス確認、同じ仮定と観測点での外部ツール比較 |
@@ -110,10 +110,10 @@
 b=build-macos
 cmake --build "$b" --target kirimasim-formal-native -j2
 "$b/kirimasim-formal-native" --version
-ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|assertions|disable|moments|async-reset|register-resets|reset-functions|reset-vectors|delays|writers|top-interfaces|loops|memories|accesses|large-memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
+ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|assertions|disable|moments|async-reset|register-resets|reset-functions|reset-vectors|delays|writers|top-interfaces|loops|memories|accesses|large-memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay|profile|proof-recheck)$' --output-on-failure
 ```
 
-上記は28試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら87本、[共通テスト](#共通テストの使い方)を設定すれば95本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は30試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら89本、[共通テスト](#共通テストの使い方)を設定すれば97本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -149,6 +149,8 @@ cat "$tmp/run/report.json"
 | --- | --- |
 | `smoke`、`random-diff` | 60項目と乱択300回路の全列挙 |
 | `cli`、`budget`、`build-config` | 版、終了値、検査ごとと全体の時間切れ、依存先の設定エラー |
+| `profile` | [目標別の仕事量](docs/reference.ja.md#目標別の計測)、未実行の目標、前件との分離、判定と証拠の一致、ベンチマークの JSON |
+| `proof-recheck` | 証明の欠落と破損の検出。実際のソルバーでも試すには `tests/proof_recheck.py` に検査器と [2 つの実行ファイル](docs/unbounded-proofs.ja.md#元の設計でも検査する)を指定 |
 | `bench` | 小さい回路での判定。[性能を測る](docs/notes/performance-2026-12-23.ja.md#測り方)ときは `tests/bench.py` を `--quick` なしで実行 |
 | `limits` | すべてのモードでのメモリーの上限と各シグナル、無作為な時点でのシグナル、途中までのレポートが残らないこと |
 | `vectors`、`vector-diff`、`indexing`、`memories` | 算術、符号、添字範囲、部分書き込みと読み出しの衝突、どのワードも選ばないアドレス |
@@ -248,6 +250,8 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 `native-shared-antecedents` は [前件の検査](tests/antecedents.py) から共通側の `vacuity.py` を読みます。10構成で深さ12までの前件96件（到達52件、未達44件）と到達例の遷移を照合します。
 
 `--suite hierarchy` は共通テストの `branches` の4構成で深さ2、3、5を比較します。従来の CLI の拒否を確認する共通側の `hierarchy.py` から回路と構成だけを読み、判定と証拠は受理する検査用の期待値で検算します。
+
+2026年12月30日に macOS arm64 で共通試験 `94406ee` の追加分を kirimasim 0.7.5 で再生しました。演算子とプロパティを合わせて証拠1,648件、5,948サンプル、正常版と不具合版161組が一致しました。従来の429件のレポートも計測機能の追加前後でバイト単位で一致しました。再現には同じ版の共通試験で `--suite operators --suite properties --sim "$KIRIMASIM" --verify-waves` を使います。
 
 **固定版の注意点**　CI は共通試験 `94406ee` の参照モデルと、このリポジトリでビルドした検査器を組み合わせます。共通側の `versions.json` は native `ea9a90e` を指定しています。従来の429件だけを比較する場合は共通試験 `43058a8` を使います。比較する両方の実行で共通試験の版を揃えます。
 
