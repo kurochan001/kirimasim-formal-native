@@ -316,6 +316,8 @@ The first value of an input also counts as a change, so a reset that is high at 
 
 `trace` holds only sampled values. If a goal cannot be reached this early without a pulse, the report lists the pulses separately, for example `"reset_pulses":[{"input":"rst","before_sample":1}]`. The [replay tool](../tools/replay.py) drives them.
 
+The checker rejects a process with both asynchronous set and asynchronous reset. Suppose reset has priority. If set rises during reset and stays high, releasing reset leaves `q` at 0 because the release triggers no process. If set rises after the release, `q` becomes 1. Both histories have the same input levels just before the next clock. The [test](../tests/async_reset.py) runs both in kirimasim and also shows how the order of two register changes determines whether a reset pulses.
+
 A register can drive the reset as well, as in this synchronizer.
 
 ```systemverilog

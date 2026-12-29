@@ -296,6 +296,8 @@ def rejections(exe):
             ("posedge clk or rst", good, "expected posedge or negedge of an asynchronous reset"),
             ("posedge clk or posedge rst iff en", good, "expected posedge or negedge"),
             ("posedge clk or posedge rst or posedge en", good, pair),
+            ("posedge clk or posedge rst or posedge en",
+             "if (rst) q <= 0; else if (en) q <= 1; else q <= d;", pair),
             ("posedge rst or posedge en or posedge d", good, "expected a clock and one"),
             ("posedge clk iff en or posedge rst", good, "only @(posedge clk) is supported")):
         rejected(exe, ["m", "4"], f"{head} always_ff @({events}) {body}{goal}", reason)
@@ -354,7 +356,51 @@ def timing(sim):
             r = subprocess.run([sim, "--timescale=1ns/1ps", "--state=4", "--top=tb", "tb.sv"],
                                cwd=work, text=True, capture_output=True, timeout=60)
             found = "".join(re.findall(r"^q=(.)$", r.stdout + r.stderr, re.M))
-            check(found == values, (declare, drive, r))
+            check(r.returncode == 0 and found == values, (declare, drive, r))
+
+
+def reset_order(sim):
+    """Identical sampled inputs, different stored values. Keep the order visible."""
+    # Each interval starts with an edge that loads q. The last clock edge
+    # then shows when q finally responds to the levels of the other inputs.
+    for body, first, second, expected in (
+            ("""always_ff @(posedge clk or posedge r or posedge s)
+                  if (r) q <= 0; else if (s) q <= 1; else q <= 0;""",
+             "#1 r = 1; #1 s = 1; #1 r = 0;", "#1 r = 1; #1 r = 0; #1 s = 1;",
+             ("010", "011", "011", "011")),
+            ("""logic a = 0, b = 1;
+                always_ff @(posedge s) a <= 1;
+                always_ff @(posedge r) b <= 0;
+                wire active = a && b;
+                always_ff @(posedge clk or posedge active)
+                  if (active) q <= 0; else q <= 1;""",
+             "#1 s = 1; #1 r = 1; #1;", "#1 r = 1; #1 s = 1; #1;",
+             ("110", "111", "111", "111"))):
+        samples = []
+        for drive in (first, second):
+            with tempfile.TemporaryDirectory() as work:
+                (Path(work) / "tb.sv").write_text(f"""module m(input logic clk, r, s, output logic q);
+                  {body}
+                endmodule
+                module tb;
+                  logic clk = 0, r = 0, s = 0, q;
+                  m dut(.*);
+                  initial begin
+                    #1 clk = 1; #1 clk = 0;
+                    {drive}
+                    #1 $display("before=%b%b%b", r, s, q);
+                    #1 clk = 1;
+                    #1 $display("after=%b%b%b", r, s, q);
+                    $finish;
+                  end
+                endmodule
+                """)
+                result = subprocess.run([sim, "--timescale=1ns/1ps", "--state=4", "--top=tb",
+                                         "tb.sv"], cwd=work, text=True, capture_output=True, timeout=60)
+                found = re.findall(r"^(before|after)=([01xz]{3})$", result.stdout + result.stderr, re.M)
+                check(result.returncode == 0 and [key for key, _ in found] == ["before", "after"], result)
+                samples.extend(bits for _, bits in found)
+        check(tuple(samples) == expected, (body, samples, expected))
 
 
 def main():
@@ -370,6 +416,7 @@ def main():
     rejections(exe)
     if sim:
         timing(sim)
+        reset_order(sim)
     rng = random.Random(args.seed)
     totals = [sum(column) for column in zip(*(generated(exe, rng, sim) for _ in range(args.count)))]
     late = sum(deep(exe, rng) for _ in range(args.count))

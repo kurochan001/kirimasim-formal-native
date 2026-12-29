@@ -86,3 +86,4 @@ jobs:
           "$sim" --version
           python3 -B tests/replay.py build/kirimasim-formal-native --sim "$sim"
           python3 -B tests/assumptions.py build/kirimasim-formal-native --sim "$sim"
+          python3 -B tests/async_reset.py build/kirimasim-formal-native --sim "$sim" --count 1
