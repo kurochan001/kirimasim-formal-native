@@ -42,7 +42,7 @@ The checker reads the SV file with slang, checks the supported scope, and then a
 
 ## Building
 
-You need Linux or macOS, CMake 3.28 or later, a C++23 compiler, Ninja, Python 3.10 or later and Git. Tested with GCC 14.2, CMake 3.31.10 and Python 3.12 on Linux, and with Apple clang 21, CMake 4.4.4 and Python 3.14 on macOS (arm64). The Linux build with slang from source and Z3 from a wheel also passed with GCC 13.3 and CMake 3.28.3. Choose one of the routes below.
+You need Linux or macOS, CMake 3.28 or later, a C++23 compiler, Ninja, Python 3.10 or later and Git. Tested with GCC 14.2, CMake 3.31.10 and Python 3.12 on Linux, and with Apple clang 21, CMake 4.4.4 and Python 3.14 on macOS (arm64). The Linux build with slang from source and Z3 from a wheel also passed with GCC 13.3 and CMake 3.28.3. The Linux CI builds and runs the regression suite with GCC 13 and 14. It also runs ASan and UBSan with GCC 14. Choose one of the routes below.
 
 ### Reusing an existing kirimasim build
 

@@ -5332,7 +5332,8 @@ struct Reader {
             Place place(range);
             require(!others.contains(name), "expected one kind of assignment to " + name);
         }
-        return result | std::views::keys | std::ranges::to<std::set>();
+        const auto names = result | std::views::keys;
+        return {names.begin(), names.end()};
     }
 
     bool isPostponed(const Expression &left) const {

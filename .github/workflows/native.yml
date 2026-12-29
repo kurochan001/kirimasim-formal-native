@@ -19,11 +19,16 @@ jobs:
       matrix:
         include:
           - name: Release
+            gcc: 14
             sanitizers: 'OFF'
           - name: ASan + UBSan
+            gcc: 14
             sanitizers: 'ON'
+          - name: Release (GCC 13)
+            gcc: 13
+            sanitizers: 'OFF'
     env:
-      CXX: g++-14
+      CXX: g++-${{ matrix.gcc }}
       CCACHE_DIR: ${{ github.workspace }}/build-ccache
       CCACHE_MAXSIZE: 500M
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -41,7 +46,7 @@ jobs:
       - name: Install build tools and Z3
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ccache g++-14 ninja-build python3-venv
+          sudo apt-get install -y --no-install-recommends ccache "$CXX" ninja-build python3-venv
           python3 -m venv .venv
           .venv/bin/python -m pip install --only-binary=:all: z3-solver==5.3.3.0
       - name: Cache compiled slang objects
@@ -49,10 +54,10 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ubuntu-24.04-gcc14-${{ matrix.sanitizers }}-${{ hashFiles('CMakeLists.txt') }}
+          key: ubuntu-24.04-gcc${{ matrix.gcc }}-${{ matrix.sanitizers }}-${{ hashFiles('CMakeLists.txt') }}
           # ccache recompiles whatever changed, so an older cache is safe to reuse.
           restore-keys: |
-            ubuntu-24.04-gcc14-${{ matrix.sanitizers }}-
+            ubuntu-24.04-gcc${{ matrix.gcc }}-${{ matrix.sanitizers }}-
       - name: Configure and build
         env:
           CACHE_HIT: ${{ steps.objects.outputs.cache-hit }}
