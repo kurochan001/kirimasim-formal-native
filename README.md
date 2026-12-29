@@ -142,6 +142,12 @@ Look for counterexamples with a bounded check first. Once none is left, use a ch
 
 The [guide to proofs](docs/unbounded-proofs.md) helps you choose and has examples to run. The [reference](docs/reference.md) lists all options, exit codes and JSON entries.
 
+For a bounded reachability check, use `--goals cover`. The command below checks `cp_pattern` and lists `ap_shift` and `ap_hold` in `skipped`. Use `--goals assert` to check only assertions. Both keep the assumptions, and the verdict covers only the selected goals.
+
+```bash
+build/kirimasim-formal-native --goals cover shift 5 examples/shift.sv out-cover
+```
+
 ### Multi-bit output
 
 Run `build/kirimasim-formal-native shift 5 examples/shift.sv out-shift` on the [shift register](examples/shift.sv). The `cp_pattern` cover hits at sample 4 with `history` taking the values `"0000" → "0001" → "0010" → "0101" → "1011"`.

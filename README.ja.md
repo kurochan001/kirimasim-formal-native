@@ -142,6 +142,12 @@ cat out-toggle/report.json
 
 選び方と、続けて実行できる例は[証明の手引き](docs/unbounded-proofs.ja.md)にあります。全オプション、終了値、JSON の項目は[リファレンス](docs/reference.ja.md)にまとめました。
 
+有界検査で到達だけを調べるには、`--goals cover` を付けます。たとえば次のコマンドは、`cp_pattern` の到達を調べ、`ap_shift` と `ap_hold` は `skipped` に載せます。アサーションだけなら `--goals assert` を使います。どちらも仮定はそのまま使い、判定は選んだ目標だけに適用されます。
+
+```bash
+build/kirimasim-formal-native --goals cover shift 5 examples/shift.sv out-cover
+```
+
 ### 多ビットの出力
 
 [シフトレジスタ](examples/shift.sv) を `build/kirimasim-formal-native shift 5 examples/shift.sv out-shift` で検査します。`cp_pattern` が時点4で成立し、`history` は `"0000" → "0001" → "0010" → "0101" → "1011"` と変わります。

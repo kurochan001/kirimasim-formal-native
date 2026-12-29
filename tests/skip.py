@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-"""Check --skip, which leaves out single assertions and covers.
+"""Check --skip and --goals, which select assertions and covers.
 
 Random designs lose some of their goals, first by the option and then by removing the lines. Both
 must give the same report, apart from the list of what is missing. Goals that the checker does not
@@ -159,6 +159,52 @@ endmodule
         check(p.returncode == 2 and "missing value for --skip" in p.stderr, p)
 
 
+def kinds(exe):
+    source = """module child(input logic clk, a);
+  p: assert property (@(posedge clk) !a);
+  always @(posedge clk) assert (a);
+  c: cover property (@(posedge clk) a);
+endmodule
+module m(input logic clk, a);
+  child u[2] (.*);
+  env: assume property (@(posedge clk) a);
+  hold: restrict property (@(posedge clk) a);
+  cover property (@(posedge clk) !a);
+endmodule
+"""
+    assertions = sorted(f"u[{i}].{p}" for i in range(2) for p in ("p", "_assert_1"))
+    covers = ["_cover_1", "u[0].c", "u[1].c"]
+    with tempfile.TemporaryDirectory() as work:
+        tmp = Path(work)
+        for kind, left, args, status in (
+                ("cover", assertions, ["--goals", "cover"], "INCONCLUSIVE"),
+                ("assert", covers, ["--goals=assert"], "FAILED"),
+                ("some", ["_cover_1", *assertions], ["--skip=_cover_1", "--goals=cover"], "COVERED")):
+            p, report = run(exe, tmp, kind, source, "m", "4", *args)
+            # Reuse the source path so the locations of unlabelled checks also match.
+            (tmp / kind).rename(tmp / (kind + "_by_kind"))
+            q, explicit = run(exe, tmp, kind, source, "m", "4",
+                              *(f"--skip={label}" for label in left))
+            check(p.stdout.strip() == status and p.returncode == q.returncode, (p, q))
+            check(report["skipped"] == explicit["skipped"] == sorted(left)
+                  and sorted(report["assumptions"]) == ["env", "hold"]
+                  and brief(report) == brief(explicit), (report, explicit))
+        # The unwanted assertion is never lowered or queried.
+        p, report = run(exe, tmp, "open", source.replace("!a);", "s_eventually a);", 1),
+                        "m", "4", "--goals=cover", "--skip=_cover_1")
+        check(p.stdout == "COVERED\n" and len(report["properties"]) == 2, (p, report))
+        for i, args in enumerate((
+                ["--goals="], ["--goals=other"], ["--goals=cover", "--goals=assert"],
+                ["--goals=cover", "--skip=env"], ["--goals=cover", "--antecedents"],
+                ["--goals=cover", *[f"--skip={label}" for label in covers]],
+                ["--goals=assert", "--k-induct=u[0].p"])):
+            p, _ = run(exe, tmp, f"bad{i}", source, "m", "4", *args)
+            check(p.returncode == 2 and not (tmp / f"bad{i}").exists(), p)
+        changes = source.replace("p: assert", "int n; p: assert").replace("!a);", "!a) else n++;", 1)
+        p, _ = run(exe, tmp, "change", changes, "m", "4", "--goals=cover")
+        check(p.returncode == 2 and "cannot leave out what can change" in p.stderr, p)
+
+
 def messages(exe):
     """What a rejection says about the property, also if only a wire in it is the problem."""
     source = """module sub(input logic clk, a);
@@ -281,6 +327,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
     exe, rng, counts = args.exe.resolve(), random.Random(args.seed), Counter()
+    kinds(exe)
     directed(exe)
     messages(exe)
     changes(exe)

@@ -25,6 +25,8 @@ constexpr std::string_view usage =
     "                        Search for an invariant that proves an assertion and check it.\n"
     "                        Write invariant.json. Repeat the option for several assertions\n"
     "  --invariant EXPR      State predicate for --induct (default: negate the goal)\n"
+    "  --goals cover|assert  Check only goals of this kind within the bound. List the others\n"
+    "                        in skipped and keep the assumptions\n"
     "  --skip LABEL          Leave out one assert or cover and list it in the report. Repeat the\n"
     "                        option for several of them\n"
     "  --free SIGNAL         Give a signal without a driver any value at each sample, like an\n"
@@ -110,15 +112,23 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (key != "--query-timeout-ms" && key != "--total-timeout-s" &&
             key != "--memory-limit-mb" && key != "--induct" && key != "--invariant" &&
             key != "--k-induct" && key != "--find-invariant" && key != "--skip" &&
-            key != "--free" && key != "--stable" && key != "--period")
+            key != "--free" && key != "--stable" && key != "--period" && key != "--goals")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
             (key == "--total-timeout-s" && options.budget.totalSeconds) ||
-            (key == "--memory-limit-mb" && options.budget.memoryMb))
+            (key == "--memory-limit-mb" && options.budget.memoryMb) ||
+            (key == "--goals" && options.choices.goals))
             throw std::invalid_argument("repeated option: " + std::string(key));
         if (split == arg.npos && ++i == argc)
             throw std::invalid_argument("missing value for " + std::string(key));
         auto value = split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1);
+        if (key == "--goals") {
+            if (value != "cover" && value != "assert")
+                throw std::invalid_argument("--goals expects cover or assert");
+            options.choices.goals =
+                value == "cover" ? native::Property::Cover : native::Property::Assert;
+            continue;
+        }
         if (key == "--k-induct" || key == "--find-invariant" || key == "--skip" ||
             key == "--free" || key == "--stable") {
             auto &labels = key == "--k-induct" ? options.kTargets
@@ -156,6 +166,11 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
             options.budget.memoryMb = n;
         }
     }
+    if (options.choices.goals &&
+        (options.target || !options.kTargets.empty() || !options.proved.empty()))
+        throw std::invalid_argument("--goals is only available for bounded checks");
+    if (options.choices.goals == native::Property::Cover && options.antecedents)
+        throw std::invalid_argument("--antecedents requires assertions, not --goals cover");
     if (!options.kTargets.empty() &&
         (options.target || options.invariant || options.antecedents || args.size() != 4))
         throw std::invalid_argument(

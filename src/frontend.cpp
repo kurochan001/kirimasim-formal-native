@@ -533,6 +533,8 @@ struct Changes : ASTVisitor<Changes, VisitFlags::AllGood> {
 };
 
 struct Reader {
+    explicit Reader(const Choices &choices) : requested(choices) {}
+    const Choices &requested;
     Model model;
     frontend::Hierarchy hierarchy;
     const Scope *top = nullptr;
@@ -6859,19 +6861,25 @@ struct Reader {
         return it == own.end() ? nullptr : &*it;
     }
 
-    // Leave out an assertion or a cover that the user has named. Its text can have anything that
+    // Leave out an assertion or a cover by name or kind. Its text can have anything that
     // slang accepts as long as it only looks at the design. Its clock still counts as one of the
     // design. In a loop the label stands for the check of every pass.
     template <typename T> bool leavesOut(const T &a, const BlockStatement *label) {
-        if (unwanted.empty()) return false;
+        const bool byKind =
+            (requested.goals == Property::Cover && a.assertionKind == AssertionKind::Assert) ||
+            (requested.goals == Property::Assert &&
+             (a.assertionKind == AssertionKind::CoverProperty ||
+              a.assertionKind == AssertionKind::CoverSequence));
+        if (!byKind && unwanted.empty()) return false;
         const auto id = labelOf(a, label);
-        if (!unwanted.contains(id)) return false;
+        if (!byKind && !unwanted.contains(id)) return false;
         require(a.assertionKind != AssertionKind::Assume &&
                     a.assertionKind != AssertionKind::Restrict,
                 "--skip cannot leave out an assumption: " + id);
         Changes changes;
         a.visit(changes);
-        require(!changes.found, "--skip cannot leave out what can change the design: " + id);
+        require(!changes.found, (byKind ? "--goals" : "--skip") +
+                                    string(" cannot leave out what can change the design: ") + id);
         model.skipped.insert(id);
         if (a.syntax) skipped.insert(a.syntax);
         return true;
@@ -8045,7 +8053,7 @@ constexpr std::uint32_t deepestNesting = 20'000;
 
 Model readDesign(const std::string &top, const std::string &source, const Choices &choices,
                  Use use) {
-    Reader reader;
+    Reader reader(choices);
     reader.unwanted.insert(choices.skipped.begin(), choices.skipped.end());
     for (const auto &name : choices.stable)
         require(!std::ranges::contains(choices.free, name),

@@ -731,6 +731,8 @@ struct Result {
 
 // What the user says about single parts of the design.
 struct Choices {
+    // For bounded checks, keep just the goals of this kind. Assumptions still apply.
+    std::optional<Property::Kind> goals;
     // The labels of the assertions and covers to leave out.
     std::vector<std::string> skipped;
     // Signals without a driver that can have any value at each sample.
