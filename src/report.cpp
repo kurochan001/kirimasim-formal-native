@@ -250,6 +250,7 @@ void writeAssumptions(std::ostream &out, const Model &model) {
     for (const auto &p : model.properties)
         if (p.kind == Property::Assume && !p.id.empty()) assumed.push_back(p.id);
     list("assumptions", assumed);
+    if (!model.checkedAssumptions.empty()) list("checked_assumptions", model.checkedAssumptions);
     auto table = [&](std::string_view key, const std::map<std::string, std::string> &entries) {
         if (entries.empty()) return;
         out << ",\"" << key << "\":{";

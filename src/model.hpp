@@ -598,6 +598,8 @@ struct Model {
     }
     std::vector<OutsideRead> outsideReads;
     std::vector<Property> properties;
+    // These assertions were written as assumptions in the source.
+    std::set<std::string> checkedAssumptions;
     // The labels of what the user left out. Nothing else in the model refers to it.
     std::set<std::string> skipped;
     // The place in the source of each assertion without a label, by the name that it got.
@@ -733,6 +735,8 @@ struct Result {
 struct Choices {
     // For bounded checks, keep just the goals of this kind. Assumptions still apply.
     std::optional<Property::Kind> goals;
+    std::set<std::string> checkAssumptions, keepAssumptions;
+    bool checkBelowTop = false;
     // The labels of the assertions and covers to leave out.
     std::vector<std::string> skipped;
     // Signals without a driver that can have any value at each sample.

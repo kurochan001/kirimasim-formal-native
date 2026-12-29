@@ -150,7 +150,7 @@ endmodule
 | `output directory already exists` | 出力先は実行ごとに新しい名前にします。既存のレポートは前回のものです。 |
 | `depth must be 2..256 samples` | 深さは 2〜256 の整数です。 |
 | `expected a module with the name …` | そのモジュールがファイルにあるか、引数とモジュール名が一致するかを確認します。 |
-| `no assertions or cover goals` | `assume` だけでは検査できません。名前付きの `assert` か `cover` が必要です。 |
+| `no assertions or cover goals` | `assume` だけでは検査できません。`assert` か `cover` を1件以上選ぶか、`--check-assumption LABEL` で仮定を目標にしてください。 |
 | `only @(posedge clk) is supported` | イベントに `iff` があるか、[動作中にクロックを切り替える回路](#q46-動作中にクロックを切り替える回路はどう扱われますか)の、パルスが終わるほうのエッジを使っています。メッセージには、使えるエッジが出ます。 |
 | `expected one edge of a clock for the process that assigns the clock …` | クロックを作るプロセスのイベントに、元のクロックの両方のエッジがあります。エッジごとにプロセスを分けるか、作っているクロックを入力にします。[Q38](#q38-1-つのクロックの両方のエッジを使う設計はどう扱われますか) を参照してください。 |
 | `expected one clock for each process` | イベントに、2 つの別のクロックのエッジがあります。1 つのクロックの両方のエッジは使えますが、2 つのクロックは使えません。 |

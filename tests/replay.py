@@ -2,6 +2,7 @@
 """Check native witness export, VCD sampling, argument validation and optional replay."""
 import argparse
 import copy
+import importlib.util
 import json
 import random
 import subprocess
@@ -15,11 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "replay.py"
 sys.path.insert(0, str(TOOL.parent))
 from native_wave import check_wave, witness_vcd
-from replay import check_failure
 
 
 def failure_scopes():
     """A matching time and line alone cannot identify a concurrent failure."""
+    # This test file and the tool are both named replay.py.
+    spec = importlib.util.spec_from_file_location("replay_tool", TOOL)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
     target = dict(id="u[1].ap", place=None, is_combinational=False, sample=0, unit=1)
     old = "kf_tb.dut.u[1]"
     new = old + ".ap"
@@ -36,12 +40,18 @@ def failure_scopes():
                 ("ap: assert (a);", new, 5000, True),
                 ("ap: assert (a);", old, 5000, False)):
             line = f"design.sv:1: error: Assertion failed [{scope} @ {time}ps]"
-            try:
-                check_failure(line, statement, target, [], version=version)
-            except ValueError as exc:
-                check(not ok and "requested edge" in str(exc), (version, statement, line, exc))
-            else:
-                check(ok, (version, statement, line))
+            for kind in ("assert", "assume"):
+                source = statement.replace("assert", kind, 1)
+                for original in ("assert", "assume"):
+                    expected_hit = ok and original == kind
+                    try:
+                        tool.check_failure(line, source, dict(target, source_kind=original), [],
+                                           version=version)
+                    except ValueError as exc:
+                        check(not expected_hit and "requested edge" in str(exc),
+                              (version, source, original, line, exc))
+                    else:
+                        check(expected_hit, (version, source, original, line))
 
 
 def invoke(*args, code=0):

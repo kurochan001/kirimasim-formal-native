@@ -243,9 +243,12 @@ std::vector<Obligation> checkSteps(const Model &model, const KPlan &plan, int k,
 // Keep all assumptions and only the selected assertions for the initialized
 // base search. Other checks must not affect its witnesses or budget.
 KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels) {
+    // A checked assumption must also be proved when the user names another target.
+    std::set<std::string> targets(labels.begin(), labels.end());
+    targets.insert(model.checkedAssumptions.begin(), model.checkedAssumptions.end());
     std::erase_if(model.properties, [&](const Property &p) {
         return p.kind != Property::Assume &&
-               (p.kind != Property::Assert || !std::ranges::contains(labels, p.id));
+               (p.kind != Property::Assert || !targets.contains(p.id));
     });
     separateClocks(model);
     KPlan plan;
@@ -257,7 +260,7 @@ KPlan prepareKInduction(Model &model, const std::vector<std::string> &labels) {
             plan.firstSample = std::max(plan.firstSample, p.lastDue());
             plan.history = std::max(plan.history, plan.targets.back().step.lastDue());
         }
-    if (plan.targets.size() != labels.size())
+    if (plan.targets.size() != targets.size())
         throw std::invalid_argument("expected an assert label");
     return plan;
 }

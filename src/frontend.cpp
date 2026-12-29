@@ -542,6 +542,9 @@ struct Reader {
     std::map<string, const Statement *> labelled;
     // The labels that --skip names.
     std::set<string> unwanted;
+    // A named block or generate scope in the top does not make a child instance.
+    std::set<const Statement *> childChecks;
+    std::set<string> keptAssumptions;
     // The signals that --free names.
     std::set<string> wanted;
     // Whether a process is read once more for another source of its clock.
@@ -6775,7 +6778,10 @@ struct Reader {
         for (auto member : hierarchy.members) {
             const auto process = member->as_if<ProceduralBlockSymbol>();
             if (!process || process->procedureKind == ProceduralBlockKind::Initial) continue;
+            const bool below = requested.checkBelowTop &&
+                               process->getParentScope()->getContainingInstance() != top;
             auto number = [&](const Statement &s, AssertionKind kind) {
+                if (below && kind == AssertionKind::Assume) childChecks.insert(&s);
                 const string name = kind == AssertionKind::Assert     ? "_assert_"
                                     : kind == AssertionKind::Assume ||
                                             kind == AssertionKind::Restrict
@@ -6793,6 +6799,8 @@ struct Reader {
                          kind != StatementKind::ConcurrentAssertion) ||
                         !labels(block))
                         self.visitDefault(block);
+                    else if (below)
+                        childChecks.insert(&block.body);
                 },
                 [&](auto &, const ImmediateAssertionStatement &a) { number(a, a.assertionKind); },
                 [&](auto &, const ConcurrentAssertionStatement &a) {
@@ -6831,6 +6839,17 @@ struct Reader {
         require(isNew || (known->second == &a && (copied || sameCheck(id))),
                 "duplicate property label");
         if (!label) model.unlabelled.emplace(id, position(a.sourceRange.start()));
+        // Change the kind before building the property. This also gives a promoted assume the
+        // disable conditions, failure actions and temporal semantics of the same source assert.
+        if (kind == AssertionKind::Assume) {
+            const bool below = childChecks.contains(&a);
+            if (below && requested.keepAssumptions.contains(id)) {
+                keptAssumptions.insert(id);
+            } else if (below || requested.checkAssumptions.contains(id)) {
+                kind = AssertionKind::Assert;
+                model.checkedAssumptions.insert(id);
+            }
+        }
         // An assumption never fails on a legal path.
         if (const auto call = endOf(seen);
             call && (covers || kind == AssertionKind::Assert) &&
@@ -7933,6 +7952,12 @@ struct Reader {
         for (const auto &label : unwanted)
             require(model.skipped.contains(label),
                     "--skip expects the label of an assertion or a cover, not " + label);
+        for (const auto &label : requested.checkAssumptions)
+            require(model.checkedAssumptions.contains(label),
+                    "--check-assumption expects an assume label, not " + label);
+        for (const auto &label : requested.keepAssumptions)
+            require(keptAssumptions.contains(label),
+                    "--keep-assumption expects an assume label below the top, not " + label);
         splitReleases();
         dropDrivers();
         const auto needed = model.needed();

@@ -32,6 +32,9 @@
 | オプション | 値 | 既定 | 使える検査 | 働き |
 |---|---|---|---|---|
 | `--details` | なし | 付けない | 有界検査 | 理由、上限、信号表、版を `report.json` に加える |
+| `--check-assumption` | ラベル | なし | すべて | 即時または並行の `assume` をアサーションとして検査する。同じサンプルのほかの目標も含めて、どの目標にもこの仮定は使わない。添字を含め、トップからの相対名で指定する |
+| `--check-assumptions-below-top` | なし | 付けない | すべて | 子孫インスタンスの `assume` をすべて同様に検査する。トップ内の generate や名前付きブロックはトップに属する。`restrict` と `initial` ブロック内の検査は変えない |
+| `--keep-assumption` | ラベル | なし | `--check-assumptions-below-top` と併用 | 指定した子孫の仮定を制約として残す。外部との約束や最初のサンプルの制約に使う。同じラベルの検査と維持は同時に指定できない |
 | `--goals` | `cover` または `assert` | 両方 | 有界検査 | 種類で目標を選び、仮定を維持する。外す目標は `--skip` と同じ制限を受け、`skipped` に載る。`--skip` との併用も可。目標が残らない場合や、`cover` と `--antecedents` を併用した場合は入力エラー |
 | `--skip` | ラベル | なし | すべて | このラベルの `assert` か `cover` を外す。検査器が対応していないアサーションなどに使う。複数あれば、その数だけ付ける。レポートの `skipped` に載り、判定には含まれない。仮定、`initial` ブロックの検査、`assert (a) else q <= 0;` のように設計を変え得るアサーションは外せない。ソースは変えないので、再生では外したものも動く |
 | `--free` | 信号 | なし | すべて | この信号を、入力と同じように、サンプルごとに任意の値を取るものとして読む。わざと駆動元を付けていない信号に使う。付けなければ、そのような信号はエラーになる。名前は、メッセージ `undriven signal: u.pick` に出るとおりに書く。`w[7:5]` のようなビットや、配列の 1 要素のこともある。複数あれば、その数だけ付ける。レポートの `free` に載る。[FAQ の Q41](faq.ja.md#q41-どの項目でもどの値でも成り立つことはどう検査しますか) を参照 |
@@ -49,7 +52,8 @@
 - オプションはどの位置にも書けます。値は `--total-timeout-s 60` でも `--total-timeout-s=60` でも渡せます。
 - `--` より後は、`-` で始まる語も位置の引数として読みます。
 - 上限のオプションは、有界検査では `--details` も有効にします。ほかの検査の JSON には、いつも詳細が入ります。
-- 同じオプションの繰り返しは、`--k-induct`、`--find-invariant`、`--skip` に別のラベルを渡す場合、`--free` か `--stable` に別の信号を渡す場合、`--period` に別のクロックの周期を渡す場合だけ認めます。
+- 同じオプションの繰り返しは、`--k-induct`、`--find-invariant`、`--check-assumption`、`--keep-assumption`、`--skip` に別のラベルを渡す場合、`--free` か `--stable` に別の信号を渡す場合、`--period` に別のクロックの周期を渡す場合だけ認めます。
+- `--k-induct` と `--find-invariant` は、アサーションに変えた仮定をすべて証明の目標に加えます。同じラベルは1回だけ数えます。`--induct` は指定した1件だけを変えられます。仮定の検査と `--goals cover` の併用や、検査する仮定を `--skip` で外す指定は入力エラーです。
 
 ## 終了値
 
@@ -83,13 +87,14 @@
 
 ## report.json
 
-`schema` は `kirimasim-formal/1` です。「詳細」と書いた項目は、`--details`、`--antecedents`、上限のどれかを付けたときだけ出ます。
+`schema` は `kirimasim-formal/1` です。「詳細」と書いた項目は、`--details`、`--goals`、`--check-assumption` などのオプションを付けたときに出ます。
 
 | 項目 | 出る場合 | 意味 |
 |---|---|---|
 | `schema`、`backend` | いつも | 形式の名前と `native` |
 | `top`、`depth` | いつも | 引数の値 |
 | `assumptions` | いつも | 使った `assume` の名前 |
+| `checked_assumptions` | 仮定を目標に変えたとき | アサーションとして検査した `assume` のラベル。`properties` では `assert` に分類し、`assumptions` からは除く。証明のファイルにもこの一覧が載る |
 | `unlabelled` | ラベルのないアサーションがあるとき | 付けた名前ごとの、ソースの位置。`"_assert_1": "fifo.sv:24:3"` のように書く。ほかの結果ファイルにも載る |
 | `combinational` | 組合せ論理のブロックに即時の検査があるとき | こうした検査のラベル。仮定も含む。[すべてのサンプル](faq.ja.md#q51-always_comb-の中のアサーションとクロックのない設計はどう扱われますか)で調べる。ほかの結果ファイルにも載る |
 | `imported` | 設計から [C の関数](faq.ja.md#q48-c-の関数を呼ぶ設計はどう扱われますか)を呼べるとき | C での名前ごとの、関数の宣言。`"ram": "int ram(input int i)"` のように書く。検査器は関数の中身を読んでいない。ほかの結果ファイルにも載る |
@@ -130,7 +135,7 @@
 
 ## induction.json
 
-`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`imported`、`incomplete`、`skipped`、`free`、`stable`、`periods`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
+`schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`checked_assumptions`、`imported`、`incomplete`、`skipped`、`free`、`stable`、`periods`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。
 
 | 項目 | 意味 |
 |---|---|

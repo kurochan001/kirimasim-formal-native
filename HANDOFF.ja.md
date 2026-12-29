@@ -2,9 +2,9 @@
 
 [English](HANDOFF.md) · [README](README.ja.md) · [開発計画](docs/development-plan.ja.md)
 
-## ここから再開する（2026年12月28日）
+## ここから再開する（2026年12月30日）
 
-**最新の `main` から始めます。** いま残っていることは、[2026年12月28日の引き継ぎ](docs/notes/codex-handoff-2026-12-28.ja.md)にあります。#88 と #89 は CI の結果を待たずにマージしたので、まず `main` の最新の実行を確かめてください。 構文や出力を変えるときは、文書を日英ともに直します。[検証記録](docs/notes/validation-2026-12-17.ja.md)は、次の表の PR より前の版について、結果と再現手順をまとめています。その時点で、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。
+**最新の `main` から始めます。** [12月28日の引き継ぎ](docs/notes/codex-handoff-2026-12-28.ja.md)で未確認だった #88 と #89 は、[その後の CI](https://github.com/kurochan001/kirimasim-formal-native/actions/runs/52286382354) で両構成とも94件すべてに合格しました。構文や出力を変えるときは、文書を日英ともに直します。[検証記録](docs/notes/validation-2026-12-17.ja.md)は、次の表の PR より前の版について、結果と再現手順をまとめています。その時点で、検査器の最終変更は `28f3524`、再生ツールと試験の最終変更は `83e1af6` です。
 
 | PR | 追加と変更 |
 |---|---|
@@ -113,7 +113,7 @@ cmake --build "$b" --target kirimasim-formal-native -j2
 ctest --test-dir "$b" -R '^native-(smoke|temporal|sequences|assertions|disable|moments|async-reset|register-resets|reset-functions|reset-vectors|delays|writers|top-interfaces|loops|memories|accesses|large-memories|cones|antecedents|k-induction|k-together|k-resets|invariants|relations|long-proofs|helpers|limits|replay)$' --output-on-failure
 ```
 
-上記は28試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら86本、[共通テスト](#共通テストの使い方)を設定すれば94本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
+上記は28試験です。全件は `ctest --test-dir "$b" --output-on-failure` で、単独なら87本、[共通テスト](#共通テストの使い方)を設定すれば95本です。#6 以降の PR は、どれもマージの前に、その版の全試験が macOS arm64 の通常版と ASan/UBSan 版で通りました。それより前の版は、手元の macOS と Ubuntu（ともに arm64）は通常版・ASan/UBSan 版で各32本が通りました。2026年12月22日には macOS の `1cecfc1` でも各32本が通り、[kirimasim 0.7.1 での再生試験](docs/notes/validation-2026-12-17.ja.md#kirimasim-071-での再生2026年12月22日)もすべて通りました。`build-validation-20261217/` は Git 管理外です。この作業環境では `python3 -B build-validation-20261217/audit.py --final --all` で保存済みの集計を検算できます。
 
 ### main の CI
 
@@ -350,6 +350,7 @@ python3 -B tests/handbook.py build/kirimasim-formal-native ../lsi-verification-h
 - `incomplete` は、`always_comb` に代入しない経路があるときだけ出ます。新しい項目です。以前は、このような設計を拒否していました。間違ってラッチになっている信号かもしれないので、ツールはこの一覧を表示する必要があります。
 - `trace` と並ぶ `simulation_ends` は、この経路のシミュレーションが `$finish` か `$fatal` で早く終わるときだけ出ます。新しい項目です。以前から受け付けている `else $fatal` の付いたアサーションでも出ます。判定は、この項目がないときと同じ意味です。証拠を再生するツールは、先にこれを確かめる必要があります。
 - `combinational` は、組合せ論理のブロックに即時の検査があるときだけレポートに出ます。クロックのない設計では、`clocks` が空のリストになります。このような設計はこれまで拒否していたので、`clocks` を読むツールは、空の場合も扱えるようにしてください。どちらも新しい項目です。
+- `checked_assumptions` は、`--check-assumption` または `--check-assumptions-below-top` で目標にした仮定の一覧です。[例題](examples/contracts.sv)と[試験](tests/assumptions.py)を参照してください。再生ツールはこの一覧で元のソースの `assume` を識別します。
 - `skipped` は、`--skip` または `--goals` で目標を外したときだけレポートに出ます。外した目標は判定に含まれないので、判定を読むツールは `skipped` も示す必要があります。`free` は、`--free` を付けたときだけ出ます。このとき `signals` の種類に `free` が加わります。つなぎ忘れの信号が混ざっていると、判定は実際の設計に当てはまりません。そのため、`free` も示すようにしてください。`stable` は、`--stable` を付けたときだけ出ます。判定は、これらの信号が途中で変わる場合を含まないので、これも示すようにしてください。入力なら、`signals` での種類は `input` のままです。設計の内側の信号には、新しい種類 `fixed` が付きます。この場合の判定は、設計が実際には与えない値も対象にします。`periods` は、`--period` を付けたときだけ出ます。判定に含まれるのは、クロックの比がこのとおりの動作だけなので、これも示すようにしてください。証明のファイルの `waits` と `open_gates` も新しい項目です。
 - 共通仕様 0.3 案には、理由の `memory_limit` と `interrupted`、項目の `memory_limit_mb` がまだありません。新しいオプションを使ったときか、シグナルを受けたときだけ現れます。
 - `CMakeLists.txt` を変えると [CI](.github/workflows/native.yml) のキャッシュキーが変わります。その場合は `restore-keys` により、同じサニタイザー設定の以前のキャッシュを復元します。変更後はログの `Cache restored from key` とヒット件数を確認します。PR の実行で保存したキャッシュは `main` では使えません。

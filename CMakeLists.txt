@@ -223,6 +223,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/comparisons.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-skip COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/skip.py" "$<TARGET_FILE:kirimasim-formal-native>")
+  add_test(NAME native-assumptions COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/assumptions.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-free COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/free.py" "$<TARGET_FILE:kirimasim-formal-native>")
   add_test(NAME native-fixed COMMAND "${Python3_EXECUTABLE}" -B

@@ -150,7 +150,7 @@ First check the exit code and standard error. Common causes are the following.
 | `output directory already exists` | Use a new output directory name for each run. An existing report is from a previous run. |
 | `depth must be 2..256 samples` | The depth is an integer from 2 to 256. |
 | `expected a module with the name …` | Check that the file has this module and that the argument matches its name. |
-| `no assertions or cover goals` | `assume` alone gives nothing to check. A named `assert` or `cover` is needed. |
+| `no assertions or cover goals` | `assume` alone gives nothing to check. Select at least one `assert` or `cover`, or check an assumption with `--check-assumption LABEL`. |
 | `only @(posedge clk) is supported` | The event has `iff`, or it uses the edge at which the pulses of a [circuit that switches between clocks](#q46-how-does-the-checker-treat-a-circuit-that-switches-between-clocks-while-it-runs) end. The message names the edges that work. |
 | `expected one edge of a clock for the process that assigns the clock …` | The process makes a clock and has both edges of its own clock in its event. Write a process for each edge, or use an input as the clock. See [Q38](#q38-how-does-the-checker-treat-a-design-that-uses-both-edges-of-one-clock). |
 | `expected one clock for each process` | The event has edges of two different clocks. Both edges of one clock are possible, but not two clocks. |

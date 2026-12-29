@@ -32,6 +32,9 @@ Put these arguments after `kirimasim-formal-native`.
 | Option | Value | Default | Checks | Effect |
 |---|---|---|---|---|
 | `--details` | None | Off | Bounded | Adds reasons, limits, the signal table and versions to `report.json` |
+| `--check-assumption` | Label | None | All | Checks an immediate or concurrent `assume` as an assertion. Its condition no longer constrains any goal, even at the same sample. Use the full relative label, including any instance indices |
+| `--check-assumptions-below-top` | None | Off | All | Applies the same change to every `assume` in descendant instances. Top-level generate scopes and named blocks belong to the top. `restrict` and checks in `initial` blocks are unchanged |
+| `--keep-assumption` | Label | None | With `--check-assumptions-below-top` | Keeps the named descendant assumption as a constraint. Use this for an external interface contract or a first-sample constraint. A label cannot be both kept and checked |
 | `--goals` | `cover` or `assert` | Both | Bounded | Selects goals by kind and keeps the assumptions. Omissions follow the same rules as `--skip` and appear in `skipped`. You can also use `--skip`. Leaving no goals or combining `cover` with `--antecedents` is an input error |
 | `--skip` | Label | None | All | Leaves out the `assert` or `cover` with this label, for example one that the checker does not support. Repeat the option for several of them. The report lists them in `skipped`, and the verdict does not cover them. Assumptions, checks in `initial` blocks and assertions that can change the design, such as `assert (a) else q <= 0;`, cannot be left out. The source stays as it is, so a replay still runs them |
 | `--free` | Signal | None | All | Gives this signal any value at every sample, like an input. For signals that have no driver on purpose. Without the option such a signal is an error. Give the name as the message `undriven signal: u.pick` does. It can also stand for single bits, such as `w[7:5]`, or for one element of an array. Repeat the option for several signals. The report lists them in `free`. See [FAQ Q41](faq.md#q41-how-do-i-check-something-for-any-entry-or-any-value) |
@@ -49,7 +52,8 @@ Put these arguments after `kirimasim-formal-native`.
 - Options can stand anywhere. Both `--total-timeout-s 60` and `--total-timeout-s=60` work.
 - After `--`, words that start with `-` are positional arguments too.
 - In a bounded check each limit also turns on `--details`. The JSON files of the other checks always hold the details.
-- An option can be repeated only to give another label to `--k-induct`, `--find-invariant` or `--skip`, another signal to `--free` or `--stable`, or the period of another clock to `--period`.
+- An option can be repeated only to give another label to `--k-induct`, `--find-invariant`, `--check-assumption`, `--keep-assumption` or `--skip`, another signal to `--free` or `--stable`, or the period of another clock to `--period`.
+- `--k-induct` and `--find-invariant` add every converted assumption to the proof targets, counting a label only once. For `--induct` the only assumption you can convert is its single target. Checking assumptions is incompatible with `--goals cover` and skipping a converted assumption is an input error.
 
 ## Exit codes
 
@@ -83,13 +87,14 @@ Another solver agrees if it answers `unsat` to every `.smt2` file.
 
 ## report.json
 
-The `schema` is `kirimasim-formal/1`. Entries marked "details" appear only with `--details`, `--antecedents` or a limit.
+The `schema` is `kirimasim-formal/1`. Entries marked "details" appear when you use an option such as `--details`, `--goals` or `--check-assumption`.
 
 | Entry | Present | Meaning |
 |---|---|---|
 | `schema`, `backend` | Always | Name of the format and `native` |
 | `top`, `depth` | Always | Values of the arguments |
 | `assumptions` | Always | Names of the `assume`s in use |
+| `checked_assumptions` | With converted assumptions | Labels of the original `assume` statements checked as assertions. They appear as `assert` in `properties` and are absent from `assumptions`. The proof files also list the converted labels |
 | `unlabelled` | With assertions that have no label | Their place in the source for each name, such as `"_assert_1": "fifo.sv:24:3"`. The other result files have this entry too |
 | `combinational` | With immediate checks in combinational blocks | Labels of these checks, assumptions included. They count [at every sample](faq.md#q51-how-does-the-checker-treat-assertions-in-always_comb-and-designs-without-a-clock). The other result files have this entry too |
 | `imported` | If the design can call [C functions](faq.md#q48-how-does-the-checker-treat-c-functions-that-a-design-calls) | The declaration of each function under its name in C, such as `"ram": "int ram(input int i)"`. The checker did not read their code. The other result files have this entry too |
@@ -130,7 +135,7 @@ The overall `status` is the first row that applies.
 
 ## induction.json
 
-The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `imported`, `incomplete`, `skipped`, `free`, `stable`, `periods`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
+The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `checked_assumptions`, `imported`, `incomplete`, `skipped`, `free`, `stable`, `periods`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.
 
 | Entry | Meaning |
 |---|---|

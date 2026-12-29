@@ -27,6 +27,13 @@ constexpr std::string_view usage =
     "  --invariant EXPR      State predicate for --induct (default: negate the goal)\n"
     "  --goals cover|assert  Check only goals of this kind within the bound. List the others\n"
     "                        in skipped and keep the assumptions\n"
+    "  --check-assumption LABEL\n"
+    "                        Check this assumption as an assertion. Repeat for several\n"
+    "  --check-assumptions-below-top\n"
+    "                        Check assumptions in child instances and their descendants\n"
+    "  --keep-assumption LABEL\n"
+    "                        Keep this assumption with --check-assumptions-below-top. Repeat\n"
+    "                        for several. In proofs all converted assumptions are targets\n"
     "  --skip LABEL          Leave out one assert or cover and list it in the report. Repeat the\n"
     "                        option for several of them\n"
     "  --free SIGNAL         Give a signal without a driver any value at each sample, like an\n"
@@ -107,12 +114,17 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
             options.antecedents = true;
             continue;
         }
+        if (arg == "--check-assumptions-below-top" && !options.choices.checkBelowTop) {
+            options.choices.checkBelowTop = true;
+            continue;
+        }
         auto split = arg.find('=');
         auto key = arg.substr(0, split);
         if (key != "--query-timeout-ms" && key != "--total-timeout-s" &&
             key != "--memory-limit-mb" && key != "--induct" && key != "--invariant" &&
             key != "--k-induct" && key != "--find-invariant" && key != "--skip" &&
-            key != "--free" && key != "--stable" && key != "--period" && key != "--goals")
+            key != "--free" && key != "--stable" && key != "--period" && key != "--goals" &&
+            key != "--check-assumption" && key != "--keep-assumption")
             throw std::invalid_argument("unknown or repeated option: " + std::string(arg));
         if ((key == "--query-timeout-ms" && querySet) ||
             (key == "--total-timeout-s" && options.budget.totalSeconds) ||
@@ -122,6 +134,13 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         if (split == arg.npos && ++i == argc)
             throw std::invalid_argument("missing value for " + std::string(key));
         auto value = split == arg.npos ? std::string_view(argv[i]) : arg.substr(split + 1);
+        if (key == "--check-assumption" || key == "--keep-assumption") {
+            auto &labels = key == "--check-assumption" ? options.choices.checkAssumptions
+                                                       : options.choices.keepAssumptions;
+            if (value.empty() || !labels.emplace(value).second)
+                throw std::invalid_argument("invalid or repeated label for " + std::string(key));
+            continue;
+        }
         if (key == "--goals") {
             if (value != "cover" && value != "assert")
                 throw std::invalid_argument("--goals expects cover or assert");
@@ -166,6 +185,15 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
             options.budget.memoryMb = n;
         }
     }
+    const auto &choices = options.choices;
+    if (!choices.keepAssumptions.empty() && !choices.checkBelowTop)
+        throw std::invalid_argument("--keep-assumption requires --check-assumptions-below-top");
+    for (const auto &label : choices.keepAssumptions)
+        if (choices.checkAssumptions.contains(label))
+            throw std::invalid_argument("cannot both check and keep assumption: " + label);
+    if (choices.goals == native::Property::Cover &&
+        (choices.checkBelowTop || !choices.checkAssumptions.empty()))
+        throw std::invalid_argument("cannot check assumptions with --goals cover");
     if (options.choices.goals &&
         (options.target || !options.kTargets.empty() || !options.proved.empty()))
         throw std::invalid_argument("--goals is only available for bounded checks");
@@ -219,6 +247,9 @@ int run(int argc, char **argv) {
         if (!versions.supported()) throw std::invalid_argument("Z3 5.3.3 required");
         if (options.target) {
             auto model = native::readDesign(args[0], args[1], options.choices, native::Use::Candidate);
+            for (const auto &label : model.checkedAssumptions)
+                if (label != *options.target)
+                    throw std::invalid_argument("--induct can check only its own target: " + label);
             auto predicate = native::candidate(model, *options.target, options.invariant);
             createOutput(args[2]);
             auto result = native::checkCandidate(model, predicate, options.budget);

@@ -193,6 +193,12 @@ def places_in_source(report):
 def read_witness(path, target, deposits):
     report = json.loads(path.read_text(), object_pairs_hook=unique)
     goal = select_goal(report, target)
+    checked = report.get("checked_assumptions", [])
+    require(isinstance(checked, list) and all(isinstance(name, str) and re.fullmatch(PATH, name)
+                                             for name in checked)
+            and (target not in checked or goal["kind"] == "assert"),
+            "invalid checked assumptions")
+    goal["source_kind"] = "assume" if target in checked else "assert"
     places = goal["places"] = Places(report)
     unlabelled = places_in_source(report)
     goal["place"] = unlabelled.get(target)
@@ -553,7 +559,7 @@ def simulate(sim, folder, target):
     # A check in combinational logic fails before the edge, so its action can end the run there.
     target["stopped"] = target["is_combinational"] and end < edge_of(target)
     if target["kind"] == "assert":
-        ended = finished_by(run.stderr, design, target["unlabelled_lines"])
+        ended = finished_by(run.stderr, design, target["unlabelled_lines"], target["source_kind"])
         name = target["id"].rpartition(".")[2] if target["is_only"] else target["id"]
         check_failure(run.stderr, design, target, actions,
                       [end for _ in ended if ended[0] == (target["place"] or [name])[0]],
@@ -574,6 +580,9 @@ def simulate(sim, folder, target):
         return matches[0]["successes"]
 
 
+CHECK = r"\b(?:assert|assume)\b"
+
+
 def action_reports(stderr, design, known=()):
     """The label or line, scope and time of each error that the action of an assertion prints."""
     source, result = design.splitlines(), []
@@ -589,16 +598,16 @@ def action_reports(stderr, design, known=()):
             continue
         # The action can start on a later line than its assertion.
         for start in range(line - 1, -1, -1):
-            if re.search(r"\bassert\b", source[start]):
+            if re.search(CHECK, source[start]):
                 break
         statement = "\n".join(source[start:line])
-        label = re.match(r"\s*(\w+)\s*:\s*assert\b", statement)
-        if len(re.findall(r"\bassert\b", statement)) == 1:
+        label = re.match(r"\s*(\w+)\s*:\s*" + CHECK, statement)
+        if len(re.findall(CHECK, statement)) == 1:
             result.append((label[1] if label else start + 1, match[3], int(match[4])))
     return result
 
 
-def finished_by(stderr, design, known=()):
+def finished_by(stderr, design, known=(), kind="assert"):
     """The label or line of the assertion whose action has ended the simulation with $finish.
 
     That is a list with one entry, or an empty one. The simulator prints only the line.
@@ -609,17 +618,17 @@ def finished_by(stderr, design, known=()):
     if not 1 <= line <= len(source):
         return []
     for start in range(line - 1, -1, -1):
-        if re.search(r"\bassert\b", source[start]):
+        if re.search(CHECK, source[start]):
             break
     statement = "\n".join(source[start:line])
     # Other statements of a process can follow the assertion.
     action = (r"\belse\s*(?:begin\b(?:\s*:\s*\w+)?(?:\s*\$\w+\s*(?:\([^;]*\))?\s*;)*\s*)?"
               r"\$finish\b")
     found = re.search(action, statement)
-    if len(re.findall(r"\bassert\b", statement)) != 1 or not found \
+    if re.findall(CHECK, statement) != [kind] or not found \
             or "$finish" in statement[found.end():]:
         return []
-    label = re.match(r"\s*(\w+)\s*:\s*assert\b", statement)
+    label = re.match(r"\s*(\w+)\s*:\s*" + CHECK, statement)
     return [label[1] if label else start + 1] if label or start + 1 in known else []
 
 
@@ -637,17 +646,17 @@ def check_failure(stderr, design, target, actions, ended=(), *, version):
     release = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", version)
     require(release, "unknown kirimasim version")
     labelled = f"{instance}.{label}"
-    scope = labelled if tuple(map(int, release.groups())) >= (0, 7, 5) else instance
+    concurrent_scope = labelled if tuple(map(int, release.groups())) >= (0, 7, 5) else instance
     source = design.splitlines()
     line_of = target["place"] and target["place"][0]
     require(not line_of or not target["shares_line"] and 1 <= line_of <= len(source)
-            and len(re.findall(r"\bassert\b", source[line_of - 1])) <= 1,
+            and len(re.findall(CHECK, source[line_of - 1])) <= 1,
             "several assertions on one line, use labels to replay them")
 
     def is_here(scope):
         # A check without a label can stand in blocks with a name.
         return scope == instance or scope.startswith(instance + ".") if line_of else \
-            scope in (instance, f"{instance}.{label}")
+            scope in (instance, labelled)
     times = [time for name, scope, time in actions if name == (line_of or label) and is_here(scope)]
     times += ended
     for line in stderr.splitlines():
@@ -661,10 +670,10 @@ def check_failure(stderr, design, target, actions, ended=(), *, version):
                 times.append(int(match[3]))
             continue
         # An immediate assume in the pass action can fail at this same scope and time.
-        if len(re.findall(r"\b(?:assert|assume)\b", statement)) != 1:
+        if len(re.findall(CHECK, statement)) != 1:
             continue
-        head = rf"\s*{label}\s*:\s*assert"
-        concurrent = match[2] == scope and re.match(head + r"\s+property\b", statement)
+        head = rf"\s*{label}\s*:\s*" + target["source_kind"]
+        concurrent = match[2] == concurrent_scope and re.match(head + r"\s+property\b", statement)
         immediate = match[2] == labelled and re.match(
             head + r"(?:\s*#0|\s+final)?\s*\(", statement)
         if concurrent or immediate:
