@@ -149,6 +149,12 @@ With `--profile`, look up a label under `profile.properties.goals`. With `--ante
 
 Read verdicts and hit samples from `properties`. Unvisited goals have zero counters. Parsing and partitioning are outside these totals. Later goals can benefit from what a solver learned on earlier goals in the group. Measuring costs time and can change which queries finish near a deadline.
 
+The [benchmark](../tests/bench.py) also accepts `--profile`. It runs just the bounded cases, checks verdicts and first hit samples, then prints the goal with the largest `rlimit_count`. For each executable, `--out` saves the complete `profile` of the run with the fewest instructions or, when unavailable, the least CPU time.
+
+```bash
+python3 -B tests/bench.py build/kirimasim-formal-native --quick --profile --out work.json
+```
+
 ## induction.json
 
 The `schema` is `kirimasim-formal/induction/1`. This file and the next two also hold `backend`, `top`, `assumptions`, `checked_assumptions`, `imported`, `incomplete`, `skipped`, `free`, `stable`, `periods`, `status`, `first_illegal`, `signals`, `budget` and `versions` with the same meaning as in `report.json`. The tables leave them out.

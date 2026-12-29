@@ -10,6 +10,10 @@ CPU time elsewhere. On a busy machine the CPU time of equal runs can differ by h
 for example because some cores are slower, while the instructions differ by about
 1 % at most in all but the shortest runs. The tables show the smallest value of all
 repeats. "spread" is the largest cost divided by the smallest.
+
+Use --profile for bounded cases only. The last column names the goal that did
+the most solver work in the cheapest run of the first executable. With --out,
+each executable also records that run's complete profile in the JSON table.
 """
 import argparse
 import ctypes
@@ -344,13 +348,15 @@ def instructions(pid):
     return words[31]
 
 
-def measure(exe, case, timeout):
+def measure(exe, case, timeout, profile=False):
     """Run once. Return the measured values and the report."""
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
         sv, out = Path(tmp) / "dut.sv", Path(tmp) / "out"
         sv.write_text(case.source)
         # A slow machine should take longer, not give up. Older versions know this option.
         command = [exe, "--query-timeout-ms", str(1000 * timeout), *case.args, sv, out]
+        if profile:
+            command.insert(1, "--profile")
         start = time.monotonic()
         proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log)
         timer = threading.Timer(timeout, proc.kill)
@@ -383,19 +389,26 @@ def verify(case, report):
     check(found == case.expected, (case.name, found, case.expected))
 
 
-def compare(exes, selected, repeat, timeout):
+def compare(exes, selected, repeat, timeout, profile=False):
     """Yield for each case and executable the smallest values and the spread."""
     for case in selected:
         runs = [[] for _ in exes]
         for turn in range(repeat):
             # Change the order, so that a slow moment does not always hit the same one.
             for i in range(len(exes))[::-1 if turn % 2 else 1]:
-                values, report = measure(exes[i], case, timeout)
+                values, report = measure(exes[i], case, timeout, profile)
                 verify(case, report)
+                if profile:
+                    metrics = report["profile"]["properties"]
+                    check(metrics["goals"].keys() == case.expected.keys(), case.name)
+                    values["profile"] = metrics
                 runs[i].append(values)
         rows = []
         for values in runs:
-            row = {key: min(value[key] for value in values) for key in values[0]}
+            row = {key: min(value[key] for value in values) for key in values[0] if key != "profile"}
+            if profile:
+                # Keep the counters of one real run together.
+                row["profile"] = min(values, key=lambda v: v[COST])["profile"]
             cost = [value[COST] for value in values]
             rows.append(row | {"spread": max(cost) / min(cost)})
         yield case, rows
@@ -410,17 +423,20 @@ def main():
     parser.add_argument("--only", default="", help="regular expression for the names")
     parser.add_argument("--quick", action="store_true", help="run the small cases once")
     parser.add_argument("--timeout", type=int, default=120, help="seconds for one run")
+    parser.add_argument("--profile", action="store_true", help="measure per-goal work on bounded cases only")
     parser.add_argument("--out", type=Path, help="write the results as JSON")
     args = parser.parse_args()
     exes = [exe.resolve() for exe in (args.exe, args.against) if exe]
     selected = [case for case in cases()
-                if re.search(args.only, case.name) and (case.quick or not args.quick)]
+                if re.search(args.only, case.name) and (case.quick or not args.quick)
+                and not (args.profile and isinstance(case.expected, str))]
     check(selected and args.repeat > 0, "nothing to measure")
 
     print(f"{'case':<20}{'CPU s':>8}{'10^9 instr':>12}{'spread':>8}{'MiB':>6}" +
-          "   ratio" * bool(args.against))
+          "   ratio" * bool(args.against) + "   heaviest goal (rlimit)" * args.profile)
     results, ratios = {}, []
-    for case, rows in compare(exes, selected, 1 if args.quick else args.repeat, args.timeout):
+    repeat = 1 if args.quick else args.repeat
+    for case, rows in compare(exes, selected, repeat, args.timeout, args.profile):
         row = rows[0]
         count = f"{row['instructions'] / 1e9:.3f}" if "instructions" in row else "-"
         line = (f"{case.name:<20}{row['cpu_s']:8.3f}{count:>12}{row['spread']:8.3f}"
@@ -428,6 +444,10 @@ def main():
         if args.against:
             ratios.append(row[COST] / rows[1][COST])
             line += f"{ratios[-1]:8.3f}"
+        if args.profile:
+            goals = row["profile"]["goals"]
+            name = max(goals, key=lambda label: goals[label]["rlimit_count"])
+            line += f"   {name} ({goals[name]['rlimit_count']})"
         print(line, flush=True)
         results[case.name] = rows
     total = sum(rows[0]["cpu_s"] for rows in results.values())
@@ -437,7 +457,7 @@ def main():
         versions = [subprocess.run([exe, "--version"], capture_output=True, text=True,
                                    check=True).stdout.strip() for exe in exes]
         args.out.write_text(json.dumps({"versions": versions, "machine": platform.platform(),
-                                        "repeat": args.repeat, "cases": results}, indent=2) + "\n")
+                                        "repeat": repeat, "cases": results}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

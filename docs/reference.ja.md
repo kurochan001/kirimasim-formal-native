@@ -149,6 +149,12 @@
 
 到達時刻や判定には `properties` を使います。未実行の目標の計測値は 0 です。読み込みやグループ分けは計測値に含みません。同じグループでソルバーが学んだ情報は後続の目標にも効きます。計測にも時間がかかるため、上限ぎりぎりの検査では判定が変わることがあります。
 
+[ベンチマーク](../tests/bench.py)にも `--profile` を指定できます。有界検査のケースだけを実行し、判定と最初の到達サンプルを照合してから、`rlimit_count` が最も大きい目標を表示します。`--out` には各実行ファイルの計測結果のうち、命令数（取得できない環境では CPU 時間）が最小だった 1 回の `profile` を保存します。
+
+```bash
+python3 -B tests/bench.py build/kirimasim-formal-native --quick --profile --out work.json
+```
+
 ## induction.json
 
 `schema` は `kirimasim-formal/induction/1` です。この節から後の 3 つの JSON にも、`backend`、`top`、`assumptions`、`checked_assumptions`、`imported`、`incomplete`、`skipped`、`free`、`stable`、`periods`、`status`、`first_illegal`、`signals`、`budget`、`versions` が `report.json` と同じ意味で入ります。表では省きます。

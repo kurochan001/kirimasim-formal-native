@@ -64,6 +64,23 @@ with tempfile.TemporaryDirectory() as temp:
     missed = early["properties"]["goals"]["missed"]
     check(not any(missed.values()) and "slowest_sample" not in missed, early)
     check(early["antecedents"]["goals"] == {}, early)
+    # The benchmark must retain one complete run per executable, even for repeats.
+    bench = Path(__file__).with_name("bench.py")
+    for mode, repeat in ((["--quick"], 1), (["--repeat", "2"], 2)):
+        output = root / f"bench-{repeat}.json"
+        proc = subprocess.run([sys.executable, "-B", bench, EXE, "--against", EXE,
+                               "--profile", "--only", "^toggle", *mode, "--out", output],
+                              text=True, capture_output=True, timeout=60)
+        check(proc.returncode == 0 and "heaviest goal" in proc.stdout, proc)
+        stats = json.loads(output.read_text())
+        check(stats["repeat"] == repeat and len(stats["cases"]) == 1, stats)
+        rows = stats["cases"]["toggle @256"]
+        check(len(rows) == 2, rows)
+        for row in rows:
+            saved = row["profile"]
+            check(saved["shared"]["queries"] > 0 and set(saved["goals"]) ==
+                  {"ap_flip", "ap_pause", "cp_high"}, saved)
+
     for args in (["--profile"], ["--induct", "a"], ["--k-induct", "a"],
                  ["--find-invariant", "a"]):
         out = root / "bad"
