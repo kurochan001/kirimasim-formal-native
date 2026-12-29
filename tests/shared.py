@@ -9,7 +9,9 @@ from pathlib import Path
 
 VECTOR_TOPS = ("add2", "counter2", "occupancy", "asc2", "sign_extend", "patch4", "wide65")
 SCALAR_SUITES = ("extended", "fifo", "bus", "burst", "reset", "bounds", "prefix")
-SUITES = SCALAR_SUITES + ("vectors", "hierarchy")
+LEGACY_SUITES = SCALAR_SUITES + ("vectors", "hierarchy")
+EXTRA_SUITES = ("operators", "properties")
+SUITES = LEGACY_SUITES + EXTRA_SUITES
 
 
 def compare_baseline(folder, baseline, reject):
@@ -64,14 +66,19 @@ def check_suite(run, options, root, suite):
     if not plan:
         raise RuntimeError(f"empty {suite} suite")
     # Only compute oracle verdicts for designs the checker is expected to accept.
-    accepted = [case for case in plan if suite != "vectors" or case[2] in options.accept_vector]
+    def rejected(top, flags):
+        if suite in EXTRA_SUITES:
+            return run.rejects(suite, "native", top, flags)
+        return suite == "vectors" and top not in options.accept_vector
+
+    accepted = [case for case in plan if not rejected(*case[2:])]
     expected = run.expectations(accepted)
     witnesses = replayed = verified = samples = 0
     for case, depth, top, flags in plan:
         folder = root / suite / f"{case}-d{depth}"
         folder.mkdir(parents=True)
         (folder / "design.sv").write_text(run.source_for(top, flags))
-        reject = suite == "vectors" and top not in options.accept_vector
+        reject = rejected(top, flags)
         status, hits = ("UNSUPPORTED", {}) if reject else expected[case, depth]
         row = dict(backend="native", depth=depth, expected=status, hits=hits, replay=0)
         try:
@@ -131,7 +138,13 @@ def main():
             options.depths = run.depth_range(options.depths)
         except argparse.ArgumentTypeError as exc:
             parser.error(str(exc))
-    suites = SCALAR_SUITES if options.scalar else options.suite or SUITES
+    # Earlier revisions either lack these suites or expect the checker to reject
+    # expressions and temporal properties it now accepts.
+    current = hasattr(getattr(run, "expressions", None), "variable_divisor")
+    defaults = SUITES if current else LEGACY_SUITES
+    suites = SCALAR_SUITES if options.scalar else options.suite or defaults
+    if not current and set(suites).intersection(EXTRA_SUITES):
+        parser.error("operators and properties need kirimasim-formal-tests 94406ee or later")
     if len(suites) != len(set(suites)):
         parser.error("each suite can be selected only once")
     if options.accept_vector is None:

@@ -237,7 +237,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
   --suite extended --suite prefix --out "$tmp/results"
 ```
 
-省略時は9試験群を一時ディレクトリで実行します。`--depths 2..256` で全深さを選べます。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。`--suite vectors` は多ビット7設計の有界判定と証拠を検算します。両方式を検査する場合は共通テストの `run.py --vectors-both` を使います。共通テスト側の `--vectors` は旧版の拒否を期待します。
+省略時は11試験群を一時ディレクトリで実行します。末尾の `--suite operators` と `--suite properties` には、共通試験 `94406ee` で更新した native の期待値が必要です。古い版では既定で従来の9試験群を実行します。`--depths 2..256` で全深さを選べます。`--sim` に kirimasim の実行ファイルを指定すると正常版と不具合版で反例を再生します。`--suite vectors` は多ビット7設計の有界判定と証拠を検算します。両方式を検査する場合は共通テストの `run.py --vectors-both` を使います。共通テスト側の `--vectors` は旧版の拒否を期待します。
 
 `--sim "$KIRIMASIM" --verify-waves` で、通常の再生に加えて全証拠を [再生ツール](tools/replay.py) で検算します。`--details` の結果も共通試験の期待値と照合し、各状態に `--deposit` を指定します。少数の例は `python3 -B tests/replay.py build/kirimasim-formal-native --sim "$KIRIMASIM"` で確認できます。
 
@@ -249,7 +249,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
 
 `--suite hierarchy` は共通テストの `branches` の4構成で深さ2、3、5を比較します。従来の CLI の拒否を確認する共通側の `hierarchy.py` から回路と構成だけを読み、判定と証拠は受理する検査用の期待値で検算します。
 
-**固定版の注意点**　CI は共通試験 `43058a8` を参照します。同版の `versions.json` が指定する native は旧版 `f65afec` です。`./check.sh --all` はその組み合わせで初期結果を再現するために使います。native の固定版を更新するときは、多ビット・階層の期待値と受理範囲を先に合わせ、完全な SHA、slang と Z3 の版、比較結果を初期結果と分けて記録します。CI 側の共通試験を更新する場合は手元で検証してからワークフローの `ref` と README のリンクを更新します。
+**固定版の注意点**　CI は共通試験 `94406ee` の参照モデルと、このリポジトリでビルドした検査器を組み合わせます。共通側の `versions.json` は native `ea9a90e` を指定しています。従来の429件だけを比較する場合は共通試験 `43058a8` を使います。比較する両方の実行で共通試験の版を揃えます。
 
 `native-machines` の既定は8表です。全65,536表では正常版と各表の1ビット故障を検査します。`--start N` で途中から再開し、`--all-flips` で各表の16通りを全て検査できます。グラフの最短路と時刻展開した全列挙を照合し、到達集合を帰納的検査の候補に使います。
 

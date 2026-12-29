@@ -40,7 +40,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: kurochan001/kirimasim-formal-tests
-          ref: 43058a893e97ad23bddac986e47a3037a64a9bc1
+          ref: 94406eec6fb3a6a11aadfd1f19f5f0b330826bda
           path: build-shared-tests
           persist-credentials: false
       - name: Install build tools and Z3
@@ -74,3 +74,15 @@ jobs:
       - name: Check the CLI, build settings, random designs and shared cases
         # The runners have four cores. Leave one of them for tests with a time limit.
         run: ctest --test-dir build -j3 -V --output-on-failure
+      - name: Verify simulator replays with kirimasim 0.7.5
+        if: matrix.gcc == 14 && matrix.sanitizers == 'OFF'
+        run: |
+          release=kirimasim-0.7.5-linux-x86_64
+          curl -fsSL --retry 3 -o "$release.tar.gz" \
+            "https://github.com/kurochan001/kirimasim/releases/download/v0.7.5/$release.tar.gz"
+          echo "062862099d3846eefa1c8609cb84d64aa9b203037a8435611981cb181f8c6bad  $release.tar.gz" | sha256sum -c -
+          tar -xzf "$release.tar.gz"
+          sim="$PWD/$release/bin/kirimasim"
+          "$sim" --version
+          python3 -B tests/replay.py build/kirimasim-formal-native --sim "$sim"
+          python3 -B tests/assumptions.py build/kirimasim-formal-native --sim "$sim"

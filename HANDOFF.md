@@ -237,7 +237,7 @@ python3 -B tests/shared.py build/kirimasim-formal-native ../kirimasim-formal-tes
   --suite extended --suite prefix --out "$tmp/results"
 ```
 
-By default the script runs nine suites in a temporary directory. Use `--depths 2..256` for every supported depth. Pass the kirimasim executable with `--sim` for mutant and control replay. `--suite vectors` checks bounded results and witnesses on seven vector designs. Use the shared `run.py --vectors-both` to test both engines. The shared `--vectors` still expects rejections from an older native executable.
+By default the script runs eleven suites in a temporary directory. The last two, `--suite operators` and `--suite properties`, need the updated native expectations in shared tests `94406ee`. With an older checkout, the default runs the original nine suites. Use `--depths 2..256` for every supported depth. Pass the kirimasim executable with `--sim` for mutant and control replay. `--suite vectors` checks bounded results and witnesses on seven vector designs. Use the shared `run.py --vectors-both` to test both engines. The shared `--vectors` still expects rejections from an older native executable.
 
 `--sim "$KIRIMASIM" --verify-waves` adds the [replay tool](tools/replay.py) for every witness. It also verifies the `--details` report against the shared reference and requests `--deposit` for each state. Try `python3 -B tests/replay.py build/kirimasim-formal-native --sim "$KIRIMASIM"` for a smaller set.
 
@@ -249,7 +249,7 @@ By default the script runs nine suites in a temporary directory. Use `--depths 2
 
 `--suite hierarchy` checks four configurations of `branches` at depths 2, 3 and 5. It uses the cases from the shared `hierarchy.py` legacy rejection probe and verifies bounded results and witnesses against the reference model.
 
-**Pins.** CI uses shared tests `43058a8`. That revision pins native `f65afec` in `versions.json`. Use `./check.sh --all` with the original pins to reproduce the baseline. Before updating the native pin, align vector and hierarchy expectations with the accepted subset. Record the full SHA, slang and Z3 versions and comparison results separately from the baseline. To update the reference models used here, test the new checkout locally and then update the workflow `ref` and the README link.
+**Pins.** CI pairs the reference models from shared tests `94406ee` with the checker built here. The shared `versions.json` pins native `ea9a90e` for its own runs. Use shared tests `43058a8` to compare only the original 429 cases. Keep the shared revision identical on both sides of a comparison.
 
 `native-machines` defaults to eight tables. To check all 65,536 tables and one single-bit fault per table, run the following command. Resume with `--start N` or exercise every fault with `--all-flips`. The test compares graph shortest paths with time-expanded enumeration and uses the reachable set as the induction candidate.
 
