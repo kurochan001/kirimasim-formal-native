@@ -1,5 +1,9 @@
 # kirimasim-formal-native
 
+We use AI to assist development. People decide specifications and acceptance. [AI policy](AI_POLICY.md)
+
+Do not run, compare, reverse engineer or inspect commercial simulators or other commercial programs for comparison or verification, or ask others to do so. Do not use or post their output or diagnostics, including third-party results, anonymized summaries, attachments or links.
+
 [日本語](README.ja.md)
 
 [Development status](#development-status) · [How it works](#how-it-works) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification](docs/getting-started.md) · [Guide to proofs](docs/unbounded-proofs.md) · [Reference](docs/reference.md) · [Supported syntax](docs/supported-syntax.md) · [Glossary](docs/glossary.md) · [FAQ](docs/faq.md) · [Development plan](docs/development-plan.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
