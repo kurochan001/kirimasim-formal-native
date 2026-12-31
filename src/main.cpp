@@ -44,6 +44,8 @@ constexpr std::string_view usage =
     "  --period CLOCK=N[@M]  Let a clock have the period N and, if M is given, a rising edge at\n"
     "                        the time M, and list this in the report. Repeat the option for at\n"
     "                        least two clocks\n"
+    "  --source FILE         Append a file after SOURCE.sv for a bounded check. Repeat in order\n"
+    "  --single-unit         Compile SOURCE.sv and the appended files as one unit\n"
     "  --antecedents         Also check assertion triggers within the bound\n"
     "  --profile             Measure bounded solver queries and work per goal and pass\n"
     "  --details             Include reasons, budgets, signal types and versions\n"
@@ -104,6 +106,19 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         }
         if (arg == "--") {
             positional = true;
+            continue;
+        }
+        if (arg == "--single-unit" && !options.choices.singleUnit) {
+            options.choices.singleUnit = true;
+            continue;
+        }
+        if (arg == "--source" || arg.starts_with("--source=")) {
+            if (arg == "--source" && ++i == argc)
+                throw std::invalid_argument("missing value for --source");
+            auto value = arg == "--source" ? std::string_view(argv[i]) : arg.substr(9);
+            if (value.empty() || value.starts_with("--"))
+                throw std::invalid_argument("expected a file for --source");
+            options.choices.additional.emplace_back(value);
             continue;
         }
         options.details = true;
@@ -191,6 +206,11 @@ std::vector<std::string> parse(int argc, char **argv, Command &options) {
         }
     }
     const auto &choices = options.choices;
+    if (choices.singleUnit && choices.additional.empty())
+        throw std::invalid_argument("--single-unit requires --source");
+    if (!choices.additional.empty() &&
+        (options.target || !options.kTargets.empty() || !options.proved.empty()))
+        throw std::invalid_argument("--source is only available for bounded checks");
     if (!choices.keepAssumptions.empty() && !choices.checkBelowTop)
         throw std::invalid_argument("--keep-assumption requires --check-assumptions-below-top");
     for (const auto &label : choices.keepAssumptions)

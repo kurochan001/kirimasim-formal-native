@@ -45,6 +45,7 @@
 #include <slang/syntax/AllSyntax.h>
 #include <slang/parsing/Parser.h>
 #include <slang/syntax/SyntaxTree.h>
+#include <slang/text/SourceManager.h>
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -245,11 +246,12 @@ struct XSources {
     bool any = false;
 
     // Leaves out the parts of the source in "unused".
-    XSources(const slang::syntax::SyntaxNode &root, const SyntaxNodes &unused) : unused(unused) {
+    XSources(const std::vector<std::shared_ptr<slang::syntax::SyntaxTree>> &trees,
+             const SyntaxNodes &unused) : unused(unused) {
         Uses reads, calls;
-        findConstants(root, reads, nullptr);
+        for (const auto &tree : trees) findConstants(tree->root(), reads, nullptr);
         spread(constants, reads);
-        collect(root, calls, nullptr);
+        for (const auto &tree : trees) collect(tree->root(), calls, nullptr);
         spread(functions, calls);
     }
     static string calledBy(const slang::syntax::InvocationExpressionSyntax &call) {
@@ -8091,14 +8093,37 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
     reader.model.top = ident(top);
     slang::parsing::ParserOptions parsing;
     parsing.maxRecursionDepth = deepestNesting;
-    auto tree = slang::syntax::SyntaxTree::fromFile(
-        source, slang::syntax::SyntaxTree::getDefaultSourceManager(), slang::Bag(parsing));
-    require(bool(tree), "cannot read source");
+    using slang::syntax::SyntaxTree;
+    std::vector<std::string> files{source};
+    for (const auto &other : choices.additional) {
+        require(!std::ranges::contains(files, other), "repeated source file");
+        files.push_back(other);
+    }
+    std::vector<std::shared_ptr<SyntaxTree>> trees;
+    auto &manager = SyntaxTree::getDefaultSourceManager();
+    // A single tree can contain many buffers. Their order in the tree
+    // does not identify which input supplied a diagnostic or a witness.
+    std::vector<slang::SourceBuffer> buffers;
+    for (const auto &path : files) {
+        auto buffer = manager.readSource(path);
+        require(bool(buffer), "cannot read source");
+        buffers.push_back(*buffer);
+    }
+    if (choices.singleUnit) {
+        trees.push_back(SyntaxTree::fromBuffers(buffers, manager, slang::Bag(parsing)));
+    } else {
+        for (const auto &buffer : buffers)
+            trees.push_back(SyntaxTree::fromBuffer(buffer, manager, slang::Bag(parsing)));
+    }
+    if (files.size() > 1) {
+        reader.model.sources = files;
+        reader.model.singleUnit = choices.singleUnit;
+    }
     // Other modules of the file need not be a part of the design.
     CompilationOptions options;
     options.topModules.insert(top);
     Compilation design{slang::Bag(options)};
-    design.addSyntaxTree(*tree);
+    for (const auto &tree : trees) design.addSyntaxTree(tree);
     auto &root = design.getRoot();
     // hasIssuedErrors() counts semantic errors only. Parse and preprocessor errors, such as
     // a missing include file, are found by issuing every diagnostic.
@@ -8125,8 +8150,10 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
     require(root.topInstances.size() == 1 && root.topInstances.front()->name == top,
             "expected a module with the name " + top);
     reader.position = [&](slang::SourceLocation location) {
-        return frontend::position(*design.getSourceManager(), location,
-                                  (*tree)->getSourceBufferIds().front(), source);
+        auto id = manager.getFullyExpandedLoc(location).buffer();
+        for (size_t i = 0; i < buffers.size(); ++i)
+            if (id == buffers[i].id) return frontend::position(manager, location, id, files[i]);
+        return frontend::position(manager, location, buffers.front().id, source);
     };
     auto reject = [&](const std::invalid_argument &e, slang::SourceLocation location) {
         const auto &label = reader.current;
@@ -8140,13 +8167,14 @@ Model readDesign(const std::string &top, const std::string &source, const Choice
     };
     Place::rejected.reset();
     auto unused = withoutInstance(design, *root.topInstances.front());
-    reader.sourcesOfX.emplace((*tree)->root(), unused);
+    reader.sourcesOfX.emplace(trees, unused);
     try {
         // Problems of the design as a whole are reported at the name of the module.
         Place place(root.topInstances.front()->body.getDefinition().location);
         reader.read(root.topInstances.front()->body);
         unused.merge(reader.unusedOperands());
-        checkLiterals((*tree)->root(), unused, *reader.sourcesOfX);
+        for (const auto &tree : trees)
+            checkLiterals(tree->root(), unused, *reader.sourcesOfX);
     } catch (const CombinationalCycle &e) {
         reject(std::invalid_argument(string(e.what()) + " through " + reader.placeOf(e)),
                reader.declared.at(e.signal));

@@ -489,6 +489,14 @@ int report(const Model &model, int depth, const Result &result, const Options &o
     auto &out = file.stream();
     out << "{\"schema\":\"kirimasim-formal/1\",\"backend\":\"native\",\"top\":\"" << model.top
         << "\",\"depth\":" << depth;
+    if (!model.sources.empty()) {
+        out << ",\"compilation\":\"" << (model.singleUnit ? "single-unit" : "file-units")
+            << "\",\"sources\":[";
+        const char *next = "";
+        for (const auto &source : model.sources)
+            out << std::exchange(next, ",") << '"' << escaped(source) << '"';
+        out << ']';
+    }
     writeAssumptions(out, model);
     out << ",\"properties\":[";
     bool first = true;

@@ -429,6 +429,9 @@ struct Wait {
 
 struct Model {
     std::string top;
+    // Only bounded checks with multiple files have an explicit source list.
+    std::vector<std::string> sources;
+    bool singleUnit = false;
     // A single clock is no input of the model, because each sample is one of its edges. With
     // several clocks, or both edges of one, each sample is an edge of at least one, and an input
     // for each tells whether it has one. See separateClocks. Gated clocks follow all inputs. Only
@@ -735,6 +738,8 @@ struct Result {
 
 // What the user says about single parts of the design.
 struct Choices {
+    std::vector<std::string> additional;
+    bool singleUnit = false;
     // For bounded checks, keep just the goals of this kind. Assumptions still apply.
     std::optional<Property::Kind> goals;
     std::set<std::string> checkAssumptions, keepAssumptions;
