@@ -60,7 +60,7 @@ InFormal のフォークである [kirimasim-formal](https://github.com/kurochan
 
 ## ビルド
 
-Linux または macOS で、CMake 3.28 以上、C++23 対応コンパイラー、Ninja、Python 3.10 以上、Git を使います。検証した環境は Linux の GCC 14.2、CMake 3.31.10、Python 3.12 と、macOS（arm64）の Apple clang 21、CMake 4.4.4、Python 3.14 です。Linux の GCC 13.3 と CMake 3.28.3 でも slang をソースから、Z3 を wheel から使う構成を確認しています。Linux の CI は GCC 13 と 14 でビルドと回帰試験を行い、GCC 14 では ASan と UBSan も使います。下記の方法を一つ選んでください。
+Linux または macOS で、CMake 3.28 以上、C++23 対応コンパイラー、Ninja、Python 3.12 以上、Git を使います。検証した環境は Linux の GCC 14.2、CMake 3.31.10、Python 3.12 と、macOS（arm64）の Apple clang 21、CMake 4.4.4、Python 3.14 です。Linux の GCC 13.3 と CMake 3.28.3 でも slang をソースから、Z3 を wheel から使う構成を確認しています。Linux の CI は GCC 13 と 14 でビルドと回帰試験を行い、GCC 14 では ASan と UBSan も使います。下記の方法を一つ選んでください。
 
 ### 既存の kirimasim のビルドを使用
 
