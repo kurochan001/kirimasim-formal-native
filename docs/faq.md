@@ -1,6 +1,6 @@
 # FAQ on formal verification
 
-[日本語](faq.ja.md) · [README](../README.md) · [Introduction to formal verification](getting-started.md) · [Glossary](glossary.md) · [Reference](reference.md) · [Supported syntax](supported-syntax.md)
+[README](../README.md) · [Introduction to formal verification](getting-started.md) · [Glossary](glossary.md) · [Reference](reference.md) · [Supported syntax](supported-syntax.md) · [日本語](faq.ja.md)
 
 [Your first check](#your-first-check) · [Choosing the depth](#choosing-the-depth) · [Reading the verdicts](#reading-the-verdicts) · [Assumptions and the initial state](#assumptions-and-the-initial-state) · [Problems when running](#problems-when-running) · [Using it on your own design](#using-it-on-your-own-design)
 
