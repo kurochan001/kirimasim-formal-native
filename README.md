@@ -2,6 +2,17 @@
 
 We use AI to assist development. People decide specifications and acceptance. [AI policy](AI_POLICY.md)
 
+[日本語](README.ja.md)
+
+[Development status](#development-status) · [How it works](#how-it-works) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification](docs/getting-started.md) · [Guide to proofs](docs/unbounded-proofs.md) · [Reference](docs/reference.md) · [Supported syntax](docs/supported-syntax.md) · [Glossary](docs/glossary.md) · [FAQ](docs/faq.md) · [Development plan](docs/development-plan.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+
+[![Shared specification: 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+[![P1.1: done](https://img.shields.io/badge/P1.1-done-40556B)](#development-status)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](#building)
+[![Linux](https://img.shields.io/badge/OS-Linux-FCC624?logo=linux&logoColor=black)](#building)
+[![macOS](https://img.shields.io/badge/OS-macOS-000000?logo=apple&logoColor=white)](#macos)
+[![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+
 ### Use of commercial simulators and other commercial EDA tools
 
 Commercial software licenses may restrict reverse engineering, use of a product to develop competing products, and publication of comparisons and evaluation results.
@@ -18,16 +29,7 @@ This prohibition also covers third-party results, anonymized excerpts and summar
 
 Base implementation and verification on published standards and specifications, minimal examples you create to reproduce the behavior, analytical solutions, independent reference models and open-source tools approved by the project.
 
-[日本語](README.ja.md)
-
-[Development status](#development-status) · [How it works](#how-it-works) · [Building](#building) · [Running](#running) · [Scope](#scope) · [Documents](#documents) · [The kirimasim series](#the-kirimasim-series) · [Introduction to formal verification](docs/getting-started.md) · [Guide to proofs](docs/unbounded-proofs.md) · [Reference](docs/reference.md) · [Supported syntax](docs/supported-syntax.md) · [Glossary](docs/glossary.md) · [FAQ](docs/faq.md) · [Development plan](docs/development-plan.md) · [Shared specification (Japanese)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
-
-[![Shared specification: 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
-[![P1.1: done](https://img.shields.io/badge/P1.1-done-40556B)](#development-status)
-[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](#building)
-[![Linux](https://img.shields.io/badge/OS-Linux-FCC624?logo=linux&logoColor=black)](#building)
-[![macOS](https://img.shields.io/badge/OS-macOS-000000?logo=apple&logoColor=white)](#macos)
-[![License: Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+## Project overview
 
 kirimasim-formal-native is an independently implemented checker that examines synchronous SystemVerilog circuits by bounded model checking (BMC). It elaborates the design with a [pinned slang](https://github.com/kurochan001/slang/tree/kirimasim-8970e0b1-1), builds the transition and the checked conditions of each sample from the fully typed AST, and decides them in order with Z3. When an assert can be violated or a cover reached within the given depth, it writes the sequence of input and register values as a counterexample.
 

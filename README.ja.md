@@ -2,6 +2,17 @@
 
 本プロジェクトの開発に AI を利用しています。人が仕様と変更の採否を判断します。[AI 開発方針](AI_POLICY.ja.md)
 
+[English](README.md)
+
+[開発の状況](#開発の状況) · [仕組み](#仕組み) · [ビルド](#ビルド) · [実行方法](#実行方法) · [対応範囲](#対応範囲) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [フォーマル検証入門](docs/getting-started.ja.md) · [証明の手引き](docs/unbounded-proofs.ja.md) · [リファレンス](docs/reference.ja.md) · [対応構文](docs/supported-syntax.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md) · [開発計画](docs/development-plan.ja.md) · [共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+
+[![共通仕様は 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
+[![P1.1 は完了](https://img.shields.io/badge/P1.1-done-40556B)](#開発の状況)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](#ビルド)
+[![Linux](https://img.shields.io/badge/OS-Linux-FCC624?logo=linux&logoColor=black)](#ビルド)
+[![macOS](https://img.shields.io/badge/OS-macOS-000000?logo=apple&logoColor=white)](#macos)
+[![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+
 ### 商用シミュレータおよびその他の商用EDAツールの取り扱い
 
 商用製品のライセンス契約では、リバースエンジニアリング、競合製品の開発を目的とした利用、比較・評価結果の公開などが制限されている場合があります。
@@ -18,16 +29,7 @@
 
 実装や検証の根拠には、公開された規格・仕様、自作の最小再現例、解析解、独立した参照モデル、プロジェクトが認めたオープンソースツールを使用してください。
 
-[English](README.md)
-
-[開発の状況](#開発の状況) · [仕組み](#仕組み) · [ビルド](#ビルド) · [実行方法](#実行方法) · [対応範囲](#対応範囲) · [資料](#資料) · [kirimasim シリーズ](#kirimasim-シリーズ) · [フォーマル検証入門](docs/getting-started.ja.md) · [証明の手引き](docs/unbounded-proofs.ja.md) · [リファレンス](docs/reference.ja.md) · [対応構文](docs/supported-syntax.ja.md) · [用語集](docs/glossary.ja.md) · [FAQ](docs/faq.ja.md) · [開発計画](docs/development-plan.ja.md) · [共通仕様](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
-
-[![共通仕様は 0.2](https://img.shields.io/badge/spec-0.2-875400)](https://github.com/kurochan001/kirimasim-formal-tests/blob/main/docs/spec.ja.md)
-[![P1.1 は完了](https://img.shields.io/badge/P1.1-done-40556B)](#開発の状況)
-[![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=cplusplus&logoColor=white)](#ビルド)
-[![Linux](https://img.shields.io/badge/OS-Linux-FCC624?logo=linux&logoColor=black)](#ビルド)
-[![macOS](https://img.shields.io/badge/OS-macOS-000000?logo=apple&logoColor=white)](#macos)
-[![ライセンス：Apache-2.0 WITH LLVM-exception](https://img.shields.io/badge/license-Apache--2.0%20WITH%20LLVM--exception-blue)](LICENSE)
+## プロジェクトの概要
 
 kirimasim-formal-native は、SystemVerilog の同期回路を有界モデル検査（BMC）で調べる、独自実装の検証器です。[固定版の slang](https://github.com/kurochan001/slang/tree/kirimasim-8970e0b1-1) で設計を展開し、型が確定した AST から各サンプルの遷移と検査条件を作って、Z3 で順に判定します。指定した深さまでに assert の違反や cover の到達があれば、入力とレジスタの値の列を反例として出力します。
 
