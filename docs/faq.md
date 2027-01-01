@@ -2,6 +2,8 @@
 
 [README](../README.md) · [Introduction to formal verification](getting-started.md) · [Glossary](glossary.md) · [Reference](reference.md) · [Supported syntax](supported-syntax.md) · [日本語](faq.ja.md)
 
+Before using a result as evidence, check the conditions in [open-source tools and approved uses](OPEN_SOURCE_TOOLS.md).
+
 [Your first check](#your-first-check) · [Choosing the depth](#choosing-the-depth) · [Reading the verdicts](#reading-the-verdicts) · [Assumptions and the initial state](#assumptions-and-the-initial-state) · [Problems when running](#problems-when-running) · [Using it on your own design](#using-it-on-your-own-design)
 
 ## Your first check
